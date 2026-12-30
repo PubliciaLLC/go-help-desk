@@ -132,7 +132,11 @@ var ErrNoChallenge = errors.New("no passkey request is in progress; start again"
 
 // BeginRegistration mints a challenge for a new credential.
 func (s *Service) BeginRegistration(_ context.Context, a Account) (*protocolCreation, Staged, error) {
-	creation, session, err := s.w.BeginRegistration(newLibUser(a))
+	u := newLibUser(a)
+	// Naming the keys already held makes the browser refuse a second
+	// registration of the same authenticator.
+	creation, session, err := s.w.BeginRegistration(u,
+		lib.WithExclusions(lib.Credentials(u.WebAuthnCredentials()).CredentialDescriptors()))
 	if err != nil {
 		return nil, Staged{}, fmt.Errorf("starting registration: %w", err)
 	}

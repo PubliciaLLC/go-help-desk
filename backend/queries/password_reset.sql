@@ -8,13 +8,18 @@
 --
 -- sent_to is the address the link was mailed to (design §2.3). An empty value
 -- stores NULL, which proves nothing when the link is spent.
-INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, sent_to)
-VALUES ($1, $2, clock_timestamp() + make_interval(secs => sqlc.arg(ttl_seconds)::int),
-        NULLIF(sqlc.arg(sent_to)::text, ''))
+--
+-- account_epoch is the account's security epoch as the link is made. Redeem
+-- refuses the link once the epoch has moved.
+INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, sent_to, account_epoch)
+SELECT u.id, sqlc.arg(token_hash)::text, clock_timestamp() + make_interval(secs => sqlc.arg(ttl_seconds)::int),
+       NULLIF(sqlc.arg(sent_to)::text, ''), u.session_epoch
+FROM users u WHERE u.id = sqlc.arg(user_id)
 ON CONFLICT (user_id) DO UPDATE
 SET token_hash = EXCLUDED.token_hash,
     expires_at = EXCLUDED.expires_at,
     sent_to = EXCLUDED.sent_to,
+    account_epoch = EXCLUDED.account_epoch,
     created_at = now();
 
 -- name: RedeemPasswordResetToken :one
@@ -39,13 +44,18 @@ SET token_hash = EXCLUDED.token_hash,
 -- password. A link made before it lost its password, or for one that never had
 -- it, spends itself and changes nothing.
 --
+-- The same goes for a link made before the account's security epoch last moved
+-- (a password set or changed, sign out everywhere): a mailed link must not
+-- undo the recovery that came after it.
+--
 -- Also clears must_change_password: this is the account holder choosing a
 -- password, which is what that flag is waiting for (#497).
 WITH spent AS (
     DELETE FROM password_reset_tokens
     WHERE password_reset_tokens.token_hash = $1
       AND password_reset_tokens.expires_at > clock_timestamp()
-    RETURNING password_reset_tokens.user_id, password_reset_tokens.sent_to
+    RETURNING password_reset_tokens.user_id, password_reset_tokens.sent_to,
+              password_reset_tokens.account_epoch
 ), changed AS (
     UPDATE users
     SET password_hash = $2, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
@@ -55,6 +65,7 @@ WITH spent AS (
       AND NOT users.disabled
       AND NOT users.service_account
       AND users.password_hash <> ''
+      AND users.session_epoch = spent.account_epoch
     RETURNING users.id, users.email
 ), ended AS (
     DELETE FROM sessions WHERE sessions.user_id IN (SELECT id FROM changed) RETURNING sessions.id

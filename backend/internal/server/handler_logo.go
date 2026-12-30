@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/gif"
@@ -71,6 +72,20 @@ func fitWithin(srcW, srcH, maxW, maxH int) (int, int) {
 	return w, h
 }
 
+// decodeRaster decodes an uploaded logo or icon of the kind its bytes were
+// recognised as. A GIF gives its first frame.
+func decodeRaster(data []byte, kind string) (image.Image, error) {
+	switch kind {
+	case "png":
+		return png.Decode(bytes.NewReader(data))
+	case "jpeg":
+		return jpeg.Decode(bytes.NewReader(data))
+	case "gif":
+		return gif.Decode(bytes.NewReader(data))
+	}
+	return nil, fmt.Errorf("unexpected raster kind: %s", kind)
+}
+
 // resizeRasterLogo decodes a PNG, JPEG, or GIF image, scales it to fit within
 // logoMaxWidth × logoMaxHeight (nearest-neighbor, aspect-ratio preserved), and
 // re-encodes the result as PNG. The returned bytes are always a valid PNG.
@@ -88,19 +103,7 @@ func resizeRasterLogo(data []byte, kind string) ([]byte, error) {
 	imageWork <- struct{}{}
 	defer func() { <-imageWork }()
 
-	var src image.Image
-	var err error
-	switch kind {
-	case "png":
-		src, err = png.Decode(bytes.NewReader(data))
-	case "jpeg":
-		src, err = jpeg.Decode(bytes.NewReader(data))
-	case "gif":
-		// gif.Decode returns the first frame — correct for logos.
-		src, err = gif.Decode(bytes.NewReader(data))
-	default:
-		return nil, fmt.Errorf("unexpected raster kind: %s", kind)
-	}
+	src, err := decodeRaster(data, kind)
 	if err != nil {
 		return nil, fmt.Errorf("decoding image: %w", err)
 	}
@@ -125,6 +128,24 @@ func resizeRasterLogo(data []byte, kind string) ([]byte, error) {
 		return nil, fmt.Errorf("encoding resized image: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// replaceFile writes data beside path and renames it into place, so that a
+// write that fails leaves the old file as it was.
+func replaceFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), logoBasename+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	// After the rename nothing has this name, and the remove does nothing.
+	defer func() { _ = os.Remove(tmp.Name()) }()
+
+	_, err = tmp.Write(data)
+	// CreateTemp makes the file 0600.
+	if err := errors.Join(err, tmp.Chmod(0o644), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // deleteLogoFile removes any existing logo files from logoDir. "svg" is still
@@ -188,13 +209,15 @@ func (s *Server) handleUploadLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Remove any previously stored logo before writing the new one.
-	deleteLogoFile(logoDir)
-
 	logoPath := filepath.Join(logoDir, logoBasename+"."+finalExt)
-	if err := os.WriteFile(logoPath, finalData, 0o644); err != nil {
+	if err := replaceFile(logoPath, finalData); err != nil {
 		Error(w, http.StatusInternalServerError, "storage_error", "writing logo file")
 		return
+	}
+	// An SVG left by an older release; only once the new logo is in place.
+	svgPath := filepath.Join(logoDir, logoBasename+".svg")
+	if err := os.Remove(svgPath); err != nil && !os.IsNotExist(err) {
+		slog.Warn("failed to remove old logo file", "path", svgPath, "error", err)
 	}
 
 	logoURL := fmt.Sprintf("/api/v1/logo?v=%d", time.Now().Unix())

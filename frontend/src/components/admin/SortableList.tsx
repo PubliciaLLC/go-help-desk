@@ -24,6 +24,8 @@ interface SortableListProps<T extends SortableItem> {
   // `handle` is the reorder button; the caller puts it where it belongs in the row.
   renderItem: (item: T, handle: ReactNode) => ReactNode
   className?: string
+  // Extra classes for the reorder button, for a row whose layout needs them.
+  handleClassName?: string
 }
 
 const INSTRUCTIONS =
@@ -38,10 +40,11 @@ function describe(items: SortableItem[]) {
 }
 
 function Row<T extends SortableItem>({
-  item, renderItem,
+  item, renderItem, handleClassName,
 }: {
   item: T
   renderItem: SortableListProps<T>['renderItem']
+  handleClassName?: string
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.id })
@@ -54,7 +57,7 @@ function Row<T extends SortableItem>({
       aria-label={`Reorder ${item.label}`}
       // touch-none: without it the browser takes the gesture to scroll the page
       // and the drag never starts on a phone.
-      className={`touch-none cursor-grab rounded text-fg-faint hover:text-fg-muted active:cursor-grabbing ${TOUCH_SIZE}`}
+      className={`touch-none cursor-grab rounded text-fg-faint hover:text-fg-muted active:cursor-grabbing ${TOUCH_SIZE} ${handleClassName ?? ''}`}
     >
       <GripVerticalIcon aria-hidden="true" className="h-4 w-4" />
     </button>
@@ -70,7 +73,7 @@ function Row<T extends SortableItem>({
   )
 }
 
-export function SortableList<T extends SortableItem>({ items, onReorder, renderItem, className }: SortableListProps<T>) {
+export function SortableList<T extends SortableItem>({ items, onReorder, renderItem, className, handleClassName }: SortableListProps<T>) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -120,7 +123,7 @@ export function SortableList<T extends SortableItem>({ items, onReorder, renderI
       <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
         <ul className={className}>
           {items.map((item) => (
-            <Row key={item.id} item={item} renderItem={renderItem} />
+            <Row key={item.id} item={item} renderItem={renderItem} handleClassName={handleClassName} />
           ))}
         </ul>
       </SortableContext>

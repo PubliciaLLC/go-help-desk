@@ -31,13 +31,14 @@ func (q *Queries) CountSLARecordsByCategory(ctx context.Context, categoryID uuid
 }
 
 const countSLARecordsByPolicy = `-- name: CountSLARecordsByPolicy :one
-SELECT COUNT(*) FROM sla_records WHERE policy_id = $1
+SELECT COUNT(DISTINCT ticket_id) FROM sla_records WHERE policy_id = $1
 `
 
 // sla_records.policy_id is ON DELETE RESTRICT: a record's targets and breach
 // stamps only mean something against the policy that set them. Counting first
 // turns the raw foreign-key 500 into a refusal naming how many tickets depend
 // on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
+// DISTINCT: a ticket that was reopened has several records.
 func (q *Queries) CountSLARecordsByPolicy(ctx context.Context, policyID uuid.UUID) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countSLARecordsByPolicy, policyID)
 	var count int64
@@ -119,7 +120,8 @@ ORDER BY
     WHEN priority IS NOT NULL THEN 2
     WHEN category_id IS NOT NULL THEN 3
     ELSE 4
-  END
+  END,
+  id -- two policies for one priority and category, saved before 1.3.0: always the same one
 LIMIT 1
 `
 
@@ -563,7 +565,7 @@ type SetSLAFirstResponseParams struct {
 // writes first_response_at / response_elapsed_at_met_seconds /
 // response_breached_at, and only while each is still NULL, so it cannot race
 // with StampSLABreaches clobbering a breach stamp the way a full-row
-// UpdateSLARecord read-then-write could (see CLAUDE.md). Idempotent for the
+// read-then-write could. Idempotent for the
 // same reason: a retried call finds every column already set and changes
 // nothing.
 //
@@ -885,36 +887,6 @@ func (q *Queries) UpdateSLAPolicy(ctx context.Context, arg UpdateSLAPolicyParams
 		arg.CategoryID,
 		arg.ResponseTargetMin,
 		arg.ResolutionTargetMin,
-	)
-	return err
-}
-
-const updateSLARecord = `-- name: UpdateSLARecord :exec
-UPDATE sla_records
-SET first_response_at = $2, resolved_at = $3,
-    response_breached_at = $4, resolution_breached_at = $5
-WHERE ticket_id = $1 AND superseded_at IS NULL
-`
-
-type UpdateSLARecordParams struct {
-	TicketID             uuid.UUID    `json:"ticket_id"`
-	FirstResponseAt      sql.NullTime `json:"first_response_at"`
-	ResolvedAt           sql.NullTime `json:"resolved_at"`
-	ResponseBreachedAt   sql.NullTime `json:"response_breached_at"`
-	ResolutionBreachedAt sql.NullTime `json:"resolution_breached_at"`
-}
-
-// Deprecated: every SLA write is keyed by record id since #623, and this one is
-// keyed by ticket. It is a full-row read-modify-write with no production caller;
-// a write computed from a record read earlier must be addressed to that record
-// (see SetSLAFirstResponse, StampSLABreaches). Kept, not removed.
-func (q *Queries) UpdateSLARecord(ctx context.Context, arg UpdateSLARecordParams) error {
-	_, err := q.db.ExecContext(ctx, updateSLARecord,
-		arg.TicketID,
-		arg.FirstResponseAt,
-		arg.ResolvedAt,
-		arg.ResponseBreachedAt,
-		arg.ResolutionBreachedAt,
 	)
 	return err
 }

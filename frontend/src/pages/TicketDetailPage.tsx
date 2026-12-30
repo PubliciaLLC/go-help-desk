@@ -15,6 +15,7 @@ import {
 } from '@/api/tickets'
 import { TagInput } from '@/components/TagInput'
 import { ClassificationPanel } from '@/components/ticket/ClassificationPanel'
+import { QueryError } from '@/components/QueryError'
 import { LinkedTicketsPanel } from '@/components/ticket/LinkedTicketsPanel'
 import { PriorityControl } from '@/components/ticket/PriorityControl'
 import { AuditFeed } from '@/components/ticket/AuditFeed'
@@ -38,7 +39,9 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/api/client'
 import type { Group, SourceChannel, StatusHistoryEntry } from '@/api/types'
 import { everResolved } from '@/lib/everResolved'
@@ -255,14 +258,20 @@ function MovedAwayNotice() {
   )
 }
 
+// The router reuses this component when only the id changes (browser Back
+// between two linked tickets). The key gives each ticket its own state;
+// without it a reply draft or a file could be sent to the wrong ticket.
 export function TicketDetailPage() {
   const { id } = useParams({ from: '/tickets/$id' })
+  return <TicketDetail key={id} id={id} />
+}
+
+function TicketDetail({ id }: { id: string }) {
   const { user } = useAuthStore()
   const qc = useQueryClient()
-  // The ticket the change moved the caller off. Kept with its id: the page
-  // instance is reused when only the id changes (browser Back), and a notice for
-  // one ticket must not show on another.
-  const [movedAwayId, setMovedAwayId] = useState<string | null>(null)
+  const [movedAway, setMovedAway] = useState(false)
+  // The notes being typed for "Resolve with notes"; null while its form is shut.
+  const [resolveNotes, setResolveNotes] = useState<string | null>(null)
 
   const { data: ticket, isLoading, error } = useQuery({
     queryKey: ['ticket', id],
@@ -305,11 +314,12 @@ export function TicketDetailPage() {
   const isAdmin = user?.role === 'admin' && !selfCopy
   const copiedView: CopiedOnView = selfCopy ? 'copy' : isStaffOrAdmin ? 'staff' : 'requester'
 
-  const { data: replies = [] } = useQuery({
+  const repliesQuery = useQuery({
     queryKey: ['replies', id],
     queryFn: () => listReplies(id),
     enabled: !!ticket,
   })
+  const replies = repliesQuery.data ?? []
 
   const { data: statusHistory = [] } = useQuery({
     queryKey: ['statusHistory', id],
@@ -352,11 +362,12 @@ export function TicketDetailPage() {
     enabled: isStaffOrAdmin,
   })
 
-  const { data: attachments = [] } = useQuery({
+  const attachmentsQuery = useQuery({
     queryKey: ['attachments', id],
     queryFn: () => listAttachments(id),
     enabled: !!ticket,
   })
+  const attachments = attachmentsQuery.data ?? []
 
   const statusName = statuses.find((s) => s.id === ticket?.status_id)?.name ?? '…'
   const statusColor = statuses.find((s) => s.id === ticket?.status_id)?.color
@@ -364,23 +375,27 @@ export function TicketDetailPage() {
   const theme = useResolvedTheme()
   const statusInk = readableStatusColor(statusColor, theme)
 
+  function refreshTicket() {
+    qc.invalidateQueries({ queryKey: ['ticket', id] })
+    qc.invalidateQueries({ queryKey: ['statusHistory', id] })
+    qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
+  }
+  // A status move also changes the ticket list.
+  function refreshLifecycle() {
+    refreshTicket()
+    qc.invalidateQueries({ queryKey: ['tickets'] })
+  }
+
   const statusMutation = useMutation({
     mutationFn: (statusId: string) => updateTicket(id, { status_id: statusId }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
-    },
+    onSuccess: refreshLifecycle,
   })
 
   const resolveMutation = useMutation({
-    mutationFn: () => resolveTicket(id),
+    mutationFn: (notes?: string) => resolveTicket(id, notes),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
+      setResolveNotes(null)
+      refreshLifecycle()
     },
   })
 
@@ -388,19 +403,12 @@ export function TicketDetailPage() {
   // button is only shown when the ticket response says can_reopen.
   const reopenMutation = useMutation({
     mutationFn: () => reopenTicket(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
-    },
+    onSuccess: refreshLifecycle,
     onError: () => {
       // A 409 means this page is stale (the setting changed, or someone else
       // already reopened it): refetch so the header and the button show the
       // truth.
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
+      refreshTicket()
     },
   })
 
@@ -419,12 +427,7 @@ export function TicketDetailPage() {
 
   const closeMutation = useMutation({
     mutationFn: () => closeTicket(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
-    },
+    onSuccess: refreshLifecycle,
   })
 
   // Whichever of the three last failed. They are mutually exclusive in
@@ -436,9 +439,11 @@ export function TicketDetailPage() {
     (closeMutation.isError && extractError(closeMutation.error)) ||
     ''
 
-  if (movedAwayId === id) return <Layout><MovedAwayNotice /></Layout>
+  if (movedAway) return <Layout><MovedAwayNotice /></Layout>
   if (isLoading) return <Layout><div className="flex justify-center py-12"><Spinner size="lg" /></div></Layout>
-  if (error || !ticket) {
+  // A failed refresh is not a lost ticket: while one is in memory the page (and
+  // a reply being typed) stays. A 404 is the exception, it says access is gone.
+  if (!ticket || apiRefusal(error).status === 404) {
     // Not every failure here is a missing ticket: a 500 or a proxy's 503 is
     // not about this ticket at all. A 404 covers both "does not exist" and
     // "exists, not yours to read" — the server answers the same way for
@@ -464,8 +469,9 @@ export function TicketDetailPage() {
   // own (the server holds them to one, and to what a normal create allows).
   // Once a requester's one exists the button goes and the link takes its place:
   // the server would only refuse it (#625). Staff are not limited, so theirs stays.
+  // A copy may not open one at all.
   const existingFollowUp = isClosed ? ticket.follow_up : undefined
-  const canFollowUp = isClosed && (isStaffOrAdmin || !existingFollowUp)
+  const canFollowUp = isClosed && !selfCopy && (isStaffOrAdmin || !existingFollowUp)
   const canReopen = isStaffOrAdmin && isClosed && ticket.can_reopen === true
   const canClose = isAdmin && statusName === 'Resolved'
 
@@ -473,6 +479,11 @@ export function TicketDetailPage() {
     <Layout>
       <div className="space-y-6">
         <QuarantineBanner attachments={attachments} />
+        {error && (
+          <p role="status" className="text-sm text-warning-fg">
+            This ticket could not be refreshed, so it may be out of date.
+          </p>
+        )}
 
         {/* Header */}
         {/* Below md the action buttons wrap onto their own row under the title
@@ -504,7 +515,7 @@ export function TicketDetailPage() {
                   <span className="text-fg-faint">unknown</span>
                 )}
                 {/* #857: staff and administrators only. The server decides again. */}
-                <ChangeRequesterControl ticketId={id} onMovedAway={() => setMovedAwayId(id)} />
+                <ChangeRequesterControl ticketId={id} onMovedAway={() => setMovedAway(true)} />
               </p>
             )}
             <div className="flex items-center gap-2 flex-wrap">
@@ -525,14 +536,27 @@ export function TicketDetailPage() {
 
           <div className="flex flex-wrap gap-2 md:shrink-0">
             {canResolve && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => resolveMutation.mutate()}
-                disabled={resolveMutation.isPending}
-              >
-                Mark Resolved
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => resolveMutation.mutate(undefined)}
+                  // It sends no notes, so it must not discard typed ones.
+                  disabled={resolveMutation.isPending || !!resolveNotes?.trim()}
+                >
+                  Mark Resolved
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={resolveNotes !== null}
+                  // Shuts only an empty form; typed text is discarded by Cancel alone.
+                  onClick={() => setResolveNotes((n) => (n === null ? '' : n.trim() ? n : null))}
+                  disabled={resolveMutation.isPending}
+                >
+                  Resolve with notes
+                </Button>
+              </>
             )}
             {canClose && (
               <Button
@@ -566,6 +590,37 @@ export function TicketDetailPage() {
             )}
           </div>
         </div>
+
+        {canResolve && resolveNotes !== null && (
+          <form
+            className="space-y-2 rounded-md border border-border bg-card p-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (resolveNotes.trim()) resolveMutation.mutate(resolveNotes.trim())
+            }}
+          >
+            <Label htmlFor="resolve-notes">Resolution notes</Label>
+            <Textarea
+              id="resolve-notes"
+              autoFocus
+              rows={3}
+              value={resolveNotes}
+              onChange={(e) => setResolveNotes(e.target.value)}
+              aria-describedby="resolve-notes-who"
+            />
+            <p id="resolve-notes-who" className="text-sm text-fg-soft">
+              The requester can read these notes.
+            </p>
+            <div className="flex gap-2">
+              <Button type="submit" size="sm" disabled={!resolveNotes.trim() || resolveMutation.isPending}>
+                Resolve ticket
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setResolveNotes(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
 
         {/* The server explains why it refused — a transition the lifecycle
             does not allow, a ticket outside this staff member's scope, an
@@ -610,6 +665,8 @@ export function TicketDetailPage() {
               ? canReopen
                 ? 'This ticket is closed. You can reopen it, or use “Create follow-up” to continue the work in a new, linked ticket.'
                 : 'This ticket is closed and cannot be reopened. Use “Create follow-up” to continue the work in a new, linked ticket.'
+              : selfCopy
+                ? 'This ticket is closed and read-only.'
               : existingFollowUp
                 ? 'This ticket is closed and read-only. A follow-up ticket has been opened from it.'
                 : 'This ticket is closed and read-only. If you still need help, use “Create follow-up” to open a new ticket based on this one.'}
@@ -636,10 +693,26 @@ export function TicketDetailPage() {
               </CardContent>
             </Card>
 
+            {/* A reopen keeps the last notes, so they are labelled as earlier
+                ones while the ticket is open again. */}
+            {statuses.length > 0 && ticket.resolution_notes && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-sm text-fg-faint">
+                    {statusName === 'Resolved' || isClosed ? 'Resolution notes' : 'Notes from the last resolution'}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <TicketText text={ticket.resolution_notes} format="plain" className="text-sm" />
+                </CardContent>
+              </Card>
+            )}
+
             {/* Timeline */}
             <div className="space-y-2">
               <h2 className="text-base font-semibold text-fg">Timeline</h2>
-              {timeline.length === 0 && (
+              <QueryError query={repliesQuery} what="the replies" />
+              {timeline.length === 0 && repliesQuery.isSuccess && (
                 <p className="text-sm text-fg-faint">No activity yet.</p>
               )}
               {timeline.map((item) => {
@@ -749,6 +822,7 @@ export function TicketDetailPage() {
                     onUpdated={() => {
                       qc.invalidateQueries({ queryKey: ['ticket', id] })
                       qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
+                      qc.invalidateQueries({ queryKey: ['tickets'] })
                     }}
                   />
                 </CardContent>
@@ -797,19 +871,21 @@ export function TicketDetailPage() {
               resolveOpen={canResolve}
             />
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
-                  Tags
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {/* Staff-only. Tags carry internal classification, and the
-                    API refuses them for reporting users, so rendering this
-                    would only produce a failed request. */}
-                {isStaffOrAdmin && <TagInput ticketId={id} readonly={false} />}
-              </CardContent>
-            </Card>
+            {/* Staff-only. Tags carry internal classification, and the API
+                refuses them for reporting users, so rendering this would only
+                produce a failed request. */}
+            {isStaffOrAdmin && (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
+                    Tags
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <TagInput ticketId={id} readonly={false} />
+                </CardContent>
+              </Card>
+            )}
 
             {isStaffOrAdmin && <LinkedTicketsPanel ticketId={id} />}
 
@@ -826,7 +902,7 @@ export function TicketDetailPage() {
                 not its history. This keeps the page from asking. */}
             {isStaffOrAdmin && <AuditFeed ticketId={id} />}
 
-            {attachments.length > 0 && (
+            {(attachments.length > 0 || attachmentsQuery.isError) && (
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-xs font-semibold uppercase tracking-wider text-fg-faint">
@@ -834,6 +910,7 @@ export function TicketDetailPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
+                  <QueryError query={attachmentsQuery} what="the attachments" />
                   <AttachmentList ticketId={id} attachments={attachments} />
                 </CardContent>
               </Card>

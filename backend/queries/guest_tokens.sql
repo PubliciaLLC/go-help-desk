@@ -56,11 +56,15 @@ WHERE token_hash = $1 AND last_used_at IS NULL;
 -- Second caller (#857): a change of requester away from a guest address revokes
 -- the old guest's links whatever the status, so a Closed ticket's guest links
 -- are removed there too. The CC links stay.
-DELETE FROM guest_access_tokens WHERE ticket_id = $1 AND cc_id IS NULL;
+-- before, when set, spares links made after it: a mail retried for a day must
+-- not remove a newer mail's link.
+DELETE FROM guest_access_tokens WHERE ticket_id = sqlc.arg(ticket_id) AND cc_id IS NULL
+  AND (sqlc.narg(before)::timestamptz IS NULL OR created_at <= sqlc.narg(before));
 
 -- name: DeleteCCGuestAccessTokens :exec
 -- Rotation of ONE CC's link. Other CCs and the guest keep theirs.
-DELETE FROM guest_access_tokens WHERE cc_id = $1;
+DELETE FROM guest_access_tokens WHERE cc_id = sqlc.arg(cc_id)
+  AND (sqlc.narg(before)::timestamptz IS NULL OR created_at <= sqlc.narg(before));
 
 -- name: GetTicketIDByTrackingAndGuestEmail :one
 -- Backs the re-request flow. Matching on both the tracking number and the

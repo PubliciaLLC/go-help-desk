@@ -543,6 +543,9 @@ const KeyPasskeyRequiredRoles = "passkey_required_roles"
 type Store interface {
 	Get(ctx context.Context, key string) ([]byte, error) // returns raw JSON value
 	Set(ctx context.Context, key string, value []byte) error
+	// SetMany writes every value and, when entry is not nil, the audit entry
+	// that records them: all or none.
+	SetMany(ctx context.Context, values map[string][]byte, entry *audit.Entry) error
 	List(ctx context.Context) (map[string][]byte, error)
 }
 
@@ -593,7 +596,7 @@ type SettingPolicy struct {
 // staff get, what the sign-in page says and how tickets are numbered, and none
 // of them was ordinary configuration. A fourth Writer would be added the day
 // one is.
-func settingPolicy() map[string]SettingPolicy {
+var settingPolicy = func() map[string]SettingPolicy {
 	session := SettingPolicy{Writer: WriterSession, Dump: DumpShown}
 	// Changing these decides who may sign in or how, what the instance will
 	// accept and keep, or sends data to a place of the caller's choosing: a
@@ -664,18 +667,18 @@ func settingPolicy() map[string]SettingPolicy {
 		// that calls itself by a trusted name.
 		KeyMCPConnectionsEnabled: stepUp, KeyMCPConnectionRedirectHosts: stepUp,
 	}
-}
+}()
 
 // Policy is the row for key, and false for a key that is not a setting.
 func Policy(key string) (SettingPolicy, bool) {
-	p, ok := settingPolicy()[key]
+	p, ok := settingPolicy[key]
 	return p, ok
 }
 
 // keysWhere lists, sorted, the keys whose row satisfies keep.
 func keysWhere(keep func(SettingPolicy) bool) []string {
 	var out []string
-	for k, p := range settingPolicy() {
+	for k, p := range settingPolicy {
 		if keep(p) {
 			out = append(out, k)
 		}

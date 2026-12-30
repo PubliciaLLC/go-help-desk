@@ -78,7 +78,7 @@ describe('the home screen name', () => {
     await renderBranding()
     expect(
       screen.getByText(
-        'Displayed in the sidebar header and browser tab when no logo is set. Also the name used when someone installs the site or adds it to a home screen, unless you set a different home screen name below.',
+        'Displayed in the browser tab, and in the sidebar header when no logo is set. Also the name used when someone installs the site or adds it to a home screen, unless you set a different home screen name below.',
       ),
     ).toBeTruthy()
   })

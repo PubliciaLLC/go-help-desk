@@ -25,6 +25,9 @@ func NewLimited(ctx context.Context, databaseURL, appName string, maxConns int32
 	cfg.ConnConfig.RuntimeParams["application_name"] = appName
 	if maxConns > 0 {
 		cfg.MaxConns = maxConns
+		// A pool_min_conns in the URL is meant for the main pool and must not
+		// ask a capped one for more than its cap.
+		cfg.MinConns, cfg.MinIdleConns = 0, 0
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

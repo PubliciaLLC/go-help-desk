@@ -31,6 +31,9 @@ export interface User {
   /** The instance-wide per-file attachment limit in bytes (#673). Only on /me,
    *  not on the login response, so a client reads it after signing in. */
   attachment_max_bytes?: number
+  /** The extensions this instance accepts, with the dot. Empty: no attachments
+   *  at all. Only on /me; absent from a server that predates it. */
+  attachment_allowed_types?: string[]
   /** MCP connections: whether the feature is on, and the address an app is
    *  given to connect to. Only on /me for a session; absent from a server that
    *  predates it, which reads as off. */
@@ -392,6 +395,14 @@ export interface Ticket {
   // a Closed one (#625): the newest ticket the follow-up action made from it.
   // Absent when there is none, and on any ticket that is not Closed.
   follow_up?: { id: string; tracking_number: string }
+}
+
+// Something in a create request the server did not apply, from the 201's
+// `warnings`. A custom field's entry names the field by id.
+export interface CreateWarning {
+  field: string
+  field_id?: string
+  reason: string
 }
 
 export interface Attachment {
@@ -800,6 +811,9 @@ export interface WebhookConfig {
   // Per-event message layouts (#697). Optional only because fixtures written
   // before it omit it; the server always sends it ({} for none).
   message_layouts?: WebhookMessageLayouts
+  // Set when the stored signing secret cannot be read: the hook stays paused
+  // until a new one is sent. Absent otherwise.
+  secret_unreadable?: boolean
   // No `secret`: it is write-only. The API accepts one on create and update
   // and never returns it, so a client has nothing to show or prefill.
   enabled: boolean
@@ -811,10 +825,6 @@ export interface WebhookConfig {
   // administrator re-approves it.
   paused?: boolean
   paused_reason?: string
-}
-
-export interface Settings {
-  [key: string]: unknown
 }
 
 export interface ApiError {
@@ -1166,8 +1176,6 @@ export interface ConnectRequestDetails {
     uri: string
   }
   scopes_requested: ConnectionScope[]
-  /** What is ticked to begin with: read only for staff and administrators. */
-  default_scopes: ConnectionScope[]
   /** True when nobody has connected this app to this help desk before. */
   first_seen: boolean
   /** How many connections this person already holds to this app. */

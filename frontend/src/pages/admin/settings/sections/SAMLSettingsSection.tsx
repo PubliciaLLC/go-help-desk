@@ -1,4 +1,5 @@
 import { Section } from '@/components/admin/Section'
+import { QueryError } from '@/components/QueryError'
 import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -76,10 +77,11 @@ function SAMLSection() {
   const [regenerateError, setRegenerateError] = useState('')
   const [regenerated, setRegenerated] = useState(false)
 
-  const { data: saml, isLoading } = useQuery({
+  const query = useQuery({
     queryKey: ['admin', 'saml'],
     queryFn: getSAMLConfig,
   })
+  const { data: saml, isPending } = query
 
   /* The effects below seed local form state from a react-query result. That is
      the cascading-render pattern react-hooks/set-state-in-effect warns about
@@ -171,7 +173,14 @@ function SAMLSection() {
     setReplacing(false)
   }
 
-  if (isLoading) return <div className="py-4 text-center text-sm text-fg-faint">Loading…</div>
+  // Pending, not loading: offline at load the read is paused, and would draw the
+  // empty form below.
+  if (isPending) return <div className="py-4 text-center text-sm text-fg-faint">Loading…</div>
+
+  // A save from a form that was never filled would send both metadata keys blank.
+  if (saml === undefined && query.isError) {
+    return <div className="px-5 py-4"><QueryError query={query} what="SAML settings" /></div>
+  }
 
   return (
     <div className="space-y-4 px-5 py-4">

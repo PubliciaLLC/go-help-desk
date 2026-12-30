@@ -31,7 +31,7 @@ This package holds one value, `Version`, the application version string. The ser
 
 | Symbol | Kind | What it does |
 |---|---|---|
-| `Version` | var | The version string, `"1.3.0"` at the pinned sha (src: backend/internal/version/version.go#Version). |
+| `Version` | var | The version string, `"1.3.0-beta.2"` until the change that precedes the `v1.3.0` tag (src: backend/internal/version/version.go#Version). |
 
 ## Who calls it
 
@@ -65,4 +65,4 @@ All three tests run without a database. They were read at the pinned sha, and th
 
 ## Open questions
 
-> [!question] The package comment (`version/version.go`) and `CONTRIBUTING.md` (the build command under its build section) show an override with `go build -ldflags "-X ...internal/version.Version=..."`. The comment on the variable says no build overrides it, "not backend/Dockerfile, not the CI image job", and calls the `-ldflags` description out of date. The Dockerfile has no `ldflags` (`backend/Dockerfile`), and the CI workflow does not pass one either. `scripts/screenshots.sh` does pass `-ldflags -X ...Version=...` when it builds the server for the screenshot rig. So the variable comment is right about the release build and wrong about the scripts and CONTRIBUTING. Recorded; not decided here.
+None.

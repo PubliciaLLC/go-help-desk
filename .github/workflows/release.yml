@@ -29,17 +29,45 @@ concurrency:
 permissions:
   contents: read
   packages: write
+  actions: read # to ask whether CI passed on the tagged commit
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commits here because this job can publish; a moved
+      # action tag must not reach the token. Dependabot proposes the updates.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Before the registry login, so a wrong tag scheme fails the run without
       # having authenticated anywhere.
       - name: Check the tag logic
         run: ./scripts/image-tags-test.sh
+
+      # A tag starts this run and no CI run, so without this a tag on a commit with
+      # failing tests would publish it as :latest. Only a push run counts: a pull
+      # request run tests the merge commit, not this one.
+      - name: CI passed on this commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push \
+            --status success --json databaseId --jq length)"
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::no successful CI push run for $GITHUB_SHA. Wait for it (or re-run it), then re-run this job."
+            exit 1
+          fi
+
+      # Nothing overrides the version at build time, so a tag that differs from the
+      # constant ships an image that reports the wrong version (v1.1.0 did).
+      - name: The tag matches the version in the code
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if ! grep -Fqx "var Version = \"${GITHUB_REF_NAME#v}\"" backend/internal/version/version.go; then
+            echo "::error::version.go does not say ${GITHUB_REF_NAME#v}; bump it (and openapi.yaml) before tagging"
+            exit 1
+          fi
 
       # The upgrade notes carry a placeholder advisory link until the
       # advisory exists. A tagged release must not ship it.
@@ -58,13 +86,15 @@ jobs:
           # The registry rejects an uppercase path, and an organisation name is
           # free to contain capitals — PubliciaLLC does.
           image="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          tags="$(./scripts/image-tags.sh "$image" "${GITHUB_REF_TYPE}" "${GITHUB_REF_NAME}" | paste -sd, -)"
+          # Every tag, so a patch to an older line does not take :latest back.
+          all_tags="$(git ls-remote --tags --refs origin | sed 's#.*refs/tags/##')"
+          tags="$(./scripts/image-tags.sh "$image" "${GITHUB_REF_TYPE}" "${GITHUB_REF_NAME}" "$all_tags" | paste -sd, -)"
           echo "image=${image}" >> "$GITHUB_OUTPUT"
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
           echo "publishing: ${tags}"
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       # Built for this runner only and actually started, before anything is
       # published. A multi-platform build cannot be loaded into the local image
@@ -73,7 +103,7 @@ jobs:
       # free. Publishing an image that has never been run is how #43's class of
       # failure reaches users instead of CI.
       - name: Build this runner's architecture for the smoke test
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: backend/Dockerfile
@@ -84,32 +114,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Start Postgres
-        run: |
-          set -euo pipefail
-          docker network create ghd-rel
-          docker run -d --name ghd-rel-db --network ghd-rel \
-            -e POSTGRES_DB=helpdesk -e POSTGRES_USER=helpdesk -e POSTGRES_PASSWORD=helpdesk \
-            postgres:17-alpine
-
-          # A real query three times in a row, one second apart. pg_isready
-          # answers for the temporary server initdb runs, so a single success
-          # can be followed by the real server restarting and refusing
-          # connections — see the same wait in ci.yml.
-          ok=0
-          for i in $(seq 1 90); do
-            if docker exec ghd-rel-db psql -U helpdesk -d helpdesk -c 'SELECT 1' >/dev/null 2>&1; then
-              ok=$((ok + 1))
-              [ "$ok" -ge 3 ] && { echo "postgres ready after ${i}s"; break; }
-            else
-              ok=0
-            fi
-            sleep 1
-          done
-          if [ "$ok" -lt 3 ]; then
-            echo "::error::postgres never became reliably ready"
-            docker logs ghd-rel-db
-            exit 1
-          fi
+        run: scripts/ci/start-smoke-postgres.sh ghd-rel
 
       - name: Smoke-test the image before publishing it
         run: |
@@ -143,14 +148,14 @@ jobs:
       # Last, so a failure anywhere above means nothing was published and no
       # credential was used.
       - name: Log in to the registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and publish every released architecture
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: backend/Dockerfile

@@ -2,10 +2,12 @@ package admin_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,6 +33,13 @@ func (f *fakeAdminStore) Set(_ context.Context, key string, value []byte) error 
 	return nil
 }
 
+func (f *fakeAdminStore) SetMany(_ context.Context, values map[string][]byte, _ *audit.Entry) error {
+	for k, v := range values {
+		f.data[k] = v
+	}
+	return nil
+}
+
 func (f *fakeAdminStore) List(_ context.Context) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(f.data))
 	for k, v := range f.data {
@@ -44,13 +53,40 @@ func (f *fakeAdminStore) List(_ context.Context) (map[string][]byte, error) {
 func TestAdminService_ReopenWindowDays_Default(t *testing.T) {
 	svc := admin.NewService(newFakeAdminStore())
 	// No setting stored — should default to 7.
-	require.Equal(t, 7, svc.ReopenWindowDays(context.Background()))
+	days, err := svc.ReopenWindowDays(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 7, days)
 }
 
 func TestAdminService_ReopenWindowDays_Stored(t *testing.T) {
 	svc := admin.NewService(newFakeAdminStore())
 	require.NoError(t, svc.SetInt(context.Background(), admin.KeyReopenWindowDays, 14))
-	require.Equal(t, 14, svc.ReopenWindowDays(context.Background()))
+	days, err := svc.ReopenWindowDays(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 14, days)
+}
+
+// unreadableStore is a store whose reads fail, as a lost connection would.
+type unreadableStore struct{ *fakeAdminStore }
+
+func (unreadableStore) Get(context.Context, string) ([]byte, error) {
+	return nil, errors.New("connection reset")
+}
+
+// A read that fails is not "7 days": auto-close would close tickets still
+// inside a longer window.
+func TestAdminService_ReopenWindowDays_AFailedReadIsAnError(t *testing.T) {
+	_, err := admin.NewService(unreadableStore{newFakeAdminStore()}).ReopenWindowDays(context.Background())
+	require.ErrorContains(t, err, "connection reset")
+}
+
+// A stored value that is not a number keeps reading as the default, as before.
+func TestAdminService_ReopenWindowDays_AMalformedValueIsTheDefault(t *testing.T) {
+	store := newFakeAdminStore()
+	store.data[admin.KeyReopenWindowDays] = []byte(`"soon"`)
+	days, err := admin.NewService(store).ReopenWindowDays(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 7, days)
 }
 
 func TestAdminService_StaffCanViewTicketChangeHistory_Default(t *testing.T) {

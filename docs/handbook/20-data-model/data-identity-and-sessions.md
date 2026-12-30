@@ -55,7 +55,7 @@ design_sections:
   - Passkeys (WebAuthn)
   - Self-Service Signup (Optional, Off by Default)
   - Authentication Methods
-migrations: ["000001", "000010", "000011", "000015", "000017", "000018", "000020", "000021", "000029", "000032", "000033", "000035", "000041", "000042", "000045", "000049", "000067", "000071", "000073", "000076", "000077", "000078", "000079", "000089", "000090"]
+migrations: ["000001", "000010", "000011", "000015", "000017", "000018", "000020", "000021", "000029", "000032", "000033", "000035", "000041", "000042", "000045", "000049", "000067", "000071", "000073", "000076", "000077", "000078", "000079", "000089", "000090", "000091"]
 openapi_tags: []
 aliases: [identity tables, session tables, users table]
 ---
@@ -66,10 +66,11 @@ This group holds the six tables that describe people and how they sign in: `user
 `spent_saml_handovers`. The feature chapters that read and write them are
 [[local-auth-and-passwords]], [[sessions-and-jwt]], [[mfa-totp]], [[passkeys]],
 [[self-service-signup]], [[saml]] and [[users-and-user-management]]. Every column, default and
-constraint below was read from the up migrations `000001` to `000090`, applied in order (88
+constraint below was read from the up migrations `000001` to `000091`, applied in order (89
 files; `000048` and `000086` do not exist). The last migrations that touch these tables are
 `000079` (`password_reset_tokens.sent_to`), `000089` (`users.domain_exempt`) and `000090` (the
-`users_email_lower` CHECK); `000080` to `000088` do not touch them.
+`users_email_lower` CHECK) and `000091` (`password_reset_tokens.account_epoch`); `000080` to `000088`
+do not touch them.
 
 The `users` table also holds the account's security epoch (`users.session_epoch`), and
 `sessions` holds the epoch a session was minted under (`sessions.account_epoch`). Both are
@@ -108,7 +109,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 | `password_hash` | `text` | no | `''` | none | A bcrypt hash. The empty string means the account has no password: it signs in through an identity provider, or it is a service user. | "000001" |
 | `mfa_secret` | `text` | no | `''` | none | The TOTP secret, sealed at rest by the start-up seal (see Security notes). | "000001" |
 | `mfa_enabled` | `boolean` | no | `false` | none | Whether a TOTP factor is confirmed. | "000001" |
-| `saml_subject` | `text` | no | `''` | partial index `users_saml_subject_idx`, not unique | The SAML NameID that the account signs in with. | "000001" |
+| `saml_subject` | `text` | no | `''` | partial unique index `users_saml_subject_idx` over live accounts | The SAML NameID that the account signs in with. | "000001" |
 | `created_at` | `timestamptz` | no | `now()` | none | When the row was made. | "000001" |
 | `updated_at` | `timestamptz` | no | `now()` | none | Set on insert. Most later statements set it again; eight leave it alone (see Rule 29). | "000001" |
 | `deleted_at` | `timestamptz` | yes | none | none | Soft delete. NULL means live. | "000001" |
@@ -129,7 +130,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 | `mfa_fp` | `text` | no | `''` | CHECK `users_mfa_fp_matches_secret`: `(mfa_secret = '') = (mfa_fp = '')` | The first 16 hex characters of the SHA-256 of the plaintext TOTP secret, kept beside the sealed secret so a session can compare factors. The writers compute it in Go (`auth.TOTPFingerprint`) and write it in the statement that writes the secret. Empty when there is no secret. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:18) (src: backend/internal/domain/auth/session.go#TOTPFingerprint) | "000078" |
 
 - **Primary key**: `id` (`users_pkey`).
-- **Indexes**: `users_email_key` (unique on `email`); `users_oidc_subject_idx` (unique, partial, `oidc_subject <> ''`, so two accounts cannot hold one OIDC subject); `users_saml_subject_idx` (not unique, partial, `saml_subject <> ''`, a lookup index). The `000001` index `users_email_idx` was dropped by `000021` because the unique constraint already indexes `email`. (src: backend/internal/database/migrations/000001_init.up.sql:12) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000017_oidc_subject_unique.up.sql:4) (src: backend/internal/database/migrations/000021_search_indexes.up.sql:40)
+- **Indexes**: `users_email_key` (unique on `email`); `users_oidc_subject_idx` (unique, partial, `oidc_subject <> ''`, so two accounts cannot hold one OIDC subject); `users_saml_subject_idx` (unique, partial, `saml_subject <> '' AND deleted_at IS NULL`, migration `000093`: one live account per SAML NameID; a deleted account may keep one). The `000001` index `users_email_idx` was dropped by `000021` because the unique constraint already indexes `email`. (src: backend/internal/database/migrations/000001_init.up.sql:12) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000017_oidc_subject_unique.up.sql:4) (src: backend/internal/database/migrations/000021_search_indexes.up.sql:40)
 - **Foreign keys owned**: none.
 - **Foreign keys that point here**: 18, fifteen from other groups and three from this one (the ON DELETE action is what the database does on a hard delete, which the application never runs):
   - `group_members.user_id`, CASCADE (see [[data-catalogue-and-groups]]). (src: backend/internal/database/migrations/000001_init.up.sql:66)
@@ -175,7 +176,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 
 The database enforces: unique `email`, with the lower-case CHECK, so unique ignoring case over every row; unique `oidc_subject` among non-empty values; the role list; the theme list; the service-user rule; the domain exemption only on an administrator; the TOTP secret and fingerprint pairing; not-null on every column.
 
-The application enforces, and the database does not: ASCII bare addresses (`user.ValidateEmail`, which also lower-cases; the database then refuses any other spelling); one account per SAML subject (`saml_subject` has no unique index; `RelinkSAMLSubjectFrom` refuses a subject another account holds); the last-administrator guard (inside the statements `DisableUserUnlessLastAdmin`, `SoftDeleteUserUnlessLastAdmin` and `SetUserRoleUnlessLastAdmin`, not as a constraint); the password length rules; the bcrypt cost; the TOTP lockout; and the rule that a session loads only while the account's epoch equals its own.
+The application enforces, and the database does not: ASCII bare addresses (`user.ValidateEmail`, which also lower-cases; the database then refuses any other spelling); the last-administrator guard (inside the statements `DisableUserUnlessLastAdmin`, `SoftDeleteUserUnlessLastAdmin` and `SetUserRoleUnlessLastAdmin`, not as a constraint); the password length rules; the bcrypt cost; the TOTP lockout; and the rule that a session loads only while the account's epoch equals its own.
 
 See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-authentication check that SAML and OIDC share; [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case.
 
@@ -206,9 +207,9 @@ One row is one browser session. The cookie carries only the session id. The row 
 
 - **Created or replaced**: when the request's session has no id yet, `sessionstore.go#Store.Save` makes a new id, writes the row with `UpsertSession` and sets the cookie. When the request's session already has an id, every write through the server's session writers (`server/handler_auth.go#Server.mintSession`) calls `sessionstore.go#Store.Rotate`, which replaces the row in one transaction: it takes the account's row `FOR KEY SHARE` (`LockUserForKeyShare`), deletes the old row by id, and inserts the new row under a new id. An id planted before login therefore never becomes the authenticated one. If the old row is already gone (a factor write or a recovery ended it while the request was in flight), or the account row no longer exists, the rotation writes nothing and the mint refuses with `errSessionEnded`, which `handleError` answers 401 `session_ended`. `startFreshSession` handles a change that has already ended the caller's own row: it deletes that row with `Store.Delete` and mints a new one. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Rotate) (src: backend/internal/server/respond.go#handleError)
 - **Loaded**: `sessionstore.go#Store.New` reads the row with `GetSession`. No cookie, a cookie that does not decode or verify, and an id with no loadable row all give a fresh, empty session. A gob payload that does not decode also gives a fresh session. A read that fails for any other reason (a database fault) is returned as an error, not as a signed-out session. (test: backend/internal/database/sessionstore/read_fault_test.go#TestNew_AReadFaultIsAnError) (test: backend/internal/database/sessionstore/sessionstore_test.go#TestStore_UnusableCookiesAllYieldAFreshSession)
-- **Lifetime**: 7 days for a session with a user (`cmd/server/main.go#run` sets `MaxAge` to `86400 * 7`). There is no idle timeout; each save sets `expires_at` afresh. A session with no user lasts 10 minutes (`domain/auth/session.go#PreLoginWindow`). A half-signed-in session's row lasts to its `PendingUntil`, rounded up to whole seconds and at least one: 5 minutes when a code from an existing factor is owed (`domain/auth/session.go#MFACodeWindow`) and 15 minutes for a first enrolment (`domain/auth/session.go#MFAEnrolWindow`). `mintSession` sets these shorter lifetimes. The database computes `expires_at` from `clock_timestamp()`, not from the application clock. (src: backend/queries/sessions.sql:60)
+- **Lifetime**: 7 days (`domain/auth/session.go#SessionLifetime`) from the sign-in for a session with a user. There is no idle timeout; a re-mint keeps the end (`SessionData.EndsAt`, which the load of a complete session takes from the row's `expires_at`). A session with no user lasts 10 minutes (`domain/auth/session.go#PreLoginWindow`). A half-signed-in session's row lasts to its `PendingUntil`, rounded up to whole seconds and at least one: 5 minutes when a code from an existing factor is owed (`domain/auth/session.go#MFACodeWindow`) and 15 minutes for a first enrolment (`domain/auth/session.go#MFAEnrolWindow`). `mintSession` sets these shorter lifetimes. The database computes `expires_at` from `clock_timestamp()` and caps it at `EndsAt`. `DeleteSession` does not count an expired row, so a session that ran out in flight cannot be re-minted. (src: backend/queries/sessions.sql:60)
 - **Ended**: by `Store.Save` with a negative `MaxAge` (logout, and the cookie expiry after sign-out everywhere and after a cleanup that ended the caller), which deletes the row with `DeleteSession` and always sets an expired cookie, returning the delete's error after the cookie is set; by `Store.Delete` (the fresh start described above; it reports whether a row went); by the old-row delete inside `Store.Rotate`; by `DeleteSessionsForUser` through `Store.DeleteForUser`; by the statements that change an account (they delete the account's rows in the same statement; `ClearUnreadableMFA` and `BumpSessionEpoch` delete none and only move the epoch); by the owner's factor writes and the restricted-session cleanup, which delete the sessions they end by id (`DeleteSessionsByID`); by an epoch change that leaves a row behind (the row then never loads); and by expiry. (test: backend/internal/database/sessionstore/logout_fault_test.go#TestSave_ADeleteThatFailsStillClearsTheCookie) (test: backend/internal/database/sessionstore/sessionstore_test.go#TestStore_NegativeMaxAgeDeletesTheRow)
-- **Expiry sweep**: `Store.DeleteExpired` runs on the hourly ticker in `cmd/server/main.go#run`, after the single sign-on metadata refresh (`RefreshSSO`), the guest-token sweep and the idempotency-key sweep, and deletes rows whose `expires_at` has passed. A failed sweep is logged and waits for the next tick. An expired row is refused on read anyway: `GetSession` checks `expires_at > clock_timestamp()`. (src: backend/queries/sessions.sql:1) (src: backend/queries/sessions.sql:120)
+- **Expiry sweep**: `Store.DeleteExpired` runs on the hourly ticker in `cmd/server/main.go#run`, after the single sign-on metadata refresh (`RefreshSSO`), the guest-token sweep and the idempotency-key sweep, and deletes rows whose `expires_at` has passed. A failed sweep is logged and waits for the next tick. An expired row is refused on read anyway: `GetSession` checks `expires_at > clock_timestamp()`. (src: backend/queries/sessions.sql:1) (src: backend/queries/sessions.sql:127)
 - **Retention**: while the sweep succeeds, no row outlives `expires_at` by more than one sweep interval (one hour).
 
 ### sessions: the stored payload (gob)
@@ -238,6 +239,7 @@ Three values are overwritten on every load and are never trusted from the payloa
 | `OIDCNonce` | `string` | The nonce sent with the OIDC authorization request. |
 | `OIDCCodeVerifier` | `string` | The PKCE verifier for the OIDC token exchange. |
 | `PendingUntil` | `time.Time` | When a half-signed-in session stops being usable. Zero when MFA passed or before sign-in. |
+| `EndsAt` | `time.Time` | When the session ends whatever is done with it: 7 days after the sign-in. Zero before sign-in, and in a session saved before the field existed. |
 
 Every field is in `auth.SessionData` (src: backend/internal/domain/auth/session.go#SessionData). The `Epoch` field is documented there as set by the session writers only (src: backend/internal/domain/auth/session.go#SessionData.Epoch). The payload is not encrypted by the store: `sessionstore.go#Store.Save` writes the gob bytes to the column as they are. The cookie carries only the id, signed and encrypted: production always passes a block key from `auth.DeriveSessionKeys`, and `sessionstore.New` encrypts only when one is given.
 
@@ -301,7 +303,7 @@ One row is one self-service signup that is waiting for its address to be verifie
 - **CHECK constraints**: none.
 - **Triggers**: none.
 - **Data-repair migrations**: `000032` and `000033` set `password_hash` and `display_name` to NULL on every row (src: backend/internal/database/migrations/000032_pending_registrations_no_password.up.sql:9) (src: backend/internal/database/migrations/000033_pending_registrations_no_display_name.up.sql:10). `000073` leaves the rows that have a raw UUID token in place and makes new rows store only a hash.
-- **Queries**: `backend/queries/pending_registrations.sql` (`UpsertPendingRegistration`, `SetPendingRegistrationTokenHash`, `GetPendingRegistrationByTokenHash`, `GetPendingRegistrationByToken` for the legacy column, `DeletePendingRegistration`, `GetPendingRegistrationByID`). Store: `backend/internal/database/registrationstore` (`Store`).
+- **Queries**: `backend/queries/pending_registrations.sql` (`UpsertPendingRegistration`, `SetPendingRegistrationTokenHash`, `GetPendingRegistrationByTokenHash`, `GetPendingRegistrationByToken` for the legacy column, `DeletePendingRegistration`, `DeleteExpiredPendingRegistrations`, `GetPendingRegistrationByID`). Store: `backend/internal/database/registrationstore` (`Store`).
 - **Used by**: [[self-service-signup]], [[data-notifications]] (the verification event names the row by id).
 
 ### pending_registrations: lifecycle
@@ -309,7 +311,7 @@ One row is one self-service signup that is waiting for its address to be verifie
 - **Created or refreshed** by `registrationstore.go#Store.Upsert` when someone signs up (`registration/service.go#Service.Register`). A repeat signup for the same address keeps the row and its `id`, sets a new expiry, and clears `token` and `token_hash`, so the older link stops working at once. (src: backend/queries/pending_registrations.sql:1)
 - **Link made** when the verification mail is about to be sent: `registration/service.go#Service.SendVerification` re-reads the row, makes a random 32-byte token, and stores only its SHA-256 with `Store.SetTokenHash` (`SetPendingRegistrationTokenHash`, which writes only while `expires_at > now()`). A row that is gone or has expired, or whose address now has an account (deleted accounts included), gets no link and no mail. A failed send is returned for the outbox worker to retry, and the retry makes a new token. (src: backend/queries/pending_registrations.sql:18)
 - **Deleted** when the link is used to create the account (`registration/service.go#Service.Verify`). The delete error is discarded (`_ = err`), so a failed delete leaves a row behind that the address's next signup replaces.
-- **Expired rows are not removed.** No sweep reads this table. An expired row stays until the same address signs up again; `Verify` refuses it (`ErrTokenExpired`) and leaves it in place. The domain comment on `ErrNotFound` says a pending registration is "swept after expiry", which the code does not do (see Open questions).
+- **Expired rows are removed after a week.** The hourly housekeeping deletes rows whose `expires_at` passed more than 7 days ago (`DeleteExpiredPendingRegistrations`). Until then the row stays; `Verify` refuses it (`ErrTokenExpired`) and leaves it in place. (src: backend/cmd/server/main.go#run)
 - **Lifetime**: 24 hours (`registration.go#tokenTTL`).
 
 ### pending_registrations: what the database enforces and what the application enforces
@@ -327,6 +329,7 @@ One row is the one live forgot-password link of an account. Requesting a new lin
 | `expires_at` | `timestamptz` | no | none | none | The deadline: 30 minutes after the link was issued. | "000049" |
 | `created_at` | `timestamptz` | no | `now()` | none | When the link was last issued. | "000049" |
 | `sent_to` | `text` | yes | none | none | The address the link was mailed to. An empty address is stored as NULL, and a NULL proves nothing when the link is spent. NULL also for every link sent before 000079. A spent link proves an address (used to convert copy entries, see [[copy-recipients]]) only when `sent_to` equals the account's address at the moment of the spend, ignoring case. (src: backend/queries/password_reset.sql:9) (src: backend/internal/domain/passwordreset/service.go#provedAddress) | "000079" |
+| `account_epoch` | `bigint` | no | `0` | none | The account's `users.session_epoch` when the link was issued. The link works only while the account still holds that number. Rows that existed at `000091` were given the account's epoch at upgrade. (Added by `000091_password_reset_epoch`.) | "000091" |
 
 - **Primary key**: `user_id`.
 - **Indexes**: the primary key and `password_reset_tokens_token_hash_key` (unique on `token_hash`, which the lookup uses). No other index.
@@ -339,9 +342,9 @@ One row is the one live forgot-password link of an account. Requesting a new lin
 
 ### password_reset_tokens: lifecycle
 
-- **Issued** by `IssuePasswordResetToken`, which inserts the row or replaces the row of the same account (a new `token_hash`, `expires_at`, `sent_to` and `created_at`). The database computes `expires_at` from `clock_timestamp()` plus the lifetime in seconds. It is written when the reset mail is sent, not when the request arrives, so the outbox never holds a token. No row is written for an unknown address, a disabled or deleted account, a non-administrator while `saml_enabled` is on, an account with no password, or an account whose mail budget is spent. (src: backend/queries/password_reset.sql:1) (src: backend/internal/domain/passwordreset/service.go#Service.Send)
+- **Issued** by `IssuePasswordResetToken`, which inserts the row or replaces the row of the same account (a new `token_hash`, `expires_at`, `sent_to`, `account_epoch` and `created_at`). The database computes `expires_at` from `clock_timestamp()` plus the lifetime in seconds. It is written when the reset mail is sent, not when the request arrives, so the outbox never holds a token. No row is written for an unknown address, a disabled or deleted account, a non-administrator while `saml_enabled` is on, an account with no password, or an account whose mail budget is spent. (src: backend/queries/password_reset.sql:1) (src: backend/internal/domain/passwordreset/service.go#Service.Send)
 - **Checked** by `PasswordResetTokenIsLive` before the password is hashed. The check reads the link only (the hash and the deadline), not the account.
-- **Spent** by `RedeemPasswordResetToken`, which deletes the row in the same statement that changes the password (and clears `must_change_password`), moves the epoch, ends the sessions, and ends the MCP connections. An unexpired link's row is deleted whether or not the account can take the change, so a link for an account that was disabled, deleted or left without a password after the mail went out is spent and does nothing. An expired link matches nothing and is not deleted. (src: backend/queries/password_reset.sql:20) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent)
+- **Spent** by `RedeemPasswordResetToken`, which deletes the row in the same statement that changes the password (and clears `must_change_password`), moves the epoch, ends the sessions, and ends the MCP connections. An unexpired link's row is deleted whether or not the account can take the change, so a link for an account that was disabled, deleted or left without a password after the mail went out, or whose security epoch has moved since (`account_epoch`), is spent and does nothing. An expired link matches nothing and is not deleted. (src: backend/queries/password_reset.sql:20) (test: backend/internal/database/passwordresetstore_test.go#TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent)
 - **Expired rows are not removed.** The migration comment says there is at most one row per account and the next request replaces it. Nothing else sweeps it. (src: backend/internal/database/migrations/000049_password_reset_tokens.up.sql:13)
 - **Lifetime**: 30 minutes (`passwordreset.go#TokenTTL`).
 
@@ -368,7 +371,7 @@ One row is a SAML item that has already been used once. The table is a replay gu
 - **Written** on the first use of a hand-over cookie at `/api/v1/auth/saml/complete`; a second use is redirected to `/login?error=sso_session_used`. The row is the hash of the cookie's signed input, not the cookie (`sessionstore.go#Store.SpendSAMLHandover`). (src: backend/internal/server/handler_auth.go#Server.handleSAMLComplete)
 - **Written** also for every SAML assertion the library accepts (`samlAssertionSpender`). An assertion with an empty id, a second use, and a failed write are all refused as an invalid assertion, so a database outage fails closed. The write has its own 5-second timeout, because the library hands it no request context. (src: backend/internal/server/saml_assertion_spender.go#samlAssertionSpender.HandleAssertion) (test: backend/internal/server/saml_assertion_spender_test.go#TestSAMLAssertionSpender)
 - **Purged** lazily: each call to `SpendSAMLHandover`, for either kind, first deletes rows older than one day. Nothing else writes this table, so the hourly sweep does not touch it.
-- **Retention**: one day after the spend. The cookie itself lives 5 minutes (`auth.SAMLHandoverMaxAge`); the query comment explains the margin for clock differences between replicas. (src: backend/queries/sessions.sql:130)
+- **Retention**: one day after the spend. The cookie itself lives 5 minutes (`auth.SAMLHandoverMaxAge`); the query comment explains the margin for clock differences between replicas. (src: backend/queries/sessions.sql:137)
 
 ## Rules
 
@@ -461,7 +464,7 @@ stateDiagram-v2
     Deleted --> [*]
 ```
 
-Caption: the states of one `sessions` row; a refused row that is not deleted stays until the sweep after its expiry. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save) (src: backend/queries/sessions.sql:1) (src: backend/queries/sessions.sql:120)
+Caption: the states of one `sessions` row; a refused row that is not deleted stays until the sweep after its expiry. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save) (src: backend/queries/sessions.sql:1) (src: backend/queries/sessions.sql:127)
 
 Password reset token states for one account.
 
@@ -485,7 +488,7 @@ stateDiagram-v2
     Pending --> Linked : SetPendingRegistrationTokenHash stores the hash when the mail goes
     Linked --> Pending : a repeat signup clears token_hash and token
     Linked --> Verified : Verify creates the account and deletes the row
-    Pending --> Expired : expires_at passes, and no sweep removes the row
+    Pending --> Expired : expires_at passes, and the sweep deletes the row a week later
     Linked --> Expired : expires_at passes, and no sweep removes the row
     Expired --> Pending : a repeat signup refreshes expires_at and keeps the id
     Verified --> [*]
@@ -550,12 +553,10 @@ No migration test exists for `000011`, `000020`, `000029`, `000035` or `000049`.
 - [x] Chapters that use each table linked
 - [x] Diagram matches the foreign keys
 - [x] The session payload fields listed (`auth.SessionData`) and the two epoch columns explained
-- [ ] `pending_registrations` sweep: the code has none; see Open questions
+- [x] `pending_registrations` sweep: stated in its lifecycle
 
 ## Open questions
 
-> [!question] The doc comment on `ErrNotFound` reads: "ErrNotFound is a pending registration that no longer exists: verified, replaced by a later signup for the same address, or swept after expiry." No code removes a `pending_registrations` row after its deadline (see the lifecycle above). (src: backend/internal/domain/registration/service.go#ErrNotFound)
-
 > [!question] DESIGN.md, section "Notifications (v1)", says: "`pending_registrations.password_hash` and `display_name` are no longer written and are dropped in a later migration." In the code, no statement writes either column, and both stay in the table as nullable columns, set to NULL on every existing row by `000032` and `000033`; no migration up to `000090` drops them. (spec: DESIGN.md, section "Notifications (v1)") (src: backend/queries/pending_registrations.sql:9) (src: backend/internal/database/migrations/000033_pending_registrations_no_display_name.up.sql:10) (src: backend/internal/database/migrations/000032_pending_registrations_no_password.up.sql:9)
 
-`users.saml_subject` has a non-unique index (`users_saml_subject_idx`), so the database does not stop two accounts holding one SAML subject. The code relies on the lookup order in the SAML paths. `userstore.Store.Restore` and `users.sql#RestoreUser` have no caller outside tests. `webauthnstore.Store.Delete` has no caller outside tests; the owner's passkey removal calls the `DeleteWebAuthnCredential` query through `userstore.RemoveOwnPasskey`.
+`userstore.Store.Restore` and `users.sql#RestoreUser` have no caller outside tests. `webauthnstore.Store.Delete` has no caller outside tests; the owner's passkey removal calls the `DeleteWebAuthnCredential` query through `userstore.RemoveOwnPasskey`.

@@ -1,5 +1,5 @@
 import { Section } from '@/components/admin/Section'
-import { SettingRow } from '@/pages/admin/settings/primitives'
+import { SettingRow, StepUpLock } from '@/pages/admin/settings/primitives'
 import { useState } from 'react'
 import { Select } from '@/components/ui/select'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
@@ -44,9 +44,12 @@ export function UploadsSection({ draft }: { draft: SettingsDraft }) {
   return (
     <Section title="Uploads">
       <div className="space-y-2 px-5 py-4">
-        <label htmlFor="attachment-allowed-types" className="block text-sm font-medium text-fg">
-          Allowed file types
-        </label>
+        <div className="flex items-center gap-1.5">
+          <label htmlFor="attachment-allowed-types" className="block text-sm font-medium text-fg">
+            Allowed file types
+          </label>
+          <StepUpLock settingKey="attachment_allowed_types" />
+        </div>
         <div className="text-sm text-fg-faint">
           One extension per line, with the leading dot — <span className="font-mono">.pdf</span>. Anything
           else is refused at upload, before the file is read. An empty list means this instance accepts no
@@ -83,6 +86,7 @@ export function UploadsSection({ draft }: { draft: SettingsDraft }) {
           mean less. */}
       <SettingRow
         label="When a file’s content contradicts its name"
+        settingKey="attachment_mismatch_handling"
         description="Every upload is compared against the extension it claims. A file that turns out to be a type this instance does not accept is either turned away or stored wrapped in a ZIP named suspicious-<crc32>.zip and flagged on the ticket. One whose real type is on the list above is flagged and stored under its own name whichever you choose."
       >
         <Select

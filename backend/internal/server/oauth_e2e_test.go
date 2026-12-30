@@ -438,14 +438,14 @@ func TestOAuthE2E_StaffFlow(t *testing.T) {
 	session := h.session(t, asStaff)
 	tk := ticketFor(t, h, "Needs somebody", h.userID)
 
-	// The consent page's default for staff is read only; the answer says so.
+	// The page decides what is ticked from the role; the server sends no default.
 	pk := newPKCE(t)
 	handle, binding := r.authorize(clientID, appCallback, pk)
 	res, body := r.api(http.MethodPost, "/api/v1/connect/request", map[string]any{"handle": handle}, r.browserCookie(session, binding))
 	require.Equal(t, http.StatusOK, res.StatusCode, string(body))
 	var view consentView
 	require.NoError(t, json.Unmarshal(body, &view), string(body))
-	require.Equal(t, []string{"tickets:read"}, view.DefaultScopes)
+	require.NotContains(t, string(body), "default_scopes")
 	require.Equal(t, connection.Grantable(), view.ScopesRequested, "the app asked for both: the person chooses")
 	require.Equal(t, "staff", view.You.Role)
 

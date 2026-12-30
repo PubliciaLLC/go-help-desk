@@ -1901,3 +1901,33 @@ func anySlice(v any) []any {
 	s, _ := v.([]any)
 	return s
 }
+
+// YAML 1.1 readers take a bare on, off, yes or no for a boolean, so an enum of
+// strings has to quote them.
+func TestOpenAPIEnumsQuoteYAMLBooleanWords(t *testing.T) {
+	raw, err := os.ReadFile(specFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		for i, child := range n.Content {
+			if n.Kind == yaml.MappingNode && i%2 == 1 && n.Content[i-1].Value == "enum" {
+				for _, v := range child.Content {
+					switch strings.ToLower(v.Value) {
+					case "on", "off", "yes", "no":
+						if v.Style == 0 {
+							t.Errorf("line %d: enum value %s is not quoted", v.Line, v.Value)
+						}
+					}
+				}
+			}
+			walk(child)
+		}
+	}
+	walk(&doc)
+}

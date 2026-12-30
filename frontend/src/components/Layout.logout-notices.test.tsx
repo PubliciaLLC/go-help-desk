@@ -64,3 +64,32 @@ describe('signing out', () => {
     expect(sessionStorage.getItem(RETURN_TO_AT_KEY)).toBeNull()
   })
 })
+
+// A session the server may still hold must not look ended: the next person at
+// this computer would be handed it.
+describe('a sign-out the server does not answer', () => {
+  const said = 'Sign-out could not be confirmed, so you may still be signed in here. Try again.'
+
+  it('says so, keeps the user, and works on the next try', async () => {
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('offline'))
+    renderWithQuery(<Layout>content</Layout>)
+    const button = screen.getAllByRole('button', { name: 'Sign out' })[0]
+
+    fireEvent.click(button)
+
+    expect((await screen.findByRole('alert')).textContent).toBe(said)
+    expect(window.location.href).toBe('')
+    expect(useAuthStore.getState().user).not.toBeNull()
+
+    fireEvent.click(button)
+    await waitFor(() => expect(window.location.href).toBe('/login'))
+    expect(useAuthStore.getState().user).toBeNull()
+  })
+})
+
+describe('sidebar links on a touch screen', () => {
+  it.each(['Dashboard', 'Reports', 'Your account'])('%s is a full finger-height row', (name) => {
+    renderWithQuery(<Layout>content</Layout>)
+    expect(screen.getAllByRole('link', { name })[0].className).toContain('pointer-coarse:min-h-11')
+  })
+})

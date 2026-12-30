@@ -90,7 +90,7 @@ Not applicable: environment variables are not stored. The database setting one o
 9. `Load` does not check `SESSION_SECRET`, `JWT_SECRET`, `BASE_URL`, `DATABASE_URL` or any SMTP value beyond type; those are checked later by `run` (the secrets key, `resolveJWTSecret`, the origin and issuer parsers, the migrator). A one-character `SESSION_SECRET` loads. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/config_test.go#TestLoad_Defaults)
 10. `APP_ENV` has no effect on behaviour. When it is present in the environment at all, whatever its value, start logs one INFO line, `APP_ENV is set but has no effect; it is ignored`. (src: backend/cmd/server/main.go#appEnvNotice) (test: backend/cmd/server/appenv_test.go#TestAppEnvNotice)
 11. A `LOG_LEVEL` that `slog.Level.UnmarshalText` cannot parse is replaced by `info` with a WARN line, written before the JSON logger is installed. (src: backend/cmd/server/main.go#run)
-12. `docker/docker-compose.yml` must interpolate every name that `docker/.env.example` mentions (commented or not), except five that the test exempts as fixed or Compose-only (`GHD_VERSION`, `COMPOSE_PROFILES`, `DATABASE_URL`, `HTTP_PORT`, `ATTACHMENT_DIR`), and five defaults are pinned by a second test. The tests read the two files; they do not run the server. (test: backend/internal/config/compose_env_test.go#TestComposeForwardedEnvVars) (test: backend/internal/config/compose_env_test.go#TestComposeEnvDefaults) (test: backend/internal/config/compose_env_test.go#TestInterpolates)
+12. `docker/docker-compose.yml` must interpolate every name that `docker/.env.example` mentions (commented or not), except seven that the test exempts as fixed or Compose-only (`GHD_VERSION`, `COMPOSE_PROFILES`, `HTTP_BIND`, `DB_PORT`, `DATABASE_URL`, `HTTP_PORT`, `ATTACHMENT_DIR`), and five defaults are pinned by a second test. The tests read the two files; they do not run the server. (test: backend/internal/config/compose_env_test.go#TestComposeForwardedEnvVars) (test: backend/internal/config/compose_env_test.go#TestComposeEnvDefaults) (test: backend/internal/config/compose_env_test.go#TestInterpolates)
 13. A database test reads its database through `dbenv.URL`, which reads `TEST_DATABASE_URL`. With no URL, the test fails when `CI` is `true` and `TEST_DATABASE_OPTIONAL` is not `1`, and is skipped otherwise. No other Go file under `backend/` reads `TEST_DATABASE_URL` with `os.Getenv` or `os.LookupEnv`. (src: backend/internal/testutil/dbenv/dbenv.go#URL) (src: backend/internal/testutil/dbenv/dbenv.go#decide) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestOnlyDbenvReadsTheDatabaseURL)
 
 ## Edge cases
@@ -114,11 +114,9 @@ Not applicable: environment variables are not stored. The database setting one o
 
 > [!question] No test pins this.
 
-8. `SESSION_SECRET` and `SETUP_TOKEN` are measured with `len()`, which counts bytes. DESIGN.md says "A `SETUP_TOKEN` shorter than 16 characters stops the server at start" and the refusal text says "characters"; a 16-character token of two-byte letters is 32 bytes. (src: backend/internal/config/config.go#Load) (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys) (spec: DESIGN.md, section "First-run setup and signup links (C-16, C-17)")
+8. `SESSION_SECRET` and `SETUP_TOKEN` are measured with `len()`, which counts bytes. DESIGN.md says bytes and the refusal text says "characters"; a 16-character token of two-byte letters is 32 bytes. (src: backend/internal/config/config.go#Load) (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys) (spec: DESIGN.md, section "First-run setup and signup links (C-16, C-17)")
 
 > [!question] No test pins this.
-
-> [!question] DESIGN.md, section "First-run setup and signup links (C-16, C-17)", says: "A `SETUP_TOKEN` shorter than 16 characters stops the server at start, because setup has no rate limit and a guess costs nothing; use a long random value." The check in `Load` is `if n := len(cfg.SetupToken); n > 0 && n < minSetupTokenLen`, and its error text is "SETUP_TOKEN must be at least %d characters, not %d; use a long random value (for example `openssl rand -hex 24`)"; `len` counts bytes. `ErrSessionSecretTooShort` reads "SESSION_SECRET must be at least 32 characters" and its check is `len(secret) < sessionKeyLen`. (src: backend/internal/config/config.go#Load) (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys)
 
 9. A negative `AUTH_RATE_LIMIT_PER_MINUTE` is refused, `0` and `25` are accepted. (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative)
 10. A `SESSION_SECRET` of 31 bytes stops the start before the migrations run, with the schema as it was. (test: backend/cmd/server/secrets_key_test.go#TestSecretsKey_MinimumLength) (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating)
@@ -204,12 +202,13 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 - `SESSION_SECRET_PREVIOUS`: `rotate-secrets` reads it with `os.Getenv` in `secretsCommand` and refuses without it. No other code reads it. (src: backend/cmd/server/secrets.go#secretsCommand) (test: backend/cmd/server/secrets_test.go#TestRotateSecrets_NeedsThePreviousSecret)
 - `TEST_DATABASE_URL`, `CI`, `TEST_DATABASE_OPTIONAL`: read by `dbenv.URL` only (rule 13). They are not server settings. In CI, the unit-test step of the `backend` job and the spec-test step of the site workflow set `TEST_DATABASE_OPTIONAL: "1"` because they run without a database on purpose; the integration steps set `TEST_DATABASE_URL`. See [[ci-pipelines]] and [[test-guards]]. (src: backend/internal/testutil/dbenv/dbenv.go#URL) (src: .github/workflows/ci.yml:183) (src: .github/workflows/site-openapi.yml:145)
 - Test-only, read by test files and not by the server: `GHD_UPDATE_GOLDEN` (any non-empty value rewrites the golden mail files) (test: backend/internal/server/notify/golden_test.go#TestGolden_EveryMailIsByteIdenticalWithNoOverride), `BENCH_LIST` (any non-empty value runs the list scale test, which is skipped without it) (test: backend/internal/database/ticketlist_scale_test.go#TestListScale), and `GHD_TEST_MAIN_ARGS` (carries the arguments to a child process) (test: backend/cmd/server/args_test.go#TestMainRefusesAStrayArgument).
-- Read by Compose or the test script, not by Go: `GHD_VERSION` (the image tag, default `1.3.0-beta` until 1.3.0 is released, in `docker-compose.yml` and `docker-compose.build.yml`), `COMPOSE_PROFILES` (Compose's own profile list; `antivirus` turns the `clamav` service on), `GHD_TEST_PORT` (the host port of the test database in `docker/docker-compose.test.yml`, default `5433`) and `GHD_TEST_INSTANCE` (read by `scripts/test-db.sh` only). The rules for them are in [[docker-and-compose]]. (src: docker/docker-compose.yml:128) (src: docker/docker-compose.build.yml:19) (src: docker/docker-compose.test.yml:39)
+- Read by Compose or the test script, not by Go: `GHD_VERSION` (the image tag, default `1.3.0-beta` until 1.3.0 is released, in `docker-compose.yml` and `docker-compose.build.yml`), `COMPOSE_PROFILES` (Compose's own profile list; `antivirus` turns the `clamav` service on), `HTTP_BIND` (where the app is published on the host, a port or `address:port`, default `8080`; the server does not read it), `DB_PORT` (the database's host port, always on `127.0.0.1`, default `5432`; the server does not read it), `GHD_TEST_PORT` (the host port of the test database in `docker/docker-compose.test.yml`, default `5433`) and `GHD_TEST_INSTANCE` (read by `scripts/test-db.sh` only). The rules for them are in [[docker-and-compose]]. (src: docker/docker-compose.yml:128) (src: docker/docker-compose.build.yml:19) (src: docker/docker-compose.test.yml:39)
 
 ### DATABASE_URL
 
 - Type string. Required (`required:"true"`). No default. (src: backend/internal/config/config.go#Config)
-- Read by `run` for the migrator, after `MigrateURL` rewrites a `postgres://` or `postgresql://` prefix to `pgx5://` and leaves any other value alone, and then for the pool, named `go-help-desk`. The console commands name their pool `go-help-desk-cli`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateURL) (src: backend/cmd/server/secrets.go#secretsCommand)
+- Read by `run` for the migrator, after `MigrateURL` rewrites a `postgres://` or `postgresql://` prefix to `pgx5://`, removes the `pool_*` parameters and leaves any other value alone, and then for the pool, named `go-help-desk`. The console commands name their pool `go-help-desk-cli`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateURL) (src: backend/cmd/server/secrets.go#secretsCommand)
+- Pool size: the server's main pool holds at most the larger of 4 and the number of CPUs (pgxpool's default), and `?pool_max_conns=20` in this URL changes that. The second pool, for the reads made inside a ticket change, holds 2 on top whatever the URL says. Keep the total over all servers below Postgres's `max_connections`. (src: backend/internal/database/db.go#New) (src: backend/cmd/server/main.go#run)
 - Compose sets it to the `db` service and does not read `.env` for it. (src: docker/docker-compose.yml:138)
 - A value that does not parse as a URL stops the start with the whole URL in the error (scheme rewritten to `pgx5://` in the migration step's), password included. The two parse errors differ: the migration step's quotes the URL, the pool's masks the password. See Security notes. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/cmd/server/main.go#run)
 
@@ -217,7 +216,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 - Type int. Default `8080`. (src: backend/internal/config/config.go#Config)
 - `run` listens on `:` followed by this port, with a read timeout of 15 seconds, a write timeout of 30 seconds and an idle timeout of 120 seconds. (src: backend/cmd/server/main.go#run)
-- Compose sets `HTTP_PORT: 8080` as a literal, so `docker/.env` cannot change it, and publishes `8080:8080`. (src: docker/docker-compose.yml:153) (src: docker/docker-compose.yml:136)
+- Compose sets `HTTP_PORT: 8080` as a literal, so `docker/.env` cannot change it, and publishes `${HTTP_BIND:-8080}:8080`, so `HTTP_BIND` moves the host side. (src: docker/docker-compose.yml:156) (src: docker/docker-compose.yml:139)
 
 ### BASE_URL
 
@@ -285,8 +284,6 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 - A value of 1 to 15 bytes is refused at start. (src: backend/internal/config/config.go#minSetupTokenLen) (test: backend/internal/config/config_test.go#TestLoad_SetupTokenMinimumLength)
 - When set, `POST /api/v1/setup` must carry the same value in `setup_token`. The `409 already_configured` check comes before the token check, so a configured instance answers 409 whatever token is sent. A missing or wrong value is `403 setup_token_invalid` with the message `the setup token is missing or wrong; it is the SETUP_TOKEN the server was started with`. Both values are hashed with SHA-256 and compared in constant time. `GET /api/v1/setup/status` returns `needed` and `token_required`. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/internal/server/handler_setup.go#setupTokenMatches) (src: backend/internal/server/handler_setup.go#Server.handleSetupStatus) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenRequiredWhenConfigured) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenMessageNamesTheSetting) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenUnsetChangesNothing)
 - Unset, first-run setup is open to whoever reaches the port first. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (spec: DESIGN.md, section "First-run setup and signup links (C-16, C-17)")
-
-> [!question] The Compose file has the comment `# Reserved: nothing reads it yet. See .env.example.` above `SETUP_TOKEN: ${SETUP_TOKEN:-}` (docker/docker-compose.yml:176). The setup handler contains `if s.cfg.SetupToken != "" && !setupTokenMatches(body.SetupToken, s.cfg.SetupToken)` and answers `403 setup_token_invalid` on it.
 
 - Since 1.3.0. (doc: docs/upgrade-notes-1.3.0.md, section "New Environment Variables (Compose-Forwarded)")
 
@@ -432,7 +429,7 @@ Reading the environment writes no audit entry and raises no event. The `APP_ENV`
 - (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative): negative refused.
 - (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies): parsing, names and the IPv4-mapped rule.
 - (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused): negative refused.
-- (test: backend/internal/config/compose_env_test.go#TestComposeForwardedEnvVars): every `.env.example` name is interpolated by the `app` service, bar five.
+- (test: backend/internal/config/compose_env_test.go#TestComposeForwardedEnvVars): every `.env.example` name is interpolated by the `app` service, bar seven.
 - (test: backend/internal/config/compose_env_test.go#TestComposeEnvDefaults): five Compose defaults.
 - (test: backend/internal/config/insecure_test.go#TestInsecureSecret): the example and placeholder rule.
 - (test: backend/internal/config/email_status_test.go#TestEmailStatus): the four combinations of `SMTP_HOST` and `SMTP_FROM`.
@@ -464,6 +461,5 @@ Reading the environment writes no audit entry and raises no event. The `APP_ENV`
 
 ## Open questions
 
-- The Compose comment above `SETUP_TOKEN` says nothing reads it, and the setup handler reads it. Both sides are quoted under the `SETUP_TOKEN` H3; this note decides nothing.
 - `.env.example` describes plain SMTP without a password as allowed to a private address, and the code refuses it when `SMTP_USER` is set. Both sides are quoted under the `SMTP_USER` H3; this note decides nothing.
-- Edge case 8 records that `SESSION_SECRET` and `SETUP_TOKEN` are measured in bytes where DESIGN.md and the refusal text say characters.
+- Edge case 8 records that `SESSION_SECRET` and `SETUP_TOKEN` are measured in bytes where the refusal text says characters.

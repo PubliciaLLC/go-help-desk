@@ -90,7 +90,7 @@ The SLA state of a target whose allowed time has run out before the ticket was c
 `Crossing` with `Due` set once the elapsed time reaches the target. `Due` is also set for the at-risk threshold, so
 `Due` alone does not say that a target was breached. The event `sla.breached` is announced only when the crossing is fresh.
 Code: (src: backend/internal/domain/sla/crossing.go#crossingsOf), (src: backend/internal/domain/sla/crossing.go#Event),
-(src: backend/internal/domain/sla/sla.go#IsResponseBreached), (src: backend/internal/domain/sla/sla.go#IsResolutionBreached).
+(src: backend/internal/domain/sla/crossing.go#Crossings), (src: backend/internal/domain/sla/status.go#StatusFor).
 Specified in (spec: DESIGN.md, section "SLA Tracking (v1)").
 See [[sla-tracking]], [[glossary#At-risk]], [[data-sla]].
 
@@ -128,7 +128,7 @@ See [[capability-table]], [[viewer-layer]].
 A setting whose value must be one of a fixed list, such as `closed_reopen_policy` (`off`, `admin` or `staff_admin`).
 The PATCH refuses any other value under the setting's own error code. The settings dump reports the value the setting's
 reader would use, not the stored bytes, so a damaged stored value is shown as its fallback or as unset.
-Code: (src: backend/internal/server/handler_admin_settings.go#choiceSettings), (src: backend/internal/server/handler_admin_settings.go#refuseChoice).
+Code: (src: backend/internal/server/handler_admin_settings.go#choiceSettings).
 Specified in (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)").
 See [[settings-keys]].
 

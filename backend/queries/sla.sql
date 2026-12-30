@@ -19,7 +19,8 @@ DELETE FROM sla_policies WHERE id = $1;
 -- stamps only mean something against the policy that set them. Counting first
 -- turns the raw foreign-key 500 into a refusal naming how many tickets depend
 -- on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
-SELECT COUNT(*) FROM sla_records WHERE policy_id = $1;
+-- DISTINCT: a ticket that was reopened has several records.
+SELECT COUNT(DISTINCT ticket_id) FROM sla_records WHERE policy_id = $1;
 
 -- name: ListSLAPolicies :many
 -- Severity order, most urgent first, the catch-all (no priority) last. Sorting
@@ -55,7 +56,8 @@ ORDER BY
     WHEN priority IS NOT NULL THEN 2
     WHEN category_id IS NOT NULL THEN 3
     ELSE 4
-  END
+  END,
+  id -- two policies for one priority and category, saved before 1.3.0: always the same one
 LIMIT 1;
 
 -- name: CreateSLARecord :exec
@@ -67,16 +69,6 @@ VALUES ($1, $2, $3, $4, $5, $6);
 -- as "the ticket's SLA". Every statement below that addresses a ticket's
 -- record carries the same filter.
 SELECT * FROM sla_records WHERE ticket_id = $1 AND superseded_at IS NULL;
-
--- name: UpdateSLARecord :exec
--- Deprecated: every SLA write is keyed by record id since #623, and this one is
--- keyed by ticket. It is a full-row read-modify-write with no production caller;
--- a write computed from a record read earlier must be addressed to that record
--- (see SetSLAFirstResponse, StampSLABreaches). Kept, not removed.
-UPDATE sla_records
-SET first_response_at = $2, resolved_at = $3,
-    response_breached_at = $4, resolution_breached_at = $5
-WHERE ticket_id = $1 AND superseded_at IS NULL;
 
 -- name: SetSLAFirstResponse :execrows
 -- Addressed by the RECORD's id, not the ticket's (#623). The caller read that
@@ -96,7 +88,7 @@ WHERE ticket_id = $1 AND superseded_at IS NULL;
 -- writes first_response_at / response_elapsed_at_met_seconds /
 -- response_breached_at, and only while each is still NULL, so it cannot race
 -- with StampSLABreaches clobbering a breach stamp the way a full-row
--- UpdateSLARecord read-then-write could (see CLAUDE.md). Idempotent for the
+-- read-then-write could. Idempotent for the
 -- same reason: a retried call finds every column already set and changes
 -- nothing.
 --

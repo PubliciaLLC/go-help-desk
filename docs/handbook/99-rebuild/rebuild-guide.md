@@ -74,7 +74,8 @@ M5 to M11 import nothing from a later milestone.
 | `domain/user` (M3) | `domain/audit` (M4) |
 | `domain/registration` (M3) | `domain/notification` (M7) |
 | `domain/passwordreset` (M3) | `domain/audit` (M4); `domain/notification` (M7) |
-| `database/userstore`, `database/passwordresetstore` (M3) | `database/auditstore`, `database/dbretry`, `domain/audit` (M4); `domain/connection` (M9). `userstore` also imports `domain/admin` (M8), for `ErrSecretKeyMissing` |
+| `internal/database` (M1) | `database/dbretry` (M4), which `InTxRetry` in `tx.go` calls |
+| `database/userstore`, `database/passwordresetstore` (M3) | `database/auditstore`, `domain/audit` (M4); `domain/connection` (M9). `userstore` also imports `database/dbretry` (M4) and `domain/admin` (M8), for `ErrSecretKeyMissing` |
 | `database/authstore` (M3) | `database/auditstore`, `database/dbretry`, `domain/audit` (M4); `domain/notification` (M7); `domain/admin` (M8), for `ErrSecretKeyMissing` |
 | `database/atreststore` (M3, with the secrets at rest) | `database/auditstore`, `domain/audit` (M4); `domain/admin` (M8), of which it uses only the setting policy's secret keys and key constants in `settings.go` |
 | `database/setupstore` (M3) | `domain/admin` (M8) |
@@ -348,8 +349,8 @@ Build:
 1. One event per ticket per committed change, written as one outbox row per channel that
    carries it, inside the change's transaction. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
 2. Three channels: `email`, `webhook` and `verification`. (src: backend/cmd/server/outbox_wiring.go#outboxChannels)
-3. The outbox worker: woken by a commit in this process, otherwise polling every 5 seconds;
-   a lease of 10 minutes, a send timeout of 1 minute and at most 8 attempts, with a backoff
+3. The outbox worker: one loop per channel, so a slow channel does not delay another; woken by a commit in this process, otherwise polling every 5 seconds;
+   a lease of 10 minutes, a send timeout of 1 minute and at most 31 attempts for email (about 24 hours) and 8 for the other channels, with a backoff
    that doubles from 30 seconds up to an hour. (src: backend/internal/server/notify/outbox.go#NewWorker) (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.Run)
 4. Mail from 27 templates (counted with `ls backend/internal/server/notify/templates | wc -l`),
    the staff and requester fan-out, SMTP, template overrides, webhooks with their formats and

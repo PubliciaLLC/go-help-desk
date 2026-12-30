@@ -2,6 +2,7 @@ package notify
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -31,6 +32,8 @@ type fakeSMTP struct {
 	implicitTLS  bool // the whole connection is TLS from the first byte (port 465)
 	hideSTARTTLS bool // do not advertise STARTTLS (and refuse it)
 	hideAUTH     bool // do not advertise AUTH
+	hangUpAfter  bool // close the connection once a message is accepted, answering no QUIT
+	rcptAnswer   string
 
 	mu sync.Mutex
 	// authOverPlaintext is set when an AUTH command, credentials included,
@@ -147,7 +150,7 @@ func (f *fakeSMTP) handle(raw net.Conn) {
 			f.mu.Unlock()
 			say("250 ok")
 		case "RCPT":
-			say("250 ok")
+			say(cmp.Or(f.rcptAnswer, "250 ok"))
 		case "DATA":
 			say("354 go")
 			for {
@@ -163,6 +166,9 @@ func (f *fakeSMTP) handle(raw net.Conn) {
 			f.delivered++
 			f.mu.Unlock()
 			say("250 queued")
+			if f.hangUpAfter {
+				return
+			}
 		case "QUIT":
 			say("221 bye")
 			return

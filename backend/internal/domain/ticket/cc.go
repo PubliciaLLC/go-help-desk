@@ -62,8 +62,9 @@ type LinkedCC struct {
 // The base tier is CCReply when the row may reply, else CCRead. A staff grant
 // on a linked row adds CCReplyNotes, but only while the person is acting as
 // staff or an administrator. The acting kind is the viewer's, not the account's
-// stored role, so a staff account reached as the CC persona (out of scope) gets
-// the requester's tier, and a promotion or demotion takes effect at once.
+// stored role: a staff member copied on a ticket out of their scope keeps the
+// notes tier, someone acting as a requester gets the requester's tier, and a
+// promotion or demotion takes effect at once.
 func EffectiveCCAccess(row CCRow, acting viewer.Kind) CCTier {
 	tier := CCRead
 	if row.CanReply {

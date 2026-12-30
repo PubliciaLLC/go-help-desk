@@ -1,7 +1,9 @@
 import { useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { uploadKey } from '@/lib/uploadKey'
 
-const ACCEPTED = '.pdf,.docx,.xlsx,.txt,.log,.jpg,.jpeg,.png,.bmp'
+// The server's own default, used until its list is known.
+const DEFAULT_TYPES = ['.pdf', '.docx', '.xlsx', '.txt', '.log', '.jpg', '.jpeg', '.png', '.bmp']
 const MAX_SIZE_BYTES = 25 * 1024 * 1024
 const MB = 1024 * 1024
 
@@ -21,10 +23,13 @@ interface AttachmentUploadProps {
    * or a lower one for a guest (#445). Undefined means the 25 MB default (MAX_SIZE_BYTES).
    */
   maxBytes?: number
-  /** Key of a file in uploadStates. The file name unless the caller can have two of the same name. */
+  /**
+   * The extensions the instance accepts (attachment_allowed_types, from /me or /site). Undefined
+   * means the shipped default; empty means it takes no files. The server checks again.
+   */
+  allowedTypes?: string[]
   /** Replaces the "up to N files" wording, for a caller whose limit has two parts. */
   maxFilesNote?: string
-  stateKey?: (file: File, index: number) => string
 }
 
 function formatBytes(bytes: number): string {
@@ -45,7 +50,7 @@ function statusIcon(state?: UploadState) {
   return <span className="text-xs text-fg-faint shrink-0">Queued</span>
 }
 
-export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxFiles = 5, maxBytes = MAX_SIZE_BYTES, stateKey, maxFilesNote }: AttachmentUploadProps) {
+export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxFiles = 5, maxBytes = MAX_SIZE_BYTES, allowedTypes = DEFAULT_TYPES, maxFilesNote }: AttachmentUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const isUploading = !!uploadStates
   const atLimit = files.length >= maxFiles
@@ -71,13 +76,20 @@ export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxF
     onChange(files.filter((_, i) => i !== index))
   }
 
+  if (allowedTypes.length === 0) {
+    return <p className="text-sm text-fg-faint">This help desk does not accept file attachments.</p>
+  }
+
+  // The server always sends .jpg and .jpeg as a pair; one name is enough here.
+  const typeNames = allowedTypes.filter((t) => t !== '.jpg').map((t) => t.slice(1).toUpperCase()).join(', ')
+
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-3">
         <input
           ref={inputRef}
           type="file"
-          accept={ACCEPTED}
+          accept={allowedTypes.join(',')}
           multiple
           className="hidden"
           onChange={(e) => handleChange(e.target.files)}
@@ -92,17 +104,17 @@ export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxF
         >
           Add files
         </Button>
-        <span className="text-xs text-fg-faint">
+        <span className="min-w-0 text-xs text-fg-faint">
           {atLimit
             ? `${maxFiles} file limit reached`
-            : `PDF, DOCX, XLSX, TXT, LOG, JPEG, PNG, BMP \u00b7 max ${Math.floor(maxBytes / MB)}\u00a0MB \u00b7 ${maxFilesNote ?? `up to ${maxFiles} files`}`}
+            : `${typeNames} \u00b7 max ${Math.floor(maxBytes / MB)}\u00a0MB \u00b7 ${maxFilesNote ?? `up to ${maxFiles} files`}`}
         </span>
       </div>
 
       {files.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border text-sm">
           {files.map((f, i) => {
-            const state = uploadStates?.[stateKey ? stateKey(f, i) : f.name]
+            const state = uploadStates?.[uploadKey(f, i)]
             return (
               <li key={i} className="flex items-center gap-2 px-3 py-2">
                 <span className="flex-1 truncate text-fg" title={f.name}>{f.name}</span>
@@ -114,6 +126,7 @@ export function AttachmentUpload({ files, onChange, uploadStates, disabled, maxF
                     type="button"
                     className="shrink-0 text-xs text-fg-faint hover:text-danger-fg"
                     onClick={() => remove(i)}
+                    aria-label={`Remove ${f.name}`}
                   >
                     ✕
                   </button>

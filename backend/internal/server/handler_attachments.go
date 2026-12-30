@@ -105,8 +105,9 @@ var imageExt = map[string]bool{
 // ticket. These caps are independent of the upload limit (a setting, #673): a
 // higher byte limit does not loosen them.
 //
-// 25 megapixels is comfortably above any real photograph or screenshot (a 24 MP
-// camera, a 5K display) and far below what it takes to exhaust a server.
+// 25 megapixels is above a 24 MP camera and a 5K display, and far below what it
+// takes to exhaust a server. A phone set to 48 or 50 MP is above it and is
+// refused, so the refusal has to say what to do.
 const maxImagePixels = 25 << 20
 
 // maxDecodedBytes is the real budget, and the pixel cap above is the second
@@ -174,7 +175,8 @@ func decodedSizeWithin(data []byte, maxPixels, maxBytes int64) error {
 	}
 	px := int64(cfg.Width) * int64(cfg.Height)
 	if px > maxPixels {
-		return fmt.Errorf("image is %dx%d (%d pixels); the limit is %d", cfg.Width, cfg.Height, px, maxPixels)
+		return fmt.Errorf("the image is %dx%d (%.1f megapixels) and the largest accepted is %.1f megapixels; upload a smaller copy",
+			cfg.Width, cfg.Height, float64(px)/1e6, float64(maxPixels)/1e6)
 	}
 
 	// JPEG is asked directly, because its decoder allocates far more than the
@@ -545,6 +547,10 @@ func compressImage(data []byte, ext string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("decoding image: %w", err)
 	}
+	// Neither encoder writes the orientation tag, so the pixels are turned.
+	if o := jpegOrientation(data); o != 1 {
+		img = orientedImage{Image: img, orientation: o}
+	}
 
 	var pngBuf bytes.Buffer
 	if err := png.Encode(&pngBuf, img); err != nil {
@@ -616,7 +622,11 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		Error(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
+	reopenDays, err := s.adminSvc.ReopenWindowDays(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, acc, reopenDays); err != nil {
 		handleError(w, err)
 		return

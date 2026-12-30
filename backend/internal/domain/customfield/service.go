@@ -171,7 +171,7 @@ func (s *Service) change(ctx context.Context, id uuid.UUID, actor *uuid.UUID, ap
 			return FieldDef{}, nil, err
 		}
 		if next.StaffOnly && !cur.StaffOnly {
-			if err := s.checkNotOfferedToGuests(ctx, next); err != nil {
+			if err := s.checkNotOfferedToGuests(next, held); err != nil {
 				return FieldDef{}, nil, err
 			}
 		}
@@ -447,8 +447,8 @@ func (s *Service) Attach(ctx context.Context, a Assignment, actor *uuid.UUID) (A
 // the page says (nobody outside staff is offered it) is true the moment it saves.
 // GuestFields leaves a staff-only field out whatever its attachments say, so a
 // place that is switched on between this check and the commit exposes nothing.
-func (s *Service) checkNotOfferedToGuests(ctx context.Context, def FieldDef) error {
-	places, err := s.store.ListPlacements(ctx, def.ID)
+func (s *Service) checkNotOfferedToGuests(def FieldDef, held Held) error {
+	places, err := held.Placements()
 	if err != nil {
 		return fmt.Errorf("listing where field %s is attached: %w", def.ID, err)
 	}
@@ -712,7 +712,7 @@ func decideWrite(values map[uuid.UUID]string, defs map[uuid.UUID]FieldDef, held 
 	// Sorted so a request with two bad entries gets the same answer every
 	// time, not whichever the map happened to yield first.
 	write := make(map[uuid.UUID]string, len(values))
-	for _, id := range sortedIDs(values) {
+	for _, id := range SortedIDs(values) {
 		def, ok := defs[id]
 		if !ok {
 			return nil, fmt.Errorf("field not found: %w", ErrNotFound)
@@ -752,7 +752,9 @@ func (s *Service) heldValues(ctx context.Context, ticketID uuid.UUID) (map[uuid.
 	return out, nil
 }
 
-func sortedIDs[V any](m map[uuid.UUID]V) []uuid.UUID {
+// SortedIDs is the keys of m in id order: the one order in which definitions are
+// locked and values written, so that two batches cannot deadlock.
+func SortedIDs[V any](m map[uuid.UUID]V) []uuid.UUID {
 	ids := make([]uuid.UUID, 0, len(m))
 	for id := range m {
 		ids = append(ids, id)
@@ -897,7 +899,7 @@ func (s *Service) setCreationValues(ctx context.Context, ticketID uuid.UUID, raw
 	})
 	if err != nil {
 		// Nothing was written, whichever entries had passed.
-		for _, id := range sortedIDs(entries) {
+		for _, id := range SortedIDs(entries) {
 			warnings = append(warnings, Warning{FieldID: keyOf[id], Reason: ReasonNotSaved})
 		}
 		return byField(warnings), fmt.Errorf("saving the ticket's field values: %w", err)
@@ -986,25 +988,6 @@ func checkRequired(offered []Assignment, raw map[string]string, guest bool) erro
 	return Invalid("custom fields are required: " + strings.Join(missing, ", "))
 }
 
-// CheckRequired refuses, as a 400, a ticket about to be created without a value
-// for a field its classification requires. It is the server's rule, not the
-// form's: before 1.3.0 only the new-ticket form held anyone to it. Called before
-// the ticket is created so that no tracking number is spent on a refusal.
-//
-// It judges every field the classification resolves, as staff are judged;
-// CheckCreation is the one that asks who is filing.
-//
-// The check and the create are not one transaction: an administrator who makes a
-// field required between them lets one ticket through without it. Accepted; the
-// ticket is not wrong, only the form was a moment out of date.
-func (s *Service) CheckRequired(ctx context.Context, categoryID uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) error {
-	fields, err := s.ResolveFieldsForCTI(ctx, categoryID, typeID, itemID)
-	if err != nil {
-		return fmt.Errorf("resolving the ticket's fields: %w", err)
-	}
-	return checkRequired(fields, raw, false)
-}
-
 // MissingToResolve is the names of the fields a ticket must hold before a person
 // may move it from an open status into Resolved or Closed (#603): every active
 // field whose most specific place on the ticket's classification says
@@ -1068,8 +1051,17 @@ func (s *Service) CheckToResolve(ctx context.Context, t Facts) error {
 	return Invalid("custom fields are required to resolve this ticket: " + strings.Join(quoted, ", "))
 }
 
-// CheckCreation is CheckRequired for a viewer, that also says whether the
-// classification has a required field. The creation doors need that if the write
+// CheckCreation refuses, as a 400, a ticket about to be created without a value
+// for a field its classification requires. It is the server's rule, not the
+// form's: before 1.3.0 only the new-ticket form held anyone to it. Called before
+// the ticket is created so that no tracking number is spent on a refusal.
+//
+// The check and the create are not one transaction: an administrator who makes a
+// field required between them lets one ticket through without it. Accepted; the
+// ticket is not wrong, only the form was a moment out of date.
+//
+// It also says whether the classification has a required field. The creation
+// doors need that if the write
 // of the values fails afterwards: a ticket that was to hold a required value and
 // does not is what the rule exists to prevent, so for such a ticket the failure
 // fails the request, while for any other the values stay best-effort as they
@@ -1145,7 +1137,7 @@ func (s *Service) GuestFields(ctx context.Context, categoryID uuid.UUID) ([]Assi
 }
 
 // CheckGuestValues is what the guest endpoint asks before it files anything. It
-// is strict where CheckRequired is not: a guest is told no rather than warned,
+// is strict where CheckCreation is not: a guest is told no rather than warned,
 // because the form is ours and an anonymous caller has nothing to gain from a
 // partial save. Every key must be a field offered to guests (naming any other,
 // an empty value included, is refused, and the message does not say whether such

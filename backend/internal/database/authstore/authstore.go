@@ -59,24 +59,8 @@ func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db
 // writes commit together or not at all. Run again when Postgres aborts the
 // transaction to break a lock cycle (dbretry has the rules); every attempt
 // starts clean, so fn must not keep state between calls.
-func (s *Store) inTx(ctx context.Context, what string, fn func(q *dbgen.Queries) error) error {
-	if s.db == nil {
-		return fn(s.q)
-	}
-	return dbretry.Do(ctx, nil, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }() // a no-op once committed
-		if err := fn(s.q.WithTx(tx)); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing %s: %w", what, err)
-		}
-		return nil
-	})
+func (s *Store) inTx(ctx context.Context, fn func(q *dbgen.Queries) error) error {
+	return database.InTxRetry(ctx, s.db, s.q, fn)
 }
 
 // with is s on q, a transaction's Queries.
@@ -464,7 +448,7 @@ func (s *Store) CreateOAuthClientFromSession(ctx context.Context, c auth.OAuthCl
 }
 
 func (s *Store) createOAuthClientAudited(ctx context.Context, c auth.OAuthClient, entry audit.Entry, from *asker) error {
-	return s.inTx(ctx, "OAuth client", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := from.stillCurrent(ctx, q); err != nil {
 			return err
 		}
@@ -480,7 +464,7 @@ func (s *Store) createOAuthClientAudited(ctx context.Context, c auth.OAuthClient
 // the entry says what was removed; a client that is not there is auth.ErrNotFound
 // and writes no entry.
 func (s *Store) DeleteOAuthClientAudited(ctx context.Context, id uuid.UUID, entry func(before auth.OAuthClient) audit.Entry) error {
-	return s.inTx(ctx, "OAuth client delete", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		r, err := q.GetOAuthClientForUpdate(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("OAuth client %s: %w", id, auth.ErrNotFound)
@@ -516,7 +500,7 @@ func (s *Store) RotateOAuthClientSecretFromSession(ctx context.Context, id uuid.
 }
 
 func (s *Store) rotateOAuthClientSecretAudited(ctx context.Context, id uuid.UUID, newHash string, entry func(before auth.OAuthClient) audit.Entry, from *asker) error {
-	return s.inTx(ctx, "OAuth client secret rotation", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := from.stillCurrent(ctx, q); err != nil {
 			return err
 		}
@@ -576,7 +560,7 @@ type WebhookConfig struct {
 	Secret string    `json:"-"`
 	// SecretUnreadable is set when the stored secret is sealed and does not open
 	// under this store's key. Secret is then "" and the hook is Paused.
-	SecretUnreadable bool      `json:"-"`
+	SecretUnreadable bool      `json:"secret_unreadable,omitempty"`
 	Enabled          bool      `json:"enabled"`
 	CreatedAt        time.Time `json:"created_at"`
 
@@ -851,7 +835,7 @@ func (s *Store) DeleteWebhook(ctx context.Context, id uuid.UUID) error {
 // transaction. The entry is built by the caller and must carry neither the
 // URL (its path and query are where the token lives) nor the signing secret.
 func (s *Store) CreateWebhookAudited(ctx context.Context, wh WebhookConfig, entry audit.Entry) error {
-	return s.inTx(ctx, "webhook", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		if err := s.with(q).CreateWebhook(ctx, wh); err != nil {
 			return err
 		}
@@ -872,7 +856,7 @@ func (s *Store) CreateWebhookAudited(ctx context.Context, wh WebhookConfig, entr
 // write anywhere, and must not wait on anything slow. A hook that is not there
 // is auth.ErrNotFound, and mutate is not called.
 func (s *Store) UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate func(before WebhookConfig) (WebhookConfig, *audit.Entry, error)) error {
-	return s.inTx(ctx, "webhook change", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		before, err := s.with(q).lockWebhook(ctx, id)
 		if err != nil {
 			return err
@@ -896,7 +880,7 @@ func (s *Store) UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate f
 // transaction. entry gets the hook as it was, so the entry says what was
 // removed; a hook that is not there is auth.ErrNotFound and writes no entry.
 func (s *Store) DeleteWebhookAudited(ctx context.Context, id uuid.UUID, entry func(before WebhookConfig) audit.Entry) error {
-	return s.inTx(ctx, "webhook delete", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		before, err := s.with(q).lockWebhook(ctx, id)
 		if err != nil {
 			return err
@@ -912,7 +896,7 @@ func (s *Store) DeleteWebhookAudited(ctx context.Context, id uuid.UUID, entry fu
 // transaction. entry gets the hook as it was, so the entry can say whether it
 // was tied to a key. A hook that is not there is auth.ErrNotFound.
 func (s *Store) ReapproveWebhookAudited(ctx context.Context, id uuid.UUID, entry func(before WebhookConfig) audit.Entry) error {
-	return s.inTx(ctx, "webhook re-approval", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		before, err := s.with(q).lockWebhook(ctx, id)
 		if err != nil {
 			return err

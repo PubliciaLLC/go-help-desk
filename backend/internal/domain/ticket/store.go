@@ -30,6 +30,10 @@ import (
 // so a rollback announces nothing and a commit cannot lose its announcement. A
 // second, non-announcing way in was rejected; a producer would have had two
 // ways in, and one of them would not announce.
+//
+// fn holds a database connection until it returns, so nothing it calls may wait
+// for another from the same pool: read through the stores fn is given, or through
+// a hook wired on connections of its own (server.TicketLookups).
 type Atomic interface {
 	InTx(ctx context.Context, fn func(Store, audit.Store, *notification.Changes) error) error
 }
@@ -144,13 +148,14 @@ type Store interface {
 	// CreateCCGuestToken stores the hash of a CC's own link; DeleteCCGuestTokens
 	// rotates that one CC's link and nothing else.
 	CreateCCGuestToken(ctx context.Context, id, ticketID, ccID uuid.UUID, hash string, expiresAt time.Time) error
-	DeleteCCGuestTokens(ctx context.Context, ccID uuid.UUID) error
+	// before, when not zero, spares links made after it.
+	DeleteCCGuestTokens(ctx context.Context, ccID uuid.UUID, before time.Time) error
 	TouchGuestToken(ctx context.Context, hash string) error
 	// DeleteExpiredGuestTokens removes every token past its expiry and reports
 	// how many. Expired tokens already resolve to nothing; this only stops the
 	// table growing.
 	DeleteExpiredGuestTokens(ctx context.Context) (int64, error)
-	DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
+	DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID, before time.Time) error
 	// UpdateRequester writes who a ticket is for (#857): the four requester
 	// columns and updated_at, and nothing else.
 	UpdateRequester(ctx context.Context, id uuid.UUID, r Requester, at time.Time) error

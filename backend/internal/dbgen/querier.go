@@ -151,7 +151,7 @@ type Querier interface {
 	//                             the next single attempt re-locks immediately.
 	//   not locked                count it, and lock once the budget is spent.
 	ClaimMFAAttempt(ctx context.Context, arg ClaimMFAAttemptParams) (ClaimMFAAttemptRow, error)
-	// Takes up to page_limit due rows for this worker. SKIP LOCKED lets several
+	// Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
 	// replicas claim at once without two taking the same row; the lease
 	// (claimed_until) returns a row to the pool if its worker dies mid-send.
 	// attempts counts the claim, so a row that crashes its worker every time
@@ -256,6 +256,8 @@ type Querier interface {
 	// accounts are not counted. An administrator is counted, unlike the old-hash
 	// count above: this is a number to show, not a reset to wait for.
 	CountFactorHoldersByRole(ctx context.Context) ([]CountFactorHoldersByRoleRow, error)
+	// Ticket mail the worker gave up on and RequeueFailedEmail would send again.
+	CountFailedEmail(ctx context.Context) (int64, error)
 	CountGrantsForUserClient(ctx context.Context, arg CountGrantsForUserClientParams) (int64, error)
 	// Only what a guest uploaded: staff and reporter files do not count toward the
 	// guest cap (#445).
@@ -276,6 +278,7 @@ type Querier interface {
 	// stamps only mean something against the policy that set them. Counting first
 	// turns the raw foreign-key 500 into a refusal naming how many tickets depend
 	// on the policy (#261) -- the same reason CountStatusHistoryByStatus exists.
+	// DISTINCT: a ticket that was reopened has several records.
 	CountSLARecordsByPolicy(ctx context.Context, policyID uuid.UUID) (int64, error)
 	CountSearchUsersAdmin(ctx context.Context, arg CountSearchUsersAdminParams) (int64, error)
 	// Rows in ticket_status_history that reference a status, in either direction.
@@ -473,7 +476,7 @@ type Querier interface {
 	// The CTE is evaluated once, whatever the plan.
 	DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBatchParams) (int64, error)
 	// Rotation of ONE CC's link. Other CCs and the guest keep theirs.
-	DeleteCCGuestAccessTokens(ctx context.Context, ccID uuid.NullUUID) error
+	DeleteCCGuestAccessTokens(ctx context.Context, arg DeleteCCGuestAccessTokensParams) error
 	DeleteCannedResponse(ctx context.Context, id uuid.UUID) (int64, error)
 	// Takes the custom-field assignments of the category, of its types and of
 	// their items with it (#419). custom_field_assignments.scope_id has no foreign
@@ -517,6 +520,9 @@ type Querier interface {
 	// replicas. The outer WHERE is the subquery's test repeated, for the reason
 	// DeleteExpiredRateLimits gives.
 	DeleteExpiredIdempotencyKeys(ctx context.Context, arg DeleteExpiredIdempotencyKeysParams) (int64, error)
+	// A week after the link ran out, not at once, so an old link is still answered
+	// "expired" rather than "invalid" while somebody may plausibly click it.
+	DeleteExpiredPendingRegistrations(ctx context.Context) (int64, error)
 	// Removes up to batch rows whose window has ended. A bounded batch, called in a
 	// loop, so that clearing a backlog (a burst of attempts on made-up email
 	// addresses) is many short statements and not one that holds locks and writes a
@@ -550,7 +556,9 @@ type Querier interface {
 	// Second caller (#857): a change of requester away from a guest address revokes
 	// the old guest's links whatever the status, so a Closed ticket's guest links
 	// are removed there too. The CC links stay.
-	DeleteGuestAccessTokensForTicket(ctx context.Context, ticketID uuid.UUID) error
+	// before, when set, spares links made after it: a mail retried for a day must
+	// not remove a newer mail's link.
+	DeleteGuestAccessTokensForTicket(ctx context.Context, arg DeleteGuestAccessTokensForTicketParams) error
 	// As DeleteCategory: the item's field assignments go in the same statement.
 	DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error)
 	DeleteNotification(ctx context.Context, id uuid.UUID) error
@@ -563,7 +571,8 @@ type Querier interface {
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteSecretKeyCheck(ctx context.Context) error
 	// Reports how many rows went: a re-mint that finds its own row already gone
-	// (ended while the request was in flight) must refuse rather than mint.
+	// (ended while the request was in flight) must refuse rather than mint. An
+	// expired row counts as gone, as it does for GetSession; the sweep removes it.
 	DeleteSession(ctx context.Context, id string) (int64, error)
 	// Deletes the listed sessions and reports how many went. The store passes only
 	// ids it read for the account under the lock.
@@ -1092,6 +1101,9 @@ type Querier interface {
 	//
 	// sent_to is the address the link was mailed to (design §2.3). An empty value
 	// stores NULL, which proves nothing when the link is spent.
+	//
+	// account_epoch is the account's security epoch as the link is made. Redeem
+	// refuses the link once the epoch has moved.
 	IssuePasswordResetToken(ctx context.Context, arg IssuePasswordResetTokenParams) error
 	// The tickets created in the period, by category, named as the category is now
 	// (archived ones too: their tickets still exist). Largest first, then by name.
@@ -1625,6 +1637,10 @@ type Querier interface {
 	// password. A link made before it lost its password, or for one that never had
 	// it, spends itself and changes nothing.
 	//
+	// The same goes for a link made before the account's security epoch last moved
+	// (a password set or changed, sign out everywhere): a mailed link must not
+	// undo the recovery that came after it.
+	//
 	// Also clears must_change_password: this is the account holder choosing a
 	// password, which is what that flag is waiting for (#497).
 	// The address the link was sent to, and the account's address as it is now: the
@@ -1680,8 +1696,8 @@ type Querier interface {
 	// subject the account held when the prompt was made, so a prompt that went
 	// stale (the binding was cleared, another browser confirmed first, the account
 	// was disabled or deleted) writes nothing. No other account may hold the new
-	// subject: saml_subject has no unique index, so the statement is what keeps one
-	// NameID to one account. Writes the subject and the name and nothing else.
+	// subject, a deleted one included; among live accounts the unique index
+	// (000093) holds that too. Writes the subject and the name and nothing else.
 	RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubjectFromParams) (User, error)
 	RemoveGroupMember(ctx context.Context, arg RemoveGroupMemberParams) (int64, error)
 	RemoveGroupScope(ctx context.Context, arg RemoveGroupScopeParams) (int64, error)
@@ -1758,6 +1774,11 @@ type Querier interface {
 	RepointCCGuestTokens(ctx context.Context, arg RepointCCGuestTokensParams) error
 	// Tells "other browser" (handle live, binding wrong) from "not found".
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
+	// attempts starts again, so the mail gets its full day of retries. created_at
+	// stays: a send removes only guest links older than it, so a mail sent days
+	// late leaves the links of newer mails working. Only ticket mail: a
+	// verification row is an old request for a link, and a webhook has Redeliver.
+	RequeueFailedEmail(ctx context.Context) (int64, error)
 	// Clears a key's budget, after a successful sign-in.
 	ResetRateLimit(ctx context.Context, key string) error
 	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)
@@ -1847,7 +1868,7 @@ type Querier interface {
 	// writes first_response_at / response_elapsed_at_met_seconds /
 	// response_breached_at, and only while each is still NULL, so it cannot race
 	// with StampSLABreaches clobbering a breach stamp the way a full-row
-	// UpdateSLARecord read-then-write could (see CLAUDE.md). Idempotent for the
+	// read-then-write could. Idempotent for the
 	// same reason: a retried call finds every column already set and changes
 	// nothing.
 	//
@@ -2152,11 +2173,6 @@ type Querier interface {
 	UpdateItem(ctx context.Context, arg UpdateItemParams) error
 	UpdatePlugin(ctx context.Context, arg UpdatePluginParams) error
 	UpdateSLAPolicy(ctx context.Context, arg UpdateSLAPolicyParams) error
-	// Deprecated: every SLA write is keyed by record id since #623, and this one is
-	// keyed by ticket. It is a full-row read-modify-write with no production caller;
-	// a write computed from a record read earlier must be addressed to that record
-	// (see SetSLAFirstResponse, StampSLABreaches). Kept, not removed.
-	UpdateSLARecord(ctx context.Context, arg UpdateSLARecordParams) error
 	UpdateStatus(ctx context.Context, arg UpdateStatusParams) error
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error
 	UpdateTicketCTI(ctx context.Context, arg UpdateTicketCTIParams) error
@@ -2254,6 +2270,10 @@ type Querier interface {
 	// account_epoch is the account's security epoch the session was minted under
 	// (see GetSession): read with the credential at sign-in, copied from the
 	// session being replaced on every re-mint, never read from the account here.
+	//
+	// ends_at is the session's absolute end, set when its sign-in made it and
+	// carried unchanged by every re-mint, so no re-mint can move it. NULL (a session
+	// nobody has signed in to) is ignored by LEAST.
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error
 	UpsertSiteIcon(ctx context.Context, arg UpsertSiteIconParams) error
 	UpsertSiteIconFile(ctx context.Context, arg UpsertSiteIconFileParams) error

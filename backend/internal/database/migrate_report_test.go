@@ -151,6 +151,9 @@ func TestMigrateReport_RefusesADirtyDatabase(t *testing.T) {
 	_, err = database.MigrateReport(context.Background(), dsn)
 	require.Error(t, err)
 	require.Contains(t, strings.ToLower(err.Error()), "dirty")
+	// The operator needs to know which file to check, and where to read how.
+	require.Contains(t, err.Error(), "000021_")
+	require.Contains(t, err.Error(), "If an upgrade was interrupted")
 	require.NotContains(t, err.Error(), "running migrations", "the caller adds that prefix")
 }
 
@@ -161,4 +164,24 @@ func setDirty(t *testing.T, migrateURL string, version int) {
 	defer db.Close()
 	_, err = db.Exec(`UPDATE schema_migrations SET version = $1, dirty = true`, version)
 	require.NoError(t, err)
+}
+
+// One DATABASE_URL serves the migrator and the pool, so pgx's own pool sizing
+// parameter must not stop the server from starting.
+func TestMigrateReport_AcceptsPoolParametersInTheURL(t *testing.T) {
+	ctx := context.Background()
+	dsn := scratchDatabase(t)
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	dsn += sep + "pool_max_conns=3"
+
+	_, err := database.MigrateReport(ctx, database.MigrateURL(dsn))
+	require.NoError(t, err)
+
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
+	require.NoError(t, err)
+	defer pool.Close()
+	require.Equal(t, int32(3), pool.Config().MaxConns)
 }

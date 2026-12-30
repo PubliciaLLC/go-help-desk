@@ -2,12 +2,14 @@ package server_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -43,8 +45,8 @@ func TestRequesterFollowUp_ALookupFaultIsAFaultNotARefusal(t *testing.T) {
 
 // The same for the two reads after the category list: the type and the item the
 // follow-up carries over. The follow-up looks at them once to decide what to
-// carry, and that look failing means "carry less"; the requester's creation rule
-// asks again, and that failing is a fault, not "type_id does not belong to
+// carry (TestFollowUp_AFaultWhileDecidingWhatToKeepFilesNothing); the requester's
+// creation rule asks again, and that failing is a fault, not "type_id does not belong to
 // category_id" (a refusal that would blame the caller). Without the two branches
 // in requesterClassificationOpen it would be exactly that.
 func TestRequesterFollowUp_ATypeOrItemReadFaultIsAFaultNotARefusal(t *testing.T) {
@@ -103,4 +105,33 @@ func TestStaffFollowUp_ARoutingFaultIs500AndFilesNothing(t *testing.T) {
 	requireInternal(t, res.StatusCode, readBody(t, res))
 	require.Positive(t, f.hits)
 	require.Equal(t, before, ticketCount(t, h), "nothing was filed")
+}
+
+// The first look, which decides what a requester's or a guest's follow-up keeps.
+// A read that fails is not an archived level: filed without its type, the
+// follow-up would go to the wrong queue and nobody would know.
+func TestFollowUp_AFaultWhileDecidingWhatToKeepFilesNothing(t *testing.T) {
+	for _, query := range []string{"name: GetType :one", "name: GetItem :one"} {
+		for _, guest := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s guest=%v", query, guest), func(t *testing.T) {
+				h, cleanup := newHarness(t)
+				defer cleanup()
+				tree := buildChoiceTree(t, h)
+				setChoice(t, h, admin.KeyGuestSubmissionEnabled, true)
+				orig, token := closedFor(t, h, tree, guest)
+				before := ticketCount(t, h)
+
+				f := failStatement(h, query)
+				var res *http.Response
+				if guest {
+					res = h.doGuest(t, http.MethodPost, "/api/v1/guest/follow-up", token, nil)
+				} else {
+					res = h.doAsUser(t, http.MethodPost, "/api/v1/tickets/"+orig.ID.String()+"/follow-up", nil)
+				}
+				requireInternal(t, res.StatusCode, readBody(t, res))
+				require.Positive(t, f.hits)
+				require.Equal(t, before, ticketCount(t, h), "nothing was filed")
+			})
+		}
+	}
 }

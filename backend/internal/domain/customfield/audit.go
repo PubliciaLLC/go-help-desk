@@ -308,7 +308,7 @@ const ActionValueChanged = "custom_field_changed"
 // administrator).
 func entriesForValueChange(actor *uuid.UUID, ticketID uuid.UUID, defs map[uuid.UUID]FieldDef, held, write map[uuid.UUID]string) []audit.Entry {
 	var out []audit.Entry
-	for _, id := range sortedIDs(write) {
+	for _, id := range SortedIDs(write) {
 		if held[id] == write[id] {
 			continue
 		}

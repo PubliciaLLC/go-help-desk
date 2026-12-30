@@ -62,10 +62,10 @@ function NavItem({ to, icon, label, onNavigate, dense, match }: NavItemProps) {
         : {})}
       className={cn(
         'flex items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors',
-        dense ? 'py-1 pointer-coarse:py-2' : 'py-2',
-        // A hub is how a phone gets to its pages: a full finger-height row
-        // (#594), as the section headings are.
-        match && 'pointer-coarse:min-h-11',
+        dense ? 'py-1' : 'py-2',
+        // A full finger-height row on a touch screen (#594), as the section
+        // headings are.
+        'pointer-coarse:min-h-11',
         active
           ? 'bg-selected text-selected-fg'
           : 'text-fg-muted hover:bg-muted hover:text-fg'
@@ -310,11 +310,12 @@ interface SidebarContentProps {
   branding: { showLogo: boolean; logoURL: string; siteName: string; onLogoError: () => void }
   onNavigate?: () => void
   onLogout: () => void
+  logoutFailed: boolean
 }
 
 // The sidebar's actual content — branding, nav, sign-out — shared between the
 // permanent desktop <aside> and the mobile drawer so the two never drift.
-function SidebarContent({ user, adminNav, branding, onNavigate, onLogout }: SidebarContentProps) {
+function SidebarContent({ user, adminNav, branding, onNavigate, onLogout, logoutFailed }: SidebarContentProps) {
   return (
     <>
       <div className="flex h-14 items-center border-b px-4">
@@ -357,12 +358,17 @@ function SidebarContent({ user, adminNav, branding, onNavigate, onLogout }: Side
           onNavigate={onNavigate}
           dense
         />
+        {logoutFailed && (
+          <p role="alert" className="px-3 text-xs text-danger-fg">
+            Sign-out could not be confirmed, so you may still be signed in here. Try again.
+          </p>
+        )}
         {/* The appearance switch (#709) shares the Sign out row, so the sidebar
             is no taller. Sign out gives up the width the switch needs; if the two
             cannot fit (a touch screen's larger targets), the switch wraps under it
             rather than squeezing "Sign out" onto two lines. */}
         <div className="flex flex-wrap items-center gap-1">
-          <Button variant="ghost" size="sm" className="h-7 min-w-fit flex-1 justify-start gap-2 whitespace-nowrap pointer-coarse:h-8" onClick={onLogout}>
+          <Button variant="ghost" size="sm" className="h-7 min-w-fit flex-1 justify-start gap-2 whitespace-nowrap pointer-coarse:h-11" onClick={onLogout}>
             <LogOutIcon className="h-4 w-4" />
             Sign out
           </Button>
@@ -418,8 +424,18 @@ export function Layout({ children }: LayoutProps) {
     return () => query.removeEventListener('change', onChange)
   }, [])
 
+  const [logoutFailed, setLogoutFailed] = useState(false)
+
   async function handleLogout() {
-    await logout().catch(() => {})
+    setLogoutFailed(false)
+    try {
+      await logout()
+    } catch {
+      // The server may still hold the session, so do not look signed out. "May":
+      // after a server error the cookie is expired but the row may remain.
+      setLogoutFailed(true)
+      return
+    }
     clearDismissedNotices()
     // Where this person was going is not where the next one signing in here should land.
     forgetReturnTo()
@@ -455,7 +471,7 @@ export function Layout({ children }: LayoutProps) {
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar — permanent from md up */}
         <aside className="hidden w-60 flex-col border-r bg-card md:flex">
-          <SidebarContent user={user} adminNav={adminNav} branding={branding} onLogout={handleLogout} />
+          <SidebarContent user={user} adminNav={adminNav} branding={branding} onLogout={handleLogout} logoutFailed={logoutFailed} />
         </aside>
 
         {/* Sidebar — a drawer below md, over the content rather than beside
@@ -476,6 +492,7 @@ export function Layout({ children }: LayoutProps) {
                 adminNav={adminNav}
                 branding={branding}
                 onLogout={handleLogout}
+                logoutFailed={logoutFailed}
                 onNavigate={() => setDrawerOpen(false)}
               />
             </Dialog.Content>

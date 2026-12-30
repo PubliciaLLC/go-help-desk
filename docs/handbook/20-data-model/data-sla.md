@@ -109,9 +109,10 @@ Invariants enforced only by the application:
 - The name is not empty. The name holds no NUL character: a NUL is refused with `ErrValidation` on create and on update, because Postgres cannot store it. The targets are more than 0 and no more than `math.MaxInt32` minutes. A larger target would truncate on the way into the `integer` column. (src: backend/internal/domain/sla/service.go#validatePolicy) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_NameAndTargets) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyValidation_AcceptsInt32Boundary) (test: backend/internal/domain/sla/nul_text_test.go#TestSLAService_PolicyNameWithANULIsErrValidation)
 - The priority is one of the four values or absent. The service checks this before the CHECK runs. (src: backend/internal/domain/sla/service.go#validatePolicy) (test: backend/internal/domain/sla/service_test.go#TestSLAService_PolicyPriorityValidation)
 - A category that does not exist is refused, and the foreign-key error is mapped to `ErrUnknownCategory`. (src: backend/internal/database/slastore/slastore.go#isUnknownCategoryViolation)
-- Two policies may have the same tier and the same priority and category. Nothing refuses a duplicate.
-  `FindSLAPolicy` orders only by tier and takes `LIMIT 1`, so among equal-tier policies the result is not
-  defined by the query. (src: backend/queries/sla.sql:38)
+- One policy per priority and category, "any" included: the service refuses a second one (`409 policy_exists`).
+  There is no unique index, so duplicates saved before 1.3.0 stay, and two saves in the same instant can both
+  pass. `FindSLAPolicy` orders by tier and then by `id`, so among duplicates the lowest id applies.
+  (src: backend/queries/sla.sql:38)
 
 ## sla_records
 
@@ -147,7 +148,7 @@ A superseded row is history and is never read as the ticket's SLA.
   - `slastore.Store.SetFirstResponse`, `SetResolved` and `SetResolvedAndFirstResponse` write the facts and their breach stamps in one statement each, addressed by record id. (src: backend/queries/sla.sql:81) (src: backend/queries/sla.sql:135) (src: backend/queries/sla.sql:151)
   - `ticketstore.Store.SupersedeSLARecord` (`SupersedeSLARecord`) and `StartSLARecord` (`InsertSLARecord`) write a re-match. `InsertSLARecord` takes its own id, `started_at` (NULL reads as creation) and `paused_seconds_at_start`. A staff re-match also carries the old record's facts (`first_response_at`, `resolved_at`), its breach stamps, its frozen elapsed numbers and its at-risk stamps onto the new row; a restart passes no facts. The re-match logic is `ticket.Service.rematchSLA`. (src: backend/internal/database/ticketstore/sla_rematch.go#Store.StartSLARecord) (src: backend/internal/domain/ticket/service.go#Service.rematchSLA)
   - `ticketstore.Store.StampSLACrossings` (`StampSLACrossings`) is the breach sweep's one write. It sets only the stamp columns it was asked for and reports which it newly set. (src: backend/internal/database/ticketstore/sla_rematch.go#Store.StampSLACrossings)
-  - `slastore.Store.StampBreaches` (`StampSLABreaches`) and `slastore.Store.UpdateRecord` (`UpdateSLARecord`) are deprecated. The query file says no production code calls them. (src: backend/queries/sla.sql:71) (src: backend/queries/sla.sql:255)
+  - `slastore.Store.StampBreaches` (`StampSLABreaches`) is deprecated. The query file says no production code calls it. (src: backend/queries/sla.sql:255)
 - **Readers**: `GetRecord` (`GetSLARecord`), `ListRecordsByTicketIDs` (the status embedded in ticket reads), `ListRecordsForTicket` (history: newest clock first, with the current record first on a tie), `ListBreachCandidates` (the sweep's prefilter), and the two reads of a re-match in `ticketstore`: `GetCurrentSLARecordForUpdate` (the current record, locked until the transaction ends) and `GetLatestSupersededSLARecord` (the record the ticket most recently stopped having). (src: backend/queries/sla.sql:197) (src: backend/queries/sla.sql:353) (src: backend/queries/sla.sql:357)
 - **Used by**: [[sla-tracking]], [[data-tickets]] (the status embedded in ticket reads), [[data-notifications]] (the breach and at-risk events the sweep raises).
 
