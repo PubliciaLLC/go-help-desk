@@ -1,13 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSearch } from '@tanstack/react-router'
-import {
-  listFieldDefs, createFieldDef, updateFieldDef, reorderFieldDefs, listFieldPlacements, getFieldUsage,
-  listCategories, listTypes, listItems,
-  createCategoryAssignment, createTypeAssignment, createItemAssignment,
-  updateCategoryAssignment, updateTypeAssignment, updateItemAssignment,
-  deleteCategoryAssignment, deleteTypeAssignment, deleteItemAssignment,
-} from '@/api/admin'
+import { listFieldDefs, createFieldDef, updateFieldDef, reorderFieldDefs, listFieldPlacements, getFieldUsage, listCategories, listTypes, listItems } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { SortableList } from '@/components/admin/SortableList'
@@ -22,6 +16,7 @@ import { FieldFormHint } from '@/pages/admin/FieldFormHint'
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, XIcon } from 'lucide-react'
 import type { FieldDef, FieldPlacement, FieldType, FieldUsage } from '@/api/types'
 import { hasOwnLimit, maxLengthHint, parseMaxLength } from '@/lib/fieldLimits'
+import { FIELDS_KEY, placesKey, usageKey, invalidateForms, BTN_TOUCH, CHECK_LABEL, LABEL, SECTION_HEAD, plural, type PlacePatch, scopeOf, createPlace, updatePlace, deletePlace, pathOf, isArchived } from '@/pages/admin/customFields'
 
 const FIELD_TYPES: { value: FieldType; label: string }[] = [
   { value: 'text', label: 'Text' },
@@ -32,31 +27,8 @@ const FIELD_TYPES: { value: FieldType; label: string }[] = [
 
 const typeLabel = (t: FieldType) => FIELD_TYPES.find((x) => x.value === t)?.label ?? t
 
-// Every call a field's row makes lives under the list's key, so one invalidate of
-// ['admin', 'custom-fields', id] refreshes that row's places and counts together.
-const FIELDS_KEY = ['admin', 'custom-fields'] as const
-const placesKey = (id: string) => [...FIELDS_KEY, id, 'assignments'] as const
-const usageKey = (id: string) => [...FIELDS_KEY, id, 'usage'] as const
-
-// What the Categories page, the new-ticket form and the ticket card cached about
-// a field or its places: the first holds one level's attachments, the second a
-// classification's resolved fields (cached for 30 seconds, so a stale list would
-// outlive the change). Anything that changes either must clear both.
-function invalidateForms(qc: QueryClient) {
-  qc.invalidateQueries({ queryKey: ['ctiFields'] })
-  qc.invalidateQueries({ queryKey: ['ctiFieldsResolved'] })
-}
-
-// Small buttons are h-8; a finger needs 44px.
-const BTN_TOUCH = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11'
-const CHECK_LABEL = `inline-flex cursor-pointer select-none items-center gap-2 text-sm text-fg-soft ${TOUCH_SIZE}`
-const LABEL = 'block text-xs font-medium uppercase tracking-wide text-fg-faint'
-const SECTION_HEAD = 'text-xs font-semibold uppercase tracking-wide text-fg-faint'
-
 // One empty list, so the effect that reads the list is not re-run on every render before it loads.
 const NO_FIELDS: FieldDef[] = []
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 // ── Options ───────────────────────────────────────────────────────────────────
 
@@ -572,32 +544,6 @@ function FieldDetails({
 }
 
 // ── Where it appears ──────────────────────────────────────────────────────────
-
-interface Scope { categoryId: string; typeId?: string; itemId?: string }
-interface PlaceInput { field_def_id: string; visible_on_new: boolean; required_on_new: boolean }
-interface PlacePatch { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean; required_to_resolve?: boolean }
-
-const scopeOf = (p: FieldPlacement): Scope => ({ categoryId: p.category.id, typeId: p.type?.id, itemId: p.item?.id })
-
-// The three levels have three sets of routes; the scope says which to use.
-function createPlace(s: Scope, input: PlaceInput) {
-  if (s.itemId && s.typeId) return createItemAssignment(s.categoryId, s.typeId, s.itemId, input)
-  if (s.typeId) return createTypeAssignment(s.categoryId, s.typeId, input)
-  return createCategoryAssignment(s.categoryId, input)
-}
-function updatePlace(s: Scope, id: string, patch: PlacePatch) {
-  if (s.itemId && s.typeId) return updateItemAssignment(s.categoryId, s.typeId, s.itemId, id, patch)
-  if (s.typeId) return updateTypeAssignment(s.categoryId, s.typeId, id, patch)
-  return updateCategoryAssignment(s.categoryId, id, patch)
-}
-function deletePlace(s: Scope, id: string) {
-  if (s.itemId && s.typeId) return deleteItemAssignment(s.categoryId, s.typeId, s.itemId, id)
-  if (s.typeId) return deleteTypeAssignment(s.categoryId, s.typeId, id)
-  return deleteCategoryAssignment(s.categoryId, id)
-}
-
-const pathOf = (p: FieldPlacement) => [p.category.name, p.type?.name, p.item?.name].filter(Boolean).join(' › ')
-const isArchived = (p: FieldPlacement) => !p.category.active || p.type?.active === false || p.item?.active === false
 
 // What the places add up to, in the words an administrator would use.
 function describePlaces(places: FieldPlacement[]): string {
