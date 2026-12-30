@@ -13,19 +13,12 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
-// guestTicketKey carries the ticket a guest token resolved to.
-//
-// Its own context key, deliberately not the actor key: a guest is not an
-// actor. Nothing that reads GetActor can be fooled into treating a guest as a
-// signed-in user, because a guest request never sets one.
-type guestTicketCtxKey struct{}
-
 // GuestTicketID returns the ticket a guest token named, and false when the
-// request carries no guest authority. Handlers outside the guest router always
-// get false.
-func GuestTicketID(r *http.Request) (string, bool) {
-	v, ok := r.Context().Value(guestTicketCtxKey{}).(string)
-	return v, ok
+// request carries no guest authority. The public guest form's viewer is a Guest
+// with no ticket, so it gets false too.
+func GuestTicketID(r *http.Request) (uuid.UUID, bool) {
+	v := GetViewer(r)
+	return v.GuestTicketID, v.Kind == viewer.Guest && v.GuestTicketID != uuid.Nil
 }
 
 // GuestTokenResolver turns a raw token into the one ticket it names, and the
@@ -108,8 +101,7 @@ func GuestAuth(resolve GuestTokenResolver, levels GuestLevels) func(http.Handler
 				}
 				v.Levels = lv
 			}
-			ctx := context.WithValue(r.Context(), guestTicketCtxKey{}, ticketID)
-			ctx = WithViewer(ctx, v)
+			ctx := WithViewer(r.Context(), v)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

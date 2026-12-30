@@ -42,12 +42,8 @@ import (
 // The id comes from the middleware, never from the URL or the body, so there
 // is no parameter for a guest to change.
 func (s *Server) guestTicketFromRequest(r *http.Request) (ticket.Ticket, error) {
-	idStr, ok := authmw.GuestTicketID(r)
+	id, ok := authmw.GuestTicketID(r)
 	if !ok {
-		return ticket.Ticket{}, ticket.ErrNotFound
-	}
-	id, err := uuid.Parse(idStr)
-	if err != nil {
 		return ticket.Ticket{}, ticket.ErrNotFound
 	}
 	t, err := s.tickets.GetByID(r.Context(), id)
