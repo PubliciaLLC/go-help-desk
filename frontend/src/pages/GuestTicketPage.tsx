@@ -3,15 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { listPublicCategories, listPublicItems, listPublicTypes } from '@/api/tickets'
 import { getSiteConfig } from '@/api/admin'
 import { createGuestTicket, listGuestFields } from '@/api/guest'
-import type { GuestField } from '@/api/types'
 import { overLimit } from '@/lib/fieldLimits'
 import { extractError } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { TextLimit } from '@/components/TextLimit'
 import { QueryError } from '@/components/QueryError'
+import { CustomFieldInput } from '@/components/ticket/CustomFieldInput'
 import { CtiDescription } from '@/components/ticket/CtiDescription'
 import { isOverLimit } from '@/lib/textLimit'
 import { MarkdownEditor } from '@/components/editor/MarkdownEditor'
@@ -22,35 +21,6 @@ interface SuccessInfo {
   trackingNumber: string
   // Set when the ticket was filed but some details could not be saved.
   notice?: string
-}
-
-function GuestFieldInput({
-  field,
-  value,
-  onChange,
-}: {
-  field: GuestField
-  value: string
-  onChange: (v: string) => void
-}) {
-  const id = `cf-${field.id}`
-  switch (field.field_type) {
-    case 'textarea':
-      return <Textarea id={id} value={value} onChange={(e) => onChange(e.target.value)} rows={3} maxLength={field.max_length} />
-    case 'number':
-      return <Input id={id} type="number" value={value} onChange={(e) => onChange(e.target.value)} />
-    case 'select':
-      return (
-        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-          <option value="">Select…</option>
-          {(field.options ?? []).map((opt) => (
-            <option key={opt} value={opt}>{opt}</option>
-          ))}
-        </Select>
-      )
-    default:
-      return <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} maxLength={field.max_length} />
-  }
 }
 
 // A line under a selector while its list is loading, when it could not be
@@ -405,8 +375,11 @@ export function GuestTicketPage() {
                     {f.name}
                     {f.required && <span className="ml-0.5 text-danger-fg"> *</span>}
                   </Label>
-                  <GuestFieldInput
-                    field={f}
+                  <CustomFieldInput
+                    id={`cf-${f.id}`}
+                    type={f.field_type}
+                    options={f.options}
+                    maxLength={f.max_length}
                     value={fieldValues[f.id] ?? ''}
                     onChange={(v) => setFieldValues((prev) => ({ ...prev, [f.id]: v }))}
                   />

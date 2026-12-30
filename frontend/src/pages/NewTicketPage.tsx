@@ -27,13 +27,12 @@ import { ME, reporterFields, type Requester } from '@/components/ticket/requeste
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { TextLimit } from '@/components/TextLimit'
 import { isOverLimit } from '@/lib/textLimit'
 import { MarkdownEditor } from '@/components/editor/MarkdownEditor'
 import { Select } from '@/components/ui/select'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import type { Assignment } from '@/api/types'
+import { CustomFieldInput } from '@/components/ticket/CustomFieldInput'
 import { overLimit } from '@/lib/fieldLimits'
 
 const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const
@@ -47,63 +46,6 @@ const CTI_DESCRIPTION_ID = 'cti-description'
 // the label rather than leaving a greyed row unexplained.
 function optionLabel(row: { name: string; active: boolean }): string {
   return row.active ? row.name : `${row.name} (archived)`
-}
-
-function CustomFieldInput({
-  field,
-  value,
-  onChange,
-  disabled,
-}: {
-  field: Assignment
-  value: string
-  onChange: (v: string) => void
-  disabled?: boolean
-}) {
-  const def = field.field_def!
-  const id = `cf-${field.id}`
-  switch (def.field_type) {
-    case 'textarea':
-      return (
-        <Textarea
-          id={id}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-          rows={3}
-          maxLength={def.effective_max_length}
-        />
-      )
-    case 'number':
-      return (
-        <Input
-          id={id}
-          type="number"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-        />
-      )
-    case 'select':
-      return (
-        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
-          <option value="">Select…</option>
-          {(def.options ?? []).map((opt) => (
-            <option key={opt} value={opt}>{opt}</option>
-          ))}
-        </Select>
-      )
-    default:
-      return (
-        <Input
-          id={id}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-          maxLength={def.effective_max_length}
-        />
-      )
-  }
 }
 
 export function NewTicketPage() {
@@ -447,7 +389,10 @@ export function NewTicketPage() {
                         {f.required_on_new && <span className="ml-0.5 text-danger-fg"> *</span>}
                       </Label>
                       <CustomFieldInput
-                        field={f}
+                        id={`cf-${f.id}`}
+                        type={f.field_def!.field_type}
+                        options={f.field_def!.options}
+                        maxLength={f.field_def!.effective_max_length}
                         value={customFieldValues[f.field_def_id] ?? ''}
                         onChange={(v) =>
                           setCustomFieldValues((prev) => ({ ...prev, [f.field_def_id]: v }))
