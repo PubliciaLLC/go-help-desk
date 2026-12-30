@@ -132,37 +132,26 @@ var staffEmailOverrideSetting = choiceSetting{notification.ValidOverrideMode, st
 	"invalid_staff_email_override", "a staff email override must be one of: user, on, off",
 	false, "a staff email override must be a string"}
 
-// refuseChoice writes the 400 for a choice-list key in body that the setting
-// refuses, and reports whether it did. Whatever is wrong with the value (null,
-// a wrong type, empty, unknown) the code is the setting's own. It is called at the position each
-// check always had in handleUpdateSettings, not in a loop over the table: a
-// request with two bad values names whichever is checked first, and that
-// order is part of what clients see.
-func refuseChoice(w http.ResponseWriter, body map[string]json.RawMessage, key string) bool {
-	raw, ok := body[key]
-	if !ok {
-		return false
-	}
+// choice is the check of a choice-list key. Whatever is wrong with the value
+// (null, a wrong type, empty, unknown) the code is the setting's own.
+func choice(key string, raw json.RawMessage) error {
 	c := choiceSettings[key]
 	var v string
 	if c.strict {
 		// Null and a wrong type are refused under the setting's own code, like
 		// every other refusal of it (#420); only the message differs.
 		if err := unmarshalSetting(raw, key, &v); err != nil {
-			Error(w, http.StatusBadRequest, c.code, err.Error())
-			return true
+			return ssoRefusal{c.code, err.Error()}
 		}
 	} else if err := json.Unmarshal(raw, &v); err != nil {
 		// Bare Unmarshal: null is no error here, it decodes to "" and gets
 		// the setting's own refusal below.
-		Error(w, http.StatusBadRequest, c.code, c.wrongType)
-		return true
+		return ssoRefusal{c.code, c.wrongType}
 	}
 	if !c.valid(v) {
-		Error(w, http.StatusBadRequest, c.code, c.message)
-		return true
+		return ssoRefusal{c.code, c.message}
 	}
-	return false
+	return nil
 }
 
 // inForce is what the settings dump reports for this setting's stored bytes:
@@ -286,6 +275,255 @@ func bodyNamesAny(body map[string]json.RawMessage, keys []string) bool {
 	return slices.ContainsFunc(keys, func(k string) bool { _, ok := body[k]; return ok })
 }
 
+// settingCheck is one key's own check. A value that is stored and then ignored
+// is worse than a refusal, so each refuses what its reader would replace.
+type settingCheck struct {
+	key   string
+	check func(key string, raw json.RawMessage) error
+}
+
+// refuseSettings runs the checks of the keys in body and answers the first
+// refusal. The order of the tables is part of what clients see: a body with two
+// bad values names whichever is checked first (settings-keys.md).
+func refuseSettings(w http.ResponseWriter, body map[string]json.RawMessage, checks []settingCheck) bool {
+	for _, c := range checks {
+		raw, ok := body[c.key]
+		if !ok {
+			continue
+		}
+		err := c.check(c.key, raw)
+		if err == nil {
+			continue
+		}
+		var refusal ssoRefusal
+		if errors.As(err, &refusal) {
+			Error(w, http.StatusBadRequest, refusal.code, refusal.msg)
+		} else {
+			handleError(w, err)
+		}
+		return true
+	}
+	return false
+}
+
+func boolean(key string, raw json.RawMessage) error {
+	var v bool
+	return unmarshalSetting(raw, key, &v)
+}
+
+func text(key string, raw json.RawMessage) error {
+	var v string
+	return unmarshalSetting(raw, key, &v)
+}
+
+// integer refuses a number valid does not accept, with msg.
+func integer(valid func(int) bool, msg string) func(string, json.RawMessage) error {
+	return func(key string, raw json.RawMessage) error {
+		var v int
+		if err := unmarshalSetting(raw, key, &v); err != nil {
+			return err
+		}
+		if !valid(v) {
+			return ssoRefusal{"bad_request", msg}
+		}
+		return nil
+	}
+}
+
+func between(key string, valid func(int) bool, lo, hi int) settingCheck {
+	return settingCheck{key, integer(valid, fmt.Sprintf("%s must be between %d and %d", key, lo, hi))}
+}
+
+// roles refuses a list naming a role valid does not accept: it would silently
+// do nothing.
+func roles(valid func(string) bool, msg string) func(string, json.RawMessage) error {
+	return func(key string, raw json.RawMessage) error {
+		var v []string
+		if err := unmarshalSetting(raw, key, &v); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(v, func(r string) bool { return !valid(r) }) {
+			return ssoRefusal{"bad_request", msg}
+		}
+		return nil
+	}
+}
+
+var passkeyRoles = roles(func(r string) bool { return user.Role(r).Valid() },
+	"passkey_required_roles may only list admin, staff or user")
+
+func siteShortName(key string, raw json.RawMessage) error {
+	var v string
+	if err := unmarshalSetting(raw, key, &v); err != nil || admin.ValidSiteShortName(v) != nil {
+		return ssoRefusal{"invalid_site_short_name",
+			"the home screen name can be at most 30 characters and cannot contain control or invisible characters"}
+	}
+	return nil
+}
+
+func ticketPrefix(_ string, raw json.RawMessage) error {
+	var prefix string
+	if err := json.Unmarshal(raw, &prefix); err != nil {
+		return ssoRefusal{"bad_request", "ticket prefix must be a string"}
+	}
+	if err := ticket.ValidateTrackingPrefix(prefix); err != nil {
+		return ssoRefusal{"invalid_ticket_prefix", "ticket prefix must be 1-8 characters, uppercase letters or digits only"}
+	}
+	return nil
+}
+
+// reopenTarget refuses only the two terminal statuses: an unknown or inactive
+// name falls back to New at read time.
+func reopenTarget(key string, raw json.RawMessage) error {
+	var name string
+	if err := unmarshalSetting(raw, key, &name); err != nil {
+		return err
+	}
+	if name == ticket.StatusNameResolved || name == ticket.StatusNameClosed {
+		return ssoRefusal{"invalid_reopen_target",
+			"the reopen target cannot be Resolved or Closed; choose New or an active custom status"}
+	}
+	return nil
+}
+
+// scannerAddress allows private addresses, unlike a webhook target: a ClamAV on
+// the same private network is the normal deployment.
+func scannerAddress(key string, raw json.RawMessage) error {
+	if err := refuseNullSetting(raw, key); err != nil {
+		return err
+	}
+	var addr string
+	if err := json.Unmarshal(raw, &addr); err != nil {
+		return ssoRefusal{"bad_request", "scanner address must be a string"}
+	}
+	if addr != "" && !validScannerAddr(addr) {
+		return ssoRefusal{"invalid_scanner_address",
+			`scanner address must look like "tcp://host:port" or "unix:///path/to/socket"`}
+	}
+	return nil
+}
+
+func allowedTypes(key string, raw json.RawMessage) error {
+	if err := refuseNullSetting(raw, key); err != nil {
+		return err
+	}
+	var types []string
+	if err := json.Unmarshal(raw, &types); err != nil {
+		return ssoRefusal{"bad_request", `allowed attachment types must be a JSON array of extension strings, e.g. [".pdf", ".png"]`}
+	}
+	for _, ext := range types {
+		if !attachmentExtPattern.MatchString(ext) {
+			return ssoRefusal{"invalid_allowed_types", fmt.Sprintf("%q is not an attachment extension: each entry is a leading dot "+
+				"followed by 1-16 lowercase letters or digits, e.g. \".pdf\"", ext)}
+		}
+	}
+	return nil
+}
+
+// allowedDomains: a value that is not a list of strings reads back as no list,
+// which lets every domain sign in. Entries must be ASCII to compare reliably.
+func allowedDomains(key string, raw json.RawMessage) error {
+	var domains []string
+	if err := unmarshalSetting(raw, key, &domains); err != nil {
+		return err
+	}
+	for _, d := range domains {
+		if strings.ContainsFunc(d, func(c rune) bool { return c >= 0x80 }) {
+			return ssoRefusal{"invalid_allowed_email_domains", allowedDomainRefusal(d)}
+		}
+	}
+	return nil
+}
+
+// The tables, in the order the keys are checked. They are split where a check
+// needs more than the key's own value (see handleUpdateSettings).
+var (
+	settingChecksFirst = []settingCheck{
+		{admin.KeySiteShortName, siteShortName},
+		{admin.KeyGuestSubmissionEnabled, boolean},
+		{admin.KeyGuestCCEnabled, boolean},
+		{admin.KeyTicketCCEnabled, boolean},
+		{admin.KeyTicketCCAttachmentsEnabled, boolean},
+	}
+	settingChecksBeforeMCP = []settingCheck{
+		{admin.KeyTicketPrefix, ticketPrefix},
+		// Zero and negative mean forever (admin.AuditRetentionDays).
+		{admin.KeyAuditRetentionDays, integer(func(d int) bool { return d <= admin.AuditRetentionMaxDays }, fmt.Sprintf(
+			"audit retention must be at most %d days (about a century); 0 or less keeps entries forever", admin.AuditRetentionMaxDays))},
+		// 0 would refuse everyone at once.
+		{admin.KeyPasswordRehashGraceDays, integer(func(d int) bool {
+			return d >= admin.PasswordRehashGraceMin && d <= admin.PasswordRehashGraceMax
+		}, fmt.Sprintf("password reset grace period must be between %d and %d days",
+			admin.PasswordRehashGraceMin, admin.PasswordRehashGraceMax))},
+		{admin.KeyClosedReopenPolicy, choice},
+		{admin.KeyAuditMaskRequesterNames, choice},
+		{admin.KeyStaffCanViewTicketChangeHistory, boolean},
+		{admin.KeyStaffCanViewFollowAudit, boolean},
+		{admin.KeyStaffCanCreateAPIKeys, boolean},
+		{admin.KeyUpdateCheckEnabled, boolean},
+		{admin.KeyPostUpgrade130Seen, boolean},
+		{admin.KeySLAAlertsEnabled, boolean},
+		{admin.KeyUsersShowItems, boolean},
+		{admin.KeyGuestsShowTypes, boolean},
+		{admin.KeyGuestsShowItems, boolean},
+		{admin.KeyMCPEnabled, boolean},
+	}
+	settingChecksBeforeMFARoles = []settingCheck{
+		{admin.KeyMFAEnabled, boolean},
+		{admin.KeyTicketScopeEnforced, boolean},
+		{admin.KeySLAEnabled, boolean},
+		{admin.KeySelfSignupEnabled, boolean},
+		{admin.KeyOpenRegistrationEnabled, boolean},
+		{admin.KeySAMLEnabled, boolean},
+		{admin.KeyReopenWindowDays, integer(func(d int) bool { return d >= 0 }, "reopen_window_days must be 0 or more")},
+	}
+	settingChecksBeforeSizes = []settingCheck{
+		// A requester has no queues to be available from (#676).
+		{admin.KeyAvailableQueueRoles, roles(func(r string) bool { return r == "admin" || r == "staff" },
+			"available_queue_roles may list only admin and staff")},
+		{admin.KeyReopenTargetStatusName, reopenTarget},
+		{admin.KeyAPIKeyMaxLifetimeYears, integer(admin.ValidAPIKeyMaxLifetime,
+			"api_key_max_lifetime_years must be 1, 2, 3, 4 or 5 years, or -1 for no limit")},
+	}
+	settingChecksBeforeReputation = []settingCheck{
+		between(admin.KeyGuestAttachmentMaxPerTicket, admin.ValidGuestAttachmentMaxPerTicket,
+			admin.GuestAttachmentMaxPerTicketMin, admin.GuestAttachmentMaxPerTicketMax),
+		between(admin.KeyGuestAttachmentUploadsPerHour, admin.ValidGuestAttachmentUploadsPerHour,
+			admin.GuestAttachmentUploadsPerHourMin, admin.GuestAttachmentUploadsPerHourMax),
+		between(admin.KeyTicketCCMaxPerTicket, admin.ValidTicketCCMaxPerTicket,
+			admin.TicketCCMaxPerTicketMin, admin.TicketCCMaxPerTicketMax),
+		between(admin.KeyTicketCCAddsPerHour, admin.ValidTicketCCAddsPerHour,
+			admin.TicketCCAddsPerHourMin, admin.TicketCCAddsPerHourMax),
+		between(admin.KeyTicketCCNewPerAddressPerDay, admin.ValidTicketCCNewPerAddressPerDay,
+			admin.TicketCCNewPerAddressPerDayMin, admin.TicketCCNewPerAddressPerDayMax),
+		between(admin.KeyTicketCCGuestAddsPerDay, admin.ValidTicketCCGuestAddsPerDay,
+			admin.TicketCCGuestAddsPerDayMin, admin.TicketCCGuestAddsPerDayMax),
+		{admin.KeyGuestAttachmentsEnabled, boolean},
+		{admin.KeyAttachmentScanPolicy, choice},
+		{admin.KeyAttachmentScanAddress, scannerAddress},
+		{admin.KeyAttachmentInfectedHandling, choice},
+		{admin.KeyAttachmentMismatchHandling, choice},
+	}
+	// After validateReputationConfig, so a provider that is on keeps refusing its
+	// key under invalid_reputation_config.
+	settingChecksLast = []settingCheck{
+		{admin.KeySiteName, text},
+		{admin.KeyOIDCRedirectURL, text},
+		{admin.KeyAttachmentReputationVirusTotalKey, text},
+		{admin.KeyAttachmentReputationMetaDefenderKey, text},
+		{admin.KeyAttachmentReputationPolySwarmKey, text},
+		{admin.KeyAttachmentReputationRefresh, choice},
+		{admin.KeySAMLMFAProfile, choice},
+		{admin.KeyOIDCMFAProfile, choice},
+		{admin.KeyStaffEmailAssignedOverride, choice},
+		{admin.KeyStaffEmailActivityOverride, choice},
+		{admin.KeyStaffEmailGroupOverride, choice},
+		{admin.KeyStaffEmailSLAOverride, choice},
+		{admin.KeyAttachmentAllowedTypes, allowedTypes},
+		{admin.KeyAllowedEmailDomains, allowedDomains},
+	}
+)
+
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// No setting is writable by a machine credential (C-04). Until 1.3.0 only
 	// the keys that decide who may authenticate were refused, and a key could
@@ -379,47 +617,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The home screen name (#708): what a phone prints under the icon. Any
-	// string up to 30 characters without control or invisible characters; empty means "use
-	// the site name". A number, a boolean or null is refused rather than stored
-	// to be read back as empty.
-	if raw, ok := body[admin.KeySiteShortName]; ok {
-		var v string
-		if err := unmarshalSetting(raw, admin.KeySiteShortName, &v); err != nil || admin.ValidSiteShortName(v) != nil {
-			Error(w, http.StatusBadRequest, "invalid_site_short_name",
-				"the home screen name can be at most 30 characters and cannot contain control or invisible characters")
-			return
-		}
-	}
-
-	// guest_submission_enabled decides whether anonymous people on the
-	// internet can file tickets into this instance, and — since the category
-	// catalogue stopped being anonymous (see requireSignedInOrGuestsEnabled
-	// in server.go) — also whether that catalogue is readable without a
-	// session. It had no validation case at all: a JSON string, a number, or
-	// the literal null was accepted and read back as false by GetBool's own
-	// silent fallback, the same "accepted and then ignored" shape this
-	// handler refuses everywhere else. unmarshalSetting is what the #304
-	// round found necessary for the identical shape on the SSO keys — null
-	// unmarshals into a bool as a silent no-op, not an error, so a bare type
-	// check alone would still miss it. See #177.
-	if raw, ok := body[admin.KeyGuestSubmissionEnabled]; ok {
-		var enabled bool
-		if err := unmarshalSetting(raw, "guest_submission_enabled", &enabled); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-	// The copy-recipient switches (1.3.0) are JSON booleans, checked for the same
-	// reason: a string or null stored would read as off with no word said.
-	for _, key := range []string{admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled} {
-		if raw, ok := body[key]; ok {
-			var on bool
-			if err := unmarshalSetting(raw, key, &on); err != nil {
-				handleError(w, err)
-				return
-			}
-		}
+	if refuseSettings(w, body, settingChecksFirst) {
+		return
 	}
 
 	// Signup, guest submission and copy recipients all end in an email: the
@@ -458,134 +657,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Validate before writing anything. ticket.go documents the prefix as
-	// "enforced where the setting is saved rather than where a ticket is
-	// created" — nothing enforced it, so an invalid prefix was accepted with a
-	// 204 and then silently ignored at mint time in favour of the default. The
-	// admin's setting simply did nothing, and nothing ever said so.
-	if raw, ok := body[admin.KeyTicketPrefix]; ok {
-		var prefix string
-		if err := json.Unmarshal(raw, &prefix); err != nil {
-			Error(w, http.StatusBadRequest, "bad_request", "ticket prefix must be a string")
-			return
-		}
-		if err := ticket.ValidateTrackingPrefix(prefix); err != nil {
-			Error(w, http.StatusBadRequest, "invalid_ticket_prefix",
-				"ticket prefix must be 1-8 characters, uppercase letters or digits only")
-			return
-		}
-	}
-
-	// Retention decides how long evidence is kept, so a value that is
-	// accepted and then ignored is the worst case of the rule below: an
-	// operator who types "90" and gets a silent fallback believes they have a
-	// 90-day window and has an unbounded table.
-	//
-	// unmarshalSetting, not a bare json.Unmarshal: the bare form treats the
-	// literal null as a no-op that returns no error, so {"audit_retention_days":
-	// null} answered 204 and silently turned a configured 30-day window into
-	// "forever". That is the third time this repo has shipped that shape —
-	// #177 and #304 were the first two, and this helper exists because of
-	// them. Using it was the whole point of it existing.
-	//
-	// Zero and negative ARE valid and mean forever (admin.AuditRetentionDays).
-	// What is refused is a value that is not a number, and a value so large
-	// that it wraps.
-	if raw, ok := body[admin.KeyAuditRetentionDays]; ok {
-		var days int
-		if err := unmarshalSetting(raw, "audit_retention_days", &days); err != nil {
-			handleError(w, err)
-			return
-		}
-		if days > admin.AuditRetentionMaxDays {
-			Error(w, http.StatusBadRequest, "bad_request", fmt.Sprintf(
-				"audit retention must be at most %d days (about a century); 0 or less keeps entries forever",
-				admin.AuditRetentionMaxDays))
-			return
-		}
-	}
-
-	// How many days an old password hash keeps working (#453). A value the
-	// reader would replace with the default is refused instead, so the number
-	// an admin typed is the number in force. 0 would refuse everyone at once.
-	if raw, ok := body[admin.KeyPasswordRehashGraceDays]; ok {
-		var days int
-		if err := unmarshalSetting(raw, "password_rehash_grace_days", &days); err != nil {
-			handleError(w, err)
-			return
-		}
-		if days < admin.PasswordRehashGraceMin || days > admin.PasswordRehashGraceMax {
-			Error(w, http.StatusBadRequest, "bad_request", fmt.Sprintf(
-				"password reset grace period must be between %d and %d days",
-				admin.PasswordRehashGraceMin, admin.PasswordRehashGraceMax))
-			return
-		}
-	}
-
-	// Who may force-reopen a Closed ticket (#349). The reader falls back to
-	// "off", so a typo would leave an operator who just opened this up
-	// believing Closed tickets can be reopened — safe, and baffling. Refused by
-	// name instead, and null with it.
-	if refuseChoice(w, body, admin.KeyClosedReopenPolicy) {
+	if refuseSettings(w, body, settingChecksBeforeMCP) {
 		return
-	}
-
-	// Requester-name masking (#362): one of three values. The reader falls
-	// back to "everywhere", so a typo would leave an operator who meant to
-	// narrow it believing they had; refused by name instead, and null too.
-	if refuseChoice(w, body, admin.KeyAuditMaskRequesterNames) {
-		return
-	}
-
-	// The diff toggle is a bool and nothing else, null included.
-	if raw, ok := body[admin.KeyStaffCanViewTicketChangeHistory]; ok {
-		var on bool
-		if err := unmarshalSetting(raw, "staff_can_view_ticket_change_history", &on); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// And the follow-entries toggle (#441).
-	if raw, ok := body[admin.KeyStaffCanViewFollowAudit]; ok {
-		var on bool
-		if err := unmarshalSetting(raw, "staff_can_view_follow_audit", &on); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// And the staff API-key toggle (#450). A bool and nothing else: a string
-	// "false" would read back as off, and a JSON null as off too.
-	if raw, ok := body[admin.KeyStaffCanCreateAPIKeys]; ok {
-		var on bool
-		if err := unmarshalSetting(raw, "staff_can_create_api_keys", &on); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// The update check (#170), the post-upgrade wizard's seen flag and the SLA
-	// alerts switch (#670): booleans and nothing else. A string "true", a number
-	// or an object would be stored and read back as off, so the operator would
-	// believe they had chosen.
-	//
-	// The three #711 switches are the same: a string "true" would read back as
-	// off, and the administrator would believe they had opened the form.
-	for _, key := range []string{
-		admin.KeyUpdateCheckEnabled, admin.KeyPostUpgrade130Seen, admin.KeySLAAlertsEnabled,
-		admin.KeyUsersShowItems, admin.KeyGuestsShowTypes, admin.KeyGuestsShowItems,
-		// A stored string would be unreadable, and MCP answers 500 to a setting it
-		// cannot read (it will not guess whether it is on).
-		admin.KeyMCPEnabled,
-	} {
-		if raw, ok := body[key]; ok {
-			var on bool
-			if err := unmarshalSetting(raw, key, &on); err != nil {
-				handleError(w, err)
-				return
-			}
-		}
 	}
 
 	// MCP connections: the switch and where an assistant may be sent back to.
@@ -593,30 +666,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The older keys, which took any JSON until now: a string "true" or a null
-	// reads back as off, so the administrator would believe they had chosen.
-	for _, key := range []string{
-		admin.KeyMFAEnabled, admin.KeyTicketScopeEnforced, admin.KeySLAEnabled,
-		admin.KeySelfSignupEnabled, admin.KeyOpenRegistrationEnabled, admin.KeySAMLEnabled,
-	} {
-		if raw, ok := body[key]; ok {
-			var on bool
-			if err := unmarshalSetting(raw, key, &on); err != nil {
-				handleError(w, err)
-				return
-			}
-		}
-	}
-	if raw, ok := body[admin.KeyReopenWindowDays]; ok {
-		var days int
-		if err := unmarshalSetting(raw, admin.KeyReopenWindowDays, &days); err != nil {
-			handleError(w, err)
-			return
-		}
-		if days < 0 {
-			Error(w, http.StatusBadRequest, "bad_request", "reopen_window_days must be 0 or more")
-			return
-		}
+	if refuseSettings(w, body, settingChecksBeforeMFARoles) {
+		return
 	}
 	if raw, ok := body[admin.KeyMFAEnforcedRoles]; ok {
 		var roles []string
@@ -641,74 +692,19 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// The same list shape, with the elements checked: a role no account holds
-	// would be accepted and silently do nothing, and the administrator would
-	// believe a requirement was in force (#616c).
 	if raw, ok := body[admin.KeyPasskeyRequiredRoles]; ok {
-		var roles []string
-		if err := unmarshalSetting(raw, admin.KeyPasskeyRequiredRoles, &roles); err != nil {
-			handleError(w, err)
+		if refuseSettings(w, body, []settingCheck{{admin.KeyPasskeyRequiredRoles, passkeyRoles}}) {
 			return
 		}
-		for _, role := range roles {
-			if !user.Role(role).Valid() {
-				Error(w, http.StatusBadRequest, "bad_request",
-					"passkey_required_roles may only list admin, staff or user")
-				return
-			}
-		}
+		var roles []string
+		_ = json.Unmarshal(raw, &roles) // checked just above
 		if err := s.refusePasskeySelfLockout(r.Context(), authmw.GetActor(r), roles); err != nil {
 			handleError(w, err)
 			return
 		}
 	}
-	// Who may open the Available view (#676). A JSON array of role names; only
-	// admin and staff, since a requester has no queues to be available from.
-	if raw, ok := body[admin.KeyAvailableQueueRoles]; ok {
-		var roles []string
-		if err := unmarshalSetting(raw, admin.KeyAvailableQueueRoles, &roles); err != nil {
-			handleError(w, err)
-			return
-		}
-		for _, role := range roles {
-			if role != "admin" && role != "staff" {
-				Error(w, http.StatusBadRequest, "bad_request",
-					"available_queue_roles may list only admin and staff")
-				return
-			}
-		}
-	}
-	if raw, ok := body[admin.KeyReopenTargetStatusName]; ok {
-		var name string
-		if err := unmarshalSetting(raw, admin.KeyReopenTargetStatusName, &name); err != nil {
-			handleError(w, err)
-			return
-		}
-		// Reopening into the terminal statuses is not reopening. Only these two
-		// names are refused: an unknown or inactive name falls back to New at
-		// read time, and refusing it here would answer before the NUL checks.
-		if name == ticket.StatusNameResolved || name == ticket.StatusNameClosed {
-			Error(w, http.StatusBadRequest, "invalid_reopen_target",
-				"the reopen target cannot be Resolved or Closed; choose New or an active custom status")
-			return
-		}
-	}
-
-	// The key lifetime (#450): exactly one of the slider's six stops, 1 to 5
-	// years or -1 for Never. 0 and 6 are refused, not clamped, because the
-	// reader would replace them with the default of 2 and the number an
-	// administrator typed would not be the number in force.
-	if raw, ok := body[admin.KeyAPIKeyMaxLifetimeYears]; ok {
-		var years int
-		if err := unmarshalSetting(raw, "api_key_max_lifetime_years", &years); err != nil {
-			handleError(w, err)
-			return
-		}
-		if !admin.ValidAPIKeyMaxLifetime(years) {
-			Error(w, http.StatusBadRequest, "bad_request",
-				"api_key_max_lifetime_years must be 1, 2, 3, 4 or 5 years, or -1 for no limit")
-			return
-		}
+	if refuseSettings(w, body, settingChecksBeforeSizes) {
+		return
 	}
 
 	// The per-file limit (#673), 1 to 100 MB. Refused rather than clamped, for
@@ -748,99 +744,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	for _, c := range []struct {
-		key    string
-		valid  func(int) bool
-		lo, hi int
-	}{
-		{admin.KeyGuestAttachmentMaxPerTicket, admin.ValidGuestAttachmentMaxPerTicket,
-			admin.GuestAttachmentMaxPerTicketMin, admin.GuestAttachmentMaxPerTicketMax},
-		{admin.KeyGuestAttachmentUploadsPerHour, admin.ValidGuestAttachmentUploadsPerHour,
-			admin.GuestAttachmentUploadsPerHourMin, admin.GuestAttachmentUploadsPerHourMax},
-		{admin.KeyTicketCCMaxPerTicket, admin.ValidTicketCCMaxPerTicket,
-			admin.TicketCCMaxPerTicketMin, admin.TicketCCMaxPerTicketMax},
-		{admin.KeyTicketCCAddsPerHour, admin.ValidTicketCCAddsPerHour,
-			admin.TicketCCAddsPerHourMin, admin.TicketCCAddsPerHourMax},
-		{admin.KeyTicketCCNewPerAddressPerDay, admin.ValidTicketCCNewPerAddressPerDay,
-			admin.TicketCCNewPerAddressPerDayMin, admin.TicketCCNewPerAddressPerDayMax},
-		{admin.KeyTicketCCGuestAddsPerDay, admin.ValidTicketCCGuestAddsPerDay,
-			admin.TicketCCGuestAddsPerDayMin, admin.TicketCCGuestAddsPerDayMax},
-	} {
-		raw, ok := body[c.key]
-		if !ok {
-			continue
-		}
-		var n int
-		if err := unmarshalSetting(raw, c.key, &n); err != nil {
-			handleError(w, err)
-			return
-		}
-		if !c.valid(n) {
-			Error(w, http.StatusBadRequest, "bad_request",
-				fmt.Sprintf("%s must be between %d and %d", c.key, c.lo, c.hi))
-			return
-		}
-	}
-	if raw, ok := body[admin.KeyGuestAttachmentsEnabled]; ok {
-		var on bool
-		if err := unmarshalSetting(raw, admin.KeyGuestAttachmentsEnabled, &on); err != nil {
-			handleError(w, err)
-			return
-		}
-	}
-
-	// Same reasoning as the prefix above: a value that is accepted and then
-	// ignored is worse than a refusal, and here the ignored value is a
-	// security control. An unrecognised policy falls back to "required", so a
-	// typo would silently refuse every upload rather than disable scanning —
-	// safe, but baffling. Refusing it says what is wrong instead.
-	if refuseChoice(w, body, admin.KeyAttachmentScanPolicy) {
-		return
-	}
-
-	// The scanner address is a network target an operator supplies, so it goes
-	// through the same guard as webhook targets — with one deliberate
-	// difference: private addresses are ALLOWED here. A ClamAV on the same
-	// private network is the normal deployment, exactly as for a self-hosted
-	// identity provider, and refusing it would break the default compose file.
-	// What is checked is that it is a well-formed address of a scheme we can
-	// dial, so a typo fails at save time rather than at the first upload.
-	if raw, ok := body[admin.KeyAttachmentScanAddress]; ok {
-		if err := refuseNullSetting(raw, admin.KeyAttachmentScanAddress); err != nil {
-			handleError(w, err)
-			return
-		}
-		var addr string
-		if err := json.Unmarshal(raw, &addr); err != nil {
-			Error(w, http.StatusBadRequest, "bad_request", "scanner address must be a string")
-			return
-		}
-		if addr != "" && !validScannerAddr(addr) {
-			Error(w, http.StatusBadRequest, "invalid_scanner_address",
-				`scanner address must look like "tcp://host:port" or "unix:///path/to/socket"`)
-			return
-		}
-	}
-
-	// And what happens to an upload the scanner calls infected. The reader
-	// falls back to "refuse", so a typo here would quietly refuse malware an
-	// infosec team had deliberately asked to keep — safe, and baffling for
-	// exactly the operator who went looking for this setting.
-	if refuseChoice(w, body, admin.KeyAttachmentInfectedHandling) {
-		return
-	}
-
-	// And what happens to a file whose content contradicts its name. Same
-	// reasoning as the setting above, which this deliberately mirrors: the
-	// reader falls back to "refuse", so a typo would quietly go on refusing
-	// the mislabelled files a triage team had just asked to keep — safe, and
-	// baffling for exactly the operator who went looking for this setting.
-	//
-	// "quarantine" is the value most likely to be typed here by mistake,
-	// because it is the other setting's word, and it is refused rather than
-	// charitably read as "wrap": guessing at intent is how an operator ends
-	// up with a policy nobody wrote.
-	if refuseChoice(w, body, admin.KeyAttachmentMismatchHandling) {
+	if refuseSettings(w, body, settingChecksBeforeReputation) {
 		return
 	}
 
@@ -857,99 +761,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Text settings that took any JSON: null or an object reads back as empty.
-	// "" stays valid and clears. After validateReputationConfig, so a provider
-	// that is on keeps refusing its key under invalid_reputation_config.
-	for _, key := range []string{
-		admin.KeySiteName, admin.KeyOIDCRedirectURL,
-		admin.KeyAttachmentReputationVirusTotalKey, admin.KeyAttachmentReputationMetaDefenderKey,
-		admin.KeyAttachmentReputationPolySwarmKey,
-	} {
-		if raw, ok := body[key]; ok {
-			var v string
-			if err := unmarshalSetting(raw, key, &v); err != nil {
-				handleError(w, err)
-				return
-			}
-		}
-	}
-
-	// And how often a stored verdict is re-checked. The reader falls back to
-	// biweekly, so a typo would leave an operator who chose "never" to save
-	// quota still spending it, or one who chose "weekly" reading a verdict a
-	// fortnight old — and in both cases the page looks exactly as it should.
-	if refuseChoice(w, body, admin.KeyAttachmentReputationRefresh) {
+	if refuseSettings(w, body, settingChecksLast) {
 		return
-	}
-
-	// Which classes a SAML sign-in may say MFA with (#538). The reader falls
-	// back to none, so a typo would leave an administrator who meant to
-	// recognise their provider's MFA believing they had; refused by name instead.
-	if refuseChoice(w, body, admin.KeySAMLMFAProfile) {
-		return
-	}
-
-	// The same for an OIDC provider's amr and acr values.
-	if refuseChoice(w, body, admin.KeyOIDCMFAProfile) {
-		return
-	}
-
-	// The staff-email overrides (#441). A typo would be read as "leave it to
-	// the user", so an administrator who meant to force a switch off would
-	// believe they had; refused by name instead. The fourth is the SLA switch (#670).
-	for _, key := range []string{admin.KeyStaffEmailAssignedOverride, admin.KeyStaffEmailActivityOverride, admin.KeyStaffEmailGroupOverride, admin.KeyStaffEmailSLAOverride} {
-		if refuseChoice(w, body, key) {
-			return
-		}
-	}
-
-	// What this instance accepts as an attachment. Same reasoning again, and
-	// here the ignored value decides what the deployment will hold: an
-	// operator who types "exe" instead of ".exe" and sees a 204 has been told
-	// their instance now takes executables when it does not.
-	//
-	// The whole write is refused rather than the bad entry dropped, because a
-	// list silently missing one of its entries is the same lie in a quieter
-	// form.
-	if raw, ok := body[admin.KeyAttachmentAllowedTypes]; ok {
-		if err := refuseNullSetting(raw, admin.KeyAttachmentAllowedTypes); err != nil {
-			handleError(w, err)
-			return
-		}
-		var types []string
-		if err := json.Unmarshal(raw, &types); err != nil {
-			Error(w, http.StatusBadRequest, "bad_request",
-				`allowed attachment types must be a JSON array of extension strings, e.g. [".pdf", ".png"]`)
-			return
-		}
-		for _, ext := range types {
-			if !attachmentExtPattern.MatchString(ext) {
-				Error(w, http.StatusBadRequest, "invalid_allowed_types",
-					fmt.Sprintf("%q is not an attachment extension: each entry is a leading dot "+
-						"followed by 1-16 lowercase letters or digits, e.g. \".pdf\"", ext))
-				return
-			}
-		}
-	}
-
-	// A value that is not a list of strings reads back as no list, which lets
-	// every domain sign in, so it is refused. Entries must be ASCII, so that
-	// they compare reliably. Refused at save rather than silently inert.
-	if raw, ok := body[admin.KeyAllowedEmailDomains]; ok {
-		var domains []string
-		if err := unmarshalSetting(raw, admin.KeyAllowedEmailDomains, &domains); err != nil {
-			handleError(w, err)
-			return
-		}
-		for _, d := range domains {
-			for i := 0; i < len(d); i++ {
-				if d[i] >= 0x80 {
-					Error(w, http.StatusBadRequest, "invalid_allowed_email_domains",
-						allowedDomainRefusal(d))
-					return
-				}
-			}
-		}
 	}
 
 	// Routing fallbacks (#447). These used to be saved as given and read back
@@ -1711,7 +1524,7 @@ func (s *Server) originRefusals(now time.Time) []originRefusedWarning {
 }
 
 // webhooksWithShortSecret lists the hooks whose stored secret is non-empty and
-// under warnShortSecretRunes characters (runes, not bytes, as everywhere
+// under minWebhookSecretRunes characters (runes, not bytes, as everywhere
 // a secret's length is judged).
 func (s *Server) webhooksWithShortSecret(ctx context.Context) []shortSecretWebhook {
 	out := []shortSecretWebhook{}
@@ -1727,7 +1540,7 @@ func (s *Server) webhooksWithShortSecret(ctx context.Context) []shortSecretWebho
 		return out
 	}
 	for _, h := range hooks {
-		if h.Secret == "" || utf8.RuneCountInString(h.Secret) >= warnShortSecretRunes {
+		if h.Secret == "" || utf8.RuneCountInString(h.Secret) >= minWebhookSecretRunes {
 			continue
 		}
 		host := ""
@@ -1738,13 +1551,6 @@ func (s *Server) webhooksWithShortSecret(ctx context.Context) []shortSecretWebho
 	}
 	return out
 }
-
-// warnShortSecretRunes is the shortest secret a webhook may be given since
-// 1.3.0 (C-15, 400 secret_too_short). It is the same number as
-// minWebhookSecretRunes in handler_admin_credentials.go (WP-G), which enforces
-// it when a secret is set; defined here so this file does not depend on that
-// one. A later cleanup can unify the two.
-const warnShortSecretRunes = 16
 
 type reopenTargetStatus struct {
 	// Inactive is true when the setting names an existing, deactivated status.
