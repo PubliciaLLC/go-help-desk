@@ -82,6 +82,17 @@ describe('Exempting an administrator from the allowed-domain list', () => {
     await waitFor(() => expect(put).toHaveBeenCalledWith('/admin/users/u-2/domain-exemption', { exempt: false }))
   })
 
+  // The help text sends an administrator to the list, so it must name the
+  // place the list is edited, and link to it.
+  it('names the place the list is, and links to it', async () => {
+    mockApi()
+    renderWithQuery(<UserDetailPage />)
+    await screen.findByRole('checkbox', { name: LABEL })
+    const link = screen.getByRole('link', { name: 'Admin → System → Authentication → Allowed email domains' })
+    expect(link.getAttribute('href')).toBe('/admin/settings/authentication')
+    expect(screen.queryByText(/Settings → Authentication → Allowed domains/)).toBeNull()
+  })
+
   it.each(['staff', 'user'])('is not offered for a %s account', async (role) => {
     mockApi({ role })
     renderWithQuery(<UserDetailPage />)

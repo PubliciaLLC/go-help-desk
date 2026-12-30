@@ -7,6 +7,7 @@ import { OIDCSettingsSection } from '@/pages/admin/settings/sections/OIDCSetting
 import { MFASection } from '@/pages/admin/settings/sections/MFASection'
 import { PasswordsSection } from '@/pages/admin/settings/sections/PasswordsSection'
 import { APIKeysSettingsSection } from '@/pages/admin/settings/sections/APIKeysSettingsSection'
+import { AllowedDomainsSection } from '@/pages/admin/settings/sections/AllowedDomainsSection'
 import { RegistrationSection } from '@/pages/admin/settings/sections/RegistrationSection'
 import { MCPSection } from '@/pages/admin/settings/sections/MCPSection'
 import { MCPConnectionsSection } from '@/pages/admin/settings/sections/MCPConnectionsSection'
@@ -27,6 +28,7 @@ export function AuthenticationSettingsPage() {
       <div className="space-y-6">
         <SAMLSettingsSection draft={draft} />
         <OIDCSettingsSection draft={draft} />
+        <AllowedDomainsSection draft={draft} />
         <MFASection draft={draft} />
         <PasswordsSection draft={draft} />
         <APIKeysSettingsSection draft={draft} />
