@@ -53,7 +53,7 @@ func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (group.Group, error) 
 }
 
 func (s *Store) Update(ctx context.Context, g group.Group, actor *uuid.UUID) error {
-	return s.inTx(ctx, "updating group", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		cur, err := lockGroup(ctx, q, g.ID)
 		if err != nil {
 			return err
@@ -295,7 +295,7 @@ func isGroupScopeTypeCategoryFKViolation(err error) bool {
 // meantime is seen. The database's RESTRICT (000081) refuses a delete a ticket
 // still holds, and that is mapped to the same answer.
 func (s *Store) Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) error {
-	return s.inTx(ctx, "deleting group", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		cur, err := lockGroup(ctx, q, id)
 		if err != nil {
 			return err

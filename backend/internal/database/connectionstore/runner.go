@@ -3,10 +3,9 @@ package connectionstore
 import (
 	"context"
 	"database/sql"
-	"fmt"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
@@ -33,19 +32,5 @@ func NewRunner(db *sql.DB) *Runner { return &Runner{db: db} }
 // delete of its connection for one; fn then runs again from the start, so it
 // must keep nothing from an attempt that was rolled back.
 func (r *Runner) InTx(ctx context.Context, fn func(connection.Store, audit.Store) error) error {
-	return dbretry.Do(ctx, nil, func() error {
-		tx, err := r.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }() // a no-op once committed
-		q := dbgen.New(tx)
-		if err := fn(New(q), auditstore.New(q)); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing transaction: %w", err)
-		}
-		return nil
-	})
+	return database.InTxRetry(ctx, r.db, dbgen.New(r.db), func(q *dbgen.Queries) error { return fn(New(q), auditstore.New(q)) })
 }
