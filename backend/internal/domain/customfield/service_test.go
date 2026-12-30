@@ -18,12 +18,11 @@ import (
 // contract the real store now has (#418): deleting an id that names nothing
 // returns an error wrapping ErrNotFound.
 type fakeStore struct {
-	defs           map[uuid.UUID]customfield.FieldDef
-	assignments    map[uuid.UUID]customfield.Assignment
-	values         map[[2]uuid.UUID]string
-	audit          []audit.Entry // what the store was asked to write with each change
-	lockedWrites   int           // calls to SetValues, the path that locks the definitions
-	unlockedWrites int           // calls to UpsertValue and DeleteValue, which do not
+	defs         map[uuid.UUID]customfield.FieldDef
+	assignments  map[uuid.UUID]customfield.Assignment
+	values       map[[2]uuid.UUID]string
+	audit        []audit.Entry // what the store was asked to write with each change
+	lockedWrites int           // calls to SetValues, the path that locks the definitions
 }
 
 func newFakeStore() *fakeStore {
@@ -164,16 +163,6 @@ func (f *fakeStore) DeleteAssignment(_ context.Context, id uuid.UUID, entry func
 	}
 	f.audit = append(f.audit, entry(a, f.info(a)))
 	delete(f.assignments, id)
-	return nil
-}
-func (f *fakeStore) UpsertValue(_ context.Context, t, d uuid.UUID, v string) error {
-	f.unlockedWrites++
-	f.values[[2]uuid.UUID{t, d}] = v
-	return nil
-}
-func (f *fakeStore) DeleteValue(_ context.Context, t, d uuid.UUID) error {
-	f.unlockedWrites++
-	delete(f.values, [2]uuid.UUID{t, d})
 	return nil
 }
 func (f *fakeStore) ListValuesForTicket(_ context.Context, ticketID uuid.UUID) ([]customfield.TicketFieldValue, error) {
@@ -893,7 +882,6 @@ func TestWriteValues_TakesTheLockedPath(t *testing.T) {
 	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: "SN-1"}))
 	require.NoError(t, svc.WriteValues(ctx, ticket, map[uuid.UUID]string{def.ID: ""}))
 	require.Equal(t, 2, store.lockedWrites, "a set and a clear both go through SetValues")
-	require.Zero(t, store.unlockedWrites, "nothing is written without the lock")
 }
 
 // Two keys that spell one field id differently (case) cannot both be honoured,

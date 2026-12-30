@@ -70,16 +70,6 @@ VALUES ($1, $2, $3, $4, $5, $6);
 -- record carries the same filter.
 SELECT * FROM sla_records WHERE ticket_id = $1 AND superseded_at IS NULL;
 
--- name: UpdateSLARecord :exec
--- Deprecated: every SLA write is keyed by record id since #623, and this one is
--- keyed by ticket. It is a full-row read-modify-write with no production caller;
--- a write computed from a record read earlier must be addressed to that record
--- (see SetSLAFirstResponse, StampSLABreaches). Kept, not removed.
-UPDATE sla_records
-SET first_response_at = $2, resolved_at = $3,
-    response_breached_at = $4, resolution_breached_at = $5
-WHERE ticket_id = $1 AND superseded_at IS NULL;
-
 -- name: SetSLAFirstResponse :execrows
 -- Addressed by the RECORD's id, not the ticket's (#623). The caller read that
 -- record, computed its elapsed time from its clock and its targets from its
@@ -98,7 +88,7 @@ WHERE ticket_id = $1 AND superseded_at IS NULL;
 -- writes first_response_at / response_elapsed_at_met_seconds /
 -- response_breached_at, and only while each is still NULL, so it cannot race
 -- with StampSLABreaches clobbering a breach stamp the way a full-row
--- UpdateSLARecord read-then-write could (see CLAUDE.md). Idempotent for the
+-- read-then-write could. Idempotent for the
 -- same reason: a retried call finds every column already set and changes
 -- nothing.
 --
