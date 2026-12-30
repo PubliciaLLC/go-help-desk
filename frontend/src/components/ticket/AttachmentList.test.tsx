@@ -118,6 +118,13 @@ describe('which row an attachment gets', () => {
     expect(screen.getByText(/PNG/i)).toBeDefined()
   })
 
+  it('shows no reputation line and no check-again button for a quarantined file never asked about', () => {
+    renderWithQuery(<AttachmentList ticketId="tk-1" attachments={[infected({ reputation: null })]} />)
+
+    expect(screen.queryByText(/reputation/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: /check again/i })).toBeNull()
+  })
+
   it('keeps the two apart in one list', () => {
     renderWithQuery(
       <AttachmentList ticketId="tk-1" attachments={[attachment(), infected(), mismatched({ id: 'att-odd' })]} />,
