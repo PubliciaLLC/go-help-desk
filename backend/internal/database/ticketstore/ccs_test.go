@@ -289,7 +289,7 @@ func TestGuestToken_RotatingTheGuestsLinkLeavesCCLinks(t *testing.T) {
 	require.NoError(t, ts.CreateGuestToken(ctx, uuid.New(), tk.ID, "guest-old", exp))
 	require.NoError(t, ts.CreateCCGuestToken(ctx, uuid.New(), tk.ID, cc.ID, "cc-link", exp))
 
-	require.NoError(t, ts.DeleteGuestTokensForTicket(ctx, tk.ID))
+	require.NoError(t, ts.DeleteGuestTokensForTicket(ctx, tk.ID, time.Time{}))
 
 	_, _, err = ts.TicketAndCCByGuestToken(ctx, "guest-old")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "the guest's rotated link is dead")
@@ -314,7 +314,7 @@ func TestGuestToken_RotatingACCLinkLeavesTheGuestsAndOtherCCs(t *testing.T) {
 	require.NoError(t, ts.CreateCCGuestToken(ctx, uuid.New(), tk.ID, a.ID, "a-old", exp))
 	require.NoError(t, ts.CreateCCGuestToken(ctx, uuid.New(), tk.ID, b.ID, "b-link", exp))
 
-	require.NoError(t, ts.DeleteCCGuestTokens(ctx, a.ID))
+	require.NoError(t, ts.DeleteCCGuestTokens(ctx, a.ID, time.Time{}))
 
 	_, _, err := ts.TicketAndCCByGuestToken(ctx, "a-old")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "a's rotated link is dead")

@@ -1260,21 +1260,30 @@ func classificationFault(err error) error {
 // refusal: an archived item keeps the type, an archived type keeps the category
 // alone. A level the original does not hold is simply not carried. With the
 // settings off that is what it always was for the levels the requester sees.
-func (s *Server) followUpKeep(ctx context.Context, orig ticket.Ticket, lv catalogue.Levels) catalogue.Levels {
+// A lookup that fails is a fault, not an archived level.
+func (s *Server) followUpKeep(ctx context.Context, orig ticket.Ticket, lv catalogue.Levels) (catalogue.Levels, error) {
 	keep := lv
 	if orig.TypeID == nil {
 		keep.Types, keep.Items = false, false
-		return keep
+		return keep, nil
 	}
-	if ty, err := s.categories.GetType(ctx, *orig.TypeID); err != nil || !ty.Active {
-		return catalogue.Levels{}
+	ty, err := s.categories.GetType(ctx, *orig.TypeID)
+	if err != nil && !errors.Is(err, category.ErrNotFound) {
+		return catalogue.Levels{}, classificationFault(err)
+	}
+	if err != nil || !ty.Active {
+		return catalogue.Levels{}, nil
 	}
 	if orig.ItemID != nil {
-		if it, err := s.categories.GetItem(ctx, *orig.ItemID); err != nil || !it.Active {
+		it, err := s.categories.GetItem(ctx, *orig.ItemID)
+		if err != nil && !errors.Is(err, category.ErrNotFound) {
+			return catalogue.Levels{}, classificationFault(err)
+		}
+		if err != nil || !it.Active {
 			keep.Items = false
 		}
 	}
-	return keep
+	return keep, nil
 }
 
 // requesterClassificationOpen is the creation rule a requester is held to for a

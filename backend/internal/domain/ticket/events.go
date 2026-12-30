@@ -90,6 +90,17 @@ func statusChanges(oldStatusID, newStatusID uuid.UUID) []notification.Change {
 	return []notification.Change{notification.ValueChange("status_id", oldStatusID.String(), newStatusID.String())}
 }
 
+// statusEvent is the common part of the event for a move of t from oldStatusID
+// to the status to. The caller adds who is told.
+func (s *Service) statusEvent(t Ticket, oldStatusID uuid.UUID, to Status, actor Actor, at time.Time) notification.Event {
+	ev := raiseOn(t, actor, at)
+	ev.Kinds = s.statusKinds(oldStatusID, to.ID)
+	ev.Changes = statusChanges(oldStatusID, to.ID)
+	ev.Payload = map[string]any{"new_status_id": to.ID}
+	ev.StatusName = to.Name
+	return ev
+}
+
 // optIDChange is a nullable-id field's change, or none when it did not move.
 func optIDChange(field string, from, to *uuid.UUID) []notification.Change {
 	if sameID(from, to) {

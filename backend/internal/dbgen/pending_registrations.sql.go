@@ -13,6 +13,20 @@ import (
 	uuid "github.com/google/uuid"
 )
 
+const deleteExpiredPendingRegistrations = `-- name: DeleteExpiredPendingRegistrations :execrows
+DELETE FROM pending_registrations WHERE expires_at < now() - interval '7 days'
+`
+
+// A week after the link ran out, not at once, so an old link is still answered
+// "expired" rather than "invalid" while somebody may plausibly click it.
+func (q *Queries) DeleteExpiredPendingRegistrations(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredPendingRegistrations)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deletePendingRegistration = `-- name: DeletePendingRegistration :exec
 DELETE FROM pending_registrations WHERE id = $1
 `

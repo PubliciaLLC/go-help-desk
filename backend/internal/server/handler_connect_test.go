@@ -98,7 +98,6 @@ type consentView struct {
 		URI               string `json:"uri"`
 	} `json:"redirect"`
 	ScopesRequested     []string `json:"scopes_requested"`
-	DefaultScopes       []string `json:"default_scopes"`
 	FirstSeen           bool     `json:"first_seen"`
 	ExistingConnections int      `json:"existing_connections"`
 	ExpiresAt           string   `json:"expires_at"`
@@ -569,11 +568,9 @@ func TestConsent_ScopesSubsetOnly(t *testing.T) {
 	}
 }
 
-// What the page ticks to begin with is its own decision from the role (the
-// server sends no default of its own); the field the server sends says the same
-// thing, so a client reading it is not misled: staff and administrators start on
-// read only, whatever the app asked for.
-func TestConsent_StaffDefaultReadOnly(t *testing.T) {
+// What the page ticks to begin with is its own decision from the role, so the
+// answer carries no default: only the role and what the app asked for.
+func TestConsent_ScopesOffered(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	connectionsOn(t, h)
@@ -586,14 +583,13 @@ func TestConsent_StaffDefaultReadOnly(t *testing.T) {
 		role    string
 		app     connection.Client
 		scope   string
-		want    []string
 		offered []string
 	}{
-		{"requester takes what was asked", asReporter, "user", app, "", connection.Grantable(), connection.Grantable()},
-		{"requester, read asked", asReporter, "user", readOnly, "tickets:read", []string{"tickets:read"}, []string{"tickets:read"}},
-		{"staff starts on read only", asStaff, "staff", app, "", []string{"tickets:read"}, connection.Grantable()},
-		{"admin starts on read only", asAdmin, "admin", app, "", []string{"tickets:read"}, connection.Grantable()},
-		{"staff, read asked", asStaff, "staff", readOnly, "tickets:read", []string{"tickets:read"}, []string{"tickets:read"}},
+		{"requester, both asked", asReporter, "user", app, "", connection.Grantable()},
+		{"requester, read asked", asReporter, "user", readOnly, "tickets:read", []string{"tickets:read"}},
+		{"staff, both asked", asStaff, "staff", app, "", connection.Grantable()},
+		{"admin, both asked", asAdmin, "admin", app, "", connection.Grantable()},
+		{"staff, read asked", asStaff, "staff", readOnly, "tickets:read", []string{"tickets:read"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var kv []string
@@ -601,9 +597,10 @@ func TestConsent_StaffDefaultReadOnly(t *testing.T) {
 				kv = []string{"scope", tc.scope}
 			}
 			handle, binding := h.startRequest(t, tc.app, kv...)
-			v := decodeBody[consentView](t, h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, h.session(t, tc.who), binding))
+			res := h.browserCall(t, connectRequestPath, map[string]any{"handle": handle}, h.session(t, tc.who), binding)
+			require.NotContains(t, res.Body.String(), "default_scopes")
+			v := decodeBody[consentView](t, res)
 			require.Equal(t, tc.role, v.You.Role)
-			require.Equal(t, tc.want, v.DefaultScopes)
 			require.Equal(t, tc.offered, v.ScopesRequested, "what the app asked for decides whether write is offered")
 		})
 	}

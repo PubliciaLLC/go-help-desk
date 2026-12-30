@@ -451,6 +451,10 @@ var shownKeys = map[string]bool{
 	// A sign-in budget spent on an account (login_throttled): the window's
 	// length in seconds. The attempt count is "count", above.
 	"windowseconds": true,
+	// Which security settings a save changed (security_settings_changed):
+	// setting names from a fixed list, joined into one string. Never a value,
+	// old or new.
+	"changedsettings": true,
 	// A CSV account import (#876). The confirm call's summary (users_imported)
 	// holds counts, the mode's name (credential_mode: "generated" or "none",
 	// never a password), and the ids of the accounts it created joined into one

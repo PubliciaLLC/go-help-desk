@@ -120,7 +120,7 @@ func TestGuestResend_ThroughTheOutbox(t *testing.T) {
 	h.dispatcher.outbox = notify.NewOutboxDispatcher(store, []string{"email"}, nil)
 	resend(t, h, string(tk.TrackingNumber), "guest@test.local")
 
-	rows, err := store.Claim(ctx, 10, time.Minute)
+	rows, err := store.Claim(ctx, "email", 10, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.NotContains(t, string(rows[0].Event), old)
@@ -150,7 +150,7 @@ func TestGuestResend_ThroughTheOutbox(t *testing.T) {
 	// Make the row due again if it still exists; a delivered row was deleted,
 	// so there is nothing left to claim.
 	require.NoError(t, store.Retry(ctx, rows[0].ID, time.Now().Add(-time.Second), "probe"))
-	left, err := store.Claim(ctx, 10, time.Minute)
+	left, err := store.Claim(ctx, "email", 10, time.Minute)
 	require.NoError(t, err)
 	require.Empty(t, left, "a delivered row was left in the outbox")
 }

@@ -100,7 +100,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 3. A listed role with a TOTP and no key: the code is verified, and a key must be registered before the session is whole. (test: backend/internal/server/handler_passkey_required_test.go#TestLogin_PasskeyRequiredRole_TOTPOnlyVerifiesThenRegistersAKey)
 4. The saver's own role is newly listed, the saver holds no key, and passkeys are unavailable: refused with a message that names `BASE_URL`. (test: backend/internal/server/handler_passkey_required_test.go#TestPatchSettings_PasskeyRequiredRoles_RefusalNamesBaseURLOnlyWhenPasskeysAreOff)
 5. The setting is missing, or holds a damaged value (not a JSON array of strings): it reads as no roles. A read that fails (a database fault on `mfa_enabled` or on this setting) is different: `PasskeyRequiredFor` and `MFARequiredFor` return the error, and each caller refuses before it writes anything. The password sign-in, signup verification, the owner's passkey removal and a restricted session's code answer `500 internal_error`; the SAML completion (`/auth/saml/complete`) and the OIDC callback send the browser to `/login?error=internal_error` (`ssoFault`, which logs the fault at ERROR with the error text capped). Each logs the fault. `PasskeyRequiredRoles`, which the security warnings and the save guard's read of the stored list use, still reads a failed row as no roles. (src: backend/internal/domain/admin/service.go#Service.PasskeyRequiredFor) (src: backend/internal/domain/admin/service.go#Service.PasskeyRequiredRoles) (src: backend/internal/server/sso_signin.go#ssoFault) (test: backend/internal/domain/admin/passkey_required_test.go#TestPasskeyRequiredFor) (test: backend/internal/domain/admin/signin_policy_test.go#TestSignInPolicyReaders_AFailedReadIsAnError) (test: backend/internal/server/signin_policy_fault_test.go#TestSignIn_AnUnreadablePolicyRefusesThePasswordSignIn) (test: backend/internal/server/signin_policy_fault_test.go#TestSSO_AnUnreadablePasskeyPolicyRefusesTheSignIn) (test: backend/internal/server/signin_policy_fault_test.go#TestVerifyEmail_AnUnreadablePolicyIs500AndKeepsTheLink) (test: backend/internal/server/signin_policy_fault_test.go#TestRemoveOwnPasskey_AnUnreadablePolicyIs500AndKeepsThePasskey) (test: backend/internal/server/signin_policy_fault_test.go#TestMFAVerify_CleanupWithAnUnreadablePasskeyPolicyIs500)
-6. Saving the setting writes no audit entry. `handleUpdateSettings` stores each key of the body with `Service.SetRaw`, which writes the `settings` row and nothing else; the only key it audits is `audit_mask_requester_names` (`saveAuditMask`). (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/service.go#Service.SetRaw)
+6. A save that changes the setting writes a `security_settings_changed` audit entry that names it and holds no value ([[audit]] edge case 16). (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings)
 
 > [!question] No test pins this.
 
@@ -178,7 +178,7 @@ No environment variable names the roles. `BASE_URL` decides whether passkeys are
 
 ## Events and audit
 
-Changing the setting writes no audit entry (edge case 6; [[audit]] lists what is audited). A sign-in
+Changing the setting is audited by name (edge case 6; [[audit]] lists what is audited). A sign-in
 under the policy writes no event of its own. The owner's passkey removal that rule 21 lets through
 writes `passkey_removed` like any removal ([[passkeys]]); a refused one writes nothing. (src: backend/internal/database/userstore/factor_change.go#Store.RemoveOwnPasskey) (test: backend/internal/server/handler_factor_change_test.go#TestDeleteOwnPasskey_LastPasskeyUnderAPasskeyRoleIs409AndNothingChanges)
 
@@ -206,7 +206,7 @@ writes `passkey_removed` like any removal ([[passkeys]]); a refused one writes n
 - [ ] C3 MCP twins: none
 - [ ] C4 settings keys and environment variables linked
 - [ ] C5 rules and edge cases numbered and cited
-- [ ] C6 events and audit actions listed (a save of the setting is not audited)
+- [ ] C6 events and audit actions listed (a save of the setting is audited by name)
 - [ ] C7 UI pages and components named
 - [ ] C8 pinning tests named
 - [ ] C9 related ADRs linked ([[adr-0010-fresh-proof-for-credentials]])
@@ -216,5 +216,5 @@ writes `passkey_removed` like any removal ([[passkeys]]); a refused one writes n
 
 ## Open questions
 
-Edge case 6 (a save of the setting writes no audit entry) carries the one `No test pins this.` callout. No disagreement between DESIGN.md and the code was found at this pin.
+Edge case 6 (a save of the setting is audited by name) carries the one `No test pins this.` callout. No disagreement between DESIGN.md and the code was found at this pin.
 

@@ -88,3 +88,19 @@ func TestSignup_WhoMayRegisterIsUnchangedByTheStatusFix(t *testing.T) {
 		})
 	}
 }
+
+// The sign-in page shows "Create one" from enabled, so it must be false while
+// "Require SAML" refuses every signup.
+func TestSignupStatus_NotEnabledWhileSAMLIsRequired(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.openSignup(t)
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
+
+	res := h.doUnauth(t, http.MethodGet, "/api/v1/auth/signup/status", nil)
+	var got map[string]any
+	decodeJSON(t, res, &got)
+
+	require.Equal(t, false, got["enabled"])
+	require.Equal(t, true, got["saml_enabled"])
+}

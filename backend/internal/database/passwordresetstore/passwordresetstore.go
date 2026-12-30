@@ -12,7 +12,6 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
@@ -65,35 +64,33 @@ func (s *Store) Redeem(ctx context.Context, tokenHash, passwordHash string) (pas
 		spent   passwordreset.Spent
 		applied bool
 	)
-	err := dbretry.Do(ctx, nil, func() error {
+	err := database.InTxRetry(ctx, s.db, s.q, func(q *dbgen.Queries) error {
 		spent, applied = passwordreset.Spent{}, false
-		return database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
-			row, err := q.RedeemPasswordResetToken(ctx, dbgen.RedeemPasswordResetTokenParams{
-				TokenHash: tokenHash, PasswordHash: passwordHash,
-			})
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil // spent, and nothing else changed: commit the spend
-			}
-			if err != nil {
-				return err
-			}
-			swept, err := q.DeleteUserConnections(ctx, row.ID)
-			if err != nil {
-				return fmt.Errorf("deleting the connections the statement could not see: %w", err)
-			}
-			if n := row.ConnectionsRevoked + swept; n > 0 {
-				if err := auditstore.New(q).Create(ctx, audit.Entry{
-					ID: uuid.New(), EntityType: connection.EntityUser, EntityID: row.ID,
-					Action: connection.ActionUserRevoked,
-					After:  map[string]any{"connections_revoked": n, "connection_reason": user.ConnReasonPasswordReset},
-				}); err != nil {
-					return fmt.Errorf("writing the connection revocation entry: %w", err)
-				}
-			}
-			spent = passwordreset.Spent{UserID: row.ID, SentTo: row.SentTo.String, Email: row.Email}
-			applied = true
-			return nil
+		row, err := q.RedeemPasswordResetToken(ctx, dbgen.RedeemPasswordResetTokenParams{
+			TokenHash: tokenHash, PasswordHash: passwordHash,
 		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // spent, and nothing else changed: commit the spend
+		}
+		if err != nil {
+			return err
+		}
+		swept, err := q.DeleteUserConnections(ctx, row.ID)
+		if err != nil {
+			return fmt.Errorf("deleting the connections the statement could not see: %w", err)
+		}
+		if n := row.ConnectionsRevoked + swept; n > 0 {
+			if err := auditstore.New(q).Create(ctx, audit.Entry{
+				ID: uuid.New(), EntityType: connection.EntityUser, EntityID: row.ID,
+				Action: connection.ActionUserRevoked,
+				After:  map[string]any{"connections_revoked": n, "connection_reason": user.ConnReasonPasswordReset},
+			}); err != nil {
+				return fmt.Errorf("writing the connection revocation entry: %w", err)
+			}
+		}
+		spent = passwordreset.Spent{UserID: row.ID, SentTo: row.SentTo.String, Email: row.Email}
+		applied = true
+		return nil
 	})
 	if err != nil {
 		return passwordreset.Spent{}, fmt.Errorf("redeeming password reset token: %w", err)

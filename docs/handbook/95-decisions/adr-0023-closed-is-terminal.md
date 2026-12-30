@@ -43,7 +43,7 @@ Every way out of Closed asks the same predicate on the locked row. The ways are 
 
 Related: [[adr-0002-close-skips-transition-check]] covers `Close`, which moves a ticket into Closed. This ADR governs leaving Closed.
 
-The comment on `CanForceReopen` still names `Service.forceReopenPolicy` at 075d1109. The method is `Service.forceReopenGate`, so the comment is stale. (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
+The method `CanForceReopen`'s comment names is `Service.forceReopenGate`. (src: backend/internal/domain/ticket/service.go#Service.forceReopenGate)
 
 ## Consequences
 

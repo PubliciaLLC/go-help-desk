@@ -432,12 +432,12 @@ func (s *Service) SetValues(ctx context.Context, v viewer.Viewer, t Facts, raw m
 			onTicket[a.FieldDefID] = *a.FieldDef
 		}
 	}
-	for _, id := range sortedIDs(values) {
+	for _, id := range SortedIDs(values) {
 		if _, ok := onTicket[id]; !ok {
 			return Invalid("field_def_id is not a field on this ticket: " + id.String())
 		}
 	}
-	for _, id := range sortedIDs(values) {
+	for _, id := range SortedIDs(values) {
 		if err := CanEditValue(v, onTicket[id], t); err != nil {
 			return err
 		}

@@ -53,7 +53,7 @@ The session id changes when a person signs in and whenever privilege changes. Th
 
 Lifetimes:
 
-- A signed-in session lives 7 days, set as `86400 * 7` seconds in the session options. There is no idle timeout: the comment in `main` says refreshing it would mean re-saving on every request. (src: backend/cmd/server/main.go#run)
+- A signed-in session ends 7 days (`auth.SessionLifetime`) after its sign-in; a re-mint keeps that end. There is no idle timeout: the comment in `main` says refreshing it would mean re-saving on every request. (src: backend/cmd/server/main.go#run)
 - A session that belongs to nobody yet, such as the OIDC state or a passkey challenge, lives 10 minutes (`PreLoginWindow`). (src: backend/internal/domain/auth/session.go#PreLoginWindow)
 - A SAML relink an administrator must confirm with their password waits `SAMLRelinkWindow`, which is `PreLoginWindow` plus `MFAEnrolWindow` (25 minutes). The pending relink is kept as a string under the key `saml_relink` in a new pre-login session of that browser, not in a field of the session data; the next single sign-on sign-in deletes it. The pre-login row itself lives `PreLoginWindow`; the value survives the password sign-in because the session store carries the separate key through the re-mint, and `Until` bounds it at 25 minutes. (src: backend/internal/server/handler_saml_relink.go#Server.promptSAMLRelink) (src: backend/internal/domain/auth/session.go#SAMLRelinkWindow) (src: backend/internal/server/handler_saml_relink.go#Server.parkSAMLRelink) (src: backend/internal/server/handler_auth.go#Server.signInSSO)
 - A half-signed-in session, waiting for a second factor, ends with its pending deadline: 5 minutes for a code, 15 minutes for enrolment. (src: backend/internal/domain/auth/session.go#MFACodeWindow) (src: backend/internal/domain/auth/session.go#MFAEnrolWindow)
@@ -65,7 +65,9 @@ Lifetimes:
 - The session payload is stored in the `sessions` table. DESIGN treats a reader of that table as able to act as any signed-in user, which is why it counts session rows as more sensitive than the stored JWT signing key. (spec: DESIGN.md, section "Authentication Methods") The session id in the cookie is signed, and the row is keyed by that id. (src: backend/internal/database/sessionstore/sessionstore.go#Store.Save)
 - Any replica that reads the database loads the same session, because the session state is the row and not the process.
 
-> [!question] No test in this note's test list pins the 7-day lifetime or the 10-minute pre-login lifetime. The values are cited from `cmd/server/main.go` and `domain/auth/session.go`, and no test reads them back.
+`TestRun_StartEffects` reads the 7-day lifetime back from the cookie and the stored session.
+
+> [!question] No test in this note's test list pins the 10-minute pre-login lifetime. The value is cited from `domain/auth/session.go`, and no test reads it back.
 
 ## Since then
 

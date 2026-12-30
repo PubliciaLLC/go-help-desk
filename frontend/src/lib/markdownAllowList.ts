@@ -4,7 +4,7 @@ import type { Options as SanitizeSchema } from 'rehype-sanitize'
 // things are derived from it and nothing else restates it:
 //
 //   1. the rehype-sanitize schema (the second, independent check),
-//   2. the renderer's allowedElements and component map (lib/markdownPipeline),
+//   2. the renderer's allowedElements and component map (lib/markdownCore, lib/markdownComponents),
 //   3. the editor's node and mark list (components/editor).
 //
 // markdownAllowList.test.ts fails when any of the three disagrees with it.
@@ -36,7 +36,7 @@ const none: ElementRule['attributes'] = []
 export const MARKDOWN_ALLOW_LIST = {
   elements: {
     p: { attributes: none, node: ['paragraph'] },
-    // All six levels render as one small h4 (see lib/markdownPipeline): a
+    // All six levels render as one small h4 (see lib/markdownComponents): a
     // requester cannot post a page-sized "Session expired, sign in at..." banner.
     h1: { attributes: none, node: ['heading'] },
     h2: { attributes: none, node: ['heading'] },

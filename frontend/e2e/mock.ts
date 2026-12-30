@@ -797,7 +797,6 @@ export function connectDetails(role: 'user' | 'staff' | 'admin', over: Record<st
       uri: CONNECT_APP_CALLBACK,
     },
     scopes_requested: ['tickets:read', 'tickets:write'],
-    default_scopes: role === 'user' ? ['tickets:read', 'tickets:write'] : ['tickets:read'],
     first_seen: true,
     existing_connections: 0,
     expires_at: '2026-11-27T12:10:00Z',

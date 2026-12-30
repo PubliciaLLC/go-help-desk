@@ -58,7 +58,7 @@ The package owns the event: the value a change produces and that the outbox stor
 | `EncodeEvent`, `DecodeEvent` | func | The outbox codec. Encoding refuses an event that carries a raw guest token (src: backend/internal/domain/notification/codec.go#EncodeEvent) |
 | `Outbox` | interface | Enqueue, Claim with a lease, Delete, Retry, Fail and DeleteFailedBefore (src: backend/internal/domain/notification/outbox.go#Outbox) |
 | `Splitter` | interface | Queues child rows and settles the parent row in one transaction (src: backend/internal/domain/notification/outbox.go#Splitter) |
-| `HealthReader`, `EmailHealth` | interface, type | The admin's email-failure warning (src: backend/internal/domain/notification/outbox.go#HealthReader) |
+| `HealthReader`, `EmailHealth` | interface, type | The admin's email-failure warning, and counting and requeueing the email that was given up on (src: backend/internal/domain/notification/outbox.go#HealthReader) |
 | `Dispatcher` | interface | `Dispatch(ctx, Event) error`. The caller fires and forgets (src: backend/internal/domain/notification/notification.go#Dispatcher) |
 | `Noop` | type | A `Dispatcher` that does nothing (src: backend/internal/domain/notification/notification.go#Noop) |
 | `RetryAfterError` | type | An error that carries a time for the next try (src: backend/internal/domain/notification/notification.go#RetryAfterError) |

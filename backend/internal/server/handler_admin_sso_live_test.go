@@ -31,7 +31,7 @@ func TestAdminOIDC_LiveFollowsTheLoadedProvider(t *testing.T) {
 	t.Run("saved but not loaded", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
-		require.NoError(t, h.adminSvc.SetOIDCConfig(context.Background(), auth.OIDCConfig{
+		require.NoError(t, h.adminSvc.SetOIDCConfig(context.Background(), nil, auth.OIDCConfig{
 			Enabled: true, IssuerURL: "https://idp.invalid", ClientID: "c", ClientSecret: "s",
 			RedirectURL: "http://app.test/cb",
 		}))

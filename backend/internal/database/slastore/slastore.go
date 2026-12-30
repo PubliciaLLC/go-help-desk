@@ -155,16 +155,6 @@ func (s *Store) GetRecord(ctx context.Context, ticketID uuid.UUID) (sla.Record, 
 	return recordFromRow(r), nil
 }
 
-func (s *Store) UpdateRecord(ctx context.Context, r sla.Record) error {
-	return s.q.UpdateSLARecord(ctx, dbgen.UpdateSLARecordParams{
-		TicketID:             r.TicketID,
-		FirstResponseAt:      database.NullTime(r.FirstResponseAt),
-		ResolvedAt:           database.NullTime(r.ResolvedAt),
-		ResponseBreachedAt:   database.NullTime(r.ResponseBreachedAt),
-		ResolutionBreachedAt: database.NullTime(r.ResolutionBreachedAt),
-	})
-}
-
 // The three Set* writes and StampBreaches are addressed by record id and report a record that
 // is no longer current as sla.ErrRecordSuperseded (#623). A record that is
 // current but already holds the fact is not that error: the statement matches

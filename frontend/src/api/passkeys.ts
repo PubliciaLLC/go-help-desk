@@ -66,6 +66,14 @@ export function wasCancelled(err: unknown): boolean {
   return err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'AbortError')
 }
 
+// extractError renders a non-HTTP error with String(), which would prefix an
+// ordinary Error with its class name.
+class AlreadyRegistered extends Error {
+  override toString() {
+    return 'This device already has a passkey for this account.'
+  }
+}
+
 /** Whether this browser can do WebAuthn at all. */
 export function browserSupportsPasskeys(): boolean {
   return typeof window !== 'undefined' && typeof window.PublicKeyCredential !== 'undefined'
@@ -193,7 +201,11 @@ export async function addPasskey(
 ): Promise<PasskeyAddResult> {
   const options = prepared ? prepared.options : (await prepareRegistration()).options
 
-  const cred = (await navigator.credentials.create({ publicKey: options })) as PublicKeyCredential | null
+  const cred = (await navigator.credentials.create({ publicKey: options }).catch((err: unknown) => {
+    // How a browser says the authenticator is in excludeCredentials.
+    if (err instanceof DOMException && err.name === 'InvalidStateError') throw new AlreadyRegistered()
+    throw err
+  })) as PublicKeyCredential | null
   if (!cred) throw new Error('no passkey was created')
   const res = cred.response as AuthenticatorAttestationResponse
 

@@ -26,7 +26,7 @@ func TestOIDCSettings(t *testing.T) {
 	t.Run("reads what was stored", func(t *testing.T) {
 		svc := admin.NewService(newFakeAdminStore())
 		want := auth.OIDCConfig{Enabled: true, IssuerURL: "https://idp.example.test", ClientID: "c", ClientSecret: "s", RedirectURL: "https://x.example.test/cb"}
-		require.NoError(t, svc.SetOIDCConfig(ctx, want))
+		require.NoError(t, svc.SetOIDCConfig(ctx, nil, want))
 		got, err := svc.OIDCSettings(ctx)
 		require.NoError(t, err)
 		require.Equal(t, want, got)

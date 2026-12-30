@@ -325,6 +325,10 @@ func TestSAMLRelink_GuessesShareTheSignInBudget(t *testing.T) {
 		res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
 			map[string]any{"email": relinkAdminMail, "password": "wrong"})
 		codes = append(codes, res.StatusCode)
+		// The guess that spends the budget writes its audit entry in the
+		// background, on the one transaction this harness has. Wait for it, or
+		// the next request can collide with it and answer 500.
+		h.srv.WaitBackgroundForTest()
 	}
 	require.Equal(t, []int{401, 401, 401, 429}, codes)
 
@@ -541,13 +545,13 @@ func TestSAMLComplete_RelinkUnchangedForOthers(t *testing.T) {
 	}{
 		{"an administrator with no password", "saml-only-admin@test.local", func(t *testing.T, h *harness) uuid.UUID {
 			u, err := h.userSvc.Create(context.Background(), user.CreateUserInput{
-				Email: "saml-only-admin@test.local", DisplayName: "SAML Only", Role: user.RoleAdmin, SAMLSubject: relinkOldSubject,
+				Email: "saml-only-admin@test.local", DisplayName: "SAML Only", Role: user.RoleAdmin, SAMLSubject: "other-old-subject",
 			})
 			require.NoError(t, err)
 			return u.ID
 		}},
 		{"staff with a password", "staff@test.local", func(t *testing.T, h *harness) uuid.UUID {
-			setSAMLSubject(t, h, h.staffID, relinkOldSubject)
+			setSAMLSubject(t, h, h.staffID, "other-old-subject")
 			return h.staffID
 		}},
 	}
@@ -581,4 +585,32 @@ func TestSAMLRelink_LogoutDropsThePrompt(t *testing.T) {
 
 	res, body = s.send(t, http.MethodPost, relinkPath, nil)
 	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "body: %s", body)
+}
+
+// The user service trims a NameID before it stores it, so a re-authentication
+// that looks the account up by the untrimmed one would miss it.
+func TestSAMLReauth_ANameIDWithSurroundingSpaceIsTheSamePerson(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	idp := samlIdPFor(t, h)
+
+	// The fake provider's NameID is "sso-"+email, so this one ends in a space.
+	const padded = "sso@test.local "
+	_, res := samlRoundTripAs(t, h, idp, "", time.Now().Add(-time.Hour), nil, padded)
+	require.Equal(t, "/", res.Header.Get("Location"))
+	first := appCookies(res)
+
+	_, res = samlRoundTripAs(t, h, idp, "?reauth=1", time.Now().Add(-30*time.Second), first, padded)
+	require.Equal(t, http.StatusSeeOther, res.StatusCode)
+	require.Equal(t, "/", res.Header.Get("Location"))
+}
+
+func TestSAMLSignIn_ABlankNameIDIsRefused(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	idp := newFakeIdP(t, h.cfgBaseURL()+"/api/v1/auth/saml/acs")
+	configurePastedIdP(t, h, idp.idp.Metadata())
+
+	_, complete := samlSignInWithClaims(t, h, idp, "   ", map[string]string{"email": "blank@test.local"})
+	require.Equal(t, "/login?error=invalid_assertion", complete.Header.Get("Location"))
 }

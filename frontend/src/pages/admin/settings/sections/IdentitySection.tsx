@@ -87,7 +87,7 @@ export function IdentitySection({ draft }: { draft: SettingsDraft }) {
     <Section title="Identity">
       <SettingRow
         label="Site name"
-        description="Displayed in the sidebar header and browser tab when no logo is set. Also the name used when someone installs the site or adds it to a home screen, unless you set a different home screen name below."
+        description="Displayed in the browser tab, and in the sidebar header when no logo is set. Also the name used when someone installs the site or adds it to a home screen, unless you set a different home screen name below."
       >
         <Input
           className="w-56"

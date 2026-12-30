@@ -1,38 +1,11 @@
-# BUILDPLATFORM is one of BuildKit's automatic build-time args, populated by
-# `docker buildx build` (which is how CI's multi-platform image is built — see
-# .github/workflows/ci.yml) so the two stages below run natively rather than
-# under emulation. It is NOT populated by the classic builder `docker compose
-# build` falls back to when the buildx CLI plugin is missing.
+# Set by buildx, not by us, so the two build stages below run natively instead of
+# under emulation. Building this image needs buildx (see the README).
 #
-# Declared bare, with NO default — `ARG BUILDPLATFORM=...` would give it one,
-# and docker/buildx#510 documents that a default on one of these automatic
-# platform args makes buildx use the default INSTEAD OF the real value it
-# would otherwise inject, on every build, buildx included. That would
-# silently force every native cross-build back to amd64-under-emulation for
-# the one case this whole pin exists to keep fast.
-#
-# An earlier version of this file also gave `--platform=${BUILDPLATFORM:-...}`
-# an inline fallback at the point of use, specifically so a buildx-less host
-# would still produce SOME image rather than the parse error below. Measured
-# on the real hardware #297 was filed from (arm64, no buildx): that fallback
-# does not produce a working image, it produces a broken one that looks fine.
-# Forcing `linux/amd64` on an arm64 host under the classic builder means both
-# build stages run under real QEMU emulation rather than BuildKit's platform
-# bookkeeping — one observed failure mode was `go mod download` crashing
-# outright under emulation; the more dangerous one is that it can also
-# "succeed": TARGETARCH is never populated by the classic builder either, so
-# `GOARCH=${TARGETARCH}` falls through to the Go toolchain's own default,
-# which inside an amd64-emulated container is amd64 — and the self-check two
-# stages down asks `go env GOARCH` from that SAME emulated container, so it
-# also answers amd64 and the assertion passes. Stage 3 has no platform pin of
-# its own (by design, see its own comment) and is built for the host's REAL
-# architecture, arm64 — so the amd64 binary lands in an arm64 base image, and
-# the failure moves from a clear build-time error to `exec format error` at
-# `docker compose up`, on exactly the audience this file exists to help.
-# Buildx is now a stated prerequisite (see the README) instead: a bare
-# reference restores the original, honest `--platform=` parse error for a
-# buildx-less build, rather than trading it for one that fails later and less
-# clearly. Do not reintroduce a fallback here without re-reading this comment.
+# Do not add a default here, or a fallback where it is used (#297). A default
+# replaces the real value on every buildx build (docker/buildx#510). A fallback
+# lets a build without buildx finish with a binary for the wrong architecture,
+# which the check in stage 2 cannot see; without one it stops with a clear
+# --platform error.
 ARG BUILDPLATFORM
 
 # ── Stage 1: Build frontend ───────────────────────────────────────────────────
@@ -121,16 +94,9 @@ LABEL org.opencontainers.image.source="https://github.com/PubliciaLLC/go-help-de
 # container without being reachable by the application.
 RUN apk add --no-cache ca-certificates
 
-# uid and gid are pinned, not left to allocation order.
-#
-# The user was named ohd before the rename to Go Help Desk, and got uid 100 /
-# gid 101 as the first free system ids. docker-compose bind-mounts
-# ./data/attachments to /data, so those numbers are baked into file ownership
-# on every existing deployment — a rename that shifted them would leave the
-# attachments directory unwritable, and only once someone uploaded a file.
-#
-# Pinning also means a future edit that adds another user above this one cannot
-# silently move them.
+# uid and gid are pinned: they own the files in every existing deployment's
+# bind-mounted attachments directory, and docker-compose.yml's attachments-init
+# uses the same numbers.
 RUN addgroup -S -g 101 ghd && adduser -S -u 100 -G ghd ghd
 
 WORKDIR /app

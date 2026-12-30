@@ -6,7 +6,7 @@ INSERT INTO notification_outbox (id, channel, event) VALUES ($1, $2, $3)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ClaimNotifications :many
--- Takes up to page_limit due rows for this worker. SKIP LOCKED lets several
+-- Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
 -- replicas claim at once without two taking the same row; the lease
 -- (claimed_until) returns a row to the pool if its worker dies mid-send.
 -- attempts counts the claim, so a row that crashes its worker every time
@@ -20,7 +20,8 @@ ON CONFLICT (id) DO NOTHING;
 -- usual state (measured at default planner settings).
 WITH page AS MATERIALIZED (
     SELECT id FROM notification_outbox
-    WHERE failed_at IS NULL
+    WHERE notification_outbox.channel = sqlc.arg(channel)
+      AND failed_at IS NULL
       AND available_at <= now()
       AND (claimed_until IS NULL OR claimed_until < now())
     ORDER BY available_at
@@ -32,7 +33,7 @@ SET claimed_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::int),
     attempts = notification_outbox.attempts + 1
 FROM page
 WHERE notification_outbox.id = page.id
-RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts;
+RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts, notification_outbox.created_at;
 
 -- name: DeleteNotification :exec
 DELETE FROM notification_outbox WHERE id = $1;
@@ -73,3 +74,16 @@ FROM notification_outbox
 WHERE channel IN ('email', 'verification')
   AND last_error IS NOT NULL
   AND (failed_at IS NULL OR failed_at > now() - interval '24 hours');
+
+-- name: CountFailedEmail :one
+-- Ticket mail the worker gave up on and RequeueFailedEmail would send again.
+SELECT count(*) FROM notification_outbox WHERE channel = 'email' AND failed_at IS NOT NULL;
+
+-- name: RequeueFailedEmail :execrows
+-- attempts starts again, so the mail gets its full day of retries. created_at
+-- stays: a send removes only guest links older than it, so a mail sent days
+-- late leaves the links of newer mails working. Only ticket mail: a
+-- verification row is an old request for a link, and a webhook has Redeliver.
+UPDATE notification_outbox
+SET failed_at = NULL, attempts = 0, available_at = now(), claimed_until = NULL, last_error = NULL
+WHERE channel = 'email' AND failed_at IS NOT NULL;

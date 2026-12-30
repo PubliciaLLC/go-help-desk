@@ -142,7 +142,7 @@ describe('the lock on step-up settings', () => {
   })
 })
 
-// The server's step-up table (DESIGN, "Settings": 21 keys on the beta line). A
+// The server's step-up table (DESIGN, "Settings"). A
 // key that asks for a proof and has no lock on any page tells the administrator
 // nothing until the dialog opens, so a key added to the table without a lock
 // fails here. Keep this list in step with `admin.StepUpKeys()`.
@@ -153,6 +153,10 @@ const STEP_UP_KEYS = [
   'allowed_email_domains', 'self_signup_enabled', 'open_registration_enabled',
   'staff_can_create_api_keys', 'api_key_max_lifetime_years', 'password_rehash_grace_days',
   'attachment_scan_address', 'audit_retention_days',
+  'attachment_allowed_types', 'attachment_mismatch_handling',
+  'attachment_scan_policy', 'attachment_infected_handling',
+  'saml_mfa_profile', 'oidc_mfa_profile',
+  'mcp_connections_enabled', 'mcp_connection_redirect_hosts',
 ]
 
 // Keys that deliberately carry no lock, each with the reason. Empty today: every
@@ -164,7 +168,8 @@ describe('every step-up key has a lock somewhere', () => {
     query: '?raw', import: 'default', eager: true,
   }) as Record<string, string>
 
-  // Strings inside a settingKey attribute: settingKey="a" or settingKey={['a', 'b']}.
+  // Strings inside a settingKey attribute: settingKey="a" or settingKey={['a', 'b']},
+  // and settingKey={KEY} where the same file declares `const KEY = 'a'`.
   function tagged(): Set<string> {
     const keys = new Set<string>()
     for (const [path, text] of Object.entries(sources)) {
@@ -172,6 +177,8 @@ describe('every step-up key has a lock somewhere', () => {
       for (const m of text.matchAll(/settingKey=(?:"([^"]+)"|\{([^}]*)\})/g)) {
         for (const k of (m[1] ?? m[2]).matchAll(/['"]([a-z0-9_]+)['"]/g)) keys.add(k[1])
         if (m[1]) keys.add(m[1])
+        const constant = m[2]?.match(/^[A-Z_]+$/) && text.match(new RegExp(`const ${m[2]} = '([a-z0-9_]+)'`))
+        if (constant) keys.add(constant[1])
       }
     }
     return keys

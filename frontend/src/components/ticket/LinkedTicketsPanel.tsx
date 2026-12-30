@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { listLinks, addLink, removeLink, listTickets, getTicket, resolveTicket, duplicateResolutionNotes, addDuplicateLinkAndResolve } from '@/api/tickets'
 import { listStatuses } from '@/api/admin'
 import { extractError } from '@/api/client'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
@@ -61,10 +62,11 @@ export function LinkedTicketsPanel({ ticketId }: LinkedTicketsPanelProps) {
   const [childReport, setChildReport] = useState<ResolveChildrenReport | null>(null)
 
   // Fetch existing links
-  const { data: links = [] } = useQuery({
+  const linksQuery = useQuery({
     queryKey: ['links', ticketId],
     queryFn: () => listLinks(ticketId),
   })
+  const { data: links = [] } = linksQuery
 
   // Fetch the other end of each link
   const otherIds = useMemo(
@@ -327,7 +329,8 @@ export function LinkedTicketsPanel({ ticketId }: LinkedTicketsPanelProps) {
       <CardContent className="space-y-3">
         {/* List */}
         <div className="space-y-2">
-          {sortedLinks.length === 0 && !showForm && (
+          <QueryError query={linksQuery} what="the links" />
+          {sortedLinks.length === 0 && !showForm && linksQuery.isSuccess && (
             <p className="text-xs text-fg-faint">No linked tickets</p>
           )}
           {sortedLinks.map(link => {
@@ -517,21 +520,22 @@ export function LinkedTicketsPanel({ ticketId }: LinkedTicketsPanelProps) {
                     {pickerOpen && filteredSuggestions.length > 0 && (
                       <ul className="absolute z-10 mt-1 w-full rounded-md border bg-popover py-1 shadow-lg text-xs">
                         {filteredSuggestions.map(t => (
-                          <li
-                            key={t.id}
-                            className="cursor-pointer px-3 py-1.5 hover:bg-selected text-fg-soft"
-                            onMouseDown={(e) => {
-                              e.preventDefault()
-                              setSelectedTicket(t)
-                              setSearchInput('')
-                              setPickerOpen(false)
-                              // Deliberately no resolutionNotes reset here: when it's null
-                              // (not yet edited), the textarea already re-derives the default
-                              // template from the newly selected ticket below; when it's a
-                              // string (edited), it must survive the target change untouched.
-                            }}
-                          >
-                            {t.tracking_number} · {t.subject}
+                          <li key={t.id}>
+                            <button
+                              type="button"
+                              className="w-full px-3 py-1.5 text-left text-fg-soft wrap-anywhere hover:bg-selected focus-visible:bg-selected focus-visible:outline-none"
+                              onClick={() => {
+                                setSelectedTicket(t)
+                                setSearchInput('')
+                                setPickerOpen(false)
+                                // Deliberately no resolutionNotes reset here: when it's null
+                                // (not yet edited), the textarea already re-derives the default
+                                // template from the newly selected ticket below; when it's a
+                                // string (edited), it must survive the target change untouched.
+                              }}
+                            >
+                              {t.tracking_number} · {t.subject}
+                            </button>
                           </li>
                         ))}
                       </ul>

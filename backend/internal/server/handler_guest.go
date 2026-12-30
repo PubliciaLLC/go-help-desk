@@ -26,8 +26,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// The guest surface. Five routes, each doing one thing, mounted outside the
-// ticket router.
+// The guest surface, mounted outside the ticket router.
 //
 // Deliberately not achieved by relaxing RequireRole on /tickets. Doing that
 // would put all nineteen routes under /tickets/{id} in the position of each
@@ -43,12 +42,8 @@ import (
 // The id comes from the middleware, never from the URL or the body, so there
 // is no parameter for a guest to change.
 func (s *Server) guestTicketFromRequest(r *http.Request) (ticket.Ticket, error) {
-	idStr, ok := authmw.GuestTicketID(r)
+	id, ok := authmw.GuestTicketID(r)
 	if !ok {
-		return ticket.Ticket{}, ticket.ErrNotFound
-	}
-	id, err := uuid.Parse(idStr)
-	if err != nil {
 		return ticket.Ticket{}, ticket.ErrNotFound
 	}
 	t, err := s.tickets.GetByID(r.Context(), id)
@@ -213,8 +208,11 @@ func (s *Server) handleGuestCreateTicket(w http.ResponseWriter, r *http.Request)
 	// Best-effort once the ticket exists, as for every other door. The write is
 	// held to the offered fields again (SetGuestCreationValues), so a field
 	// withdrawn since the check above is dropped rather than stored. What was
-	// dropped is not reported: the guest is told only the tracking number.
-	if _, err := s.customFields.SetGuestCreationValues(ctx, t.ID, t.CategoryID, body.CustomFields); err != nil {
+	// dropped is not reported: the guest is told only the tracking number. As in
+	// that door, a client that hangs up now does not lose them.
+	fieldsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundWriteTimeout)
+	defer cancel()
+	if _, err := s.customFields.SetGuestCreationValues(fieldsCtx, t.ID, t.CategoryID, body.CustomFields); err != nil {
 		slog.ErrorContext(ctx, "saving custom field values on a guest ticket failed; the ticket was created without them",
 			"ticket_id", t.ID, "error", err)
 		// The ticket exists and the guest has no warnings channel, so they are
@@ -521,7 +519,11 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	window := s.adminSvc.ReopenWindowDays(ctx)
+	window, err := s.adminSvc.ReopenWindowDays(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	var reply ticket.Reply
 	if ownGuestLink(r) {
 		// Checked first, then charged, so a refused body does not spend the
@@ -610,7 +612,11 @@ func (s *Server) handleGuestUploadAttachment(w http.ResponseWriter, r *http.Requ
 	// The lifecycle half (lifecycleAllowsReply, through CanGuestUpdate) — see AddGuestReply and
 	// CanGuestUploadAttachment for why there is no ownership check here: the
 	// token already settled which ticket this is.
-	reopenDays := s.adminSvc.ReopenWindowDays(r.Context())
+	reopenDays, err := s.adminSvc.ReopenWindowDays(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	if err := s.tickets.CanGuestUploadAttachment(r.Context(), t.ID, reopenDays); err != nil {
 		guestWriteError(w, err)
 		return
@@ -743,7 +749,11 @@ func (s *Server) handleGuestFollowUp(w http.ResponseWriter, r *http.Request) {
 	// archived since falls back, silently. Otherwise it carries none, as before.
 	// The levels are the ones GuestAuth read for this request: one read, a fault
 	// already answered.
-	keep := s.followUpKeep(ctx, t, authmw.GetViewer(r).Levels)
+	keep, err := s.followUpKeep(ctx, t, authmw.GetViewer(r).Levels)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	var routedType *uuid.UUID
 	if keep.Types {
 		routedType = t.TypeID

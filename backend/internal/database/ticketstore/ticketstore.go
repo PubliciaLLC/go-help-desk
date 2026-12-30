@@ -46,7 +46,6 @@ const (
 	DefaultReplyTimeout = 5 * time.Second
 )
 
-// New returns a Store backed by the given Queries.
 // pageInt32 narrows a page bound to what the generated queries accept.
 //
 // sqlc emits int32 for LIMIT and OFFSET. Converting a Go int directly meant an
@@ -68,6 +67,7 @@ func pageInt32(n int) int32 {
 	return int32(n)
 }
 
+// New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store {
 	return &Store{q: q, replyCap: DefaultReplyCap, replyTimeout: DefaultReplyTimeout}
 }
@@ -181,8 +181,10 @@ func (s *Store) Update(ctx context.Context, t ticket.Ticket) error {
 
 // searchPattern builds the ILIKE pattern for a user-supplied search term.
 // Tracking-number prefixes (e.g. "GHD-" or "GHD-2025-000") use a suffix
-// wildcard only; everything else is wrapped in %…% for substring matching.
+// wildcard only; everything else is wrapped in %…% for substring matching. What
+// was typed matches literally: a "_" is not "any character".
 func searchPattern(q string) string {
+	q = likeEscaper.Replace(q)
 	upper := strings.ToUpper(strings.TrimSpace(q))
 	if len(upper) > 0 && upper[0] >= 'A' && upper[0] <= 'Z' && strings.Contains(upper, "-") {
 		return upper + "%"
@@ -267,8 +269,6 @@ func (s *Store) CreateReply(ctx context.Context, r ticket.Reply) error {
 	})
 }
 
-// UnassignForUser clears the assignee on every open ticket held by a user,
-// and returns how many moved.
 // UserExists reports whether a live account holds this id.
 func (s *Store) UserExists(ctx context.Context, userID uuid.UUID) (bool, error) {
 	ok, err := s.q.UserExists(ctx, userID)
@@ -385,6 +385,8 @@ func (s *Store) IsAssignableGroup(ctx context.Context, groupID uuid.UUID) (bool,
 	return ok, nil
 }
 
+// UnassignForUser clears the assignee on every open ticket held by a user,
+// and returns the ids of those it moved.
 func (s *Store) UnassignForUser(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
 	ids, err := s.q.UnassignTicketsForUser(ctx, database.NullUUID(&userID))
 	if err != nil {
@@ -1334,8 +1336,11 @@ func (s *Store) TouchGuestToken(ctx context.Context, hash string) error {
 	return nil
 }
 
-func (s *Store) DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID) error {
-	if err := s.q.DeleteGuestAccessTokensForTicket(ctx, ticketID); err != nil {
+func (s *Store) DeleteGuestTokensForTicket(ctx context.Context, ticketID uuid.UUID, before time.Time) error {
+	err := s.q.DeleteGuestAccessTokensForTicket(ctx, dbgen.DeleteGuestAccessTokensForTicketParams{
+		TicketID: ticketID, Before: sql.NullTime{Time: before, Valid: !before.IsZero()},
+	})
+	if err != nil {
 		return fmt.Errorf("deleting guest access tokens: %w", err)
 	}
 	return nil

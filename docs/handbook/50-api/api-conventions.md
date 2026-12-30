@@ -203,34 +203,4 @@ Not applicable.
 
 ## Open questions
 
-> [!question] The doc comment on `decodeOptionalJSON` (`backend/internal/server/respond.go`) reads:
-> "decodeOptionalJSON is decodeJSON for the routes where no body means {}: PATCH /tickets/{id},
-> POST /tickets/{id}/resolve, POST /guest/resend and POST /me/sessions/revoke (its "Also
-> disconnect connected apps" box), and only those four. An empty body (or white space alone,
-> whatever its Content-Type) returns true and leaves dst untouched; a body is held to every rule
-> above." The code has a fifth caller, `POST /api/v1/me/sessions/end-unverified`
-> (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions), and
-> rule 5 names all five.
-
-> [!question] DESIGN.md, section "One request policy", reads: "`Content-Type` must be
-> `application/json` (parameters such as `charset` allowed) when the body is not empty, or
-> `415 unsupported_media_type`. An empty body, or white space alone, is an empty body whatever
-> its `Content-Type` (nothing is read, so no type is named), and an empty body is
-> `400 bad_request` "a JSON body is required" except on exactly three routes, which read it as
-> `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`
-> (`PATCH /me/appearance` is not one of them). The SPA always sends `application/json`;
-> multipart uploads never come here; `POST /auth/oauth/token` has its own reader (below), which
-> takes RFC 6749's form body and JSON."
-> The code reads an empty body as `{}` on five routes (rule 5): those three,
-> `POST /api/v1/me/sessions/revoke` and `POST /api/v1/me/sessions/end-unverified`.
-
-> [!question] The `info` description of `docs/api/openapi.yaml` (src: docs/api/openapi.yaml:31)
-> reads: "An empty body, or one of white space alone (whatever its Content-Type), answers 400
-> bad_request ("a JSON body is required") on every operation that takes a body, except exactly
-> three, which read it as {}: PATCH /tickets/{id}, POST /tickets/{id}/resolve and POST
-> /guest/resend. Those three mark their request body required: false. Two further routes read a
-> body themselves and keep their own rules, said on the operations: the passkey finish routes (64
-> KiB, 413 too_large, no media type checked) and the multipart uploads." The code reads an empty
-> body as `{}` on five routes (rule 5), and the same file marks five request bodies
-> `required: false`
-> (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RequestBodyIsRequiredExceptOnBodyOptionalRoutes).
+None open.

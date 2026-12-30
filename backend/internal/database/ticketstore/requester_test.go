@@ -203,7 +203,7 @@ func TestStore_DeleteGuestTokensForTicket_ClosedTicket(t *testing.T) {
 	require.NoError(t, ts.CreateGuestToken(ctx, uuid.New(), tk.ID, "guest-link", exp))
 	require.NoError(t, ts.CreateCCGuestToken(ctx, uuid.New(), tk.ID, cc.ID, "copy-link", exp))
 
-	require.NoError(t, ts.DeleteGuestTokensForTicket(ctx, tk.ID))
+	require.NoError(t, ts.DeleteGuestTokensForTicket(ctx, tk.ID, time.Time{}))
 
 	_, _, err = ts.TicketAndCCByGuestToken(ctx, "guest-link")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "the guest's link on a Closed ticket is revoked")
