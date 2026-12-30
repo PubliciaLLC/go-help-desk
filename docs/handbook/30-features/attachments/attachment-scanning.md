@@ -172,10 +172,12 @@ None.
   unreachable" shows when the policy is not `off` and `reachable` is false. "Attachments
   are not being scanned" shows when `stale_off` is true.
 - `frontend/src/pages/admin/settings/sections/MalwareScanningSection.tsx`: the policy,
-  the infected handling, the mismatch handling and the address, under File Attachments
-  (route `/admin/settings/attachments`).
+  the infected handling and the address, under File Attachments
+  (route `/admin/settings/attachments`). The mismatch handling is on the same page, in
+  `frontend/src/pages/admin/settings/sections/UploadsSection.tsx`.
 - `frontend/src/components/ticket/QuarantinedBadge.tsx` and
   `frontend/src/components/ticket/AttachmentList.tsx` show the quarantined state on a row.
+  In the ticket list, staff and administrators see a "Quarantined file" badge.
 
 ![Ticket with a red quarantine banner, and an attachment panel showing a flagged file with its scanner signature and its VirusTotal and CIRCL results](../../assets/screenshots/12-quarantined-attachment.png)
 

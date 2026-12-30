@@ -95,8 +95,6 @@ webhooks, documented in [[webhooks]]. The code map of the package is [[pkg-plugi
 
 > [!question] No test pins this.
 
-> [!question] The comment above `registry.Dispatch` says: "Dispatch calls every enabled plugin subscribed to the event type. Plugin errors are logged but do not abort remaining dispatches." The code is `_ = p.handler(ctx, event)`: the error is discarded, and nothing in the method logs. The comment above `Registry.Register` in `plugin.go` says: "Register adds a native plugin. Called at startup for first-party plugins." and the comment above `registry` says: "registry is the in-memory implementation of Registry. Plugins are loaded once at startup for native plugins; WASM plugins are loaded on install and reloaded on restart." `main` calls `NewRegistry` and nothing else, and no code loads a plugin.
-
 ### The routes
 
 The four routes are in the admin router, which applies, in this order: `RequireRole(administrator)`,
@@ -265,6 +263,6 @@ The boxes above are unticked on purpose: no check against them has been recorded
 
 ## Open questions
 
-The open items are the code-versus-comment callout under rule 6 and the `No test pins this.`
+The open items are the `No test pins this.`
 callouts above. DESIGN does not say whether v2 reuses the `plugins` table and its queries or
 replaces them with a new schema.

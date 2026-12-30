@@ -46,7 +46,6 @@ const (
 	DefaultReplyTimeout = 5 * time.Second
 )
 
-// New returns a Store backed by the given Queries.
 // pageInt32 narrows a page bound to what the generated queries accept.
 //
 // sqlc emits int32 for LIMIT and OFFSET. Converting a Go int directly meant an
@@ -68,6 +67,7 @@ func pageInt32(n int) int32 {
 	return int32(n)
 }
 
+// New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store {
 	return &Store{q: q, replyCap: DefaultReplyCap, replyTimeout: DefaultReplyTimeout}
 }
@@ -269,8 +269,6 @@ func (s *Store) CreateReply(ctx context.Context, r ticket.Reply) error {
 	})
 }
 
-// UnassignForUser clears the assignee on every open ticket held by a user,
-// and returns how many moved.
 // UserExists reports whether a live account holds this id.
 func (s *Store) UserExists(ctx context.Context, userID uuid.UUID) (bool, error) {
 	ok, err := s.q.UserExists(ctx, userID)
@@ -387,6 +385,8 @@ func (s *Store) IsAssignableGroup(ctx context.Context, groupID uuid.UUID) (bool,
 	return ok, nil
 }
 
+// UnassignForUser clears the assignee on every open ticket held by a user,
+// and returns the ids of those it moved.
 func (s *Store) UnassignForUser(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
 	ids, err := s.q.UnassignTicketsForUser(ctx, database.NullUUID(&userID))
 	if err != nil {

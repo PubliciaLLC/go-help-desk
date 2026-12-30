@@ -114,11 +114,9 @@ Not applicable: environment variables are not stored. The database setting one o
 
 > [!question] No test pins this.
 
-8. `SESSION_SECRET` and `SETUP_TOKEN` are measured with `len()`, which counts bytes. DESIGN.md says "A `SETUP_TOKEN` shorter than 16 characters stops the server at start" and the refusal text says "characters"; a 16-character token of two-byte letters is 32 bytes. (src: backend/internal/config/config.go#Load) (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys) (spec: DESIGN.md, section "First-run setup and signup links (C-16, C-17)")
+8. `SESSION_SECRET` and `SETUP_TOKEN` are measured with `len()`, which counts bytes. DESIGN.md says bytes and the refusal text says "characters"; a 16-character token of two-byte letters is 32 bytes. (src: backend/internal/config/config.go#Load) (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys) (spec: DESIGN.md, section "First-run setup and signup links (C-16, C-17)")
 
 > [!question] No test pins this.
-
-> [!question] DESIGN.md, section "First-run setup and signup links (C-16, C-17)", says: "A `SETUP_TOKEN` shorter than 16 characters stops the server at start, because setup has no rate limit and a guess costs nothing; use a long random value." The check in `Load` is `if n := len(cfg.SetupToken); n > 0 && n < minSetupTokenLen`, and its error text is "SETUP_TOKEN must be at least %d characters, not %d; use a long random value (for example `openssl rand -hex 24`)"; `len` counts bytes. `ErrSessionSecretTooShort` reads "SESSION_SECRET must be at least 32 characters" and its check is `len(secret) < sessionKeyLen`. (src: backend/internal/config/config.go#Load) (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys)
 
 9. A negative `AUTH_RATE_LIMIT_PER_MINUTE` is refused, `0` and `25` are accepted. (test: backend/internal/config/config_test.go#TestLoad_AuthRateLimitPerMinuteRefusesNegative)
 10. A `SESSION_SECRET` of 31 bytes stops the start before the migrations run, with the schema as it was. (test: backend/cmd/server/secrets_key_test.go#TestSecretsKey_MinimumLength) (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating)
@@ -464,4 +462,4 @@ Reading the environment writes no audit entry and raises no event. The `APP_ENV`
 ## Open questions
 
 - `.env.example` describes plain SMTP without a password as allowed to a private address, and the code refuses it when `SMTP_USER` is set. Both sides are quoted under the `SMTP_USER` H3; this note decides nothing.
-- Edge case 8 records that `SESSION_SECRET` and `SETUP_TOKEN` are measured in bytes where DESIGN.md and the refusal text say characters.
+- Edge case 8 records that `SESSION_SECRET` and `SETUP_TOKEN` are measured in bytes where the refusal text says characters.

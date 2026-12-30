@@ -781,7 +781,7 @@ func run(ctx context.Context) error {
 	// Rate-limit counters whose window has ended (#621). A key used again is
 	// replaced in place, so this only removes the ones nobody came back to, which
 	// for an address typed into the sign-in form is most of them. Every five
-	// minutes and not hourly: the longest window is an hour, and the rows that
+	// minutes and not hourly: most windows are an hour or less, and the rows that
 	// matter for size are the one-minute sign-in ones.
 	go func() {
 		t := time.NewTicker(5 * time.Minute)

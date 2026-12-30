@@ -177,8 +177,6 @@ No test pins the auth store on its own. Its behaviour is covered through the gua
 
 ## Open questions
 
-> [!question] DESIGN.md (section "Which theme a page uses (precedence)") says that a failed choice is put back to "the previous value". The code (`setPreference`, rule 7) puts back the account's `theme` field, the value the server last confirmed, and uses the value from before the click only when there is no user. The two differ when the value on screen before the click was not the account's saved value. The test "puts back the last value the server confirmed, not the value before the failed click" pins the code. The test "puts the previous value back, on screen and in storage, and says so when the save fails" has the DESIGN wording in its title. Which is meant is for the owner to say.
-
 > [!question] The auth store has no test of its own (see Tests). A change to its shape would show up first in the guards and the layout.
 
 > [!question] Rule 3: sign-out sets `window.location.href`, which reloads the page. That drops every in-memory store and query cache entry. This is the design; the note states it so a rebuilder does not assume the stores survive a sign-out.

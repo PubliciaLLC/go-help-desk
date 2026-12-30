@@ -539,5 +539,3 @@ passed when run at the commit in `verified_at` without a database.
 
 
 > [!question] DESIGN.md says: "`ticket.*` (read, reply, create and its parts, attach, assign, status, priority, reclassify, links, followers, audit and its two gated bodies, custom fields, reopen, follow-up), `list.*` (queues, filters, paging, the default scope), `catalogue.*`, `fields.*`, `people.*`, `statuses.*`, `account.*`, `auth.*` (sign-in, sign-up, second factor, OAuth token), `admin.*`, `groups.*`, `me.*`, `reports.*`, `tags.*`, `public.site`, `setup.*`, `guest.resend`, `mcp.*` and `text.*`." The code has a row named `dashboard`, which is in no family that list names. (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/domain/capability/caps.go#Dashboard)
-
-> [!question] DESIGN.md says: "**Where an answer is allowed to differ from its cell.** `Exceptions` (63) declare each departure with its reason and the condition it holds in". The code's `Exceptions` holds 94 entries (rule 24). (spec: DESIGN.md, section "The capability table and the parity matrix (1.3.0)") (src: backend/internal/domain/capability/exceptions.go#Exceptions)

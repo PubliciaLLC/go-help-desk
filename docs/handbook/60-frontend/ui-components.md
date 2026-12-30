@@ -318,4 +318,4 @@ See [[frontend-unit-tests]] and [[end-to-end-and-csp-tests]] for how the suites 
 
 ## Open questions
 
-> [!question] DESIGN.md, section "Charts and exports", says: "The reports and the dashboard trend draw their marks in `currentColor` from the chart tone classes, which are now the `chart-*` tokens: the 600 shades in light, the 400 shades in dark (each at least 3:1 on the dark card)." The code in `frontend/src/index.css` defines the light `--chart-gray` as `var(--color-gray-500)` and the dark one as `var(--color-gray-400)`; the other four light chart tokens are 600 shades (`blue-600`, `green-600`, `amber-600`, `red-600`).
+None open.

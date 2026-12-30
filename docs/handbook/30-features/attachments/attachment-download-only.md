@@ -274,5 +274,3 @@ The code `not_downloadable` is not pinned by a test: the tests check the 403 sta
 - Script that fetches the bytes with `Sec-Fetch-Dest: empty` and renders them is not caught
   by the server. This is AR-02 in Security notes, recorded in [[accepted-risks]]. The
   frontend test catches only the obvious shapes.
-
-> [!question] **Cache-Control on the download.** The OpenAPI file, `downloadAttachment` 200 headers, says "Always private, max-age=3600." The code sets `Cache-Control: private, no-cache` (`backend/internal/server/handler_attachments.go`, Rule 14), and DESIGN.md says "an attachment download changes from `private, max-age=3600` to `private, no-cache`". This note does not decide which one a client should expect.

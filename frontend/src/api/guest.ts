@@ -152,9 +152,10 @@ export async function createGuestFollowUp(token: string): Promise<string> {
   }
 }
 
-// Always resolves. The server answers 202 whether or not anything matched, so
-// that this cannot be used to find out whether a ticket or an address exists —
-// and the page must say the same thing either way.
+// Resolves whether or not anything matched (it rejects on a rate limit or a
+// lost connection). The server answers 202 either way, so that this cannot be
+// used to find out whether a ticket or an address exists, and the page must say
+// the same thing either way.
 export async function resendGuestLink(trackingNumber: string, email: string): Promise<void> {
   await guestApi.post('/resend', { tracking_number: trackingNumber, email })
 }
