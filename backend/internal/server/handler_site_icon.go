@@ -10,9 +10,6 @@ import (
 	"fmt"
 	"html"
 	"image"
-	"image/gif"
-	"image/jpeg"
-	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -510,19 +507,7 @@ func renderIcon(data []byte, kind string, cfg image.Config, background string) (
 	imageWork <- struct{}{}
 	defer func() { <-imageWork }()
 
-	var src image.Image
-	var derr error
-	switch kind {
-	case "png":
-		src, derr = png.Decode(bytes.NewReader(data))
-	case "jpeg":
-		src, derr = jpeg.Decode(bytes.NewReader(data))
-	case "gif":
-		// gif.Decode returns the first frame, which is the one an icon is.
-		src, derr = gif.Decode(bytes.NewReader(data))
-	default:
-		return out, nil, fmt.Errorf("unexpected raster kind %q", kind)
-	}
+	src, derr := decodeRaster(data, kind)
 	if derr != nil {
 		return out, derr, nil
 	}
