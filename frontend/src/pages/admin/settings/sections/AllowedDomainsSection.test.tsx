@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-router'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
-import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
+import { AuthenticationSettingsPage } from '@/pages/admin/settings/AuthenticationSettingsPage'
 
 // The allowed email domains list is its own section on System -> Authentication.
 // It limits who may register (when self-service sign-up is on) and who may sign
