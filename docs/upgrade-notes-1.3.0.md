@@ -536,6 +536,7 @@ These must be released together, in this order, and never apart: migration 00007
 - **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are step-up and audited.
 - `GET /me` gains `connections_enabled` and `mcp_url` (sessions only). `GET /admin/security-warnings` gains `mcp_connections_need_https` and `trusted_proxies_unset`. `GET /admin/settings/policy` gains `connections_base_url`.
 - The OAuth endpoints are `GET /.well-known/oauth-protected-resource[/mcp[/ | /sse]]`, `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`; the consent page is `/connect` and its three routes `POST /api/v1/connect/request`, `/approve` and `/deny` take the request's handle in the JSON body, never in a path. They are in the OpenAPI document under the tag **MCP connections**.
+- (Beta only) The answer to `POST /api/v1/connect/request` no longer has `default_scopes`. The consent page never used it: it decides what is ticked from `you.role`.
 
 ### Nobody Can Newly File Into an Archived Category, Type or Item (#421)
 
