@@ -29,7 +29,6 @@ const details: ConnectRequestDetails = {
   client_name: 'Claude',
   redirect: { kind: 'web', host: 'claude.ai', registrable_domain: 'claude.ai', uri: 'https://claude.ai/api/mcp/auth_callback' },
   scopes_requested: ['tickets:read', 'tickets:write'],
-  default_scopes: ['tickets:read', 'tickets:write'],
   first_seen: false,
   existing_connections: 0,
   expires_at: '2026-11-27T12:10:00Z',
