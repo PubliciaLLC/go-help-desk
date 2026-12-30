@@ -9516,8 +9516,7 @@ password change, and has **proved itself in the last 15 minutes**
   - for a requester, it defaults to what the app asked for;
   - for staff and administrators, it starts on **Read only**, whatever the
     app asked, and write is an explicit choice. The page decides this from the
-    person's role; the server also sends the same answer as `default_scopes`,
-    which the page does not use;
+    person's role;
   - write is not offered when only read was asked.
 
   The reason for the staff default is that a staff connection holds private

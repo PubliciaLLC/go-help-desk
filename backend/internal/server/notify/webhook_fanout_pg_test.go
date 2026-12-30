@@ -33,8 +33,7 @@ func TestFanOut_ARerunOfATakenParentQueuesNothing(t *testing.T) {
 	require.NoError(t, ob.Enqueue(ctx, parent, "webhook", body))
 
 	hs := newQueueStore(hookFor("http://127.0.0.1:1/a"), hookFor("http://127.0.0.1:1/b"))
-	disp := NewWebhookDispatcher(hs, fixtureBaseURL, quietLog()).
-		WithQueue(WebhookQueue{Outbox: ob, Hooks: hs, History: hs})
+	disp := NewWebhookDispatcher(hs, WebhookQueue{Outbox: ob, Hooks: hs, History: hs}, fixtureBaseURL, quietLog())
 	rctx := context.WithValue(ctx, rowKey{}, parent)
 	ev := fixtureReplyEvent(false)
 

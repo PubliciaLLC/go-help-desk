@@ -69,7 +69,6 @@ type consentDetails struct {
 	ClientName          string        `json:"client_name"`
 	Redirect            redirectBlock `json:"redirect"`
 	ScopesRequested     []string      `json:"scopes_requested"`
-	DefaultScopes       []string      `json:"default_scopes"`
 	FirstSeen           bool          `json:"first_seen"`
 	ExistingConnections int           `json:"existing_connections"`
 	ExpiresAt           time.Time     `json:"expires_at"`
@@ -265,17 +264,6 @@ func registrableDomain(host string) string {
 	return d
 }
 
-// defaultScopes is what is ticked to begin with: what the app asked for for a
-// requester, read only for staff and administrators, whose connection holds
-// private data and reads untrusted text (DESIGN, "What the page shows"). The page
-// decides this from the role itself; the field says the same.
-func defaultScopes(role user.Role, requested []string) []string {
-	if role == user.RoleUser {
-		return requested
-	}
-	return []string{"tickets:read"}
-}
-
 // handleConnectRequest is POST /connect/request: what is this request?
 //
 //   - An error request (an app's error, stored to be carried back) answers
@@ -350,7 +338,6 @@ func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 		ClientName:          clientName(req.Client),
 		Redirect:            to,
 		ScopesRequested:     req.Scopes,
-		DefaultScopes:       defaultScopes(u.Role, req.Scopes),
 		FirstSeen:           view.FirstSeen,
 		ExistingConnections: view.ExistingConnections,
 		ExpiresAt:           req.ExpiresAt,

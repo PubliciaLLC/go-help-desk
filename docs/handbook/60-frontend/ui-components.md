@@ -55,7 +55,7 @@ Not applicable: no tables.
 ### Components
 
 1. The component configuration is shadcn's `default` style, with a `neutral` base colour and CSS variables on. `rsc` is false and `tsx` is true. The Tailwind configuration path is empty (Tailwind 4 reads `src/index.css`; the build plugin is `@tailwindcss/vite`), and the path aliases are `@/components`, `@/lib/utils`, `@/components/ui`, `@/lib`, and `@/hooks`. (src: frontend/components.json:1)
-2. The `components/ui` folder holds nine component files: `badge`, `button`, `card`, `confirm-dialog`, `input`, `label`, `select`, `spinner` and `textarea`. `card.tsx` exports five components (`Card`, `CardHeader`, `CardTitle`, `CardContent`, `CardFooter`). Eight of the nine files are plain components over native elements (`badge` and `spinner` over a `div`, `card` over `div` and `h3`, the others over `button`, `input`, `label`, `select` or `textarea`); `confirm-dialog` wraps the Radix dialog (rule 7). `button` and `badge` build their classes with `class-variance-authority`. Every file except `badge`, `spinner` and `confirm-dialog` forwards a ref. (src: frontend/src/components/ui/button.tsx#Button) (src: frontend/src/components/ui/card.tsx#Card) (src: frontend/src/components/ui/spinner.tsx#Spinner)
+2. The `components/ui` folder holds nine component files: `badge`, `button`, `card`, `confirm-dialog`, `input`, `label`, `select`, `spinner` and `textarea`. `card.tsx` exports four components (`Card`, `CardHeader`, `CardTitle`, `CardContent`). Eight of the nine files are plain components over native elements (`badge` and `spinner` over a `div`, `card` over `div` and `h3`, the others over `button`, `input`, `label`, `select` or `textarea`); `confirm-dialog` wraps the Radix dialog (rule 7). `button` and `badge` build their classes with `class-variance-authority`. Every file except `badge`, `spinner` and `confirm-dialog` forwards a ref. (src: frontend/src/components/ui/button.tsx#Button) (src: frontend/src/components/ui/card.tsx#Card) (src: frontend/src/components/ui/spinner.tsx#Spinner)
 3. A button has six variants and four sizes; the default variant is `default` and the default size is `default`. The base classes are `inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors`, a `focus-visible` ring two pixels wide with an offset in the `background` colour, and, when disabled, no pointer events and half opacity. (src: frontend/src/components/ui/button.tsx#buttonVariants) (src: frontend/src/components/ui/button.tsx#Button)
 
    | Variant | Classes (after the base) |
@@ -85,7 +85,7 @@ Not applicable: no tables.
 9. While `isPending` is true the cancel button of `ConfirmDialog` is disabled as well. (src: frontend/src/components/ui/confirm-dialog.tsx#ConfirmDialog)
 
    > [!question] No test pins this.
-10. Of the Radix packages, only `@radix-ui/react-dialog` is imported by the source: by `ConfirmDialog` and by five other files (`Layout.tsx`, `ticket/AttachmentList.tsx`, `ticket/FilterDialog.tsx`, `ReauthDialog.tsx` and `admin/settings/ConnectionsSwitchOff.tsx`). Seven other Radix packages are declared in `frontend/package.json` (dropdown-menu, label, select, separator, slot, toast and tooltip), and no file under `frontend/src`, `frontend/e2e`, `frontend/e2e-csp` or `frontend/scripts` imports them, nor `@tanstack/react-query-devtools`. A rebuilder does not need them; the facts were found by searching for the package names. (src: frontend/package.json:21)
+10. Of the Radix packages, only `@radix-ui/react-dialog` is imported by the source: by `ConfirmDialog` and by five other files (`Layout.tsx`, `ticket/AttachmentList.tsx`, `ticket/FilterDialog.tsx`, `ReauthDialog.tsx` and `admin/settings/ConnectionsSwitchOff.tsx`). (src: frontend/package.json:21)
 11. `cn(...inputs)` joins class names with `clsx` and merges Tailwind conflicts with `tailwind-merge`, so a later class wins. (src: frontend/src/lib/utils.ts#cn)
 
 ### Colour tokens
@@ -257,7 +257,7 @@ Not applicable.
 
 ### UI
 
-- `frontend/src/components/ui/`: `badge.tsx#Badge`, `button.tsx#Button`, `card.tsx#Card` (with `CardHeader`, `CardTitle`, `CardContent`, `CardFooter`), `confirm-dialog.tsx#ConfirmDialog`, `input.tsx#Input`, `label.tsx#Label`, `select.tsx#Select`, `spinner.tsx#Spinner`, `textarea.tsx#Textarea`.
+- `frontend/src/components/ui/`: `badge.tsx#Badge`, `button.tsx#Button`, `card.tsx#Card` (with `CardHeader`, `CardTitle`, `CardContent`), `confirm-dialog.tsx#ConfirmDialog`, `input.tsx#Input`, `label.tsx#Label`, `select.tsx#Select`, `spinner.tsx#Spinner`, `textarea.tsx#Textarea`.
 - `frontend/src/components/charts/`: `AreaChart.tsx#AreaChart`, `BarChart.tsx#BarChart`, `VolumeTrend.tsx#VolumeTrend`, `ChartLegend.tsx#ChartLegend`, with `exportImage.ts`, `geometry.ts` (`niceCeiling`, `pointsFor`, `linePath`, `areaPath`), `tones.ts` and the barrel `index.ts`, which re-exports the four components, the geometry functions and the tones.
 - `frontend/src/components/TextLimit.tsx#TextLimit`: the byte-count limit beside a text box.
 - `frontend/src/components/reports/exportElement.ts`: `exportElement` and `useImageExport`.
@@ -266,7 +266,7 @@ The non-test `.ts` and `.tsx` files in each folder, counted with `find` at 8e082
 
 ## Configuration
 
-Settings keys: none. Environment variables: none. Build configuration is in `frontend/components.json` and `frontend/vite.config.ts`. See [[env-vars]]. The UI libraries in `frontend/package.json` are `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react` and `@radix-ui/react-dialog` (the others are in rule 10), with `tailwindcss` and `@tailwindcss/vite` as build dependencies. `axe-core` and `@axe-core/playwright` are development dependencies for the accessibility checks in the component unit tests and in the Playwright specs.
+Settings keys: none. Environment variables: none. Build configuration is in `frontend/components.json` and `frontend/vite.config.ts`. See [[env-vars]]. The UI libraries in `frontend/package.json` are `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react` and `@radix-ui/react-dialog` (rule 10), with `tailwindcss` and `@tailwindcss/vite` as build dependencies. `axe-core` and `@axe-core/playwright` are development dependencies for the accessibility checks in the component unit tests and in the Playwright specs.
 
 ## Events and audit
 

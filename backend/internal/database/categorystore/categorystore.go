@@ -89,7 +89,7 @@ func (s *Store) ItemNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]s
 }
 
 func (s *Store) UpdateCategory(ctx context.Context, c category.Category, actor *uuid.UUID) error {
-	return s.inTx(ctx, "updating category", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetCategoryForUpdate(ctx, c.ID)
 		if err != nil {
 			return lockedErr(err, "category", c.ID)
@@ -119,7 +119,7 @@ func (s *Store) UpdateCategory(ctx context.Context, c category.Category, actor *
 // do: the statement writes them itself, so it is the one audit insert that does
 // not go through auditstore.Store.Create.
 func (s *Store) DeleteCategory(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	return s.inTx(ctx, "deleting category", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		tickets, err := q.CountTicketsByCategory(ctx, id)
 		if err != nil {
 			return fmt.Errorf("counting tickets for category %s: %w", id, err)
@@ -192,7 +192,7 @@ func (s *Store) GetType(ctx context.Context, id uuid.UUID) (category.Type, error
 }
 
 func (s *Store) UpdateType(ctx context.Context, t category.Type, actor *uuid.UUID) error {
-	return s.inTx(ctx, "updating type", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetTypeForUpdate(ctx, t.ID)
 		if err != nil {
 			return lockedErr(err, "type", t.ID)
@@ -213,7 +213,7 @@ func (s *Store) UpdateType(ctx context.Context, t category.Type, actor *uuid.UUI
 // DeleteType refuses a type that tickets use. A ticket holding one of its
 // items holds the type too, so the one count covers the cascade to items.
 func (s *Store) DeleteType(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	return s.inTx(ctx, "deleting type", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		tickets, err := q.CountTicketsByType(ctx, database.NullUUID(&id))
 		if err != nil {
 			return fmt.Errorf("counting tickets for type %s: %w", id, err)
@@ -282,7 +282,7 @@ func (s *Store) GetItem(ctx context.Context, id uuid.UUID) (category.Item, error
 }
 
 func (s *Store) UpdateItem(ctx context.Context, i category.Item, actor *uuid.UUID) error {
-	return s.inTx(ctx, "updating item", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		cur, err := q.GetItemForUpdate(ctx, i.ID)
 		if err != nil {
 			return lockedErr(err, "item", i.ID)
@@ -301,7 +301,7 @@ func (s *Store) UpdateItem(ctx context.Context, i category.Item, actor *uuid.UUI
 }
 
 func (s *Store) DeleteItem(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	return s.inTx(ctx, "deleting item", func(q *dbgen.Queries) error {
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
 		tickets, err := q.CountTicketsByItem(ctx, database.NullUUID(&id))
 		if err != nil {
 			return fmt.Errorf("counting tickets for item %s: %w", id, err)

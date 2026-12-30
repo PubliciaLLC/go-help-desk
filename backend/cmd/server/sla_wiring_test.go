@@ -381,10 +381,6 @@ func (s *tinySLAStore) find(recordID uuid.UUID) (sla.Record, error) {
 	}
 	return sla.Record{}, sla.ErrRecordSuperseded
 }
-func (s *tinySLAStore) UpdateRecord(_ context.Context, r sla.Record) error {
-	s.records[r.TicketID] = r
-	return nil
-}
 func (s *tinySLAStore) SetResolved(_ context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds int64) error {
 	r, err := s.find(recordID)
 	if err != nil {

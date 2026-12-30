@@ -167,15 +167,13 @@ func TestSLARecordSuperseded_IsInvisibleToEveryCurrentQuery(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, containsUUID(got, tk.ID), "a superseded record is never a sweep candidate")
 
-	// Every write leaves the superseded row alone. The ones addressed by record
-	// id say so (#623: the caller's reading is stale); UpdateRecord, addressed
-	// by ticket, finds no current row and changes nothing.
+	// Every write leaves the superseded row alone and says so (#623: the
+	// caller's reading is stale).
 	late := f.now.Add(time.Minute)
 	require.ErrorIs(t, f.ss.SetFirstResponse(f.ctx, oldID, late, 60, 1800), sla.ErrRecordSuperseded)
 	require.ErrorIs(t, f.ss.SetResolved(f.ctx, oldID, late, 60, 7200), sla.ErrRecordSuperseded)
 	require.ErrorIs(t, f.ss.SetResolvedAndFirstResponse(f.ctx, oldID, late, 60, 7200, 1800), sla.ErrRecordSuperseded)
 	require.ErrorIs(t, f.ss.StampBreaches(f.ctx, oldID, &late, &late), sla.ErrRecordSuperseded)
-	require.NoError(t, f.ss.UpdateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: old.ID, FirstResponseAt: &late}))
 	require.Equal(t, before, f.all(t, tk.ID)[oldID], "the superseded row is byte-identical after every write")
 
 	// The new current row takes the same statements.
@@ -337,7 +335,7 @@ func TestSLARecordSuperseded_BreachCandidatesAreASupersetForRestartedRecords(t *
 			rec, err := f.ss.GetRecord(f.ctx, tk.ID)
 			require.NoError(t, err)
 			require.EqualValues(t, tc.pausedBase/time.Second, rec.PausedSecondsAtStart)
-			if sla.IsResponseBreached(rec, policy, loaded, f.now) || sla.IsResolutionBreached(rec, policy, loaded, f.now) {
+			if c := sla.Crossings(rec, policy, loaded, f.now); c.Breach[0].Due || c.Breach[1].Due {
 				require.True(t, containsUUID(got, tk.ID), "SQL candidate query missed a ticket Go would stamp")
 			}
 		})

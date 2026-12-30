@@ -375,24 +375,27 @@ function TicketDetail({ id }: { id: string }) {
   const theme = useResolvedTheme()
   const statusInk = readableStatusColor(statusColor, theme)
 
+  function refreshTicket() {
+    qc.invalidateQueries({ queryKey: ['ticket', id] })
+    qc.invalidateQueries({ queryKey: ['statusHistory', id] })
+    qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
+  }
+  // A status move also changes the ticket list.
+  function refreshLifecycle() {
+    refreshTicket()
+    qc.invalidateQueries({ queryKey: ['tickets'] })
+  }
+
   const statusMutation = useMutation({
     mutationFn: (statusId: string) => updateTicket(id, { status_id: statusId }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
-    },
+    onSuccess: refreshLifecycle,
   })
 
   const resolveMutation = useMutation({
     mutationFn: (notes?: string) => resolveTicket(id, notes),
     onSuccess: () => {
       setResolveNotes(null)
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
+      refreshLifecycle()
     },
   })
 
@@ -400,19 +403,12 @@ function TicketDetail({ id }: { id: string }) {
   // button is only shown when the ticket response says can_reopen.
   const reopenMutation = useMutation({
     mutationFn: () => reopenTicket(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
-    },
+    onSuccess: refreshLifecycle,
     onError: () => {
       // A 409 means this page is stale (the setting changed, or someone else
       // already reopened it): refetch so the header and the button show the
       // truth.
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
+      refreshTicket()
     },
   })
 
@@ -431,12 +427,7 @@ function TicketDetail({ id }: { id: string }) {
 
   const closeMutation = useMutation({
     mutationFn: () => closeTicket(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ticket', id] })
-      qc.invalidateQueries({ queryKey: ['statusHistory', id] })
-      qc.invalidateQueries({ queryKey: ['ticketAudit', id] })
-      qc.invalidateQueries({ queryKey: ['tickets'] })
-    },
+    onSuccess: refreshLifecycle,
   })
 
   // Whichever of the three last failed. They are mutually exclusive in

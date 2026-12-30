@@ -101,13 +101,13 @@ func TestCheckRequired_RefusesAValueOverTheLimitOnAnyField(t *testing.T) {
 	optional := f.field("Notes", customfield.FieldTypeText, nil, customfield.CategoryScope, f.cat, true, false, false)
 	long := f.field("Log", customfield.FieldTypeTextarea, nil, customfield.CategoryScope, f.cat, true, false, false)
 
-	require.NoError(t, f.svc.CheckRequired(ctx, f.cat, nil, nil, map[string]string{
+	require.NoError(t, checkAsStaff(ctx, f.svc, f.cat, nil, nil, map[string]string{
 		optional.ID.String(): chars(255, "é"), long.ID.String(): chars(10_000, "😀"),
 	}))
-	err := f.svc.CheckRequired(ctx, f.cat, nil, nil, map[string]string{optional.ID.String(): chars(256, "a")})
+	err := checkAsStaff(ctx, f.svc, f.cat, nil, nil, map[string]string{optional.ID.String(): chars(256, "a")})
 	require.ErrorIs(t, err, customfield.ErrValidation)
 	require.Contains(t, err.Error(), "Notes")
-	require.ErrorIs(t, f.svc.CheckRequired(ctx, f.cat, nil, nil, map[string]string{long.ID.String(): chars(10_001, "a")}), customfield.ErrValidation)
+	require.ErrorIs(t, checkAsStaff(ctx, f.svc, f.cat, nil, nil, map[string]string{long.ID.String(): chars(10_001, "a")}), customfield.ErrValidation)
 }
 
 func TestCheckGuestValues_RefusesAValueOverTheLimit(t *testing.T) {

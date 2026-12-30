@@ -66,6 +66,13 @@ func (f *rulesFixture) deactivate(d customfield.FieldDef) {
 	f.store.defs[d.ID] = d
 }
 
+// checkAsStaff is CheckCreation judged over every field the classification
+// resolves, as staff are.
+func checkAsStaff(ctx context.Context, svc *customfield.Service, cat uuid.UUID, typeID, itemID *uuid.UUID, raw map[string]string) error {
+	_, err := svc.CheckCreation(ctx, staffV, cat, typeID, itemID, raw)
+	return err
+}
+
 // #626(a): "required" is a rule of the server, not of the form.
 func TestCheckRequired(t *testing.T) {
 	ctx := context.Background()
@@ -123,7 +130,7 @@ func TestCheckRequired(t *testing.T) {
 			with(all, strings.ToUpper(serial.ID.String()), "other"), true, []string{"Serial"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := f.svc.CheckRequired(ctx, f.cat, tc.typeID, tc.itemID, tc.raw)
+			err := checkAsStaff(ctx, f.svc, f.cat, tc.typeID, tc.itemID, tc.raw)
 			if !tc.wantErr {
 				require.NoError(t, err)
 				return
@@ -149,8 +156,8 @@ func TestCheckRequired_MostSpecificAttachmentDecides(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 
-	require.NoError(t, f.svc.CheckRequired(ctx, f.cat, &typ, nil, nil), "the type's settings apply")
-	require.ErrorIs(t, f.svc.CheckRequired(ctx, f.cat, nil, nil, nil), customfield.ErrValidation, "without the type, the category's")
+	require.NoError(t, checkAsStaff(ctx, f.svc, f.cat, &typ, nil, nil), "the type's settings apply")
+	require.ErrorIs(t, checkAsStaff(ctx, f.svc, f.cat, nil, nil, nil), customfield.ErrValidation, "without the type, the category's")
 }
 
 // #626(b): blank and repeated options.

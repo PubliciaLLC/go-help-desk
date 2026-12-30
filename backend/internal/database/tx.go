@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 )
 
@@ -86,4 +87,10 @@ func LockForCredentialWrite(ctx context.Context, q *dbgen.Queries, id uuid.UUID,
 		return false, fmt.Errorf("locking account: %w", err)
 	}
 	return current, nil
+}
+
+// InTxRetry is InTx, run again when Postgres aborts the transaction to break a
+// lock cycle (dbretry has the rules). fn must keep no state between attempts.
+func InTxRetry(ctx context.Context, db *sql.DB, q *dbgen.Queries, fn func(q *dbgen.Queries) error) error {
+	return dbretry.Do(ctx, nil, func() error { return InTx(ctx, db, q, fn) })
 }

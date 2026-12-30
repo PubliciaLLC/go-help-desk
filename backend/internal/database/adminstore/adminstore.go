@@ -11,8 +11,8 @@ import (
 	"slices"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
@@ -236,21 +236,5 @@ func (s *Store) SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifAbs
 // inTx runs fn in one transaction, run again when Postgres aborts it to break a
 // lock cycle (dbretry has the rules), so fn must not keep state between calls.
 func (s *Store) inTx(ctx context.Context, fn func(q *dbgen.Queries) error) error {
-	if s.db == nil {
-		return fn(s.q)
-	}
-	return dbretry.Do(ctx, nil, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }() // a no-op once committed
-		if err := fn(s.q.WithTx(tx)); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing: %w", err)
-		}
-		return nil
-	})
+	return database.InTxRetry(ctx, s.db, s.q, fn)
 }

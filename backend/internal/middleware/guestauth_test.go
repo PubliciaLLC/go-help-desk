@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -24,7 +25,7 @@ func guestHandler(t *testing.T, resolve authmw.GuestTokenResolver) http.Handler 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := authmw.GuestTicketID(r)
 		require.True(t, ok, "a request that reaches the handler must carry a ticket")
-		_, _ = w.Write([]byte(id))
+		_, _ = w.Write([]byte(id.String()))
 	})
 	return authmw.GuestAuth(resolve, nil)(next)
 }
@@ -111,6 +112,15 @@ func TestGuestAuth_DoesNotProduceAnActor(t *testing.T) {
 func TestGuestAuth_TicketIsAbsentWithoutTheMiddleware(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Guest abc123")
+	_, ok := authmw.GuestTicketID(req)
+	require.False(t, ok)
+}
+
+// The public guest form's caller is a Guest viewer that no token made: it holds
+// no ticket.
+func TestGuestAuth_AGuestViewerWithNoTicketHasNone(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req = req.WithContext(authmw.WithViewer(req.Context(), viewer.Viewer{Kind: viewer.Guest, Via: viewer.ViaGuest}))
 	_, ok := authmw.GuestTicketID(req)
 	require.False(t, ok)
 }

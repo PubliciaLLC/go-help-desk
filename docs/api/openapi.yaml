@@ -16051,7 +16051,7 @@ components:
     ConnectDetails:
       description: A pending request, as told to the signed-in person it is asked of.
       type: object
-      required: [client_name, redirect, scopes_requested, default_scopes, first_seen, existing_connections, expires_at, you, site_name]
+      required: [client_name, redirect, scopes_requested, first_seen, existing_connections, expires_at, you, site_name]
       properties:
         client_name:
           type: string
@@ -16082,12 +16082,6 @@ components:
           type: array
           items: {type: string, enum: ['tickets:read', 'tickets:write']}
           description: What the app asked for. Decides whether write is offered.
-        default_scopes:
-          type: array
-          items: {type: string, enum: ['tickets:read', 'tickets:write']}
-          description: >-
-            What is ticked to begin with: what was asked for a requester, read only for staff and administrators.
-            The page applies the same rule from you.role.
         first_seen:
           type: boolean
           description: True when nobody has connected this app to this help desk before.

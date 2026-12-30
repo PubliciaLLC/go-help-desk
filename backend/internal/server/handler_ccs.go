@@ -274,11 +274,7 @@ func (s *Server) ccListFor(ctx context.Context, v viewer.Viewer, rows []ticket.C
 			out = append(out, m)
 		}
 	default:
-		for _, r := range rows {
-			out = append(out, map[string]any{
-				"id": r.ID, "email": r.Email, "added_by": r.AddedBy, "removable": ticket.CopyRemovableByRequester(r),
-			})
-		}
+		return requesterCCList(rows), nil
 	}
 	return out, nil
 }

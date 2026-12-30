@@ -635,6 +635,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/theme/ThemeSwitch.test.tsx` | [[theme-and-no-flash]] |
 | `frontend/src/components/theme/ThemeSwitch.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/components/ticket/AttachmentList.tsx` | [[attachment-reputation]] |
+| `frontend/src/components/ticket/AttachmentReputation.tsx` | [[attachment-reputation]] |
 | `frontend/src/components/ticket/AuditFeed.tsx` | [[copy-recipients]], [[followers-and-activity]] |
 | `frontend/src/components/ticket/CCChips.tsx` | [[accessibility]], [[copy-recipients]] |
 | `frontend/src/components/ticket/CanReplyBox.tsx` | [[accessibility]], [[copy-recipients]] |
@@ -794,6 +795,8 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `scripts/ci/server-shards-test.sh` | [[ci-pipelines]], [[test-guards]] |
 | `scripts/ci/server-shards.sh` | [[ci-pipelines]], [[test-guards]], [[testing-strategy]] |
 | `scripts/ci/show-failures-test.sh` | [[ci-pipelines]] |
+| `scripts/ci/show-failures.sh` | [[ci-pipelines]] |
+| `scripts/ci/start-smoke-postgres.sh` | [[ci-pipelines]], [[release-process]] |
 | `scripts/image-tags-test.sh` | [[release-process]], [[test-guards]] |
 | `scripts/image-tags.sh` | [[release-process]] |
 | `scripts/test-db.sh` | [[backend-integration-tests]], [[docker-and-compose]], [[testing-strategy]] |

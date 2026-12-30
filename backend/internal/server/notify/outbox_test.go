@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
@@ -905,8 +906,11 @@ func TestOutboxRecord_ARowQueuedBeforeAttrsDecodesWithoutThem(t *testing.T) {
 // log would say so.
 func TestOutbox_WebhookFilterSeesAttrsAfterTheQueue(t *testing.T) {
 	srv, deliveries := newDeliveryRecorder(t)
-	store := newFakeOutbox()
-	ctx := context.Background()
+	match := authstore.WebhookConfig{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/match",
+		Filter: notification.WebhookFilter{Priorities: []string{"low"}}}
+	miss := authstore.WebhookConfig{ID: uuid.New(), Enabled: true, PayloadFormat: "raw", URL: srv.URL + "/miss",
+		Filter: notification.WebhookFilter{Priorities: []string{"critical"}}}
+	rig := newQueueRig(t, srv.Client(), match, miss)
 
 	ev := notification.Event{
 		Type:       notification.EventTicketCreated,
@@ -915,23 +919,11 @@ func TestOutbox_WebhookFilterSeesAttrsAfterTheQueue(t *testing.T) {
 		Subject:    "Printer jammed",
 		Ticket:     &notification.TicketState{CategoryID: uuid.New(), Priority: "low"},
 	}
-	require.NoError(t, NewOutboxDispatcher(store, []string{"webhook"}, nil).Dispatch(ctx, ev))
+	require.NoError(t, rig.front.Dispatch(context.Background(), ev))
 
 	var buf bytes.Buffer
-	disp := &WebhookDispatcher{
-		store: fakeWebhookStore{
-			{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/match",
-				Filter: notification.WebhookFilter{Priorities: []string{"low"}}},
-			{ID: uuid.New(), PayloadFormat: "raw", URL: srv.URL + "/miss",
-				Filter: notification.WebhookFilter{Priorities: []string{"critical"}}},
-		},
-		client:  srv.Client(),
-		baseURL: fixtureBaseURL,
-		log:     slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
-	}
-	n, err := newTestWorker(store, map[string]notification.Dispatcher{"webhook": disp}).RunOnce(ctx)
-	require.NoError(t, err)
-	require.Equal(t, 1, n, "the queued event should have been claimed once")
+	rig.disp.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	rig.drain(t)
 
 	got := map[string]bool{}
 	var body []byte

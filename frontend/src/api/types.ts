@@ -827,10 +827,6 @@ export interface WebhookConfig {
   paused_reason?: string
 }
 
-export interface Settings {
-  [key: string]: unknown
-}
-
 export interface ApiError {
   error: { code: string; message: string }
 }
@@ -1180,8 +1176,6 @@ export interface ConnectRequestDetails {
     uri: string
   }
   scopes_requested: ConnectionScope[]
-  /** What is ticked to begin with: read only for staff and administrators. */
-  default_scopes: ConnectionScope[]
   /** True when nobody has connected this app to this help desk before. */
   first_seen: boolean
   /** How many connections this person already holds to this app. */

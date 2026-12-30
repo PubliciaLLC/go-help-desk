@@ -85,10 +85,9 @@ func (s *Service) RecordFirstResponse(ctx context.Context, t ticket.Ticket, at t
 // only a ticket that reaches Closed WITHOUT ever resolving reaches the write
 // below.
 //
-// Nothing used to write ResolvedAt at all. IsResolutionBreached therefore saw
-// a NULL ResolvedAt on every ticket and would have reported each one as
-// breached the moment its deadline passed, however promptly it had been
-// resolved.
+// Nothing used to write ResolvedAt at all. Every ticket's resolution target
+// therefore read as still open and would have been reported as breached the
+// moment its deadline passed, however promptly it had been resolved.
 //
 // #217: like RecordFirstResponse, this stamps a late RESOLUTION breach right
 // here, at the instant it is recorded, rather than relying solely on the

@@ -68,16 +68,6 @@ type Store interface {
 	// Records
 	CreateRecord(ctx context.Context, r Record) error
 	GetRecord(ctx context.Context, ticketID uuid.UUID) (Record, error)
-	// UpdateRecord is a full-row read-modify-write. RecordFirstResponse and
-	// RecordResolved do not use it (see SetFirstResponse / SetResolved below);
-	// nothing in this codebase calls it any more, and nothing should start:
-	// see the comment on StampBreaches for why a full-row write is unsafe
-	// against a concurrent breach stamp.
-	//
-	// Deprecated: every SLA write is keyed by record id since #623 (the Set*
-	// writes and StampBreaches); this one is keyed by ticket, so it can land on
-	// a record that replaced the one the caller read. Kept, not removed.
-	UpdateRecord(ctx context.Context, r Record) error
 
 	// The three Set* writes below are addressed by RECORD id (the id the caller
 	// read from GetRecord), not by ticket (#623). The reading each carries --
@@ -156,10 +146,9 @@ type Store interface {
 
 	// StampBreaches sets response and/or resolution as the breach timestamps
 	// of record recordID, but never overwrites a column that is already set
-	// (first writer wins) and never touches any other column — unlike
-	// UpdateRecord, which is a full-row read-modify-write and so is not safe
-	// to use for a stamp decided from a possibly-stale read. A nil argument
-	// leaves that column untouched.
+	// (first writer wins) and never touches any other column: a full-row write
+	// decided from a possibly-stale read could clear a response recorded since.
+	// A nil argument leaves that column untouched.
 	//
 	// Addressed by record id like the Set* writes above (#623): the breach was
 	// decided from that record's clock and policy, so a record a re-match has
