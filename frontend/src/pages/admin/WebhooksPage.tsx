@@ -3,6 +3,7 @@ import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/rea
 import { listWebhooks, createWebhook, updateWebhook, deleteWebhook, reapproveWebhook, listWebhookDeliveries, redeliverWebhook, listCategories, listGroups, listTypes, listItems } from '@/api/admin'
 import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
@@ -251,6 +252,9 @@ function describe(err: unknown): string {
   const message = extractError(err)
   if (extractErrorCode(err) === 'invalid_url') {
     return `The URL was refused: ${message}. Webhook targets must be public http or https addresses; private, loopback and link-local addresses are blocked.`
+  }
+  if (extractErrorCode(err) === 'webhook_secret_unreadable') {
+    return 'Its signing secret cannot be read. Choose Edit and enter a new one first.'
   }
   return message
 }
@@ -635,10 +639,11 @@ function outcome(d: WebhookDeliveryRecord): string {
 function HistoryRow({ hook }: { hook: WebhookConfig }) {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const { data: deliveries, isLoading } = useQuery({
+  const query = useQuery({
     queryKey: ['admin', 'webhooks', hook.id, 'deliveries'],
     queryFn: () => listWebhookDeliveries(hook.id),
   })
+  const { data: deliveries, isLoading } = query
 
   const redeliver = useMutation({
     mutationFn: (deliveryId: string) => redeliverWebhook(hook.id, deliveryId),
@@ -662,9 +667,10 @@ function HistoryRow({ hook }: { hook: WebhookConfig }) {
           </p>
           {notice && <p role="status" className="text-sm text-success-fg">{notice}</p>}
           {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
+          <QueryError query={query} what="deliveries" />
           {isLoading ? (
             <Spinner />
-          ) : (deliveries ?? []).length === 0 ? (
+          ) : query.isError && deliveries === undefined ? null : (deliveries ?? []).length === 0 ? (
             <p className="text-sm text-fg-faint">No deliveries yet.</p>
           ) : (
             <table className="w-full text-xs">
@@ -718,10 +724,11 @@ export function WebhooksPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<WebhookConfig | null>(null)
-  const { data: hooks = [], isLoading } = useQuery({
+  const query = useQuery({
     queryKey: ['admin', 'webhooks'],
     queryFn: listWebhooks,
   })
+  const { data: hooks = [], isLoading } = query
   const { data: categories } = useQuery({ queryKey: ['admin', 'categories'], queryFn: listCategories })
   const { data: groups } = useQuery({ queryKey: ['admin', 'groups'], queryFn: listGroups })
 
@@ -791,8 +798,10 @@ export function WebhooksPage() {
           <h1 className="text-2xl font-bold text-fg">Webhooks</h1>
           <p className="mt-1 text-sm text-fg-faint">
             Send ticket events to another system as an HTTP POST. Targets must be public
-            addresses. When a secret is set, each delivery is signed with it in the{' '}
-            <code className="font-mono text-xs">X-GHD-Signature</code> header. A secret is never
+            addresses. When a secret is set, each delivery is signed with it:{' '}
+            <code className="font-mono text-xs">X-GHD-Signature-V2</code> covers{' '}
+            <code className="font-mono text-xs">X-GHD-Timestamp</code>, <code className="font-mono text-xs">X-GHD-Delivery</code> and the body. The older{' '}
+            <code className="font-mono text-xs">X-GHD-Signature</code> covers the body only and is deprecated. A secret is never
             shown again once saved. The list shows each hook&apos;s most recent delivery; History shows the last 25. Failed deliveries are retried for about an hour, so a receiver may see the same event more than once: use the <code className="font-mono text-xs">X-GHD-Delivery</code> header to spot a repeat.
             A hook can be limited to tickets in chosen categories, types, items, priorities or assigned groups. An event it filters out is not a delivery, so it gets no History entry. The filter is checked again at every retry and at Redeliver, so tightening it also stops what is still waiting to be sent.
           </p>
@@ -870,9 +879,11 @@ export function WebhooksPage() {
 
         {rowError && <p role="alert" className="text-sm text-danger-fg">{rowError}</p>}
 
+        <QueryError query={query} what="webhooks" />
+
         {isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
-        ) : (
+        ) : query.isError && query.data === undefined ? null : (
           <div className="overflow-x-auto rounded-lg border bg-card">
             <table className="w-full text-sm">
               <thead className="bg-subtle text-xs uppercase text-fg-faint">
@@ -973,7 +984,12 @@ export function WebhooksPage() {
                       <td className="px-4 py-3"><LastDelivery d={h.last_delivery} /></td>
                       <td className="px-4 py-3 text-right">
                         <div className="ml-auto grid w-max grid-cols-2 gap-2">
-                          {h.paused && (
+                          {/* Re-approving cannot lift this pause; only a new secret can. */}
+                          {h.secret_unreadable ? (
+                            <Button size="sm" variant="outline" className="col-span-2" onClick={() => setEditingId(h.id)}>
+                              Enter a new signing secret
+                            </Button>
+                          ) : h.paused && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -1019,7 +1035,7 @@ export function WebhooksPage() {
                     </Fragment>
                   )
                 )}
-                {hooks.length === 0 && (
+                {hooks.length === 0 && !query.isError && (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-fg-faint">
                       <p>

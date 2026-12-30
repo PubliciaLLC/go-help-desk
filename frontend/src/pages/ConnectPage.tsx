@@ -354,7 +354,13 @@ export function ConnectPage() {
   }
 
   async function signOut() {
-    await logout().catch(() => {})
+    setProblem(null)
+    try {
+      await logout()
+    } catch {
+      setProblem('Sign-out could not be confirmed, so you may still be signed in here. Try again.')
+      return
+    }
     clearUser()
     goToSignIn()
   }

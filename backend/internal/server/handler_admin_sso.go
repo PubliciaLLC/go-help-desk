@@ -155,7 +155,9 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.adminSvc.SetOIDCConfig(ctx, cfg); err != nil {
+	// Detached: a client that hangs up once the save starts must not get a
+	// false 500 for a change that landed.
+	if err := s.adminSvc.SetOIDCConfig(context.WithoutCancel(ctx), actorIDOf(r), cfg); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -558,11 +560,8 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.adminSvc.SetSAMLConfig(ctx, c.MetadataURL, c.CertPEM, c.KeyPEM); err != nil {
-		handleError(w, err)
-		return
-	}
-	if err := s.adminSvc.SetSAMLMetadataXML(ctx, c.MetadataXML); err != nil {
+	// Detached, as the OIDC save is.
+	if err := s.adminSvc.SaveSAMLSettings(context.WithoutCancel(ctx), actorIDOf(r), c.MetadataURL, c.MetadataXML, c.CertPEM, c.KeyPEM); err != nil {
 		handleError(w, err)
 		return
 	}

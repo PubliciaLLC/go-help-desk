@@ -535,8 +535,7 @@ func parseRepeated[T any](q url.Values, key string, conv func(string) (T, bool))
 // they could filter on updated_at, narrowing the range step by step would read
 // the minute staff last touched a ticket. requesterOK is therefore never true
 // for a key off the allowed list (a test holds it to that), and may be false for
-// one on it: assignee_user_id is sent to requesters, and the owner still keeps
-// the filter to staff.
+// one on it.
 var requesterRules = []struct {
 	field       string
 	param       string

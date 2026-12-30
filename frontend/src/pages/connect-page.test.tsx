@@ -48,7 +48,6 @@ function details(over: Partial<ConnectRequestDetails> & { role?: Role } = {}): C
     client_name: 'Claude',
     redirect: { kind: 'web', host: 'claude.ai', registrable_domain: 'claude.ai', uri: 'https://claude.ai/api/mcp/auth_callback' },
     scopes_requested: ['tickets:read', 'tickets:write'],
-    default_scopes: role === 'user' ? ['tickets:read', 'tickets:write'] : ['tickets:read'],
     first_seen: false,
     existing_connections: 0,
     expires_at: '2026-11-27T12:10:00Z',
@@ -332,7 +331,7 @@ describe('what it may do, in the role\'s words', () => {
   })
 
   it('offers no write when the app asked only to read', async () => {
-    await open(details({ role: 'user', scopes_requested: ['tickets:read'], default_scopes: ['tickets:read'] }))
+    await open(details({ role: 'user', scopes_requested: ['tickets:read'] }))
     expect(screen.queryByRole('radio')).toBeNull()
     expect(screen.queryByText(/File tickets/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
@@ -507,6 +506,17 @@ describe('Sign out', () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/login'))
     expect(logout).toHaveBeenCalled()
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe(`/connect?request=${HANDLE}`)
+  })
+
+  it('stays, and says so, when the server does not confirm it', async () => {
+    const { logout } = await import('@/api/auth')
+    vi.mocked(logout).mockRejectedValueOnce(new Error('offline'))
+    await open(details())
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Sign-out could not be confirmed, so you may still be signed in here. Try again.',
+    )
+    expect(assign).not.toHaveBeenCalled()
   })
 })
 
@@ -762,22 +772,22 @@ describe('what is shown is derived from the address that is followed', () => {
 })
 
 describe('the scopes are computed from the role and what was offered', () => {
-  it('a requester asked for read only gets read only, whatever default_scopes says', async () => {
-    await open(details({ role: 'user', scopes_requested: ['tickets:read'], default_scopes: ['tickets:read', 'tickets:write'] }))
+  it('a requester asked for read only gets read only', async () => {
+    await open(details({ role: 'user', scopes_requested: ['tickets:read'] }))
     expect(screen.getByText(/Read only\./)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
     expect(approveConsent).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['tickets:read'] }))
   })
 
-  it('a requester offered write has it pre-selected, even if default_scopes says read', async () => {
-    await open(details({ role: 'user', default_scopes: ['tickets:read'] }))
+  it('a requester offered write has it pre-selected', async () => {
+    await open(details({ role: 'user' }))
     expect((screen.getByRole('radio', { name: /Read and write/ }) as HTMLInputElement).checked).toBe(true)
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
     expect(approveConsent).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['tickets:read', 'tickets:write'] }))
   })
 
-  it.each(['staff', 'admin'] as const)('%s: read only whatever default_scopes says', async (role) => {
-    await open(details({ role, default_scopes: ['tickets:read', 'tickets:write'] }))
+  it.each(['staff', 'admin'] as const)('%s: read only although write was asked', async (role) => {
+    await open(details({ role }))
     expect((screen.getByRole('radio', { name: /Read only/ }) as HTMLInputElement).checked).toBe(true)
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
     expect(approveConsent).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['tickets:read'] }))

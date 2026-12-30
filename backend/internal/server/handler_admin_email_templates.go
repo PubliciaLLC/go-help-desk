@@ -19,7 +19,7 @@ import (
 )
 
 // The email template editor (#158): list, read, save, revert, preview and send
-// a test of the 24 mail templates and the shared header and footer.
+// a test of the mail templates and the shared header and footer.
 //
 // The whole route is session-only (DenyMachineCredentials). Editing what the
 // server mails from the operator's domain is a decision for a person at a
@@ -507,7 +507,7 @@ type brokenTemplate struct {
 }
 
 // brokenTemplates reads the stored rows and returns those a send would fail
-// on. Live on every request (at most 19 rows), so a revert clears the notice at
+// on. Live on every request (a few dozen rows at most), so a revert clears the notice at
 // once on every replica. A failed read reports nothing: a warning that fires on
 // a database hiccup is worse than one that stays quiet.
 func (s *Server) brokenTemplates(ctx context.Context) []brokenTemplate {

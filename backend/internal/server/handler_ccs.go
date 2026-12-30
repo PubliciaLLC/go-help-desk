@@ -31,15 +31,17 @@ const ccsOffWords = "copy recipients are turned off on this help desk"
 // ccDeps is what the ticket service reads and spends to add copies: the copy
 // limits in the settings, the three budgets, the account behind an address, the
 // guest position's rule for an address with no account, and whether a staff
-// account can see a ticket. The server wires it once, in New.
+// account can see a ticket. All of it runs inside the ticket's transaction, so
+// all of it comes from ticketLookups.
 func (s *Server) ccDeps() ticket.CCDeps {
+	l := &s.ticketLookups
 	return ticket.CCDeps{
 		Limits: func(ctx context.Context) ticket.CCLimits {
 			return ticket.CCLimits{
-				MaxPerTicket:        s.adminSvc.TicketCCMaxPerTicket(ctx),
-				AddsPerHour:         s.adminSvc.TicketCCAddsPerHour(ctx),
-				NewPerAddressPerDay: s.adminSvc.TicketCCNewPerAddressPerDay(ctx),
-				GuestAddsPerDay:     s.adminSvc.TicketCCGuestAddsPerDay(ctx),
+				MaxPerTicket:        l.Admin.TicketCCMaxPerTicket(ctx),
+				AddsPerHour:         l.Admin.TicketCCAddsPerHour(ctx),
+				NewPerAddressPerDay: l.Admin.TicketCCNewPerAddressPerDay(ctx),
+				GuestAddsPerDay:     l.Admin.TicketCCGuestAddsPerDay(ctx),
 			}
 		},
 		Hourly:   s.ccAddLimiter,
@@ -47,7 +49,7 @@ func (s *Server) ccDeps() ticket.CCDeps {
 		Staff:    s.ccStaffLimiter,
 		GuestDay: s.ccGuestLimiter,
 		LookupHolder: func(ctx context.Context, email string) (*user.User, error) {
-			u, err := s.users.GetByEmail(ctx, email)
+			u, err := l.Users.GetByEmail(ctx, email)
 			if errors.Is(err, user.ErrNotFound) || errors.Is(err, userstore.ErrNotFound) {
 				return nil, nil
 			}
@@ -59,18 +61,19 @@ func (s *Server) ccDeps() ticket.CCDeps {
 		EmailOnlyOK: func(ctx context.Context, t ticket.Ticket) (bool, error) {
 			// The position that lets a copy link reach a ticket is the one that
 			// lets an address with no account be copied on it.
-			sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+			sw, err := l.Admin.ReadGuestSwitches(ctx)
 			if err != nil {
 				return false, err
 			}
 			return ccLinkMayReach(sw.TicketCC, sw.Position(), guestTicket(t)), nil
 		},
 		OutsideScope: func(ctx context.Context, t ticket.Ticket, id uuid.UUID) (bool, error) {
-			u, err := s.users.GetByID(ctx, id)
+			u, err := l.Users.GetByID(ctx, id)
 			if err != nil {
 				return false, err
 			}
-			tv, err := s.viewerForUser(ctx, u)
+			// All that viewerForUser reads. Not s, whose services are on the main pool.
+			tv, err := (&Server{adminSvc: l.Admin, groups: l.Groups}).viewerForUser(ctx, u)
 			if err != nil {
 				return false, err
 			}
@@ -80,7 +83,7 @@ func (s *Server) ccDeps() ticket.CCDeps {
 		// Conversion of a copy on proof checks the list again (design §2.3). It
 		// is read at each conversion, as the limits are.
 		AllowedDomains: func(ctx context.Context) ([]string, error) {
-			return s.adminSvc.ReadAllowedEmailDomains(ctx)
+			return l.Admin.ReadAllowedEmailDomains(ctx)
 		},
 	}
 }
@@ -271,11 +274,7 @@ func (s *Server) ccListFor(ctx context.Context, v viewer.Viewer, rows []ticket.C
 			out = append(out, m)
 		}
 	default:
-		for _, r := range rows {
-			out = append(out, map[string]any{
-				"id": r.ID, "email": r.Email, "added_by": r.AddedBy, "removable": ticket.CopyRemovableByRequester(r),
-			})
-		}
+		return requesterCCList(rows), nil
 	}
 	return out, nil
 }

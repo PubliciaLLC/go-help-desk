@@ -1443,7 +1443,7 @@ func TestAutoClose_LegacyRowWithWrongStatusNeverListed(t *testing.T) {
 
 	// Directly pins the listing contract, not just AutoClose's behaviour on
 	// top of it.
-	candidates, err := h.svc.ListResolvedBefore(ctx, time.Now(), 100)
+	candidates, err := h.store.ListResolvedBefore(ctx, time.Now(), h.resolvedStatus.ID, 100)
 	require.NoError(t, err)
 	for _, c := range candidates {
 		require.NotEqual(t, legacyOpen.ID, c.ID, "a row not in Resolved must never be listed as a candidate")

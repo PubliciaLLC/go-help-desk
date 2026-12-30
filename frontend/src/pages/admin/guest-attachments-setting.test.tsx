@@ -102,7 +102,7 @@ describe('the guest attachments settings', () => {
 
   describe('the per-ticket cap and the hourly rate', () => {
     const cap = () => screen.getByRole('spinbutton', { name: /most files a guest can attach to one ticket/i }) as HTMLInputElement
-    const rate = () => screen.getByRole('spinbutton', { name: /uploads per guest link per hour/i }) as HTMLInputElement
+    const rate = () => screen.getByRole('spinbutton', { name: /guest uploads per ticket per hour/i }) as HTMLInputElement
 
     it('start at 5 and 3, with their ranges', async () => {
       await renderSettings({ guest_submission_enabled: true, guest_attachments_enabled: true })

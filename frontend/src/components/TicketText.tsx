@@ -111,7 +111,7 @@ function Formatted({ tree, className }: { tree: Root; className?: string }) {
  *
  * `plain` shows the stored characters as typed (today's behaviour: no links,
  * nothing interpreted). `markdown` shows them through the strict renderer in
- * lib/markdownPipeline. The toggle is the reader's: it swaps to the other view
+ * lib/markdownCore and lib/markdownComponents. The toggle is the reader's: it swaps to the other view
  * of the same text and stores nothing.
  */
 const NOTES: Record<string, string> = {
@@ -247,7 +247,7 @@ function startOf(text: string): string {
  *
  * `plain` shows the stored characters as typed (today's behaviour: no links,
  * nothing interpreted). `markdown` shows them through the strict renderer in
- * lib/markdownPipeline. The toggle is the reader's: it swaps to the other view
+ * lib/markdownCore and lib/markdownComponents. The toggle is the reader's: it swaps to the other view
  * of the same text and stores nothing.
  *
  * Text over 50,000 characters can only be older data (a reply had no cap before

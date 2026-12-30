@@ -965,7 +965,7 @@ var leakFieldValueKeys = map[string]bool{"field_def_id": true, "field_name": tru
 // whether they may make a key, SLA tracking. And the two a session is told of MCP
 // connections: whether they are on and the address to give an assistant.
 var leakMeRequesterKeys = map[string]bool{
-	"attachment_max_bytes": true, "can_choose_item": true, "connections_enabled": true, "mcp_url": true, "can_use_available_queue": true, "created_at": true,
+	"attachment_allowed_types": true, "attachment_max_bytes": true, "can_choose_item": true, "connections_enabled": true, "mcp_url": true, "can_use_available_queue": true, "created_at": true,
 	"disabled": true, "display_name": true, "email": true, "email_notify_activity": true, "email_notify_assigned": true,
 	"email_notify_group": true, "email_notify_sla": true, "id": true, "mfa_enabled": true, "must_change_password": true,
 	"needs_backup_factor": true, "reauth_methods": true, "reauth_sso": true, "role": true, "service_account": true,

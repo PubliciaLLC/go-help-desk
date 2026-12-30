@@ -17,11 +17,12 @@ import (
 const claimNotifications = `-- name: ClaimNotifications :many
 WITH page AS MATERIALIZED (
     SELECT id FROM notification_outbox
-    WHERE failed_at IS NULL
+    WHERE notification_outbox.channel = $2
+      AND failed_at IS NULL
       AND available_at <= now()
       AND (claimed_until IS NULL OR claimed_until < now())
     ORDER BY available_at
-    LIMIT $2
+    LIMIT $3
     FOR UPDATE SKIP LOCKED
 )
 UPDATE notification_outbox
@@ -29,22 +30,24 @@ SET claimed_until = now() + make_interval(secs => $1::int),
     attempts = notification_outbox.attempts + 1
 FROM page
 WHERE notification_outbox.id = page.id
-RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts
+RETURNING notification_outbox.id, notification_outbox.channel, notification_outbox.event, notification_outbox.attempts, notification_outbox.created_at
 `
 
 type ClaimNotificationsParams struct {
-	LeaseSeconds int32 `json:"lease_seconds"`
-	PageLimit    int32 `json:"page_limit"`
+	LeaseSeconds int32  `json:"lease_seconds"`
+	Channel      string `json:"channel"`
+	PageLimit    int32  `json:"page_limit"`
 }
 
 type ClaimNotificationsRow struct {
-	ID       uuid.UUID       `json:"id"`
-	Channel  string          `json:"channel"`
-	Event    json.RawMessage `json:"event"`
-	Attempts int32           `json:"attempts"`
+	ID        uuid.UUID       `json:"id"`
+	Channel   string          `json:"channel"`
+	Event     json.RawMessage `json:"event"`
+	Attempts  int32           `json:"attempts"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
-// Takes up to page_limit due rows for this worker. SKIP LOCKED lets several
+// Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
 // replicas claim at once without two taking the same row; the lease
 // (claimed_until) returns a row to the pool if its worker dies mid-send.
 // attempts counts the claim, so a row that crashes its worker every time
@@ -57,7 +60,7 @@ type ClaimNotificationsRow struct {
 // chosen when the table is estimated at about one row, which is the outbox's
 // usual state (measured at default planner settings).
 func (q *Queries) ClaimNotifications(ctx context.Context, arg ClaimNotificationsParams) ([]ClaimNotificationsRow, error) {
-	rows, err := q.db.QueryContext(ctx, claimNotifications, arg.LeaseSeconds, arg.PageLimit)
+	rows, err := q.db.QueryContext(ctx, claimNotifications, arg.LeaseSeconds, arg.Channel, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +73,7 @@ func (q *Queries) ClaimNotifications(ctx context.Context, arg ClaimNotifications
 			&i.Channel,
 			&i.Event,
 			&i.Attempts,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -82,6 +86,18 @@ func (q *Queries) ClaimNotifications(ctx context.Context, arg ClaimNotifications
 		return nil, err
 	}
 	return items, nil
+}
+
+const countFailedEmail = `-- name: CountFailedEmail :one
+SELECT count(*) FROM notification_outbox WHERE channel = 'email' AND failed_at IS NOT NULL
+`
+
+// Ticket mail the worker gave up on and RequeueFailedEmail would send again.
+func (q *Queries) CountFailedEmail(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFailedEmail)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const deleteFailedNotificationsBefore = `-- name: DeleteFailedNotificationsBefore :execrows
@@ -163,6 +179,24 @@ type FailNotificationParams struct {
 func (q *Queries) FailNotification(ctx context.Context, arg FailNotificationParams) error {
 	_, err := q.db.ExecContext(ctx, failNotification, arg.ID, arg.LastError)
 	return err
+}
+
+const requeueFailedEmail = `-- name: RequeueFailedEmail :execrows
+UPDATE notification_outbox
+SET failed_at = NULL, attempts = 0, available_at = now(), claimed_until = NULL, last_error = NULL
+WHERE channel = 'email' AND failed_at IS NOT NULL
+`
+
+// attempts starts again, so the mail gets its full day of retries. created_at
+// stays: a send removes only guest links older than it, so a mail sent days
+// late leaves the links of newer mails working. Only ticket mail: a
+// verification row is an old request for a link, and a webhook has Redeliver.
+func (q *Queries) RequeueFailedEmail(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueFailedEmail)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const retryNotification = `-- name: RetryNotification :exec

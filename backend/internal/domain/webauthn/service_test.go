@@ -165,6 +165,23 @@ func TestCredentialRoundTrip_KeepsTransportsAndBackupFlags(t *testing.T) {
 	require.EqualValues(t, 7, back.SignCount)
 }
 
+// The options name the keys the account already holds, so the browser refuses to
+// register one authenticator twice.
+func TestBeginRegistration_ExcludesTheAccountsExistingKeys(t *testing.T) {
+	svc, err := NewService("https://help.example.com", "Help Desk")
+	require.NoError(t, err)
+	a := Account{ID: uuid.New(), Email: "a@test.local", DisplayName: "A"}
+
+	first, _, err := svc.BeginRegistration(context.Background(), a)
+	require.NoError(t, err)
+	require.Empty(t, first.Response.CredentialExcludeList)
+
+	again, _, err := svc.BeginRegistration(context.Background(), withCredential(a))
+	require.NoError(t, err)
+	require.Len(t, again.Response.CredentialExcludeList, 1)
+	require.Equal(t, []byte("cred-1"), []byte(again.Response.CredentialExcludeList[0].CredentialID))
+}
+
 func withCredential(a Account) Account {
 	a.Credentials = []Credential{{
 		UserID: a.ID, CredentialID: []byte("cred-1"), PublicKey: []byte("pk"),

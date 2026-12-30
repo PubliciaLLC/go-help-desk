@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -250,7 +251,7 @@ func newOIDCHarness(t *testing.T) (*oidcHarness, func()) {
 	idp := newFakeOIDC(t)
 
 	ctx := context.Background()
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled:      true,
 		IssuerURL:    idp.issuer(),
 		ClientID:     idp.clientID,
@@ -1216,4 +1217,15 @@ func TestOIDCCallback_ANULInTheNameClaimIsRefusedAsInvalidIDToken(t *testing.T) 
 	_, ok := findUser(t, oh.harness, "nul-name@test.local")
 	require.False(t, ok, "a name the database cannot store must not create an account")
 	require.NotContains(t, logs.String(), "level=ERROR")
+}
+
+// A reload whose settings read fails must not be taken for "OIDC is off".
+func TestInitOIDC_AFailedSettingsReadKeepsTheLiveProvider(t *testing.T) {
+	h, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	require.True(t, h.srv.OIDCReachableForTest(), "precondition: loaded")
+
+	h.srv.SetAdminServiceForTest(admin.NewService(failingSettings{adminstore.New(h.q)}))
+	require.Error(t, h.srv.InitOIDC(context.Background()))
+	require.True(t, h.srv.OIDCReachableForTest(), "the working provider is kept")
 }

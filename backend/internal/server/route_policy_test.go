@@ -103,6 +103,7 @@ var routePolicy = map[string]routeRule{
 	"PATCH /api/v1/admin/custom-fields/{id}":                                                   {class: classMachine, keyScopes: []string{"categories:write"}},
 	"GET /api/v1/admin/custom-fields/{id}/assignments":                                         {class: classSession},
 	"GET /api/v1/admin/custom-fields/{id}/usage":                                               {class: classSession},
+	"POST /api/v1/admin/email/resend-failed":                                                   {class: classSession},
 	"GET /api/v1/admin/email-templates":                                                        {class: classSession},
 	"DELETE /api/v1/admin/email-templates/{name}":                                              {class: classSession},
 	"GET /api/v1/admin/email-templates/{name}":                                                 {class: classSession},

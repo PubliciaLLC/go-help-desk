@@ -158,13 +158,23 @@ func (s *Server) handleListGroupMembers(w http.ResponseWriter, r *http.Request) 
 		handleError(w, err)
 		return
 	}
+	// One read, so a database fault is an error rather than a shorter list.
+	// It already leaves out soft-deleted accounts.
+	found, err := s.users.GetByIDs(r.Context(), memberIDs)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	byID := make(map[uuid.UUID]user.User, len(found))
+	for _, u := range found {
+		byID[u.ID] = u
+	}
+	// The query has no order of its own, so keep the membership list's.
 	members := make([]user.User, 0, len(memberIDs))
 	for _, uid := range memberIDs {
-		u, err := s.users.GetByID(r.Context(), uid)
-		if err != nil {
-			continue // skip deleted users
+		if u, ok := byID[uid]; ok {
+			members = append(members, u)
 		}
-		members = append(members, u)
 	}
 	JSON(w, http.StatusOK, members)
 }

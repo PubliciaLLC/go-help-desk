@@ -124,3 +124,21 @@ func cookieValueOf(t *testing.T, w *httptest.ResponseRecorder) string {
 	require.Len(t, cs, 1)
 	return cs[0].Value
 }
+
+// A session that ran out while the request was in flight is ended, like one
+// whose row is gone: the rotation refuses and writes nothing.
+func TestRotate_RefusesARowThatHasExpired(t *testing.T) {
+	st, q, db, closeDB := rotateStore(t)
+	defer closeDB()
+	uid := seedUser(t, q)
+	sess := load(t, st, saveNew(t, st, uid))
+	_, err := db.SQL.Exec(`UPDATE sessions SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`, sess.ID)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	ok, err := st.Rotate(httptest.NewRequest(http.MethodGet, "/", nil), w, sess)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Empty(t, w.Result().Cookies())
+	require.LessOrEqual(t, sessionRowsOf(t, db, uid.String()), 1, "no new row")
+}

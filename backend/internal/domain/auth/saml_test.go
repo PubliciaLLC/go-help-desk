@@ -241,7 +241,7 @@ func TestNewSAMLMiddleware_HandoverCookieLivesFiveMinutes(t *testing.T) {
 	require.NoError(t, err)
 	claims, ok := sess.(samlsp.JWTSessionClaims)
 	require.True(t, ok, "session must be decodable as JWTSessionClaims")
-	require.Equal(t, int64(300), claims.ExpiresAt-claims.IssuedAt,
+	require.Equal(t, 5*time.Minute, claims.ExpiresAt.Sub(claims.IssuedAt.Time),
 		"JWT exp and iat must differ by exactly 300 seconds")
 }
 
@@ -303,15 +303,15 @@ func TestNewSAMLMiddleware_TwoMintsInTheSameSecondDifferByJti(t *testing.T) {
 	require.NoError(t, err)
 	claims1, ok := sess1.(samlsp.JWTSessionClaims)
 	require.True(t, ok)
-	require.NotEmpty(t, claims1.Id, "first mint must have non-empty jti")
+	require.NotEmpty(t, claims1.ID, "first mint must have non-empty jti")
 
 	sess2, err := cp.Codec.Decode(token2)
 	require.NoError(t, err)
 	claims2, ok := sess2.(samlsp.JWTSessionClaims)
 	require.True(t, ok)
-	require.NotEmpty(t, claims2.Id, "second mint must have non-empty jti")
+	require.NotEmpty(t, claims2.ID, "second mint must have non-empty jti")
 
-	require.NotEqual(t, claims1.Id, claims2.Id, "two mints must have distinct jti values")
+	require.NotEqual(t, claims1.ID, claims2.ID, "two mints must have distinct jti values")
 }
 
 // samlCookies builds a middleware for baseURL and returns the raw Set-Cookie

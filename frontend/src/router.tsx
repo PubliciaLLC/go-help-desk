@@ -1,10 +1,11 @@
-import { createRouter, createRoute, createRootRoute, redirect } from '@tanstack/react-router'
+import { createRouter, createRoute, createRootRoute, lazyRouteComponent, redirect } from '@tanstack/react-router'
 import { getMe } from '@/api/auth'
+import { apiRefusal } from '@/api/client'
+import { RouteError } from '@/components/RouteError'
 import { getSetupStatus } from '@/api/setup'
 import { getSettings } from '@/api/admin'
 import { needsAfterUpgrade } from '@/lib/afterUpgrade'
 import { rememberReturnTo, takeReturnTo } from '@/lib/returnTo'
-import { AfterUpgradePage } from '@/pages/AfterUpgradePage'
 import { useAuthStore } from '@/store/auth'
 import { RootShell } from '@/components/theme/RootShell'
 import { LoginPage } from '@/pages/LoginPage'
@@ -12,33 +13,9 @@ import { ConnectPage } from '@/pages/ConnectPage'
 import { SetupPage } from '@/pages/SetupPage'
 import { AccountPage } from '@/pages/AccountPage'
 import { DashboardPage } from '@/pages/DashboardPage'
-import { ReportsPage } from '@/pages/ReportsPage'
 import { TicketListPage } from '@/pages/TicketListPage'
 import { NewTicketPage } from '@/pages/NewTicketPage'
 import { TicketDetailPage } from '@/pages/TicketDetailPage'
-import { UsersPage } from '@/pages/admin/UsersPage'
-import { UserDetailPage } from '@/pages/admin/UserDetailPage'
-import { GroupsPage } from '@/pages/admin/GroupsPage'
-import { CategoriesPage } from '@/pages/admin/CategoriesPage'
-import { StatusesPage } from '@/pages/admin/StatusesPage'
-import { RolesPage } from '@/pages/admin/RolesPage'
-import { GeneralSettingsPage } from '@/pages/admin/settings/GeneralSettingsPage'
-import { FeaturesSettingsPage } from '@/pages/admin/settings/FeaturesSettingsPage'
-import { BrandingSettingsPage } from '@/pages/admin/settings/BrandingSettingsPage'
-import { EmailSettingsPage } from '@/pages/admin/settings/EmailSettingsPage'
-import { EmailTemplatesSettingsPage } from '@/pages/admin/settings/EmailTemplatesSettingsPage'
-import { AttachmentSettingsPage } from '@/pages/admin/settings/AttachmentSettingsPage'
-import { GuestAccessSettingsPage } from '@/pages/admin/settings/GuestAccessSettingsPage'
-import { AuthenticationSettingsPage } from '@/pages/admin/settings/AuthenticationSettingsPage'
-import { PrivacySettingsPage } from '@/pages/admin/settings/PrivacySettingsPage'
-import { TagsPage } from '@/pages/admin/TagsPage'
-import { CannedResponsesPage } from '@/pages/admin/CannedResponsesPage'
-import { CustomFieldsPage } from '@/pages/admin/CustomFieldsPage'
-import { APIKeysPage } from '@/pages/admin/APIKeysPage'
-import { AdminAuditPage } from '@/pages/admin/AdminAuditPage'
-import { OAuthClientsPage } from '@/pages/admin/OAuthClientsPage'
-import { WebhooksPage } from '@/pages/admin/WebhooksPage'
-import { RoutingPage } from '@/pages/admin/RoutingPage'
 import { GuestTicketPage } from '@/pages/GuestTicketPage'
 import { GuestTicketViewPage } from '@/pages/GuestTicketViewPage'
 import { GuestTrackPage } from '@/pages/GuestTrackPage'
@@ -50,6 +27,34 @@ import { MFACleanupRoute } from '@/pages/MFACleanupPage'
 import { parseTicketSearch } from '@/lib/ticketSearch'
 import { parseAuditSearch, type AuditSearch } from '@/lib/auditSearch'
 import { kpiSearchFromRecord, kpiSearchToRecord } from '@/lib/kpi'
+
+// Loaded on demand: few visitors open these. lazyRouteComponent reloads once if
+// the file is gone after an upgrade.
+const AfterUpgradePage = lazyRouteComponent(() => import('@/pages/AfterUpgradePage'), 'AfterUpgradePage')
+const ReportsPage = lazyRouteComponent(() => import('@/pages/ReportsPage'), 'ReportsPage')
+const UsersPage = lazyRouteComponent(() => import('@/pages/admin/UsersPage'), 'UsersPage')
+const UserDetailPage = lazyRouteComponent(() => import('@/pages/admin/UserDetailPage'), 'UserDetailPage')
+const GroupsPage = lazyRouteComponent(() => import('@/pages/admin/GroupsPage'), 'GroupsPage')
+const CategoriesPage = lazyRouteComponent(() => import('@/pages/admin/CategoriesPage'), 'CategoriesPage')
+const StatusesPage = lazyRouteComponent(() => import('@/pages/admin/StatusesPage'), 'StatusesPage')
+const RolesPage = lazyRouteComponent(() => import('@/pages/admin/RolesPage'), 'RolesPage')
+const GeneralSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/GeneralSettingsPage'), 'GeneralSettingsPage')
+const FeaturesSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/FeaturesSettingsPage'), 'FeaturesSettingsPage')
+const BrandingSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/BrandingSettingsPage'), 'BrandingSettingsPage')
+const EmailSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/EmailSettingsPage'), 'EmailSettingsPage')
+const EmailTemplatesSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/EmailTemplatesSettingsPage'), 'EmailTemplatesSettingsPage')
+const AttachmentSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AttachmentSettingsPage'), 'AttachmentSettingsPage')
+const GuestAccessSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/GuestAccessSettingsPage'), 'GuestAccessSettingsPage')
+const AuthenticationSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'AuthenticationSettingsPage')
+const PrivacySettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/PrivacySettingsPage'), 'PrivacySettingsPage')
+const TagsPage = lazyRouteComponent(() => import('@/pages/admin/TagsPage'), 'TagsPage')
+const CannedResponsesPage = lazyRouteComponent(() => import('@/pages/admin/CannedResponsesPage'), 'CannedResponsesPage')
+const CustomFieldsPage = lazyRouteComponent(() => import('@/pages/admin/CustomFieldsPage'), 'CustomFieldsPage')
+const APIKeysPage = lazyRouteComponent(() => import('@/pages/admin/APIKeysPage'), 'APIKeysPage')
+const AdminAuditPage = lazyRouteComponent(() => import('@/pages/admin/AdminAuditPage'), 'AdminAuditPage')
+const OAuthClientsPage = lazyRouteComponent(() => import('@/pages/admin/OAuthClientsPage'), 'OAuthClientsPage')
+const WebhooksPage = lazyRouteComponent(() => import('@/pages/admin/WebhooksPage'), 'WebhooksPage')
+const RoutingPage = lazyRouteComponent(() => import('@/pages/admin/RoutingPage'), 'RoutingPage')
 
 // The router's location of the navigation being guarded: where the person was going.
 interface Here {
@@ -63,7 +68,11 @@ async function requireAuth({ location }: Here) {
     try {
       me = await getMe()
       setUser(me)
-    } catch {
+    } catch (err) {
+      // An answer that refuses the session goes to sign-in. No answer, or a
+      // server fault, says nothing about the session: RouteError says so instead.
+      const { status } = apiRefusal(err)
+      if (status === undefined || status >= 500) throw err
       throw redirect({ to: '/login' })
     }
   }
@@ -518,6 +527,7 @@ export const router = createRouter({
     adminSettingsPrivacyRoute,
     adminAuditRoute,
   ]),
+  defaultErrorComponent: RouteError,
 })
 
 declare module '@tanstack/react-router' {

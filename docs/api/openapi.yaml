@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Go Help Desk API
-  version: 1.3.0
+  version: 1.3.0-beta.2
   summary: REST API of Go Help Desk, served under /api/v1 beside the SPA.
   description: |
     Every endpoint under /api/v1, written by hand and checked in the project's
@@ -30,9 +30,10 @@ info:
       wins), and keys match fields without regard to case.
     - An empty body, or one of white space alone (whatever its Content-Type),
       answers 400 bad_request ("a JSON body is required") on every operation
-      that takes a body, except exactly three, which read it as {}: PATCH
-      /tickets/{id}, POST /tickets/{id}/resolve and POST /guest/resend. Those
-      three mark their request body required: false. Two further routes read a
+      that takes a body, except exactly five, which read it as {}: PATCH
+      /tickets/{id}, POST /tickets/{id}/resolve, POST /guest/resend, POST
+      /me/sessions/revoke and POST /me/sessions/end-unverified. Those five
+      mark their request body required: false. Two further routes read a
       body themselves and keep their own rules, said on the operations: the
       passkey finish routes (64 KiB, 413 too_large, no media type checked) and
       the multipart uploads.
@@ -306,6 +307,9 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveOIDCConfig
       security:
@@ -518,6 +522,9 @@ paths:
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Single sign-on']
       x-ghd-handler: handleSaveSAMLConfig
       security:
@@ -683,7 +690,9 @@ paths:
         password_too_long) before the link is touched, so it still works. A link
         that is unknown, already used, replaced by a newer one, expired, or for an
         account that has since been disabled, deleted or left with no password is refused with 422
-        token_invalid, the same answer for each. An audit entry
+        token_invalid, the same answer for each. So is a link mailed before a later
+        password set or change, sign out everywhere, or anything else that ended
+        every session of the account. An audit entry
         password_reset_by_email is written for the account, with no actor. The
         same step ends the account's MCP connections and their unspent
         approvals: a reset by emailed link is a recovery. When any went, an audit
@@ -1661,7 +1670,8 @@ paths:
         Starts registration for an email address and, when the address is new,
         queues a verification email. The answer is the same whether or not the
         address already has an account, so this cannot be used to find out who has
-        one. Refused with 403 signup_disabled when self-service signup is off, and
+        one. Refused with 403 signup_disabled when self-service signup is off or
+        saml_enabled is on, and
         with 422 domain_not_allowed when the address's domain is not permitted, or
         when no domains are listed and open registration is off. Each client
         address has a per-minute budget, and a refused attempt answers 429. An
@@ -1702,7 +1712,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':
-          description: Self-service signup is disabled (signup_disabled). Sent as application/json.
+          description: Self-service signup is off, or saml_enabled is on (signup_disabled). Sent as application/json.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1736,7 +1746,7 @@ paths:
                 properties:
                   enabled:
                     type: boolean
-                    description: Self-service signup is switched on.
+                    description: Self-service signup is switched on and saml_enabled is off.
                   open_registration:
                     type: boolean
                     description: >-
@@ -1766,7 +1776,8 @@ paths:
         has gained an account since the link was sent is refused with 422
         token_invalid, the same answer POST /auth/verify-email gives (before
         1.3.0 this answered 200). A fault while checking the address is a 500, not
-        a 422. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        a 422. While saml_enabled is on it answers 403 signup_disabled and the
+        link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleLookupVerification
       security: []
@@ -1788,6 +1799,11 @@ paths:
                 required: [email]
                 properties:
                   email: {type: string}
+        '403':
+          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '422':
           description: >-
             The token is invalid (token_invalid) or expired (token_expired). Sent as
@@ -1809,7 +1825,8 @@ paths:
         password outside 8 to 72 bytes with password_too_short or password_too_long,
         and in each case the link still works. A token that is invalid, expired or
         already used, or an address that has gained an account since, is refused
-        with 422. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        with 422. While saml_enabled is on it answers 403 signup_disabled and the
+        link is not used up. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleVerifyEmail
       security: []
@@ -1859,6 +1876,11 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '403':
+          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '422':
           description: >-
             token_expired when the token has expired. token_invalid when the token is
@@ -2358,10 +2380,18 @@ paths:
                       guest_attachment_max_mb and the per-file limit, attachment_max_mb (25 MB by default).
                       Present only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8). Public,
                       like the flag; disclosing the limit was accepted.
+                  attachment_allowed_types:
+                    type: array
+                    items:
+                      type: string
+                    description: |
+                      The file extensions an upload may have, lowercase with the leading dot,
+                      sorted; empty when no file is accepted. Present only while
+                      guest_attachments_enabled or ticket_cc_attachments_enabled is true.
                   guest_attachment_uploads_per_hour:
                     type: integer
                     description: |
-                      Uploads one guest link may make per hour (#445). Present
+                      Uploads the links of one ticket may make per hour (#445). Present
                       only while guest_attachments_enabled or ticket_cc_attachments_enabled is true (S8).
                   guest_attachment_max_per_ticket:
                     type: integer
@@ -3281,7 +3311,8 @@ paths:
       description: |
         Creates a new ticket for the same guest, linked to the closed ticket that the token names, and
         answers with the new tracking number. The new ticket is filed under the same category as the
-        original. Its type and item are not copied, and the body is ignored, so there is nothing to send.
+        original, and keeps the original's type and item while guests are shown them (guests_show_types and
+        guests_show_items) and they are not archived. The body is ignored, so there is nothing to send.
         The link for the new ticket goes out by email and is not in the response.
         Only one follow-up can be opened from a closed ticket. Every refusal that would reveal the state of a
         link or a ticket is the same 404 not_found, including a ticket that is still open, a follow-up that
@@ -5197,8 +5228,9 @@ paths:
           description: The password is changed. A new session cookie is set and the other sessions have ended.
         '400':
           description: >-
-            The body is not valid, the new password is not 8 to 72 bytes (bad_request), or
-            current_password is missing or wrong (invalid_current_password).
+            The body is not valid, the new password is not 8 to 72 bytes (bad_request),
+            current_password is missing or wrong (invalid_current_password), or the account owes a
+            forced change and the new password is the temporary one (password_unchanged).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -5327,6 +5359,11 @@ paths:
       responses:
         '204':
           description: Every session of the account is gone. The response expires the caller's session cookie.
+        '400':
+          description: Malformed body (`bad_request`), or `unknown_field` for a field the operation does not take.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -6506,6 +6543,13 @@ paths:
           headers:
             Retry-After:
               $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: >-
+            The change may have been saved (`outcome_unknown`); check before trying again.
           content:
             application/json:
               schema:
@@ -8234,6 +8278,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          description: >-
+            The change may have been saved (`outcome_unknown`); check before trying again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/tickets/{id}/resolve:
     parameters:
       - $ref: '#/components/parameters/TicketRef'
@@ -8787,7 +8838,7 @@ paths:
                     properties:
                       policy:
                         type: string
-                        enum: [off, required, permissive]
+                        enum: ['off', required, permissive]
                         description: |
                           The scan policy in force. An unrecognised stored value
                           falls back to required when a scanner address is set and
@@ -8835,7 +8886,7 @@ paths:
                         description: The operating system's reason, without the path. Empty when writable.
                   email:
                     type: object
-                    required: [enabled, missing, signup_without_email, guest_submission_without_email, failing, failing_count, last_error]
+                    required: [enabled, missing, signup_without_email, guest_submission_without_email, failing, failing_count, last_error, broken_templates, failed_count]
                     description: |
                       Whether email can be sent and whether it is being
                       delivered. Never carries a credential or an address.
@@ -8877,6 +8928,26 @@ paths:
                           but SMTP_USER is set" or "SMTP server does not offer
                           STARTTLS, and SMTP_PASSWORD is set: refusing to send
                           the password unencrypted". Empty when failing is false.
+                      failed_count:
+                        type: integer
+                        description: |
+                          Ticket mail rows that were given up on and can be sent
+                          again (POST /api/v1/admin/email/resend-failed), however
+                          long ago; they are kept for 30 days. 0 when there are
+                          none, or when they could not be read.
+                      broken_templates:
+                        type: array
+                        description: >-
+                          Edited email templates that no longer work with this release; a mail that
+                          uses one fails, and reverting it clears the entry. Always an array.
+                        items:
+                          type: object
+                          required: [name, label, reason, updated_at]
+                          properties:
+                            name: {type: string}
+                            label: {type: string}
+                            reason: {type: string}
+                            updated_at: {type: string, format: date-time}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8941,14 +9012,14 @@ paths:
         force (see updateSettings). attachment_scan_policy is the exception among
         those: a stored value that is not off, required or permissive is left out
         of the response, because the policy in force then depends on whether a
-        scanner address is set (see getSecurityWarnings). The five write-only
+        scanner address is set (see getSecurityWarnings). The six write-only
         secrets are never returned.
         In their place the response carries a boolean <name>_set for each one,
-        saying whether a non-blank value is stored. For a session, those five flags
+        saying whether a non-blank value is stored. For a session, those six flags
         are always present, false when the secret is unset. A machine credential (an
         API key or OAuth client) is not shown the SSO configuration: the saml_* and
         oidc_* settings, and their secret flags saml_key_pem_set and
-        oidc_client_secret_set, are left out, so it always gets the other three flags
+        oidc_client_secret_set, are left out, as is smtp_password_set, so it always gets the other three flags
         and no SSO flag. Other unset settings are absent from the response. A session
         is shown them.
       tags: ['Admin: Settings']
@@ -8987,6 +9058,9 @@ paths:
                       attachment_reputation_polyswarm_key_set:
                         type: boolean
                         description: Whether the PolySwarm key holds a non-blank value.
+                      smtp_password_set:
+                        type: boolean
+                        description: Whether smtp_password holds a non-blank value. Absent for an API key or OAuth client.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -9190,7 +9264,12 @@ paths:
         attachment_infected_handling, attachment_mismatch_handling,
         attachment_allowed_types.
         The keys the server keeps and no request writes are password_rehash_started_at,
-        update_check_result and site_logo_url (400 readonly_setting).
+        update_check_result and site_logo_url (400 readonly_setting). The outgoing-mail settings
+        smtp_host, smtp_port, smtp_user, smtp_from, smtp_security, smtp_password and
+        smtp_enabled are refused with the same code: no request writes them yet.
+
+        A change to a security setting is recorded in the audit log by setting name only,
+        never its value (`security_settings_changed`).
       tags: ['Admin: Settings']
       x-ghd-handler: handleUpdateSettings
       security:
@@ -9313,8 +9392,9 @@ paths:
                     type: array
                     items: {type: string}
                     description: >-
-                      The settings the server writes itself: a PATCH naming one is refused 400
-                      readonly_setting, and GET /admin/settings does not return them.
+                      The settings the server writes itself, and the outgoing-mail settings: a PATCH
+                      naming one is refused 400 readonly_setting, and GET /admin/settings does
+                      not return them (of smtp_password it reports smtp_password_set).
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -10063,7 +10143,7 @@ paths:
               schema:
                 type: string
             Cache-Control:
-              description: Always private, max-age=3600.
+              description: Always private, no-cache, so a browser asks again before it reuses the file.
               schema:
                 type: string
             Vary:
@@ -12847,6 +12927,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EmailTemplatePreview'
+        '400':
+          description: Malformed body (`bad_request`), or `unknown_field` for a field the draft does not take.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -12936,6 +13022,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          description: email_not_configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/email/resend-failed:
+    post:
+      operationId: resendFailedEmail
+      summary: Send ticket mail that was given up on again.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Queues every
+        ticket mail the server stopped retrying, with its attempts starting again; the
+        background worker sends it, not this request. Signup, password reset and webhook
+        deliveries are not included. The send steps run again when the mail goes, so staff
+        access, copies and guest links are those of that moment; mail to a signed-in
+        requester goes to the address it was queued with. With email off it is refused 503
+        email_not_configured and nothing changes. When anything was queued, the audit entry
+        failed_email_requeued records the count.
+      tags: ['Admin: Email templates']
+      x-ghd-handler: handleResendFailedEmail
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: How many mails were queued; 0 when there were none.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued: {type: integer}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '503':
           description: email_not_configured.
           content:
@@ -13516,6 +13641,8 @@ paths:
             webhook_disabled, when the webhook is disabled (enable it first); or
             webhook_paused, when the webhook is paused because its API key is no longer
             active (re-approve it first); or
+            webhook_secret_unreadable, when the webhook is paused because its signing
+            secret cannot be read (set a new signing secret first); or
             webhook_not_subscribed, when the webhook no longer lists the delivery's event
             (add it to the webhook's events first); or webhook_filter_excludes, when the
             webhook's ticket filter, as it is now, does not admit the ticket the delivery was
@@ -15375,6 +15502,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Another policy already covers this priority and category (`policy_exists`). The message names it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -15455,6 +15587,11 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Another policy already covers this priority and category (`policy_exists`). The message names it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -15652,7 +15789,12 @@ paths:
             reopened tickets are going to New until an active status is picked.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Status'}
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Status'}
+                  - type: object
+                    properties:
+                      warning: {type: string}
         '400':
           description: Malformed body, path id or query value (`bad_request`, `invalid_id` and similar; `unknown_field` for a field the operation does not take). Also refused with 400 bad_request for a NUL in the name or the colour.
           content:
@@ -15866,6 +16008,26 @@ components:
             message:
               type: string
               description: Human-readable; not stable, do not branch on it.
+            field:
+              type: string
+              description: The field or address the refusal is about, on the refusals that name one.
+            line:
+              type: integer
+              description: invalid_template only. 1-based; 0 when the problem has no place in the text.
+            col:
+              type: integer
+              description: invalid_template only. 1-based, in characters.
+            errors:
+              type: array
+              description: invalid_template only. Every problem, one per field.
+              items:
+                type: object
+                required: [field, line, col, message]
+                properties:
+                  field: {type: string, enum: [subject, body, html]}
+                  line: {type: integer}
+                  col: {type: integer}
+                  message: {type: string}
     ConnectRedirect:
       type: object
       required: [redirect_to]
@@ -15895,7 +16057,7 @@ components:
     ConnectDetails:
       description: A pending request, as told to the signed-in person it is asked of.
       type: object
-      required: [client_name, redirect, scopes_requested, default_scopes, first_seen, existing_connections, expires_at, you, site_name]
+      required: [client_name, redirect, scopes_requested, first_seen, existing_connections, expires_at, you, site_name]
       properties:
         client_name:
           type: string
@@ -15926,12 +16088,6 @@ components:
           type: array
           items: {type: string, enum: ['tickets:read', 'tickets:write']}
           description: What the app asked for. Decides whether write is offered.
-        default_scopes:
-          type: array
-          items: {type: string, enum: ['tickets:read', 'tickets:write']}
-          description: >-
-            What is ticked to begin with: what was asked for a requester, read only for staff and administrators.
-            The page applies the same rule from you.role.
         first_seen:
           type: boolean
           description: True when nobody has connected this app to this help desk before.
@@ -16142,6 +16298,14 @@ components:
                 The largest file any upload may be, in bytes (attachment_max_mb, #673), so
                 the browser can refuse one before sending it. Always present on GET /me. The login
                 response's user does not carry it; read it from GET /me.
+            attachment_allowed_types:
+              type: array
+              items:
+                type: string
+              description: >-
+                The file extensions an upload may have (the attachment_allowed_types setting),
+                lowercase with the leading dot, sorted; .jpg and .jpeg come together. Empty when no file is
+                accepted. The upload route stays the authority. Always present on GET /me.
             can_choose_item:
               type: boolean
               description: >-
@@ -16157,7 +16321,7 @@ components:
     User:
       description: An account. The password hash, the TOTP secret, single sign-on subjects and the deletion time are never returned. mfa_enabled is the TOTP flag only.
       type: object
-      required: [id, email, display_name, role, mfa_enabled, disabled, must_change_password, created_at, updated_at, email_notify_assigned, email_notify_activity, email_notify_group, email_notify_sla, theme]
+      required: [id, email, display_name, role, mfa_enabled, disabled, service_account, must_change_password, created_at, updated_at, email_notify_assigned, email_notify_activity, email_notify_group, email_notify_sla, theme]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         email: {type: string}
@@ -16165,6 +16329,7 @@ components:
         role: {$ref: '#/components/schemas/Role'}
         mfa_enabled: {type: boolean}
         disabled: {type: boolean}
+        service_account: {type: boolean, description: The identity an OAuth client acts as. It can never sign in.}
         must_change_password: {type: boolean, description: "Set by /app/server unlock on the server console and by an administrator's password reset (POST /admin/users/{id}/password); cleared when the account holder changes the password."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
@@ -17136,7 +17301,7 @@ components:
         One
         custom field value stored on a ticket.
       type: object
-      required: [ticket_id, field_def_id, field_name, field_type, value, updated_at]
+      required: [field_def_id, field_name, field_type, value]
       properties:
         ticket_id:
           $ref: '#/components/schemas/Uuid'
@@ -17162,6 +17327,12 @@ components:
           description: The longest value the API accepts for the field, in characters, so an edit box can set maxlength.
         value:
           type: string
+        staff_only:
+          type: boolean
+          description: Staff and administrators only, and sent only when true.
+        locked_once_resolved:
+          type: boolean
+          description: Staff and administrators only, and sent only when true.
         updated_at:
           type: string
           format: date-time
@@ -17398,7 +17569,7 @@ components:
       description: |
         The setting names this instance reads, with the type each reader expects.
         PATCH /admin/settings refuses a name that is not listed here (400
-        unknown_setting). writeOnly marks the five secrets. They are accepted
+        unknown_setting). writeOnly marks the five secrets a PATCH accepts. They are accepted
         on PATCH and never returned by GET, which reports only their <name>_set flag.
         No setting is writable by an API key or OAuth client since 1.3.0: PATCH
         /admin/settings is session only. GET /admin/settings/policy says which keys ask
@@ -17549,7 +17720,7 @@ components:
           minimum: 1
           maximum: 30
           description: |
-            Uploads one guest link may make per hour (#445), keyed by ticket.
+            Uploads the links of one ticket may make per hour (#445), keyed by ticket.
             Default 3.
         guest_cc_enabled:
           type: boolean
@@ -17654,7 +17825,7 @@ components:
           description: Name of the status a reopened ticket is moved to. If that status is inactive, reopened tickets go to New instead and GET /admin/security-warnings says so. Resolved and Closed are refused with 400 invalid_reopen_target, and a value stored before that refusal reopens into New.
         closed_reopen_policy:
           type: string
-          enum: [off, admin, staff_admin]
+          enum: ['off', admin, staff_admin]
           description: Who may force-reopen a Closed ticket. Anything unrecognised reads as off.
         audit_mask_requester_names:
           type: string
@@ -17662,7 +17833,7 @@ components:
           description: Where requester names are masked in the audit views. Anything unrecognised reads as everywhere.
         attachment_scan_policy:
           type: string
-          enum: [off, required, permissive]
+          enum: ['off', required, permissive]
           description: Whether uploads are scanned, and what happens when the scanner cannot be reached.
         attachment_scan_address:
           type: string
@@ -17793,7 +17964,7 @@ components:
           type: array
           items:
             type: string
-          description: Email domains allowed for SAML accounts created on first sign-in. Empty means no restriction. Each entry must be ASCII (400 invalid_allowed_email_domains otherwise); use the xn-- form for an internationalised domain (the message names it).
+          description: Email domains allowed for SAML accounts created on first sign-in. Empty means no restriction. Each entry must be ASCII (400 invalid_allowed_email_domains otherwise); use the xn-- form for an internationalised domain (the message names it). A null or a value that is not a list of strings is refused (400 bad_request).
         self_signup_enabled:
           type: boolean
           description: Whether people may sign themselves up.
@@ -18275,6 +18446,11 @@ components:
         paused_reason:
           type: string
           description: Why it is paused. Present only when paused is true.
+        secret_unreadable:
+          type: boolean
+          description: >-
+            True when the stored signing secret cannot be read. The hook is paused until a
+            new secret is sent. Absent otherwise.
         filter: {$ref: '#/components/schemas/WebhookFilter'}
         message_layouts: {$ref: '#/components/schemas/WebhookMessageLayouts'}
     WebhookDelivery:
@@ -18594,7 +18770,7 @@ components:
         and active, and its sort_order is the field's own number and created_at is the zero
         time. It is absent from create and update responses.
       type: object
-      required: [id, field_def_id, scope_type, scope_id, sort_order, visible_on_new, required_on_new]
+      required: [id, field_def_id, scope_type, scope_id, visible_on_new, required_on_new]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         field_def_id: {$ref: '#/components/schemas/Uuid'}
@@ -18604,7 +18780,9 @@ components:
           enum: [category, type, item]
           description: The CTI level the assignment is attached to.
         scope_id: {$ref: '#/components/schemas/Uuid'}
-        sort_order: {type: integer}
+        sort_order:
+          type: integer
+          description: A requester and a guest are not sent it on the form's field list.
         visible_on_new: {type: boolean}
         required_on_new: {type: boolean}
         visible_to_guests:

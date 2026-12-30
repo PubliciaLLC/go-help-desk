@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { api, extractErrorCode } from './client'
 import { seg } from './seg'
-import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, ScopeType, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
+import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
 import type { Role } from './types'
 import type { Passkey } from './passkeys'
 
@@ -37,9 +37,11 @@ export interface SiteConfig {
   guests_show_types?: boolean
   guests_show_items?: boolean
   guest_attachment_max_bytes?: number
+  // The extensions the instance accepts, present with the size.
+  attachment_allowed_types?: string[]
   // The most files guests may attach to one ticket (#445), present with the size.
   guest_attachment_max_per_ticket?: number
-  // Uploads one guest link may make per hour (#445), present with the size.
+  // Uploads the guests of one ticket may make per hour (#445), present with the size.
   guest_attachment_uploads_per_hour?: number
   // Copy recipients (WP-23): whether a signed-in person may copy others on a
   // ticket, and the most addresses one ticket may hold. Absent reads as off.
@@ -213,15 +215,6 @@ export async function updateGroup(id: string, patch: Partial<Pick<Group, 'name' 
   return res.data
 }
 
-// Archiving keeps a group and its tickets, and stops new assignments (S-4).
-export function archiveGroup(id: string): Promise<Group> {
-  return updateGroup(id, { active: false })
-}
-
-export function restoreGroup(id: string): Promise<Group> {
-  return updateGroup(id, { active: true })
-}
-
 export async function deleteGroup(id: string): Promise<void> {
   await deleteIfPresent(`/admin/groups/${seg(id)}`)
 }
@@ -237,17 +230,6 @@ export async function addGroupMember(groupId: string, userId: string): Promise<v
 
 export async function removeGroupMember(groupId: string, userId: string): Promise<void> {
   await api.delete(`/admin/groups/${seg(groupId)}/members/${seg(userId)}`)
-}
-
-export interface GroupScope {
-  group_id: string
-  category_id: string
-  type_id?: string
-}
-
-export async function listGroupScopes(groupId: string): Promise<GroupScope[]> {
-  const res = await api.get<GroupScope[]>(`/admin/groups/${seg(groupId)}/scopes`)
-  return res.data
 }
 
 export async function addGroupScope(groupId: string, input: { category_id: string; type_id?: string }): Promise<void> {
@@ -423,8 +405,9 @@ export async function saveOIDCConfig(input: {
   issuer_url: string
   client_id: string
   client_secret: string
-}): Promise<void> {
-  await api.put('/admin/oidc', input)
+}): Promise<{ warning?: string }> {
+  const res = await api.put<{ warning?: string }>('/admin/oidc', input)
+  return res.data ?? {}
 }
 
 // ── Logo ─────────────────────────────────────────────────────────────────────
@@ -727,17 +710,6 @@ export async function reorderFieldDefs(ids: string[]): Promise<FieldDef[]> {
 
 // ── Custom field assignments (CTI-level) ──────────────────────────────────────
 
-export async function listAssignments(scopeType: ScopeType, scopeId: string): Promise<Assignment[]> {
-  const path = scopeType === 'category'
-    ? `/admin/categories/${seg(scopeId)}/fields`
-    : scopeType === 'type'
-    ? `/admin/categories/_/types/${seg(scopeId)}/fields`
-    : `/admin/categories/_/types/_/items/${seg(scopeId)}/fields`
-  const res = await api.get<Assignment[]>(path)
-  return res.data
-}
-
-// Scoped assignment helpers that use the full CTI path (preferred over listAssignments for types/items)
 export async function listCategoryAssignments(categoryId: string): Promise<Assignment[]> {
   const res = await api.get<Assignment[]>(`/admin/categories/${seg(categoryId)}/fields`)
   return res.data
@@ -1044,6 +1016,8 @@ export interface EmailWarning {
    * that predates the editor reads as healthy.
    */
   broken_templates?: BrokenEmailTemplate[]
+  /** Ticket mail that was given up on and can be sent again. */
+  failed_count?: number
 }
 
 export interface RefusedOrigin {
@@ -1097,6 +1071,12 @@ export interface PostUpgrade {
 
 export async function getPostUpgrade(): Promise<PostUpgrade> {
   const res = await api.get<PostUpgrade>('/admin/post-upgrade')
+  return res.data
+}
+
+/** Queues again the ticket mail that was given up on. */
+export async function resendFailedEmail(): Promise<{ queued: number }> {
+  const res = await api.post<{ queued: number }>('/admin/email/resend-failed')
   return res.data
 }
 

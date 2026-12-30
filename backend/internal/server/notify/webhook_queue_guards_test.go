@@ -190,19 +190,6 @@ func TestQueue_RawHooksReceiveIdsOnly_ChatHooksKeepTheirMessage(t *testing.T) {
 	require.True(t, sawRaw && sawSlack)
 }
 
-func TestDispatch_WithoutAQueueAlsoSendsIdsOnly(t *testing.T) {
-	rc := newReceiver(t, 200)
-	bodies := capture(rc)
-	disp := NewWebhookDispatcher(fakeWebhookStore{hookFor(rc.srv.URL)}, fixtureBaseURL, quietLog())
-	disp.client = rc.srv.Client()
-
-	require.NoError(t, disp.Dispatch(context.Background(), contentEvent()))
-	require.Eventually(t, func() bool { return len(bodies()) == 1 }, 2*time.Second, 10*time.Millisecond)
-	for _, leak := range contentStrings {
-		require.NotContains(t, bodies()[0], leak)
-	}
-}
-
 // The outbox row of a raw hook is the event as it will be sent, plus nothing
 // that identifies a person; a chat hook's row keeps the text its message needs
 // but still no address.

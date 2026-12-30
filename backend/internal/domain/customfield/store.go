@@ -16,6 +16,8 @@ type Held interface {
 	Any() (bool, error)
 	// OneOf returns a value from values that some ticket holds.
 	OneOf(values []string) (value string, ok bool, err error)
+	// Placements lists where the field is attached.
+	Placements() ([]Placement, error)
 }
 
 // Store is the persistence interface for custom field definitions, assignments, and values.
@@ -61,13 +63,6 @@ type Store interface {
 	DeleteAssignment(ctx context.Context, id uuid.UUID, entry func(before Assignment, info AssignmentInfo) audit.Entry) error
 
 	// Field values on tickets
-	// UpsertValue and DeleteValue write one value without locking its definition.
-	//
-	// Deprecated: nothing in production calls them; SetValues is the write path and
-	// it locks. They stay in the interface because implementations and tests
-	// outside this package use them, and nothing is removed without a deprecation.
-	UpsertValue(ctx context.Context, ticketID, fieldDefID uuid.UUID, value string) error
-	DeleteValue(ctx context.Context, ticketID, fieldDefID uuid.UUID) error
 	ListValuesForTicket(ctx context.Context, ticketID uuid.UUID) ([]TicketFieldValue, error)
 
 	// SetValues writes in one transaction. An empty value deletes the row.

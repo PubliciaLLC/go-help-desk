@@ -196,7 +196,8 @@ flowchart TD
 Caption: the order of refusals in one ticket create, as the code runs them. (src: backend/internal/domain/ticket/service.go#Service.create) (src: backend/internal/domain/ticket/create_rules.go#ShapeCreate)
 
 A status row's life under administration. The three system rows can only be edited in colour and
-sort order.
+sort order. The administrator's page edits a row with its **Edit** button (a system row has no name
+field), and shows a refused edit, Deactivate or Reactivate.
 
 ```mermaid
 stateDiagram-v2
@@ -251,7 +252,7 @@ rows declare no tool (src: backend/internal/domain/capability/caps.go#TicketPrio
 
 - `frontend/src/pages/TicketDetailPage.tsx`: the Details card with the priority select, the Assignee panel and the reply composer.
 - `frontend/src/components/ticket/ReplyComposer.tsx`: the reply composer.
-- `frontend/src/pages/admin/StatusesPage.tsx`: the administrator's status list, with colour, sort order and the active switch.
+- `frontend/src/pages/admin/StatusesPage.tsx`: the administrator's status list: create, edit (name, colour and sort order; a system status's name is fixed), Deactivate, Reactivate and Delete.
 
 ![Ticket detail for staff: the description, a timeline with a public reply and an internal note, the work log composer, and the side panel with assignee, status, tags, linked tickets and followers](../../assets/screenshots/05-ticket-detail.png)
 

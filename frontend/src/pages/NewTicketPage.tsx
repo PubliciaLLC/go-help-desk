@@ -18,20 +18,21 @@ import { useAuthStore } from '@/store/auth'
 import { mayAddCopies } from '@/lib/copyPosition'
 import { Layout } from '@/components/Layout'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
+import { uploadKey } from '@/lib/uploadKey'
 import { RequesterPicker } from '@/components/ticket/RequesterPicker'
+import { QueryError } from '@/components/QueryError'
 import { CtiDescription } from '@/components/ticket/CtiDescription'
 import { CCChips } from '@/components/ticket/CCChips'
 import { ME, reporterFields, type Requester } from '@/components/ticket/requester'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { TextLimit } from '@/components/TextLimit'
 import { isOverLimit } from '@/lib/textLimit'
 import { MarkdownEditor } from '@/components/editor/MarkdownEditor'
 import { Select } from '@/components/ui/select'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import type { Assignment } from '@/api/types'
+import { CustomFieldInput } from '@/components/ticket/CustomFieldInput'
 import { overLimit } from '@/lib/fieldLimits'
 
 const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const
@@ -45,63 +46,6 @@ const CTI_DESCRIPTION_ID = 'cti-description'
 // the label rather than leaving a greyed row unexplained.
 function optionLabel(row: { name: string; active: boolean }): string {
   return row.active ? row.name : `${row.name} (archived)`
-}
-
-function CustomFieldInput({
-  field,
-  value,
-  onChange,
-  disabled,
-}: {
-  field: Assignment
-  value: string
-  onChange: (v: string) => void
-  disabled?: boolean
-}) {
-  const def = field.field_def!
-  const id = `cf-${field.id}`
-  switch (def.field_type) {
-    case 'textarea':
-      return (
-        <Textarea
-          id={id}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-          rows={3}
-          maxLength={def.effective_max_length}
-        />
-      )
-    case 'number':
-      return (
-        <Input
-          id={id}
-          type="number"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-        />
-      )
-    case 'select':
-      return (
-        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
-          <option value="">Select…</option>
-          {(def.options ?? []).map((opt) => (
-            <option key={opt} value={opt}>{opt}</option>
-          ))}
-        </Select>
-      )
-    default:
-      return (
-        <Input
-          id={id}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          disabled={disabled}
-          maxLength={def.effective_max_length}
-        />
-      )
-  }
 }
 
 export function NewTicketPage() {
@@ -136,7 +80,9 @@ export function NewTicketPage() {
   const [ccs, setCcs] = useState<string[]>([])
   const [ccError, setCcError] = useState<{ index: number; message: string }>()
   const [submitting, setSubmitting] = useState(false)
-  const [createdTicketId, setCreatedTicketId] = useState<string | null>(null)
+  // Set only when the ticket was filed and something did not go with it. The
+  // form has done its work, so it stays locked and says what is missing.
+  const [created, setCreated] = useState<{ id: string; unsaved: string[]; uploadsFailed: boolean } | null>(null)
   // One key per ticket: a resubmit of the same form is a retry and the server
   // returns the ticket the first one made; a changed form gets a new key.
   const idem = useIdempotencyKey()
@@ -150,10 +96,11 @@ export function NewTicketPage() {
   // the query failed, `categories` fell back to [] and the picker was empty.
   // A category is required, so a staff member could not file a ticket at
   // all, and the same 403 emptied the type and item pickers behind it.
-  const { data: categories = [] } = useQuery({
+  const categoriesQuery = useQuery({
     queryKey: ['public-categories'],
     queryFn: listPublicCategories,
   })
+  const categories = categoriesQuery.data ?? []
 
   const { data: types = [] } = useQuery({
     queryKey: ['public-types', categoryId],
@@ -244,37 +191,34 @@ export function NewTicketPage() {
       const t = await createTicket(request, idem.keyFor(request))
       idem.renew()
 
-      if (files.length === 0) {
-        navigate({ to: '/tickets/$id', params: { id: t.id } })
-        return
-      }
+      // A value can be dropped when a field changed after this form loaded.
+      const unsaved = (t.warnings ?? [])
+        .filter((w) => w.field === 'custom_fields')
+        .map((w) => ctiFields.find((f) => f.field_def_id === w.field_id)?.field_def?.name ?? 'A custom field')
 
       // Upload attachments one by one.
-      setCreatedTicketId(t.id)
       const initial: Record<string, UploadState> = {}
-      for (const f of files) initial[f.name] = { status: 'pending' }
-      setUploadStates(initial)
+      for (const [i, f] of files.entries()) initial[uploadKey(f, i)] = { status: 'pending' }
+      if (files.length > 0) setUploadStates(initial)
 
-      let allOk = true
-      for (const f of files) {
-        setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'uploading' } }))
+      let uploadsFailed = false
+      for (const [i, f] of files.entries()) {
+        const key = uploadKey(f, i)
+        setUploadStates((prev) => ({ ...prev!, [key]: { status: 'uploading' } }))
         try {
           await uploadAttachment(t.id, f)
-          setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'done' } }))
+          setUploadStates((prev) => ({ ...prev!, [key]: { status: 'done' } }))
         } catch (err) {
-          allOk = false
+          uploadsFailed = true
           setUploadStates((prev) => ({
             ...prev!,
-            [f.name]: { status: 'error', error: extractError(err) },
+            [key]: { status: 'error', error: extractError(err) },
           }))
         }
       }
 
-      if (allOk) {
-        navigate({ to: '/tickets/$id', params: { id: t.id } })
-      }
-      // If some uploads failed, stay on page so the user sees errors.
-      // They can still navigate via the "View ticket" link shown below.
+      if (uploadsFailed || unsaved.length > 0) setCreated({ id: t.id, unsaved, uploadsFailed })
+      else navigate({ to: '/tickets/$id', params: { id: t.id } })
     } catch (err) {
       const index = ccFieldIndex(err)
       if (index !== undefined) setCcError({ index, message: extractError(err) })
@@ -284,8 +228,7 @@ export function NewTicketPage() {
     }
   }
 
-  const isUploading = !!uploadStates
-  const uploadDone = isUploading && Object.values(uploadStates!).every((s) => s.status !== 'uploading')
+  const locked = !!uploadStates || created !== null
 
   return (
     <Layout>
@@ -299,7 +242,7 @@ export function NewTicketPage() {
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-5">
               {isStaffOrAdmin && (
-                <RequesterPicker value={requester} onChange={setRequester} disabled={isUploading} />
+                <RequesterPicker value={requester} onChange={setRequester} disabled={locked} />
               )}
               {isStaffOrAdmin && requester.mode !== 'me' && (
                 <fieldset className="space-y-2">
@@ -311,7 +254,7 @@ export function NewTicketPage() {
                         name="source-channel"
                         checked={channel === 'web'}
                         onChange={() => setChannel('web')}
-                        disabled={isUploading}
+                        disabled={locked}
                       />
                       Web
                     </label>
@@ -321,7 +264,7 @@ export function NewTicketPage() {
                         name="source-channel"
                         checked={channel === 'phone'}
                         onChange={() => setChannel('phone')}
-                        disabled={isUploading}
+                        disabled={locked}
                       />
                       Phone call
                     </label>
@@ -336,7 +279,7 @@ export function NewTicketPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Short summary of the issue"
-                  disabled={isUploading}
+                  disabled={locked}
                   required
                 />
               </div>
@@ -348,7 +291,7 @@ export function NewTicketPage() {
                   onChange={setDescription}
                   labelId="description-label"
                   placeholder="Full details of the request or issue"
-                  disabled={isUploading}
+                  disabled={locked}
                 />
                 <TextLimit value={description} />
               </div>
@@ -369,13 +312,14 @@ export function NewTicketPage() {
                         setItemId('')
                         setCustomFieldValues({})
                       }}
-                      disabled={isUploading}
+                      disabled={locked}
                     >
                       <option value="">Select…</option>
                       {categories.map((c) => (
                         <option key={c.id} value={c.id} disabled={!c.active}>{optionLabel(c)}</option>
                       ))}
                     </Select>
+                    <QueryError query={categoriesQuery} what="the categories" />
                   </div>
 
                   <div className="space-y-1">
@@ -389,7 +333,7 @@ export function NewTicketPage() {
                         setItemId('')
                         setCustomFieldValues({})
                       }}
-                      disabled={isUploading || !categoryId || types.length === 0}
+                      disabled={locked || !categoryId || types.length === 0}
                     >
                       <option value="">Select…</option>
                       {types.map((t) => (
@@ -406,7 +350,7 @@ export function NewTicketPage() {
                         aria-describedby={CTI_DESCRIPTION_ID}
                         value={itemId}
                         onChange={(e) => { setItemId(e.target.value); setCustomFieldValues({}) }}
-                        disabled={isUploading || !typeId || items.length === 0}
+                        disabled={locked || !typeId || items.length === 0}
                       >
                         <option value="">Select…</option>
                         {items.map((i) => (
@@ -426,7 +370,7 @@ export function NewTicketPage() {
                     id="priority"
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as typeof priority)}
-                    disabled={isUploading}
+                    disabled={locked}
                   >
                     {PRIORITIES.map((p) => (
                       <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
@@ -445,12 +389,15 @@ export function NewTicketPage() {
                         {f.required_on_new && <span className="ml-0.5 text-danger-fg"> *</span>}
                       </Label>
                       <CustomFieldInput
-                        field={f}
+                        id={`cf-${f.id}`}
+                        type={f.field_def!.field_type}
+                        options={f.field_def!.options}
+                        maxLength={f.field_def!.effective_max_length}
                         value={customFieldValues[f.field_def_id] ?? ''}
                         onChange={(v) =>
                           setCustomFieldValues((prev) => ({ ...prev, [f.field_def_id]: v }))
                         }
-                        disabled={isUploading}
+                        disabled={locked}
                       />
                     </div>
                   ))}
@@ -464,7 +411,7 @@ export function NewTicketPage() {
                   max={site?.ticket_cc_max_per_ticket}
                   errorIndex={ccError?.index}
                   errorMessage={ccError?.message}
-                  disabled={isUploading}
+                  disabled={locked}
                 />
               )}
 
@@ -474,32 +421,37 @@ export function NewTicketPage() {
                   files={files}
                   onChange={setFiles}
                   uploadStates={uploadStates}
-                  disabled={isUploading}
+                  disabled={locked}
                   maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
+                  allowedTypes={me?.attachment_allowed_types ?? user?.attachment_allowed_types}
                 />
               </div>
 
               {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
 
-              {uploadDone && createdTicketId && (
-                <div className="rounded-md bg-warning-soft border border-warning-border p-3 text-sm space-y-1">
-                  <p className="text-warning-fg-strong font-medium">Some files failed to upload.</p>
+              {created && (
+                <div role="alert" className="rounded-md bg-warning-soft border border-warning-border p-3 text-sm space-y-1">
+                  <p className="text-warning-fg-strong font-medium">The ticket was created.</p>
+                  {created.uploadsFailed && <p>Some files failed to upload.</p>}
+                  {created.unsaved.length > 0 && (
+                    <p className="wrap-anywhere">These fields were not saved: {created.unsaved.join(', ')}.</p>
+                  )}
                   <button
                     type="button"
                     className="text-link underline hover:no-underline"
-                    onClick={() => navigate({ to: '/tickets/$id', params: { id: createdTicketId } })}
+                    onClick={() => navigate({ to: '/tickets/$id', params: { id: created.id } })}
                   >
-                    View ticket anyway
+                    View ticket
                   </button>
                 </div>
               )}
 
-              {!uploadDone && (
+              {!created && (
                 <div className="flex gap-3">
-                  <Button type="submit" disabled={submitting || isUploading || isOverLimit(description)}>
+                  <Button type="submit" disabled={submitting || locked || isOverLimit(description)}>
                     {submitting
                       ? 'Submitting…'
-                      : isUploading
+                      : locked
                       ? 'Uploading files…'
                       : 'Submit ticket'}
                   </Button>
@@ -507,7 +459,7 @@ export function NewTicketPage() {
                     type="button"
                     variant="outline"
                     onClick={() => navigate({ to: '/tickets', search: { status: undefined, reporter: undefined } })}
-                    disabled={submitting || isUploading}
+                    disabled={submitting || locked}
                   >
                     Cancel
                   </Button>

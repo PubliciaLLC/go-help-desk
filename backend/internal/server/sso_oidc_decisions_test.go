@@ -383,7 +383,7 @@ func TestSaveOIDCConfig_AStoredHTTPIssuerIsKeptWithAWarning(t *testing.T) {
 	sess := adminSession(t, h)
 
 	plain := newFakeOIDC(t)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: plain.issuer(), ClientID: plain.clientID, ClientSecret: plain.clientSecret,
 	}))
 	require.NoError(t, h.srv.InitOIDC(ctx))
@@ -507,7 +507,7 @@ func TestGetOIDCConfig_LiveIsHonest(t *testing.T) {
 	liveOIDC(t, h, sess)
 
 	other := tlsIdP(t)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: other.issuer(), ClientID: other.clientID, ClientSecret: other.clientSecret,
 	}))
 	require.Equal(t, false, adminGet(t, sess, oidcAdminPath)["live"],
@@ -525,7 +525,7 @@ func TestOIDCSweep_LoadsAConfigThatIsNotLive(t *testing.T) {
 
 	idp := tlsIdP(t)
 	idp.down.Store(true)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 	}))
 	require.Error(t, h.srv.InitOIDC(ctx), "the provider is down at boot")
@@ -542,7 +542,7 @@ func TestOIDCSweep_LeavesAConfigThatIsNotEnabledAlone(t *testing.T) {
 	ctx := context.Background()
 
 	idp := tlsIdP(t)
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 		Enabled: false, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 	}))
 	h.srv.RefreshSSO(ctx)
@@ -578,15 +578,15 @@ func TestSecurityWarnings_AStoredRedirectURLThatIsNotBaseURLs(t *testing.T) {
 
 	idp := tlsIdP(t)
 	cfg := auth.OIDCConfig{Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret}
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, cfg))
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, cfg))
 	require.NotContains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL, "no stored redirect, nothing to say")
 
 	cfg.RedirectURL = "https://old.example.test/api/v1/auth/oidc/callback"
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, cfg))
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, cfg))
 	require.Contains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL)
 
 	cfg.RedirectURL = h.cfgBaseURL() + "/api/v1/auth/oidc/callback"
-	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, cfg))
+	require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, cfg))
 	require.NotContains(t, adminGet(t, sess, securityWarningsPath), warnOIDCRedirectURL, "it matches BASE_URL")
 }
 
@@ -610,7 +610,7 @@ func TestPatchSettings_RequireSAMLWarnsThatOIDCStopsForNonAdministrators(t *test
 
 	t.Run("OIDC is live: the warning says so", func(t *testing.T) {
 		idp := tlsIdP(t)
-		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 			Enabled: true, IssuerURL: idp.issuer(), ClientID: idp.clientID, ClientSecret: idp.clientSecret,
 		}))
 		require.NoError(t, h.srv.InitOIDC(ctx))

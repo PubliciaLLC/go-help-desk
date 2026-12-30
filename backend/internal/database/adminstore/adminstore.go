@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
@@ -19,17 +21,17 @@ import (
 // Store implements admin.Store, admin.ManyGetter, admin.SPPairStore and admin.SMTPStore.
 type Store struct {
 	q   *dbgen.Queries
-	db  *sql.DB     // nil: SetSAMLSPPair runs on q without a transaction of its own
+	db  *sql.DB     // nil: SetMany and SetSAMLSPPair run on q without a transaction of their own
 	key *atrest.Key // nil: a secret setting cannot be written, and a sealed one reads as unreadable
 }
 
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store { return &Store{q: q} }
 
-// NewWithDB is New for a store that also writes a SAML service-provider pair
-// with its audit entry in one transaction of its own (SetSAMLSPPair). A Store
-// from New runs that on q as it is, which is what a test already inside a
-// transaction wants.
+// NewWithDB is New for a store that writes several keys (SetMany), or a SAML
+// service-provider pair with its audit entry (SetSAMLSPPair), in one
+// transaction of its own. A Store from New runs those on q as it is, which is
+// what a test already inside a transaction wants.
 func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store { return &Store{q: q, db: db} }
 
 // WithKey returns a Store that seals the secret settings (admin.IsSecretKey)
@@ -121,6 +123,36 @@ func (s *Store) Set(ctx context.Context, key string, value []byte) error {
 	})
 }
 
+// SetMany writes every value, and the audit entry when there is one, in one
+// transaction: all or none.
+func (s *Store) SetMany(ctx context.Context, values map[string][]byte, entry *audit.Entry) error {
+	// Sorted so two saves lock rows in one order (the SAML pair stays
+	// certificate first, as in SetSAMLSPPair).
+	keys := slices.Sorted(maps.Keys(values))
+	// Sealed before the transaction, so a missing secrets key writes nothing.
+	stored := make([][]byte, len(keys))
+	for i, k := range keys {
+		v, err := s.seal(k, values[k])
+		if err != nil {
+			return err
+		}
+		stored[i] = v
+	}
+	return s.inTx(ctx, func(q *dbgen.Queries) error {
+		for i, k := range keys {
+			if err := q.SetSetting(ctx, dbgen.SetSettingParams{Key: k, Value: stored[i]}); err != nil {
+				return fmt.Errorf("saving setting %q: %w", k, err)
+			}
+		}
+		if entry != nil {
+			if err := auditstore.New(q).Create(ctx, *entry); err != nil {
+				return fmt.Errorf("writing audit entry: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) List(ctx context.Context) (map[string][]byte, error) {
 	rows, err := s.q.ListSettings(ctx)
 	if err != nil {
@@ -204,23 +236,7 @@ func (s *Store) SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifAbs
 // inTx runs fn in one transaction, run again when Postgres aborts it to break a
 // lock cycle (dbretry has the rules), so fn must not keep state between calls.
 func (s *Store) inTx(ctx context.Context, fn func(q *dbgen.Queries) error) error {
-	if s.db == nil {
-		return fn(s.q)
-	}
-	return dbretry.Do(ctx, nil, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }() // a no-op once committed
-		if err := fn(s.q.WithTx(tx)); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing: %w", err)
-		}
-		return nil
-	})
+	return database.InTxRetry(ctx, s.db, s.q, fn)
 }
 
 // smtpReadKeys are the seven outgoing-mail rows: the configuration, the password

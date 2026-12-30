@@ -192,6 +192,30 @@ func schedulerContext(ctx context.Context) (context.Context, context.CancelFunc)
 // past the reopen window flip to Closed on each tick.
 const autoCloseBatch = 500
 
+// autoCloseTick closes one page of Resolved tickets past the reopen window. The
+// window is read here, every tick, never cached: it is "as configured at the
+// time the sweep runs". When it cannot be read nothing is closed, because Closed
+// is terminal and a guess could close tickets still inside the window.
+func autoCloseTick(
+	ctx context.Context,
+	log *slog.Logger,
+	window func(ctx context.Context) (int, error),
+	autoClose func(ctx context.Context, reopenWindowDays, limit int) (int, error),
+) {
+	days, err := window(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "reading the reopen window failed; skipping this auto-close tick", "error", err)
+		return
+	}
+	n, err := autoClose(ctx, days, autoCloseBatch)
+	if err != nil {
+		log.WarnContext(ctx, "auto-closing resolved tickets failed", "closed", n, "error", err)
+	}
+	if n > 0 {
+		log.InfoContext(ctx, "auto-closed resolved tickets", "count", n, "reopen_window_days", days)
+	}
+}
+
 // secretsKey derives the at-rest key from SESSION_SECRET. It touches no
 // database, so run calls it before the migrations: a secret too short for the
 // key stops the start with the schema untouched.
@@ -257,7 +281,10 @@ func run(ctx context.Context) error {
 
 	// ── Database ─────────────────────────────────────────────────────────────
 	// Run migrations before opening the pool so the schema is always current.
-	migrated, err := database.MigrateReport(ctx, database.MigrateURL(cfg.DatabaseURL))
+	migrated, err := database.MigrateNotify(ctx, database.MigrateURL(cfg.DatabaseURL), func(m database.Migration) {
+		slog.Info(fmt.Sprintf("migrating the database from %d to %d; this can take minutes, do not stop the server", m.From, m.To),
+			"from", m.From, "to", m.To)
+	})
 	if err != nil {
 		return fmt.Errorf("running migrations: %w", err)
 	}
@@ -425,15 +452,14 @@ func run(ctx context.Context) error {
 	var outboxWorker *notify.Worker
 	// Each subscribed hook gets its own queued, retried delivery (#448); the
 	// worker below sends them.
-	webhookDisp := notify.NewWebhookDispatcher(authStore, cfg.BaseURL, slog.Default()).
-		WithQueue(notify.WebhookQueue{
-			Outbox: outboxStore, Hooks: authStore, History: authStore,
-			Wake: func() {
-				if outboxWorker != nil {
-					outboxWorker.Wake()
-				}
-			},
-		})
+	webhookDisp := notify.NewWebhookDispatcher(authStore, notify.WebhookQueue{
+		Outbox: outboxStore, Hooks: authStore, History: authStore,
+		Wake: func() {
+			if outboxWorker != nil {
+				outboxWorker.Wake()
+			}
+		},
+	}, cfg.BaseURL, slog.Default())
 	dispatcher := notify.NewOutboxDispatcher(outboxStore, outboxChannels(), func() {
 		if outboxWorker != nil {
 			outboxWorker.Wake()
@@ -467,6 +493,11 @@ func run(ctx context.Context) error {
 			outboxWorker.Wake()
 		}
 	})
+	lookups, closeLookups, err := openTicketLookups(ctx, cfg.DatabaseURL, atKey)
+	if err != nil {
+		return err
+	}
+	defer closeLookups()
 	// The dispatcher is for what is not a change to a ticket: the guest's link
 	// resend.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, txRunner, slaSvc)
@@ -475,8 +506,9 @@ func run(ctx context.Context) error {
 	// txRunner. The policy service above never sweeps.
 	slaSweeper := sla.NewService(slStore, txRunner)
 	// The SLA re-match a priority change makes is gated on the same live
-	// toggle as AttachPolicy (#443).
-	ticketSvc.SetSLAEnabled(slaToggle(adminSvc, slog.Default()))
+	// toggle as AttachPolicy (#443). It is read inside the ticket's transaction,
+	// so it comes from the lookups.
+	ticketSvc.SetSLAEnabled(slaToggle(lookups.Admin, slog.Default()))
 	// The ticket service needs the dispatcher and the dispatcher's redelivery
 	// needs the ticket service: this closes the loop.
 	webhookDisp.SetSource(server.NewWebhookEventSource(ticketSvc))
@@ -508,7 +540,7 @@ func run(ctx context.Context) error {
 	// timeout: refreshing it would mean re-saving on every request.
 	sessionStore := sessionstore.New(q, sessionHashKey, sessionBlockKey, &sessions.Options{
 		Path:     "/",
-		MaxAge:   86400 * 7,
+		MaxAge:   int(auth.SessionLifetime.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   auth.SecureCookies(cfg.BaseURL),
@@ -560,6 +592,7 @@ func run(ctx context.Context) error {
 		server.WithReputationLookup(repStore),
 		server.WithAuditStore(auStore),
 		server.WithRateLimitStore(rateLimitStore),
+		server.WithTicketLookups(lookups),
 		server.WithPasskeysUnavailable(passkeyReason),
 		server.WithEmailHealth(outboxStore),
 		server.WithEmailTemplates(emailTemplates, emailDisp),
@@ -620,7 +653,11 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("wiring the notification outbox: %w", err)
 	}
 	outboxWorker = notify.NewWorker(outboxStore, outboxSenders, slog.Default())
-	go outboxWorker.Run(sweepCtx)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		outboxWorker.Run(sweepCtx)
+	}()
 	// The opt-in weekly release check (#170). Does nothing, and makes no
 	// request, unless an administrator turned update_check_enabled on.
 	go updatecheck.New(adminSvc, slog.Default()).Run(sweepCtx)
@@ -630,41 +667,37 @@ func run(ctx context.Context) error {
 	// ready, which on a database that is already prepared is at once. Until then
 	// searches skip replies and the page says so.
 	go replyindex.New(sqlDB, slog.Default()).Run(sweepCtx)
-	go func() {
-		t := time.NewTicker(time.Hour)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				// First, so a failing session sweep below (which continues)
-				// cannot starve it. SAML's metadata refresh, then OIDC's retry
-				// while its provider is not loaded. Each bounded by its fetch
-				// timeout.
-				srv.RefreshSSO(sweepCtx)
-				// Before the session sweep, whose failure continues the loop:
-				// a closed ticket collects a guest token per mail sent on it
-				// and nothing else deletes the expired ones (#625).
-				if n, err := ticketSvc.SweepExpiredGuestTokens(sweepCtx); err != nil {
-					slog.WarnContext(sweepCtx, "sweeping expired guest tokens failed", "error", err)
-				} else if n > 0 {
-					slog.InfoContext(sweepCtx, "swept expired guest tokens", "count", n)
-				}
-				// Also before the session sweep, for the same reason: its failure
-				// continues the loop.
-				sweepIdempotencyKeys(sweepCtx, slog.Default(), ticketSvc.SweepExpiredIdempotencyKeys)
-				n, err := sessionStore.DeleteExpired(sweepCtx)
-				if err != nil {
-					slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "error", err)
-					continue
-				}
-				if n > 0 {
-					slog.InfoContext(sweepCtx, "swept expired sessions", "count", n)
-				}
-			}
+	go tick(sweepCtx, time.Hour, func() {
+		// First, so a failing session sweep below (which returns)
+		// cannot starve it. SAML's metadata refresh, then OIDC's retry
+		// while its provider is not loaded. Each bounded by its fetch
+		// timeout.
+		srv.RefreshSSO(sweepCtx)
+		// Before the session sweep, whose failure ends the run:
+		// a closed ticket collects a guest token per mail sent on it
+		// and nothing else deletes the expired ones (#625).
+		if n, err := ticketSvc.SweepExpiredGuestTokens(sweepCtx); err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired guest tokens failed", "error", err)
+		} else if n > 0 {
+			slog.InfoContext(sweepCtx, "swept expired guest tokens", "count", n)
 		}
-	}()
+		// Also before the session sweep, for the same reason: its failure
+		// ends the run.
+		sweepIdempotencyKeys(sweepCtx, slog.Default(), ticketSvc.SweepExpiredIdempotencyKeys)
+		if n, err := regStore.DeleteExpired(sweepCtx); err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired pending registrations failed", "error", err)
+		} else if n > 0 {
+			slog.InfoContext(sweepCtx, "swept expired pending registrations", "count", n)
+		}
+		n, err := sessionStore.DeleteExpired(sweepCtx)
+		if err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "error", err)
+			return
+		}
+		if n > 0 {
+			slog.InfoContext(sweepCtx, "swept expired sessions", "count", n)
+		}
+	})
 
 	// Breach stamps are facts about time passing, so like session expiry they
 	// cannot be computed on read: a ticket nobody touches still breaches.
@@ -677,93 +710,57 @@ func run(ctx context.Context) error {
 	// the env var was the other half of the two-disconnected-gates bug: an
 	// admin enabling SLA tracking only through the Settings UI got a sweep
 	// that never ran until the process was restarted with SLA_ENABLED=true.
-	go func() {
-		t := time.NewTicker(slaSweepInterval)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				ran, res, err := runSLASweepTick(sweepCtx,
-					func(ctx context.Context) bool {
-						enabled, err := adminSvc.SLAEnabled(ctx)
-						if err != nil {
-							// Fail safe: skip this tick rather than sweep
-							// against a setting read that just failed, but
-							// log it — see admin.Service.SLAEnabled and #216.
-							slog.WarnContext(ctx, "reading SLA enabled setting failed; skipping this sweep tick", "error", err)
-							return false
-						}
-						return enabled
-					},
-					func(ctx context.Context, now time.Time) (sla.SweepResult, error) {
-						// sla_alerts_enabled is read per tick; a failed read
-						// skips the tick (sweepSLA) rather than stamp silently.
-						return sweepSLA(ctx, adminSvc.SLAAlertsEnabled,
-							func(ctx context.Context, now time.Time, announce bool) (sla.SweepResult, error) {
-								return slaSweeper.SweepBreaches(ctx, tStore, now, announce)
-							}, now)
-					}, time.Now())
-				if !ran {
-					continue
-				}
+	go tick(sweepCtx, slaSweepInterval, func() {
+		ran, res, err := runSLASweepTick(sweepCtx,
+			func(ctx context.Context) bool {
+				enabled, err := adminSvc.SLAEnabled(ctx)
 				if err != nil {
-					// Partial failures are joined; res is still meaningful.
-					slog.WarnContext(sweepCtx, "sweeping SLA crossings failed", "error", err,
-						"evaluated", res.Evaluated, "stamped", res.Stamped,
-						"announced", res.Announced, "stale", res.Stale)
+					// Fail safe: skip this tick rather than sweep
+					// against a setting read that just failed, but
+					// log it — see admin.Service.SLAEnabled and #216.
+					slog.WarnContext(ctx, "reading SLA enabled setting failed; skipping this sweep tick", "error", err)
+					return false
 				}
-				logSLASweep(sweepCtx, slog.Default(), res)
-			}
+				return enabled
+			},
+			func(ctx context.Context, now time.Time) (sla.SweepResult, error) {
+				// sla_alerts_enabled is read per tick; a failed read
+				// skips the tick (sweepSLA) rather than stamp silently.
+				return sweepSLA(ctx, adminSvc.SLAAlertsEnabled,
+					func(ctx context.Context, now time.Time, announce bool) (sla.SweepResult, error) {
+						return slaSweeper.SweepBreaches(ctx, tStore, now, announce)
+					}, now)
+			}, time.Now())
+		if !ran {
+			return
 		}
-	}()
+		if err != nil {
+			// Partial failures are joined; res is still meaningful.
+			slog.WarnContext(sweepCtx, "sweeping SLA crossings failed", "error", err,
+				"evaluated", res.Evaluated, "stamped", res.Stamped,
+				"announced", res.Announced, "stale", res.Stale)
+		}
+		logSLASweep(sweepCtx, slog.Default(), res)
+	})
 
 	// Resolved tickets past the reopen window flip to Closed here, not on read:
 	// DESIGN.md → Ticket Lifecycle → Auto-close scheduling. Five minutes because
 	// the window is denominated in days; the interval is not a setting.
-	go func() {
-		t := time.NewTicker(5 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				// Read per tick, never cached: the window is "as configured at
-				// the time the sweep runs".
-				days := adminSvc.ReopenWindowDays(sweepCtx)
-				n, err := ticketSvc.AutoClose(sweepCtx, days, autoCloseBatch)
-				if err != nil {
-					slog.WarnContext(sweepCtx, "auto-closing resolved tickets failed", "closed", n, "error", err)
-				}
-				if n > 0 {
-					slog.InfoContext(sweepCtx, "auto-closed resolved tickets", "count", n, "reopen_window_days", days)
-				}
-			}
-		}
-	}()
+	go tick(sweepCtx, 5*time.Minute, func() {
+		autoCloseTick(sweepCtx, slog.Default(), adminSvc.ReopenWindowDays, ticketSvc.AutoClose)
+	})
 
 	// Rate-limit counters whose window has ended (#621). A key used again is
 	// replaced in place, so this only removes the ones nobody came back to, which
 	// for an address typed into the sign-in form is most of them. Every five
-	// minutes and not hourly: the longest window is an hour, and the rows that
+	// minutes and not hourly: most windows are an hour or less, and the rows that
 	// matter for size are the one-minute sign-in ones.
-	go func() {
-		t := time.NewTicker(5 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				n, err := rateLimitStore.DeleteExpired(sweepCtx, time.Now())
-				if err != nil {
-					slog.WarnContext(sweepCtx, "sweeping expired rate limit counters failed", "removed", n, "error", err)
-				}
-			}
+	go tick(sweepCtx, 5*time.Minute, func() {
+		n, err := rateLimitStore.DeleteExpired(sweepCtx, time.Now())
+		if err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired rate limit counters failed", "removed", n, "error", err)
 		}
-	}()
+	})
 
 	// Expired MCP connection rows: requests, tokens, connections, clients. Its
 	// own goroutine, like the rate-limit sweep above and unlike the session
@@ -797,7 +794,7 @@ func run(ctx context.Context) error {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		shutdownDone <- door.srv.Shutdown(shutdownCtx)
+		shutdownDone <- stopServing(shutdownCtx, door.srv, workerDone)
 	}()
 
 	// The origin guard locks out an install whose BASE_URL is not the address
@@ -811,6 +808,31 @@ func run(ctx context.Context) error {
 	}
 
 	return <-shutdownDone
+}
+
+// stopServing lets requests and the notification in progress finish, for as long
+// as ctx allows. A row the worker had claimed and not settled would otherwise
+// wait out its ten-minute lease and might be sent twice.
+func stopServing(ctx context.Context, srv *http.Server, workerDone <-chan struct{}) error {
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// An open /mcp/sse stream lasts as long as its client, so Shutdown never
+		// sees it finish. Closing it is an ordinary stop, not a failure.
+		slog.Info("closing the connections still open at shutdown")
+		err = srv.Close()
+	}
+	select {
+	case <-workerDone:
+	case <-ctx.Done():
+		// An open stream uses up ctx, leaving both cases ready, and select
+		// would pick either: look again before saying the worker is still busy.
+		select {
+		case <-workerDone:
+		default:
+			slog.Warn("stopped with a notification still being sent; it is retried after its lease")
+		}
+	}
+	return err
 }
 
 // emitOriginLine says at startup which origin browser requests are accepted
@@ -888,12 +910,9 @@ type connectionCleaner interface {
 	Cleanup(ctx context.Context) error
 }
 
-// runConnectionCleanup calls Cleanup every `every` until ctx is done, with no
-// run at start: the first pass is one interval after boot. Each pass gets
-// `timeout` and no more. Cleanup runs each of its statements whatever the
-// others do and returns the failures joined; each one is logged at WARN on its
-// own so the log names the statement.
-func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout time.Duration, c connectionCleaner) {
+// tick runs fn once per interval, not at start, until ctx is done. A run that
+// outlasts the interval delays the next one; two never overlap.
+func tick(ctx context.Context, every time.Duration, fn func()) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -901,19 +920,30 @@ func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout 
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			runCtx, cancel := context.WithTimeout(ctx, timeout)
-			err := c.Cleanup(runCtx)
-			cancel()
-			if err == nil {
-				continue
-			}
-			if joined, ok := err.(interface{ Unwrap() []error }); ok {
-				for _, e := range joined.Unwrap() {
-					log.WarnContext(ctx, "cleaning up MCP connections failed", "error", e)
-				}
-				continue
-			}
-			log.WarnContext(ctx, "cleaning up MCP connections failed", "error", err)
+			fn()
 		}
 	}
+}
+
+// runConnectionCleanup calls Cleanup every `every` until ctx is done, with no
+// run at start: the first pass is one interval after boot. Each pass gets
+// `timeout` and no more. Cleanup runs each of its statements whatever the
+// others do and returns the failures joined; each one is logged at WARN on its
+// own so the log names the statement.
+func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout time.Duration, c connectionCleaner) {
+	tick(ctx, every, func() {
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := c.Cleanup(runCtx)
+		cancel()
+		if err == nil {
+			return
+		}
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range joined.Unwrap() {
+				log.WarnContext(ctx, "cleaning up MCP connections failed", "error", e)
+			}
+			return
+		}
+		log.WarnContext(ctx, "cleaning up MCP connections failed", "error", err)
+	})
 }

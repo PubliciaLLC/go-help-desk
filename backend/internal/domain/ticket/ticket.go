@@ -783,7 +783,7 @@ func ValidClosedReopenPolicy(v string) bool {
 
 // CanForceReopen is the one predicate for leaving Closed: every route that can
 // do it (the reopen endpoint, a status change, Resolve, Resolve-as-duplicate,
-// over REST and MCP alike) asks it, through Service.forceReopenPolicy. Two
+// over REST and MCP alike) asks it, through Service.forceReopenGate. Two
 // surfaces deciding one rule on their own is how GHSA-2x4f-j4jv-m2cm happened.
 //
 // An unset or unrecognised policy is off, never a permissive value, and the

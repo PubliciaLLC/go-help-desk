@@ -73,7 +73,7 @@ test.describe('a touch screen with the desktop sidebar', () => {
     expect(g.x + g.width, 'the switch runs past the sidebar').toBeLessThanOrEqual(a.x + a.width + 0.5)
     // One line: the label does not overflow its button, and the button is as tall as set.
     expect(await signOut.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true)
-    expect(s.height).toBeLessThan(40)
+    expect(Math.round(s.height), 'a finger-height button').toBe(44)
     // Side by side, or the switch under it; never over it.
     const beside = s.x + s.width <= g.x + 0.5
     const below = g.y >= s.y + s.height - 0.5

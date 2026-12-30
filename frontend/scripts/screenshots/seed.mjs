@@ -95,22 +95,22 @@ async function reauth(ctx) {
 // that holds a factor is asked for it at sign-in (the setting does not matter),
 // and a half-signed-in session cannot make the calls below. Shot 22 enrols a
 // passkey for Sam, so it runs after the extras seed (see capture.mjs).
-async function login(email) {
+async function login(email, password = PASSWORD) {
   const c = await newContext()
-  const r = await call(c, 'POST', '/api/v1/auth/local/login', { email, password: PASSWORD }, 200)
+  const r = await call(c, 'POST', '/api/v1/auth/local/login', { email, password }, 200)
   const owed = ['mfa_needed', 'passkey_needed', 'mfa_enrollment_needed', 'passkey_enrollment_needed'].filter((k) => r?.[k])
   if (owed.length) throw new Error(`${email}: sign-in owes a second step (${owed.join(', ')}); the seed signs in with a password alone`)
-  await finishForcedChange(c, r, email)
+  await finishForcedChange(c, r, email, password)
   return c
 }
 
 // An administrator's reset leaves the account holding a temporary password: the
 // sign-in works, but every other call answers 403 password_change_required until
-// the person changes it. The seed keeps one password for every account, and a
-// change to the same password is accepted, so it makes the change with it.
-async function finishForcedChange(c, loginReply, email) {
+// the person changes it to a different one. The change goes to PASSWORD, which
+// the seed keeps for every account.
+async function finishForcedChange(c, loginReply, email, temporary) {
   if (!loginReply?.password_change_required) return
-  await call(c, 'PATCH', '/api/v1/me/password', { current_password: PASSWORD, new_password: PASSWORD }, 204)
+  await call(c, 'PATCH', '/api/v1/me/password', { current_password: temporary, new_password: PASSWORD }, 204)
   const me = await raw(c, 'GET', '/api/v1/me')
   if (me.status !== 200) throw new Error(`${email}: still held after the password change (GET /me -> ${me.status})`)
 }
@@ -346,7 +346,9 @@ async function main() {
     await call(admin, 'POST', `/api/v1/tickets/${T.T9.id}/close`, null, 200)
     await call(jordan, 'POST', `/api/v1/tickets/${T.T6.id}/resolve`, { notes: 'Reset the portal password and confirmed sign-in with the requester.' }, 200)
     await reauth(admin) // the tickets above took a while; setting a password asks
-    await call(admin, 'POST', `/api/v1/admin/users/${U.casey}/password`, { new_password: PASSWORD }, 204)
+    const temporary = `${PASSWORD}-temporary`
+    await call(admin, 'POST', `/api/v1/admin/users/${U.casey}/password`, { new_password: temporary }, 204)
+    await login(P.casey.email, temporary) // back to PASSWORD for the later sign-ins
     await patch(sam, 'T2', { assignee_user_id: U.sam })
     await patch(jordan, 'T4', { status_id: S.Pending })
     await file('T8', await who('taylor'), { subject: 'Wi-Fi drops in conference room B', description: 'The Wi-Fi in conference room B drops for a minute or two during every meeting.', category_id: CAT('Network'), type_id: types.Network['Wi-Fi'] })

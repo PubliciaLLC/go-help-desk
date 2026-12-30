@@ -433,7 +433,7 @@ The rows are never deleted by the application.
 - **Triggers**: none.
 - **Data-repair migrations**: `000025` and `000028` read this table to rebuild timestamps; they do not write it.
 - **Queries**: `backend/queries/status_history.sql` (`CreateStatusHistoryEntry`, `ListTicketStatusHistory`); `backend/queries/statuses.sql#CountStatusHistoryByStatus`. Store: `ticketstore.Store.CreateStatusHistoryEntry`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateStatusHistoryEntry)
-- **Writers**: every status door writes a row in the same transaction as the ticket update: create (from no status), status change, Resolve and resolve as duplicate, Close and the auto-close sweep (both through the unexported `close`), Reopen, and a requester's, guest's or copy recipient's reply that reopens. `created_at` is the time the application reads when it builds the row, not the column default `NOW()`. (src: backend/internal/domain/ticket/service.go#statusHistoryEntry)
+- **Writers**: every status door writes a row in the same transaction as the ticket update: create (from no status), status change, Resolve and resolve as duplicate, Close and the auto-close sweep (both through the unexported `close`), Reopen, and a requester's, guest's or copy recipient's reply that reopens. Every door after create writes it through `Service.moveStatus`. `created_at` is the time the application reads when it builds the row, not the column default `NOW()`. (src: backend/internal/domain/ticket/service.go#statusHistoryEntry)
 - **Enforced by the database**: the foreign keys. A status with a history row cannot be deleted, and neither can a user named as `changed_by_user_id`.
 - **Enforced only by the application**: a row is written for every change (no trigger does it). A repeat of the current status is recorded by some doors and not others: `close` skips a ticket already Closed and Resolve with unchanged notes writes nothing, but a status change (PATCH or MCP) to the status the ticket already holds writes a row from X to X, and Resolve with new notes writes a row from Resolved to Resolved. (src: backend/internal/domain/ticket/service.go#Service.updateStatusInTx) (test: backend/internal/domain/ticket/resolve_idempotency_test.go#TestResolve_DifferentNotesUpdateOnReResolve)
 - **Used by**: [[ticket-lifecycle]], [[ticket-model-and-statuses]], [[data-audit]].
@@ -453,7 +453,7 @@ follow-up is a `parent_child` link whose `follow_up` flag is true.
 | `follow_up` | `boolean` | no | `false` | none | 000064 |
 
 - **Primary key**: none. The table has no primary key. (src: backend/internal/database/migrations/000001_init.up.sql:143)
-- **Indexes**: `ticket_links_unique`, a unique index on `(source_ticket_id, target_ticket_id, link_type)`. No index leads with `target_ticket_id`, so a lookup by target alone has no index to use.
+- **Indexes**: `ticket_links_unique`, a unique index on `(source_ticket_id, target_ticket_id, link_type)`. `ticket_links_target_idx` on `(target_ticket_id)`, added by migration `000092`, serves a lookup by target alone.
 - **Foreign keys**: `source_ticket_id` and `target_ticket_id` to `tickets(id)`, both CASCADE.
 - **CHECK constraints**: `ticket_links_link_type_check`; `ticket_links_no_self_link` (`source_ticket_id <> target_ticket_id`). (src: backend/internal/database/migrations/000001_init.up.sql:146)
 - **Triggers**: none.

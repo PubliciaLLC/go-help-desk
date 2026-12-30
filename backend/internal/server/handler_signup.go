@@ -25,12 +25,30 @@ import (
 func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	restricted := len(s.adminSvc.AllowedEmailDomains(ctx)) > 0
+	saml := s.adminSvc.SAMLEnabled(ctx)
 	JSON(w, http.StatusOK, map[string]any{
-		"enabled":                   s.adminSvc.SelfSignupEnabled(ctx),
+		// "Require SAML" refuses every signup (signupRefusedBySAML).
+		"enabled":                   s.adminSvc.SelfSignupEnabled(ctx) && !saml,
 		"open_registration":         s.adminSvc.OpenRegistrationEnabled(ctx) && !restricted,
 		"restricted_by_domain_list": restricted,
-		"saml_enabled":              s.adminSvc.SAMLEnabled(ctx),
+		"saml_enabled":              saml,
 	})
+}
+
+// signupRefusedBySAML answers and returns true while "Require SAML" is on: an
+// account made here has only a password, which sign-in would refuse. A read
+// that fails is a 500, not "off".
+func (s *Server) signupRefusedBySAML(w http.ResponseWriter, r *http.Request) bool {
+	on, err := s.adminSvc.ReadSAMLEnabled(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return true
+	}
+	if on {
+		Error(w, http.StatusForbidden, "signup_disabled",
+			"sign in with single sign-on: this help desk does not take email signups")
+	}
+	return on
 }
 
 // POST /api/v1/auth/signup — submit a new registration request.
@@ -38,6 +56,9 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !s.adminSvc.SelfSignupEnabled(ctx) {
 		Error(w, http.StatusForbidden, "signup_disabled", "self-service signup is not enabled")
+		return
+	}
+	if s.signupRefusedBySAML(w, r) {
 		return
 	}
 
@@ -122,6 +143,9 @@ func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request
 		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
 		return
 	}
+	if s.signupRefusedBySAML(w, r) {
+		return
+	}
 	pr, err := s.registration.Lookup(r.Context(), token)
 	if isVerificationVerdict(err) {
 		verificationRefused(w, err)
@@ -190,6 +214,11 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 	if !validLinkToken(body.Token) {
 		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
+		return
+	}
+
+	// Before the link is spent, so it still works if SAML stops being required.
+	if s.signupRefusedBySAML(w, r) {
 		return
 	}
 

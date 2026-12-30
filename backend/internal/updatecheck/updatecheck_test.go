@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
 // memStore is the settings table. It outlives a Checker, so a test can build a
@@ -51,6 +52,15 @@ func (s *memStore) Set(ctx context.Context, k string, v []byte) error {
 	}
 	return nil
 }
+func (s *memStore) SetMany(ctx context.Context, values map[string][]byte, _ *audit.Entry) error {
+	for k, v := range values {
+		if err := s.Set(ctx, k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *memStore) List(context.Context) (map[string][]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

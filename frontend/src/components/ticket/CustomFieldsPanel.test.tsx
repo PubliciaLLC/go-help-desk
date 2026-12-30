@@ -80,6 +80,17 @@ describe('CustomFieldsPanel, staff', () => {
     await waitFor(() => expect(put).toHaveBeenCalledWith('t1', { f1: 'EMEA' }))
   })
 
+  it('refreshes the audit log after a save', async () => {
+    vi.spyOn(ticketsApi, 'putTicketCustomFields').mockResolvedValue()
+    const { queryClient } = setup({ fields: [assignment(def('f1', 'Region'), 'category')], values: [], staff: true })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    await userEvent.type(screen.getByLabelText('Region'), 'EMEA')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['ticketAudit', 't1'] }))
+  })
+
   it('shows an inactive field that holds a value as read-only, marked Inactive', async () => {
     const legacy = def('f1', 'Legacy', { active: false })
     const put = vi.spyOn(ticketsApi, 'putTicketCustomFields').mockResolvedValue()

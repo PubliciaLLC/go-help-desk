@@ -63,9 +63,9 @@ func TestWebhookDispatch_UnreadableSecretNeverSends(t *testing.T) {
 		Secret: "", SecretUnreadable: true, Paused: true,
 		PausedReason: authstore.SecretUnreadableReason,
 	}
-	d := NewWebhookDispatcher(fakeWebhookStore{hook}, fixtureBaseURL, quietLog())
-	d.client = srv.Client()
+	rig := newQueueRig(t, srv.Client(), hook)
 
-	require.NoError(t, d.Dispatch(context.Background(), fixtureReplyEvent(false)))
-	require.Never(t, func() bool { return hits.Load() > 0 }, 300*time.Millisecond, 20*time.Millisecond)
+	require.NoError(t, rig.front.Dispatch(context.Background(), fixtureReplyEvent(false)))
+	rig.drain(t)
+	require.Zero(t, hits.Load())
 }

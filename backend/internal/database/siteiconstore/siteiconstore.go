@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/siteicon"
@@ -208,21 +208,5 @@ func checkSet(files siteicon.Files) error {
 // inTx runs fn in a transaction of its own, again if Postgres aborts it to break
 // a lock cycle; or, from New, on the caller's Queries as they are.
 func (s *Store) inTx(ctx context.Context, fn func(q *dbgen.Queries) error) error {
-	if s.db == nil {
-		return fn(s.q)
-	}
-	return dbretry.Do(ctx, nil, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }() // a no-op once committed
-		if err := fn(s.q.WithTx(tx)); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing the site icon change: %w", err)
-		}
-		return nil
-	})
+	return database.InTxRetry(ctx, s.db, s.q, fn)
 }

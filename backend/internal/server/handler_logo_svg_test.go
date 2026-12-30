@@ -194,8 +194,7 @@ func TestUploadLogo_RefusedSVGLeavesAnExistingPNGLogoAlone(t *testing.T) {
 	require.Equal(t, before, h.adminSvc.SiteLogoURL(context.Background()),
 		"a refused upload must not disturb the logo that is already in use")
 
-	// deleteLogoFile runs on the accepted path only; a refusal that reached it
-	// would remove the working logo before failing.
+	// A refusal must not touch the working logo.
 	var pngs int
 	require.NoError(t, filepath.WalkDir(h.attachDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

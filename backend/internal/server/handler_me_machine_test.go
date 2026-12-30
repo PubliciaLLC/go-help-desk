@@ -416,7 +416,7 @@ func TestMachineCredential_CannotSetLoginProvidersByAnyRoute(t *testing.T) {
 		// The same configuration, read through the dump a key may still call.
 		// Closing the dedicated routes alone left these visible to a key.
 		ctx := context.Background()
-		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, auth.OIDCConfig{
+		require.NoError(t, h.adminSvc.SetOIDCConfig(ctx, nil, auth.OIDCConfig{
 			Enabled: true, IssuerURL: "https://idp.internal.example/realms/corp",
 			ClientID: "helpdesk-prod", ClientSecret: "s3cret",
 			RedirectURL: "https://help.example/cb",

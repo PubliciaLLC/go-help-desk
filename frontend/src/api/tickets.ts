@@ -2,7 +2,7 @@ import { api } from './client'
 import { seg } from './seg'
 import axios from 'axios'
 import type { TicketListParams } from '@/lib/ticketSearch'
-import type { Ticket, Reply, TicketLink, LinkType, Tag, Attachment, Category, TicketType, TicketItem, StatusHistoryEntry, TicketAuditEntry, TicketFollower, Assignment, TicketFieldValue, CannedResponse, Priority, CopyList, CopyRecipient } from './types'
+import type { Ticket, Reply, TicketLink, LinkType, Tag, Attachment, Category, TicketType, TicketItem, StatusHistoryEntry, TicketAuditEntry, TicketFollower, Assignment, TicketFieldValue, CannedResponse, Priority, CopyList, CopyRecipient, CreateWarning } from './types'
 
 export interface CreateTicketInput {
   subject: string
@@ -120,10 +120,10 @@ function keyed(key?: string) {
   return key ? [{ headers: { 'Idempotency-Key': key } }] as const : ([] as const)
 }
 
-export async function createTicket(input: CreateTicketInput, idempotencyKey?: string): Promise<Ticket> {
+export async function createTicket(input: CreateTicketInput, idempotencyKey?: string): Promise<Ticket & { warnings?: CreateWarning[] }> {
   // The description comes from the Markdown editor (or its textarea fallback),
   // so it is Markdown. A REST client that says nothing gets plain; this one says.
-  const res = await api.post<Ticket>('/tickets', { ...input, format: 'markdown' }, ...keyed(idempotencyKey))
+  const res = await api.post<Ticket & { warnings?: CreateWarning[] }>('/tickets', { ...input, format: 'markdown' }, ...keyed(idempotencyKey))
   return res.data
 }
 

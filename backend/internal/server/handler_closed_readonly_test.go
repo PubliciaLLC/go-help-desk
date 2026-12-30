@@ -42,6 +42,13 @@ func readBody(t *testing.T, res *http.Response) string {
 	return string(b)
 }
 
+func reopenWindow(t *testing.T, h *harness) int {
+	t.Helper()
+	days, err := h.adminSvc.ReopenWindowDays(context.Background())
+	require.NoError(t, err)
+	return days
+}
+
 func statusOf(t *testing.T, h *harness, id uuid.UUID) string {
 	t.Helper()
 	tk, err := h.ticketSvc.GetByID(context.Background(), id)
@@ -156,7 +163,7 @@ func TestGuest_AutoCloseKeepsTheLinkReadable(t *testing.T) {
 	// 0 days: the next sweep closes it. The SetInt matches the setting the
 	// scheduler reads in cmd/server.
 	require.NoError(t, h.adminSvc.SetInt(ctx, admin.KeyReopenWindowDays, 0))
-	n, err := h.ticketSvc.AutoClose(ctx, h.adminSvc.ReopenWindowDays(ctx), 10)
+	n, err := h.ticketSvc.AutoClose(ctx, reopenWindow(t, h), 10)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	require.Equal(t, ticket.StatusNameClosed, statusOf(t, h, tk.ID))
@@ -354,7 +361,7 @@ func TestReporter_ResolvedReopensInsideTheWindowAndNotOutsideIt(t *testing.T) {
 		require.Equal(t, ticket.StatusNameResolved, statusOf(t, h, tk.ID))
 
 		// ...and the next sweep closes it, read-only.
-		n, err := h.ticketSvc.AutoClose(ctx, h.adminSvc.ReopenWindowDays(ctx), 50)
+		n, err := h.ticketSvc.AutoClose(ctx, reopenWindow(t, h), 50)
 		require.NoError(t, err)
 		require.GreaterOrEqual(t, n, 1)
 		require.Equal(t, ticket.StatusNameClosed, statusOf(t, h, tk.ID))

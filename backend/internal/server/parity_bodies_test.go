@@ -68,6 +68,7 @@ var harnessSkips = map[string]string{
 	"GET /api/v1/auth/saml/complete":                              paritySSOWhy,
 	"GET /api/v1/auth/saml/metadata":                              paritySSOWhy,
 	"POST /api/v1/auth/forgot-password":                           "answers 503 email_not_configured: the harness has no SMTP, and a configured one would make /admin/email-templates/{name}/test dial it",
+	"POST /api/v1/admin/email/resend-failed":                      "answers 503 email_not_configured: the harness has no SMTP",
 	"POST /api/v1/admin/email-templates/{name}/test":              "answers 503 email_not_configured: the harness has no SMTP (a mail sent is not a thing a savepoint can take back)",
 	"POST /api/v1/tickets/{id}/attachments/{attachId}/reputation": "answers 503 reputation_unavailable: no lookup service is configured, and a configured one is a call to the network",
 	"POST /api/v1/admin/plugins":                                  "answers 501 not_implemented: WASM plugin upload is not built",
@@ -401,7 +402,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/admin/settings/icon": func(fx *parityFixture) parityBody { return parityFileAs("icon", "icon.png") },
 	"POST /api/v1/admin/settings/logo": func(fx *parityFixture) parityBody { return parityFileAs("logo", "logo.png") },
 	"POST /api/v1/admin/sla/policies": func(fx *parityFixture) parityBody {
-		return parityBody{Body: map[string]any{"name": "Another SLA", "response_target_min": 30, "resolution_target_min": 240}}
+		return parityBody{Body: map[string]any{"name": "Another SLA", "priority": "high", "response_target_min": 30, "resolution_target_min": 240}}
 	},
 	"PATCH /api/v1/admin/sla/policies/{id}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "Renamed SLA"}}
@@ -1013,7 +1014,7 @@ func parityAddExtras(e *parityEnv) {
 	x.spareGroup = sg.ID
 
 	res := h.doSession(t, h.session(t, asAdmin), http.MethodPost, "/api/v1/admin/sla/policies",
-		map[string]any{"name": "Parity spare SLA", "response_target_min": 60, "resolution_target_min": 480})
+		map[string]any{"name": "Parity spare SLA", "priority": "low", "response_target_min": 60, "resolution_target_min": 480})
 	var pol struct {
 		ID uuid.UUID `json:"id"`
 	}

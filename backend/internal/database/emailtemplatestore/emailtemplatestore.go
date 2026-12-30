@@ -10,7 +10,6 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
@@ -84,23 +83,7 @@ func (s *Store) Update(ctx context.Context, name string, decide func(prev *email
 // Save is Update with every stored row handed to decide as well, read inside the
 // same transaction, for a decision that depends on rows other than its own.
 func (s *Store) Save(ctx context.Context, name string, decide func(prev *emailtemplate.Override, stored map[string]emailtemplate.Override) (*emailtemplate.Override, *audit.Entry, error)) error {
-	if s.db == nil {
-		return s.update(ctx, s.q, name, decide)
-	}
-	return dbretry.Do(ctx, nil, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("beginning transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }() // a no-op once committed
-		if err := s.update(ctx, s.q.WithTx(tx), name, decide); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("committing email template change: %w", err)
-		}
-		return nil
-	})
+	return database.InTxRetry(ctx, s.db, s.q, func(q *dbgen.Queries) error { return s.update(ctx, q, name, decide) })
 }
 
 func (s *Store) update(ctx context.Context, q *dbgen.Queries, name string, decide func(prev *emailtemplate.Override, stored map[string]emailtemplate.Override) (*emailtemplate.Override, *audit.Entry, error)) error {

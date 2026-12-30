@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { AxiosError } from 'axios'
 import { useAuthStore } from '@/store/auth'
 import { router } from '@/router'
 import { api } from '@/api/client'
@@ -73,7 +74,9 @@ describe('the settings page routes', () => {
     })
 
     it('sends someone signed out to the login page', async () => {
-      vi.spyOn(api, 'get').mockRejectedValue(new Error('401'))
+      vi.spyOn(api, 'get').mockRejectedValue(
+        new AxiosError('x', undefined, undefined, undefined, { status: 401, data: {} } as never),
+      )
       expect(await thrownBy(path)).toMatchObject({ to: '/login' })
     })
   })

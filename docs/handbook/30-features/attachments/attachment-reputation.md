@@ -19,6 +19,7 @@ code_sources:
   - backend/queries/attachment_reputation.sql
   - frontend/src/pages/admin/settings/sections/ReputationSection.tsx
   - frontend/src/components/ticket/AttachmentList.tsx
+  - frontend/src/components/ticket/AttachmentReputation.tsx
 design_sections:
   - Reputation lookup
 migrations: ["000024"]
@@ -230,9 +231,10 @@ None. No MCP tool reads or re-checks a reputation (src: backend/internal/domain/
 
 ### UI
 
-- `frontend/src/components/ticket/AttachmentList.tsx`: the quarantined row, which shows the
-  summary, the expanded view with every provider, and a `Check again` control per
-  provider (armed by `recheckable`). The control calls `recheckAttachmentReputation` in
+- `frontend/src/components/ticket/AttachmentList.tsx`: the quarantined row, which includes
+  `ReputationLine`.
+- `frontend/src/components/ticket/AttachmentReputation.tsx`: the summary, the expanded view with every
+  provider, and a `Check again` control per provider (armed by `recheckable`). The control calls `recheckAttachmentReputation` in
   `frontend/src/api/tickets.ts`.
 - `frontend/src/pages/admin/settings/sections/ReputationSection.tsx`: the four toggles,
   the three keys and the refresh interval.
@@ -282,7 +284,7 @@ WARN for a provider that failed, and DEBUG for a rate limit, a quota or a passed
 - **`known` is not "known good".** The feed name is the evidence, and a renderer must
   name it. The spec's examples are a signed-Microsoft-binary feed and an NSRL entry, and
   NSRL catalogues hacking tools (spec: DESIGN.md, section "Reputation lookup").
-- **Attacker-influenced text.** `threat_name` and the feed names come from third parties. The UI renders them as React text nodes in `ReputationVerdict`, so React escapes them and no HTML is injected for them. That escaping is React's, not a call this server makes (src: frontend/src/components/ticket/AttachmentList.tsx#ReputationVerdict).
+- **Attacker-influenced text.** `threat_name` and the feed names come from third parties. The UI renders them as React text nodes in `ReputationVerdict`, so React escapes them and no HTML is injected for them. That escaping is React's, not a call this server makes (`ReputationVerdict` in `frontend/src/components/ticket/AttachmentReputation.tsx`).
 - **A `detected` verdict is never re-fetched.** Neither the render path nor a person's re-check asks again.
 
 ## Tests that pin it

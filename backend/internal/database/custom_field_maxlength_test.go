@@ -119,10 +119,9 @@ func TestStore_RefusesAValueAboveTheTypeCap(t *testing.T) {
 			require.False(t, stored, "nothing written")
 		})
 	}
-	t.Run("the deprecated direct write too", func(t *testing.T) {
-		require.ErrorIs(t, f.store.UpsertValue(ctx, f.ticketID, line.ID, strings.Repeat("a", 256)), customfield.ErrValidation)
-		require.NoError(t, f.store.UpsertValue(ctx, f.ticketID, line.ID, strings.Repeat("a", 255)))
-	})
+	// The value the batch below must leave as it was.
+	entries := map[uuid.UUID]string{line.ID: strings.Repeat("a", 255)}
+	require.NoError(t, f.store.SetValues(ctx, f.ticketID, entries, allowAll(entries)))
 	t.Run("one bad entry takes the batch with it", func(t *testing.T) {
 		entries := map[uuid.UUID]string{line.ID: "fine", long.ID: strings.Repeat("a", 10_001)}
 		require.Error(t, f.store.SetValues(ctx, f.ticketID, entries, allowAll(entries)))

@@ -59,7 +59,7 @@ Three limits are kept outside this table. The first is on the user row, and the 
 - The sign-in tarpit delays an over-budget key and never refuses it. Its queue of waiting callers lives in the process. (src: backend/internal/ratelimit/tarpit.go#Limiter.Tarpit) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded)
 - The attachment reputation lookup's budget against third-party services (daily caps for VirusTotal and MetaDefender, a per-minute cap for VirusTotal, and per-hour caps for PolySwarm and CIRCL) is a courtesy cap on outbound lookups, not a limit on clients. (src: backend/internal/reputation/budget.go#Budget)
 
-> [!question] DESIGN's "Rate limits (#621)" section calls the MFA lock "its own escalating lock", and a comment on `Server.loginLimiter` in `backend/internal/server/server.go` says "a lock of its own with an escalating time". The code locks for a fixed 15 minutes (`MFALockDuration`) and nothing lengthens a later lock. Which is meant? This note states what the code does.
+> [!question] DESIGN's "Rate limits (#621)" section calls the MFA lock "its own escalating lock". The code locks for a fixed 15 minutes (`MFALockDuration`) and nothing lengthens a later lock. Which is meant? This note states what the code does.
 
 ## Consequences
 

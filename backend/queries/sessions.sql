@@ -83,8 +83,14 @@ WHERE s.id = $1
 -- account_epoch is the account's security epoch the session was minted under
 -- (see GetSession): read with the credential at sign-in, copied from the
 -- session being replaced on every re-mint, never read from the account here.
+--
+-- ends_at is the session's absolute end, set when its sign-in made it and
+-- carried unchanged by every re-mint, so no re-mint can move it. NULL (a session
+-- nobody has signed in to) is ignored by LEAST.
 INSERT INTO sessions (id, user_id, data, expires_at, account_epoch)
-VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => sqlc.arg(lifetime_seconds)::int), sqlc.arg(account_epoch))
+VALUES ($1, $2, $3,
+        LEAST(clock_timestamp() + make_interval(secs => sqlc.arg(lifetime_seconds)::int), sqlc.narg(ends_at)::timestamptz),
+        sqlc.arg(account_epoch))
 ON CONFLICT (id) DO UPDATE
 SET user_id       = EXCLUDED.user_id,
     data          = EXCLUDED.data,
@@ -94,8 +100,9 @@ SET user_id       = EXCLUDED.user_id,
 
 -- name: DeleteSession :execrows
 -- Reports how many rows went: a re-mint that finds its own row already gone
--- (ended while the request was in flight) must refuse rather than mint.
-DELETE FROM sessions WHERE id = $1;
+-- (ended while the request was in flight) must refuse rather than mint. An
+-- expired row counts as gone, as it does for GetSession; the sweep removes it.
+DELETE FROM sessions WHERE id = $1 AND expires_at > clock_timestamp();
 
 -- name: ListSessionsOfUserForUpdate :many
 -- Every session row a user holds, locked, with its payload, so the store can
