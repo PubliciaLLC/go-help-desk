@@ -827,10 +827,6 @@ export interface WebhookConfig {
   paused_reason?: string
 }
 
-export interface Settings {
-  [key: string]: unknown
-}
-
 export interface ApiError {
   error: { code: string; message: string }
 }
