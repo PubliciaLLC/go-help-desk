@@ -635,6 +635,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/theme/ThemeSwitch.test.tsx` | [[theme-and-no-flash]] |
 | `frontend/src/components/theme/ThemeSwitch.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/components/ticket/AttachmentList.tsx` | [[attachment-reputation]] |
+| `frontend/src/components/ticket/AttachmentReputation.tsx` | [[attachment-reputation]] |
 | `frontend/src/components/ticket/AuditFeed.tsx` | [[copy-recipients]], [[followers-and-activity]] |
 | `frontend/src/components/ticket/CCChips.tsx` | [[accessibility]], [[copy-recipients]] |
 | `frontend/src/components/ticket/CanReplyBox.tsx` | [[accessibility]], [[copy-recipients]] |
