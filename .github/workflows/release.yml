@@ -114,32 +114,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Start Postgres
-        run: |
-          set -euo pipefail
-          docker network create ghd-rel
-          docker run -d --name ghd-rel-db --network ghd-rel \
-            -e POSTGRES_DB=helpdesk -e POSTGRES_USER=helpdesk -e POSTGRES_PASSWORD=helpdesk \
-            postgres:17-alpine
-
-          # A real query three times in a row, one second apart. pg_isready
-          # answers for the temporary server initdb runs, so a single success
-          # can be followed by the real server restarting and refusing
-          # connections — see the same wait in ci.yml.
-          ok=0
-          for i in $(seq 1 90); do
-            if docker exec ghd-rel-db psql -U helpdesk -d helpdesk -c 'SELECT 1' >/dev/null 2>&1; then
-              ok=$((ok + 1))
-              [ "$ok" -ge 3 ] && { echo "postgres ready after ${i}s"; break; }
-            else
-              ok=0
-            fi
-            sleep 1
-          done
-          if [ "$ok" -lt 3 ]; then
-            echo "::error::postgres never became reliably ready"
-            docker logs ghd-rel-db
-            exit 1
-          fi
+        run: scripts/ci/start-smoke-postgres.sh ghd-rel
 
       - name: Smoke-test the image before publishing it
         run: |

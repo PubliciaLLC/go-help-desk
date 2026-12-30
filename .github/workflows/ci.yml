@@ -197,8 +197,8 @@ jobs:
         run: scripts/ci/server-shards-test.sh
 
       - name: Failure-output step self-test
-        # The jq program in the "Show output of failing tests" steps is run
-        # against recorded test streams, so a change to it is checked here.
+        # scripts/ci/show-failures.sh is run against recorded test streams, so a
+        # change to it is checked here.
         run: scripts/ci/show-failures-test.sh
 
       - name: Start test database
@@ -219,19 +219,7 @@ jobs:
       - name: Show output of failing tests
         if: failure()
         working-directory: backend
-        # Names the failed tests and prints their output and the build output,
-        # so the log says what failed; the full stream stays in the artifact.
-        run: |
-          [ -f test.json ] || exit 0
-          jq -Rrs '
-            [split("\n")[] | fromjson?] as $ev
-            | (reduce ($ev[] | select(.Test and (.Action == "pass" or .Action == "skip"))) as $e ({}; .["\($e.Package) \($e.Test)"] = true)) as $ok
-            | ([$ev[] | select(.Action == "fail" and (.Test | not)) | .Package] | unique) as $badpkg
-            | ([$ev[] | select(.Action == "run" and (.Package as $p | $badpkg | index($p)) and ($ok["\(.Package) \(.Test)"] | not)) | .Test] | unique) as $failed
-            | "Failed or unfinished tests: \($failed | join(", "))",
-              ($ev[] | select(.Output and (.Package as $p | $badpkg | index($p)) and ((.Test | not) or ($ok["\(.Package) \(.Test)"] | not))) | .Output | rtrimstr("\n")),
-              ($ev[] | select(.Action == "build-output") | .Output | rtrimstr("\n"))
-          ' test.json
+        run: ../scripts/ci/show-failures.sh
 
       - name: Upload test results (JSON)
         if: always()
@@ -298,19 +286,7 @@ jobs:
       - name: Show output of failing tests
         if: failure()
         working-directory: backend
-        # Names the failed tests and prints their output and the build output,
-        # so the log says what failed; the full stream stays in the artifact.
-        run: |
-          [ -f test.json ] || exit 0
-          jq -Rrs '
-            [split("\n")[] | fromjson?] as $ev
-            | (reduce ($ev[] | select(.Test and (.Action == "pass" or .Action == "skip"))) as $e ({}; .["\($e.Package) \($e.Test)"] = true)) as $ok
-            | ([$ev[] | select(.Action == "fail" and (.Test | not)) | .Package] | unique) as $badpkg
-            | ([$ev[] | select(.Action == "run" and (.Package as $p | $badpkg | index($p)) and ($ok["\(.Package) \(.Test)"] | not)) | .Test] | unique) as $failed
-            | "Failed or unfinished tests: \($failed | join(", "))",
-              ($ev[] | select(.Output and (.Package as $p | $badpkg | index($p)) and ((.Test | not) or ($ok["\(.Package) \(.Test)"] | not))) | .Output | rtrimstr("\n")),
-              ($ev[] | select(.Action == "build-output") | .Output | rtrimstr("\n"))
-          ' test.json
+        run: ../scripts/ci/show-failures.sh
 
       - name: Upload test results (JSON)
         if: always()
@@ -560,40 +536,7 @@ jobs:
       # builds and then dies, or starts and serves nothing — was invisible to
       # CI until here.
       - name: Start Postgres for the smoke test
-        run: |
-          set -euo pipefail
-          docker network create ghd-ci
-          docker run -d --name ghd-ci-db --network ghd-ci \
-            -e POSTGRES_DB=helpdesk -e POSTGRES_USER=helpdesk -e POSTGRES_PASSWORD=helpdesk \
-            postgres:17-alpine
-
-          # pg_isready alone is not enough. The postgres image runs a temporary
-          # server during initdb, and pg_isready answers for THAT one — so a
-          # single success can be followed by the real server restarting and
-          # refusing connections. The app then dies on "failed to open
-          # database" and the job fails for a reason that has nothing to do
-          # with the change under test.
-          #
-          # Requiring a real query to succeed three times in a row, one second
-          # apart, outlasts the restart.
-          ok=0
-          for i in $(seq 1 90); do
-            if docker exec ghd-ci-db psql -U helpdesk -d helpdesk -c 'SELECT 1' >/dev/null 2>&1; then
-              ok=$((ok + 1))
-              if [ "$ok" -ge 3 ]; then
-                echo "postgres ready after ${i}s"
-                break
-              fi
-            else
-              ok=0   # a refusal resets the streak; the restart is what we are waiting out
-            fi
-            sleep 1
-          done
-          if [ "$ok" -lt 3 ]; then
-            echo "::error::postgres never became reliably ready"
-            docker logs ghd-ci-db
-            exit 1
-          fi
+        run: scripts/ci/start-smoke-postgres.sh ghd-ci
 
       - name: Run the image and smoke-test it
         run: |
