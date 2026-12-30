@@ -153,7 +153,9 @@ func TestSettingsPatch_MFAEnforcedRoleNames(t *testing.T) {
 	code, body = patchOneSetting(t, sess, admin.KeyMFAEnforcedRoles, []string{"Staff"})
 	require.Equal(t, http.StatusBadRequest, code, body)
 	require.Contains(t, body, "mfa_enforced_roles may only list admin, staff or user")
-	require.Equal(t, []string{"staff", "admin"}, h.adminSvc.MFAEnforcedRoles(ctx))
+	roles, err := h.adminSvc.ReadMFAEnforcedRoles(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"staff", "admin"}, roles)
 
 	code, body = patchOneSetting(t, sess, admin.KeyMFAEnforcedRoles, []string{})
 	require.Equal(t, http.StatusNoContent, code, body)
