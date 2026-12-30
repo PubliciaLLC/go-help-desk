@@ -33,6 +33,8 @@ var searchSpellings = []string{
 	"role", "cc_grants_widened", "cc_grants_narrowed", "domain_exempt", "local_proof",
 	"email_changed", "tickets_unassigned",
 	"changed_settings",
+	"import_rows", "import_created", "import_exists", "import_errors", "import_released",
+	"import_role_user", "import_role_staff", "import_user_ids", "credential_mode", "import_id", "auth",
 }
 
 // SearchableKeys is every Before/After key a free-text search may look inside,
