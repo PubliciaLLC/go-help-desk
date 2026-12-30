@@ -82,6 +82,10 @@ const toggle = () => screen.getByRole('switch', { name: TOGGLE })
 // The page's own Save: the last one, since the OIDC section has a Save changes of its own above it.
 const pageSave = () => screen.getAllByRole('button', { name: 'Save changes' }).at(-1)!
 
+// The page holds other textareas now (the allowed email domains list is its own
+// section), so the SAML section's boxes are looked for inside its own section.
+const samlSection = () => screen.getByRole('heading', { level: 2, name: 'SAML' }).parentElement as HTMLElement
+
 describe('SAML section', () => {
   it('shows the whole form with the switch off, and no certificate to upload until asked', async () => {
     await openPage()
@@ -135,13 +139,13 @@ describe('SAML section', () => {
     const file = new File([KEY], 'sp.key', { type: 'application/x-pem-file' })
 
     await user.upload(keyInput(), file)
-    await waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
+    await waitFor(() => expect(samlSection().querySelector('textarea')).not.toBeNull())
     // Reset so the same file can be chosen again, as the metadata input does.
     expect(keyInput().value).toBe('')
     await user.click(screen.getByRole('button', { name: 'Save SAML config' }))
     await screen.findByRole('alert')
 
-    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe(KEY)
+    expect((samlSection().querySelector('textarea') as HTMLTextAreaElement).value).toBe(KEY)
   })
 
   it('resets the certificate file input, so the same file can be chosen again', async () => {
@@ -151,9 +155,9 @@ describe('SAML section', () => {
     const certInput = container.querySelector('input[type="file"][accept=".pem,.crt,.cer"]') as HTMLInputElement
 
     await user.upload(certInput, new File([CERT], 'sp.crt', { type: 'application/x-pem-file' }))
-    await waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
+    await waitFor(() => expect(samlSection().querySelector('textarea')).not.toBeNull())
     expect(certInput.value).toBe('')
-    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe(CERT)
+    expect((samlSection().querySelector('textarea') as HTMLTextAreaElement).value).toBe(CERT)
   })
 
   it('says Copied in a status line, and says so when the clipboard is refused', async () => {
@@ -211,7 +215,7 @@ describe('SAML section', () => {
 
     // The key is not kept in the page: no box shows it, the upload controls are
     // put away, and the next save leaves both halves out.
-    await waitFor(() => expect(container.querySelector('textarea')).toBeNull())
+    await waitFor(() => expect(samlSection().querySelector('textarea')).toBeNull())
     expect(screen.queryByRole('button', { name: 'Upload .pem / .key' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save SAML config' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
@@ -275,7 +279,7 @@ describe('SAML service-provider certificate', () => {
     // Nothing to upload, and the key is not mentioned beyond where it is kept.
     expect(screen.queryByRole('button', { name: 'Upload .pem / .crt' })).toBeNull()
     expect(container.textContent).not.toMatch(/PRIVATE KEY/)
-    expect(container.querySelector('textarea')).toBeNull()
+    expect(samlSection().querySelector('textarea')).toBeNull()
   })
 
   it('calls an uploaded certificate uploaded, with the same expiry and download', async () => {
