@@ -69,11 +69,20 @@ expect testmain \
   "TESTMAIN REASON fixture cannot start" \
   -- "PASSMARK"
 
-# The step runs after any failure, and then no test.json may exist.
-if out="$("$here/show-failures.sh" "$tmp/none.json" 2>&1)" && [ -z "$out" ]; then
+# The workflow passes no argument, so these run that way, from a directory with
+# and without test.json. The step runs after any failure, and then no test.json
+# may exist.
+mkdir "$tmp/no-json" "$tmp/json"
+cp "$streams/early.json" "$tmp/json/test.json"
+if out="$(cd "$tmp/no-json" && "$here/show-failures.sh" 2>&1)" && [ -z "$out" ]; then
   pass "without test.json it exits 0 and prints nothing"
 else
   failed "without test.json: ${out:-non-zero exit}"
+fi
+if out="$(cd "$tmp/json" && "$here/show-failures.sh" 2>&1)" && grep -qF "TestAAA_FailsEarly" <<<"$out"; then
+  pass "with test.json it prints the failing test"
+else
+  failed "with test.json it does not print the failing test"
 fi
 
 if [ "$failures" -gt 0 ]; then

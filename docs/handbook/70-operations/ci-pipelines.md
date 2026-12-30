@@ -259,7 +259,7 @@ Not applicable.
 The workflows are checked by scripts and by a few Go tests, not by tests of the YAML:
 
 - `scripts/ci/server-shards-test.sh`: run by the `backend` job against a fixture list; it includes the cases where the split must refuse a dropped or duplicated test and a pinned test moved out of `parity`. (src: .github/workflows/ci.yml:193) (src: .github/workflows/ci.yml:197) (src: scripts/ci/server-shards-test.sh#"a test assigned to two shards")
-- `scripts/ci/show-failures-test.sh`: run by the `backend` job against seven recorded test streams and once with no `test.json`; it runs `scripts/ci/show-failures.sh` and does not read the workflow, so nothing checks that the two show steps call it. (src: .github/workflows/ci.yml:199) (src: .github/workflows/ci.yml:202)
+- `scripts/ci/show-failures-test.sh`: run by the `backend` job against seven recorded test streams, and with no argument from a directory with and without `test.json`; it runs `scripts/ci/show-failures.sh` and does not read the workflow, so nothing checks that the two show steps call it. (src: .github/workflows/ci.yml:199) (src: .github/workflows/ci.yml:202)
 - `scripts/check-test-coverage-test.sh`: run by `pr-test-guard.yml` before the guard; it builds a package with a listing larger than a pipe buffer and runs the guard 50 times. (src: .github/workflows/pr-test-guard.yml:51) (src: scripts/check-test-coverage-test.sh#"64 KiB pipe buffer")
 - `scripts/check-compose-attachments.sh`: run by the `image` job. (src: .github/workflows/ci.yml:556)
 - `scripts/image-tags-test.sh`: run by `release.yml`. See [[release-process]]. (src: .github/workflows/release.yml:42)
