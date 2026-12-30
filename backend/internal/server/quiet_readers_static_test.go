@@ -24,7 +24,6 @@ var quietReaders = map[string]bool{
 	"SAMLEnabled":            true,
 	"AllowedEmailDomains":    true,
 	"MFAEnabled":             true,
-	"MFAEnforcedRoles":       true,
 	"PasskeyRequiredRoles":   true,
 	"APIKeyMaxLifetimeYears": true,
 	"AttachmentScanAddress":  true,

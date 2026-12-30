@@ -128,7 +128,7 @@ See [[capability-table]], [[viewer-layer]].
 A setting whose value must be one of a fixed list, such as `closed_reopen_policy` (`off`, `admin` or `staff_admin`).
 The PATCH refuses any other value under the setting's own error code. The settings dump reports the value the setting's
 reader would use, not the stored bytes, so a damaged stored value is shown as its fallback or as unset.
-Code: (src: backend/internal/server/handler_admin_settings.go#choiceSettings), (src: backend/internal/server/handler_admin_settings.go#refuseChoice).
+Code: (src: backend/internal/server/handler_admin_settings.go#choiceSettings).
 Specified in (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)").
 See [[settings-keys]].
 

@@ -175,9 +175,7 @@ func (s *Service) SetSAMLEnabled(ctx context.Context, v bool) error {
 // GetSAMLConfig returns the three SAML SP fields stored in settings.
 // Missing keys are returned as empty strings (treated as unconfigured).
 func (s *Service) GetSAMLConfig(ctx context.Context) (metadataURL, certPEM, keyPEM string) {
-	metadataURL, _ = s.GetString(ctx, KeySAMLMetadataURL)
-	certPEM, _ = s.GetString(ctx, KeySAMLCertPEM)
-	keyPEM, _ = s.GetString(ctx, KeySAMLKeyPEM)
+	metadataURL, _, certPEM, keyPEM, _ = s.SAMLSettings(ctx)
 	return
 }
 
@@ -202,21 +200,8 @@ func (s *Service) SAMLSettings(ctx context.Context) (metadataURL, metadataXML, c
 
 // GetOIDCConfig returns the OIDC configuration stored in settings.
 func (s *Service) GetOIDCConfig(ctx context.Context) auth.OIDCConfig {
-
-	enabled, _ := s.GetBool(ctx, KeyOIDCEnabled)
-
-	issuerURL, _ := s.GetString(ctx, KeyOIDCIssuerURL)
-	clientID, _ := s.GetString(ctx, KeyOIDCClientID)
-	clientSecret, _ := s.GetString(ctx, KeyOIDCClientSecret)
-	redirectURL, _ := s.GetString(ctx, KeyOIDCRedirectURL)
-
-	return auth.OIDCConfig{
-		Enabled:      enabled,
-		IssuerURL:    issuerURL,
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		RedirectURL:  redirectURL,
-	}
+	cfg, _ := s.OIDCSettings(ctx)
+	return cfg
 }
 
 // OIDCSettings is GetOIDCConfig for a caller that acts on "off": an unset
@@ -984,21 +969,6 @@ func (s *Service) SLAAlertsEnabled(ctx context.Context) (bool, error) {
 func (s *Service) MFAEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyMFAEnabled)
 	return v
-}
-
-// MFAEnforcedRoles returns the roles (as lowercase strings) that must enroll
-// in MFA. Users in these roles without enrollment are forced to enroll before
-// they can use the system.
-func (s *Service) MFAEnforcedRoles(ctx context.Context) []string {
-	raw, err := s.store.Get(ctx, KeyMFAEnforcedRoles)
-	if err != nil {
-		return nil
-	}
-	var roles []string
-	if err := json.Unmarshal(raw, &roles); err != nil {
-		return nil
-	}
-	return roles
 }
 
 // ReadMFAEnforcedRoles is MFAEnforcedRoles for a decision: a read that fails
