@@ -1,6 +1,40 @@
 # Upgrade Notes for v1.3.0: API, Integration and Admin Changes
 
-These notes cover the API, integration and admin changes in this release. They are not the complete list of what is new: the website upgrade page is. Read **Breaking changes** before you upgrade: they list what existing scripts, integrations and receivers will see fail or change. **Security** lists the fixes that make the upgrade advisable. **New features** and **Changed behaviour** describe the rest, and **Upgrade steps** (at the end) gives the order to work in. The complete upgrade page, including the changes to the web interface, is on the website: https://gohelpdesk.org/docs/upgrading-1.3.0.
+These notes cover the API, integration and admin changes in this release. They are not the complete list of what is new: the website upgrade page is. Start with the **Operator checklist**, and read **Breaking changes** before you upgrade: they list what existing scripts, integrations and receivers will see fail or change. **Security** lists the fixes that make the upgrade advisable. **New features** and **Changed behaviour** describe the rest, and **Upgrade steps** (at the end) gives the order to work in. The complete upgrade page, including the changes to the web interface, is on the website: https://gohelpdesk.org/docs/upgrading-1.3.0.
+
+## Operator checklist (upgrading from 1.2.x)
+
+The things to do or check, in order. The linked sections have the commands and the detail.
+
+### Before (with 1.2 still running)
+
+- [ ] `BASE_URL` in `docker/.env` is exactly what people type (scheme, host, port), or nobody can sign in. A proxy must pass `Origin` through and add no `Bearer` header. [Address check](#first-base_url-must-be-exactly-the-address-people-type-from-12)
+- [ ] Get the 1.3.0 files (`git fetch --tags && git checkout v1.3.0`; nothing restarts). The Compose file now pulls a published image instead of building. [Upgrade steps](#upgrade-steps)
+- [ ] Run `docker compose run --rm --no-deps app email-twins`. Exit status 1 means 1.3.0 will not start until you resolve the pairs it lists. [Email case](#email-addresses-ignore-case-from-12)
+- [ ] See whose API keys the upgrade deletes for good (deleted, disabled and requester owners), and move those scripts. [Key query](#keys-follow-their-owner-the-cleanup-the-cap-and-the-names-from-12-unless-marked)
+- [ ] Check scripts, webhook receivers and MCP clients: requests that 1.2 accepted are now refused, and some answers changed. [Breaking changes](#breaking-changes-read-first)
+- [ ] SAML: an `https` metadata URL must not redirect to `http`; the response needs an audience and bearer confirmation. [Metadata URL](#saml-the-identity-providers-metadata-url-must-be-https-from-12), [audience](#saml-the-assertion-must-name-this-help-desk-as-its-audience-from-12)
+- [ ] Single sign-on: administrators with no password add an authenticator app now. [Confirm it's you](#confirm-its-you-fresh-proof-for-actions-that-make-credentials-from-12)
+- [ ] Single sign-on: check the allowed-domain list (SAML sign-ins are now held to it) and, for an `https` OIDC issuer, that discovery names only `https` endpoints. [Linking rules](#oidc-and-saml-one-rule-for-who-may-be-linked-and-an-administrators-way-out-of-a-binding), [OIDC](#oidc-an-https-issuer-a-save-that-must-load-an-hourly-retry-and-the-redirect-url)
+- [ ] Email: a relay without STARTTLS or AUTH that worked before may now fail. [SMTP rules](#email-smtp-encryption-and-setup-rules)
+- [ ] Warn people: anyone with an authenticator app is now always asked for it, including in browsers already signed in. [Second step](#a-second-step-you-have-set-up-is-always-asked-for-from-12)
+
+### During
+
+- [ ] Stop every 1.2 replica (`docker compose stop app`) and back up the database. Keep `SESSION_SECRET` backed up apart from it. [Secrets at rest](#secrets-at-rest-back-up-session_secret-and-changing-it-now-needs-a-command-new-in-130)
+- [ ] Virus scanning is now opt-in. To keep it, set `CLAMAV_ADDR=tcp://clamav:3310` and `COMPOSE_PROFILES=antivirus` in `docker/.env`. [Antivirus](#antivirus-scanning-banner-for-offline-policies)
+- [ ] Behind a reverse proxy, set `TRUSTED_PROXIES` to your proxies only; serve any `/.well-known/` files from the proxy. [Variable](#trusted_proxies-api-hardening), [paths](#what-a-12-install-sees-from-12)
+- [ ] Anything that reaches Postgres from another host stops working: the port is now published on `127.0.0.1` only.
+- [ ] Own Compose file or service definition: pass the server no extra arguments, add `stop_grace_period: 30s`, and make `ATTACHMENT_DIR` writable by 100:101. [Arguments](#the-server-refuses-command-line-arguments-it-does-not-know), [storage](#attachment-storage-check-attachment_dir)
+- [ ] Start with `docker compose up -d` and let the migrations finish; do not kill the server. [Upgrade steps](#upgrade-steps), [if interrupted](#if-an-upgrade-was-interrupted)
+
+### After
+
+- [ ] Sign in as an administrator and read **Admin → Security warnings**. [New warnings](#new-security-warnings)
+- [ ] Staff email and SLA alerts start off: turn them on when ready. [Staff email](#staff-email-about-tickets-441), [SLA alerts](#sla-breach-and-at-risk-alerts-670)
+- [ ] Guest uploads are now off: turn them on if guests need to attach files. [Guest uploads](#guests-can-no-longer-upload-until-you-turn-it-on-445)
+- [ ] Within 30 days of first start (the default), have non-administrators who rarely sign in do so, or reset their password later. [Old password hashes](#old-password-hashes-must-be-reset-after-30-days-453)
+- [ ] Rolling back is manual and loses data; decide early. [Rolling back](#rolling-back-to-120)
 
 ## Breaking changes (read first)
 
