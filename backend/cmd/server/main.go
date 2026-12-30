@@ -667,46 +667,37 @@ func run(ctx context.Context) error {
 	// ready, which on a database that is already prepared is at once. Until then
 	// searches skip replies and the page says so.
 	go replyindex.New(sqlDB, slog.Default()).Run(sweepCtx)
-	go func() {
-		t := time.NewTicker(time.Hour)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				// First, so a failing session sweep below (which continues)
-				// cannot starve it. SAML's metadata refresh, then OIDC's retry
-				// while its provider is not loaded. Each bounded by its fetch
-				// timeout.
-				srv.RefreshSSO(sweepCtx)
-				// Before the session sweep, whose failure continues the loop:
-				// a closed ticket collects a guest token per mail sent on it
-				// and nothing else deletes the expired ones (#625).
-				if n, err := ticketSvc.SweepExpiredGuestTokens(sweepCtx); err != nil {
-					slog.WarnContext(sweepCtx, "sweeping expired guest tokens failed", "error", err)
-				} else if n > 0 {
-					slog.InfoContext(sweepCtx, "swept expired guest tokens", "count", n)
-				}
-				// Also before the session sweep, for the same reason: its failure
-				// continues the loop.
-				sweepIdempotencyKeys(sweepCtx, slog.Default(), ticketSvc.SweepExpiredIdempotencyKeys)
-				if n, err := regStore.DeleteExpired(sweepCtx); err != nil {
-					slog.WarnContext(sweepCtx, "sweeping expired pending registrations failed", "error", err)
-				} else if n > 0 {
-					slog.InfoContext(sweepCtx, "swept expired pending registrations", "count", n)
-				}
-				n, err := sessionStore.DeleteExpired(sweepCtx)
-				if err != nil {
-					slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "error", err)
-					continue
-				}
-				if n > 0 {
-					slog.InfoContext(sweepCtx, "swept expired sessions", "count", n)
-				}
-			}
+	go tick(sweepCtx, time.Hour, func() {
+		// First, so a failing session sweep below (which returns)
+		// cannot starve it. SAML's metadata refresh, then OIDC's retry
+		// while its provider is not loaded. Each bounded by its fetch
+		// timeout.
+		srv.RefreshSSO(sweepCtx)
+		// Before the session sweep, whose failure ends the run:
+		// a closed ticket collects a guest token per mail sent on it
+		// and nothing else deletes the expired ones (#625).
+		if n, err := ticketSvc.SweepExpiredGuestTokens(sweepCtx); err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired guest tokens failed", "error", err)
+		} else if n > 0 {
+			slog.InfoContext(sweepCtx, "swept expired guest tokens", "count", n)
 		}
-	}()
+		// Also before the session sweep, for the same reason: its failure
+		// ends the run.
+		sweepIdempotencyKeys(sweepCtx, slog.Default(), ticketSvc.SweepExpiredIdempotencyKeys)
+		if n, err := regStore.DeleteExpired(sweepCtx); err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired pending registrations failed", "error", err)
+		} else if n > 0 {
+			slog.InfoContext(sweepCtx, "swept expired pending registrations", "count", n)
+		}
+		n, err := sessionStore.DeleteExpired(sweepCtx)
+		if err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "error", err)
+			return
+		}
+		if n > 0 {
+			slog.InfoContext(sweepCtx, "swept expired sessions", "count", n)
+		}
+	})
 
 	// Breach stamps are facts about time passing, so like session expiry they
 	// cannot be computed on read: a ticket nobody touches still breaches.
@@ -719,84 +710,57 @@ func run(ctx context.Context) error {
 	// the env var was the other half of the two-disconnected-gates bug: an
 	// admin enabling SLA tracking only through the Settings UI got a sweep
 	// that never ran until the process was restarted with SLA_ENABLED=true.
-	go func() {
-		t := time.NewTicker(slaSweepInterval)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				ran, res, err := runSLASweepTick(sweepCtx,
-					func(ctx context.Context) bool {
-						enabled, err := adminSvc.SLAEnabled(ctx)
-						if err != nil {
-							// Fail safe: skip this tick rather than sweep
-							// against a setting read that just failed, but
-							// log it — see admin.Service.SLAEnabled and #216.
-							slog.WarnContext(ctx, "reading SLA enabled setting failed; skipping this sweep tick", "error", err)
-							return false
-						}
-						return enabled
-					},
-					func(ctx context.Context, now time.Time) (sla.SweepResult, error) {
-						// sla_alerts_enabled is read per tick; a failed read
-						// skips the tick (sweepSLA) rather than stamp silently.
-						return sweepSLA(ctx, adminSvc.SLAAlertsEnabled,
-							func(ctx context.Context, now time.Time, announce bool) (sla.SweepResult, error) {
-								return slaSweeper.SweepBreaches(ctx, tStore, now, announce)
-							}, now)
-					}, time.Now())
-				if !ran {
-					continue
-				}
+	go tick(sweepCtx, slaSweepInterval, func() {
+		ran, res, err := runSLASweepTick(sweepCtx,
+			func(ctx context.Context) bool {
+				enabled, err := adminSvc.SLAEnabled(ctx)
 				if err != nil {
-					// Partial failures are joined; res is still meaningful.
-					slog.WarnContext(sweepCtx, "sweeping SLA crossings failed", "error", err,
-						"evaluated", res.Evaluated, "stamped", res.Stamped,
-						"announced", res.Announced, "stale", res.Stale)
+					// Fail safe: skip this tick rather than sweep
+					// against a setting read that just failed, but
+					// log it — see admin.Service.SLAEnabled and #216.
+					slog.WarnContext(ctx, "reading SLA enabled setting failed; skipping this sweep tick", "error", err)
+					return false
 				}
-				logSLASweep(sweepCtx, slog.Default(), res)
-			}
+				return enabled
+			},
+			func(ctx context.Context, now time.Time) (sla.SweepResult, error) {
+				// sla_alerts_enabled is read per tick; a failed read
+				// skips the tick (sweepSLA) rather than stamp silently.
+				return sweepSLA(ctx, adminSvc.SLAAlertsEnabled,
+					func(ctx context.Context, now time.Time, announce bool) (sla.SweepResult, error) {
+						return slaSweeper.SweepBreaches(ctx, tStore, now, announce)
+					}, now)
+			}, time.Now())
+		if !ran {
+			return
 		}
-	}()
+		if err != nil {
+			// Partial failures are joined; res is still meaningful.
+			slog.WarnContext(sweepCtx, "sweeping SLA crossings failed", "error", err,
+				"evaluated", res.Evaluated, "stamped", res.Stamped,
+				"announced", res.Announced, "stale", res.Stale)
+		}
+		logSLASweep(sweepCtx, slog.Default(), res)
+	})
 
 	// Resolved tickets past the reopen window flip to Closed here, not on read:
 	// DESIGN.md → Ticket Lifecycle → Auto-close scheduling. Five minutes because
 	// the window is denominated in days; the interval is not a setting.
-	go func() {
-		t := time.NewTicker(5 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				autoCloseTick(sweepCtx, slog.Default(), adminSvc.ReopenWindowDays, ticketSvc.AutoClose)
-			}
-		}
-	}()
+	go tick(sweepCtx, 5*time.Minute, func() {
+		autoCloseTick(sweepCtx, slog.Default(), adminSvc.ReopenWindowDays, ticketSvc.AutoClose)
+	})
 
 	// Rate-limit counters whose window has ended (#621). A key used again is
 	// replaced in place, so this only removes the ones nobody came back to, which
 	// for an address typed into the sign-in form is most of them. Every five
 	// minutes and not hourly: most windows are an hour or less, and the rows that
 	// matter for size are the one-minute sign-in ones.
-	go func() {
-		t := time.NewTicker(5 * time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-t.C:
-				n, err := rateLimitStore.DeleteExpired(sweepCtx, time.Now())
-				if err != nil {
-					slog.WarnContext(sweepCtx, "sweeping expired rate limit counters failed", "removed", n, "error", err)
-				}
-			}
+	go tick(sweepCtx, 5*time.Minute, func() {
+		n, err := rateLimitStore.DeleteExpired(sweepCtx, time.Now())
+		if err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired rate limit counters failed", "removed", n, "error", err)
 		}
-	}()
+	})
 
 	// Expired MCP connection rows: requests, tokens, connections, clients. Its
 	// own goroutine, like the rate-limit sweep above and unlike the session
@@ -946,12 +910,9 @@ type connectionCleaner interface {
 	Cleanup(ctx context.Context) error
 }
 
-// runConnectionCleanup calls Cleanup every `every` until ctx is done, with no
-// run at start: the first pass is one interval after boot. Each pass gets
-// `timeout` and no more. Cleanup runs each of its statements whatever the
-// others do and returns the failures joined; each one is logged at WARN on its
-// own so the log names the statement.
-func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout time.Duration, c connectionCleaner) {
+// tick runs fn once per interval, not at start, until ctx is done. A run that
+// outlasts the interval delays the next one; two never overlap.
+func tick(ctx context.Context, every time.Duration, fn func()) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -959,19 +920,30 @@ func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout 
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			runCtx, cancel := context.WithTimeout(ctx, timeout)
-			err := c.Cleanup(runCtx)
-			cancel()
-			if err == nil {
-				continue
-			}
-			if joined, ok := err.(interface{ Unwrap() []error }); ok {
-				for _, e := range joined.Unwrap() {
-					log.WarnContext(ctx, "cleaning up MCP connections failed", "error", e)
-				}
-				continue
-			}
-			log.WarnContext(ctx, "cleaning up MCP connections failed", "error", err)
+			fn()
 		}
 	}
+}
+
+// runConnectionCleanup calls Cleanup every `every` until ctx is done, with no
+// run at start: the first pass is one interval after boot. Each pass gets
+// `timeout` and no more. Cleanup runs each of its statements whatever the
+// others do and returns the failures joined; each one is logged at WARN on its
+// own so the log names the statement.
+func runConnectionCleanup(ctx context.Context, log *slog.Logger, every, timeout time.Duration, c connectionCleaner) {
+	tick(ctx, every, func() {
+		runCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := c.Cleanup(runCtx)
+		cancel()
+		if err == nil {
+			return
+		}
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range joined.Unwrap() {
+				log.WarnContext(ctx, "cleaning up MCP connections failed", "error", e)
+			}
+			return
+		}
+		log.WarnContext(ctx, "cleaning up MCP connections failed", "error", err)
+	})
 }
