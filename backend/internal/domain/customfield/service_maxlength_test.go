@@ -141,8 +141,8 @@ func TestOwnLimit_AtTheCreationDoors(t *testing.T) {
 	_, err = f.svc.Attach(ctx, customfield.Assignment{FieldDefID: d.ID, ScopeType: customfield.CategoryScope, ScopeID: f.cat, VisibleOnNew: true, VisibleToGuests: true}, nil)
 	require.NoError(t, err)
 
-	require.NoError(t, f.svc.CheckRequired(ctx, f.cat, nil, nil, map[string]string{d.ID.String(): chars(100, "a")}))
-	err = f.svc.CheckRequired(ctx, f.cat, nil, nil, map[string]string{d.ID.String(): chars(101, "a")})
+	require.NoError(t, checkAsStaff(ctx, f.svc, f.cat, nil, nil, map[string]string{d.ID.String(): chars(100, "a")}))
+	err = checkAsStaff(ctx, f.svc, f.cat, nil, nil, map[string]string{d.ID.String(): chars(101, "a")})
 	require.ErrorIs(t, err, customfield.ErrValidation)
 	require.Contains(t, err.Error(), "100")
 

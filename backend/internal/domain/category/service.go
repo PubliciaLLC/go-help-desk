@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -263,6 +262,3 @@ func (s *Service) TypeNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID
 func (s *Service) ItemNames(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
 	return s.store.ItemNames(ctx, ids)
 }
-
-// unused import prevention
-var _ = time.Now

@@ -948,8 +948,7 @@ func TestSLAStore_Records(t *testing.T) {
 
 	// Update record.
 	firstResp := time.Now().UTC().Truncate(time.Millisecond)
-	got.FirstResponseAt = &firstResp
-	require.NoError(t, ss.UpdateRecord(ctx, got))
+	require.NoError(t, ss.SetFirstResponse(ctx, got.ID, firstResp, 60, 1800))
 
 	updated, err := ss.GetRecord(ctx, tk.ID)
 	require.NoError(t, err)
@@ -1545,11 +1544,10 @@ func TestSLAStore_StampBreaches(t *testing.T) {
 	require.NotNil(t, rec.ResolutionBreachedAt)
 	require.True(t, t2.Equal(*rec.ResolutionBreachedAt))
 
-	// The lost-update guard: a first_response_at written through UpdateRecord
-	// (the request path) between two stamp calls must survive a later stamp.
+	// The lost-update guard: a first_response_at written by the request path
+	// between two stamp calls must survive a later stamp.
 	firstResp := now.Add(5 * time.Minute)
-	rec.FirstResponseAt = &firstResp
-	require.NoError(t, ss.UpdateRecord(ctx, rec))
+	require.NoError(t, ss.SetFirstResponse(ctx, rec0.ID, firstResp, 300, 1800))
 
 	t3 := now.Add(30 * time.Minute)
 	require.NoError(t, ss.StampBreaches(ctx, rec0.ID, &t3, &t3))
