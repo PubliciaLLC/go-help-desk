@@ -12,6 +12,20 @@ import (
 	"github.com/lib/pq"
 )
 
+const deleteSettingsByKeys = `-- name: DeleteSettingsByKeys :execrows
+DELETE FROM settings WHERE key = ANY($1::text[])
+`
+
+// Removes the rows named. A key with no row is not an error: the count says how
+// many went (ClearSMTP removes the outgoing-mail configuration this way).
+func (q *Queries) DeleteSettingsByKeys(ctx context.Context, keys []string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSettingsByKeys, pq.Array(keys))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getSecretSettingsForUpdate = `-- name: GetSecretSettingsForUpdate :many
 SELECT key, value FROM settings WHERE key = ANY($1::text[]) ORDER BY key FOR UPDATE
 `
@@ -135,6 +149,19 @@ func (q *Queries) ListSettings(ctx context.Context) ([]Setting, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockSMTPSettings = `-- name: LockSMTPSettings :exec
+SELECT pg_advisory_xact_lock(hashtext('settings.outgoing_mail'))
+`
+
+// The outgoing-mail lock: every write of the outgoing-mail settings takes it
+// for the rest of its transaction, so the stored state it reads is the state it
+// writes over. A transaction-scoped advisory lock, because the rows may not exist
+// yet (a first save has none to lock).
+func (q *Queries) LockSMTPSettings(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, lockSMTPSettings)
+	return err
 }
 
 const setSetting = `-- name: SetSetting :exec

@@ -175,3 +175,24 @@ func TestAdopt_RefusesWhileAServerIsConnected(t *testing.T) {
 	require.ErrorIs(t, err, ErrServerConnected, "a dry run is fenced too")
 	require.Equal(t, before, storedSecrets(t, db))
 }
+
+// The outgoing-mail password is a secret like the others: adoption clears it
+// when the key cannot open it, so sends fail visibly rather than going out
+// without it, and the Send email switch is a flag, never a key, and is kept.
+func TestAdopt_ClearsAnUnreadableSMTPPasswordAndKeepsTheSwitch(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	lost, current := mustKey(t, secretA), mustKey(t, secretB)
+	_, err := Open(ctx, db.SQL, lost)
+	require.NoError(t, err)
+	seedSealedNamed(t, db, lost, "smtp_password", "smtp-pw")
+	seedRawSetting(t, db, "smtp_enabled", "false")
+
+	rep, err := Adopt(ctx, db.SQL, current, true)
+	require.NoError(t, err)
+	require.True(t, rep.Applied)
+	require.Contains(t, rep.Discarded, "settings/smtp_password")
+	require.Equal(t, "", storedSetting(t, db, "smtp_password"), "cleared")
+	require.Equal(t, "false", storedSettingJSON(t, db, "smtp_enabled"), "the switch is left as it was")
+}

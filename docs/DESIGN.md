@@ -7226,9 +7226,9 @@ flagged in the admin warnings like `SESSION_SECRET`.
 
 Every secret the server must hold in clear is stored sealed (AES-256-GCM) under a
 key derived from `SESSION_SECRET`, and each value is bound to its row. The sealed
-set is: webhook signing secrets (`webhook_configs.secret`); the five write-only
-setting secrets (`saml_key_pem`, `oidc_client_secret` and the three reputation keys,
-which are `secret(...)` rows); and TOTP secrets
+set is: webhook signing secrets (`webhook_configs.secret`); the six write-only
+setting secrets (`saml_key_pem`, `oidc_client_secret`, the three reputation keys and
+`smtp_password`, which are `secret(...)` rows); and TOTP secrets
 (`users.mfa_secret`). The TOTP fingerprint is kept in `users.mfa_fp` over the
 plaintext, so a session proved by TOTP is not restricted by sealing (see
 Restricted sessions). Not sealed, and why: the JWT key above; `SMTP_PASSWORD` and
@@ -8504,14 +8504,17 @@ auth-critical key list that used to sit beside the table is gone.
 Writers: **session** (a signed-in session; `PATCH /admin/settings` is refused to
 machine credentials outright), **step-up** (a session that proved itself in the
 last 15 minutes), **server** (refused as `400 readonly_setting`; the server
-writes it). There is no "machine" writer: the review ruled on every key a key
-could still change and none of them was ordinary configuration. A future key
-that is gets a fourth value then, by the same test.
+writes it), **route** (the seven outgoing-mail keys of #872: refused by `PATCH`
+the same way, written only by their own route, because a save must check the
+environment and the password rule first). There is no "machine" writer: the review
+ruled on every key a key could still change and none of them was ordinary
+configuration.
 
-| Writer | Keys (78: 29 step-up, 3 server, 46 session) |
+| Writer | Keys (85: 29 step-up, 3 server, 46 session, 7 route) |
 |---|---|
 | step-up | `saml_*` (five), `saml_mfa_profile` and `oidc_mfa_profile` (which of the provider's claims count as MFA: they decide who may add or replace a factor), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
+| route | `smtp_host`, `smtp_port`, `smtp_user`, `smtp_from`, `smtp_security`, `smtp_password` (write-only, sealed, session-read-only), `smtp_enabled` |
 | session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced`, the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`) and `ticket_cc_attachments_enabled` (a copy's upload switch, S8), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
 Rows whose reason is not obvious from the key:

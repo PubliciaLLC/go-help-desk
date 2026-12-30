@@ -30,7 +30,7 @@ The table itself is in [[data-instance-and-misc#settings]]. This note is the cat
 feature notes state the behaviour that uses each key.
 
 **Spec:** `DESIGN.md`, section "Settings: one table (C-04, DE-9, C-20)". That section and the code
-agree on the counts below (78 keys: 29 step-up, 3 server, 46 session; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
+agree on the counts below (85 keys: 29 step-up, 3 server, 46 session, 7 route; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
 
 ## Scope
 
@@ -88,16 +88,17 @@ until an administrator saves it or the setup wizard writes it (see [[setup-and-f
 
 ## Counts
 
-The 78 keys split three ways by writer. The split is the same in the code and in DESIGN.md.
+The 85 keys split four ways by writer. The split is the same in the code and in DESIGN.md.
 
 | Writer | Keys | What the class means |
 |---|---|---|
 | step-up | 29 | A session must have proved identity within `auth.RecentAuthWindow`, 15 minutes. These keys decide who may sign in, what the instance accepts or keeps, or where data or a credential may go. |
 | server | 3 | Only the server writes them. PATCH refuses them with `readonly_setting`, and the dump hides them. |
 | session | 46 | Any administrator session may write them, with no fresh proof. |
+| route | 7 | The outgoing-mail keys (#872), written only through the store's own transaction for them; no route calls it yet. PATCH refuses them with `readonly_setting`. The dump hides six and flags the password. |
 
-The dump class is a second, separate split. Five keys are write-only secrets (dump `flag`), three
-server keys are `hidden`, and the other 70 are `shown`.
+The dump class is a second, separate split. Six keys are write-only secrets (dump `flag`), three
+server keys and six outgoing-mail keys are `hidden`, and the other 70 are `shown`.
 
 | Writer and dump | Keys | Note |
 |---|---|---|
@@ -106,14 +107,16 @@ server keys are `hidden`, and the other 70 are `shown`.
 | server, hidden | 3 | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
 | session, shown | 43 | includes the seven copy-recipient keys added in 1.3.0 (below) |
 | session, flag | 3 | `attachment_reputation_virustotal_key`, `attachment_reputation_metadefender_key`, `attachment_reputation_polyswarm_key` |
+| route, hidden | 6 | `smtp_host`, `smtp_port`, `smtp_user`, `smtp_from`, `smtp_security`, `smtp_enabled` |
+| route, flag | 1 | `smtp_password` |
 
-A third mark, session-only read, sits on twelve rows, all of them step-up. They are every key whose
+A third mark, session-only read, sits on thirteen rows: `smtp_password`, and twelve step-up rows. The twelve are every key whose
 name starts `saml_` or `oidc_`: ten shown keys (`saml_enabled`, `saml_metadata_url`,
 `saml_metadata_xml`, `saml_cert_pem`, `saml_mfa_profile`, `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`,
 `oidc_redirect_url`, `oidc_mfa_profile`) and the two step-up secrets (`saml_key_pem`, `oidc_client_secret`). No
 other row carries it. (src: backend/internal/domain/admin/settings.go#SettingPolicy.SessionRead) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_SSOKeysAreSessionReadOnly)
 
-Counted in the code at the pinned commit: `KnownKeys()` returns 78, `StepUpKeys()` 29, `ServerKeptKeys()` 3 and `SecretKeys()` 5. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (src: backend/internal/domain/admin/settings.go#ServerKeptKeys) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
+Counted in the code at the pinned commit: `KnownKeys()` returns 85, `StepUpKeys()` 29, `ServerKeptKeys()` 10 (server and route writers together) and `SecretKeys()` 6. (src: backend/internal/domain/admin/settings.go#KnownKeys) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (src: backend/internal/domain/admin/settings.go#ServerKeptKeys) (src: backend/internal/domain/admin/settings.go#SecretKeys) (test: backend/internal/domain/admin/settings_policy_test.go#TestSettingPolicy_EveryKeyConstantIsARow)
 
 ### Copy-recipient keys (1.3.0, #696)
 
@@ -188,7 +191,7 @@ The routes that read and write settings are administrator-only. `GET /api/v1/adm
 
 Each table row is one key. "Absent reads as" is what its reader returns when there is no row. Each
 group cites the policy table, which holds the writer and dump class of every key in it, and
-the session-only read mark of the twelve SAML and OIDC keys.
+the session-only read mark of the twelve SAML and OIDC keys and the SMTP password.
 Groups follow the feature that owns them. A key with two owners is listed once, under the first.
 
 ### Sign-in and identity (20 keys)
@@ -307,6 +310,20 @@ Policy and PATCH checks for the attachment keys: (src: backend/internal/server/h
 | `update_check_enabled` | boolean | `false`; the checker makes no request. Setup writes it | session, shown | `updatecheck` `Load`, `Notice` and `Checker.Check` | [[update-check]] |
 | `update_check_result` | JSON `{checked_at, latest}`; written by the checker only | none | server, hidden | `Load` (src: backend/internal/updatecheck/updatecheck.go#Load); written by `Checker.save` | [[update-check]] |
 | `post_upgrade_130_seen` | boolean | not seen: the 1.3.0 questions are asked again. Setup writes `true` on a fresh install | session, shown | read by the frontend, in `frontend/src/lib/afterUpgrade.ts`; setup writes it (src: backend/internal/database/setupstore/setupstore.go#Store.Run) | [[post-upgrade-wizard]] |
+
+### Outgoing email (7 keys)
+
+The first part of #872: the model and the store. Nothing sends mail from these yet, and no route writes them. When `SMTP_HOST` or `SMTP_FROM` is set, the environment wins and the stored configuration is not in use. A save reuses a stored password only while the host and port stay the same. The rules are in `backend/internal/domain/admin/smtp.go`, and the writes in `backend/internal/database/adminstore/adminstore.go`.
+
+| Key | Value | Absent reads as | Writer, dump |
+|---|---|---|---|
+| `smtp_host` | host name or IP literal, lowercased | not configured | route, hidden |
+| `smtp_port` | integer 1 to 65535 | 587 | route, hidden |
+| `smtp_user` | string | no authentication | route, hidden |
+| `smtp_from` | one mailbox | not configured | route, hidden |
+| `smtp_security` | `auto`, `starttls`, `tls` or `none` | `auto` | route, hidden |
+| `smtp_password` | string, sealed at rest | none | route, flag, session-only read |
+| `smtp_enabled` | boolean, the sending switch | on | route, hidden |
 
 ## Key index
 
@@ -553,6 +570,34 @@ Writer session, dump shown. Owner [[sla-tracking]]. Catalogue: see the table in 
 ### sla_enabled
 
 Writer session, dump shown. Owner [[sla-tracking]]. Catalogue: see the table in its group above.
+
+### smtp_enabled
+
+Writer route, dump hidden. Catalogue: see Outgoing email above.
+
+### smtp_from
+
+Writer route, dump hidden. Catalogue: see Outgoing email above.
+
+### smtp_host
+
+Writer route, dump hidden. Catalogue: see Outgoing email above.
+
+### smtp_password
+
+Writer route, dump flag, session-only read. Catalogue: see Outgoing email above.
+
+### smtp_port
+
+Writer route, dump hidden. Catalogue: see Outgoing email above.
+
+### smtp_security
+
+Writer route, dump hidden. Catalogue: see Outgoing email above.
+
+### smtp_user
+
+Writer route, dump hidden. Catalogue: see Outgoing email above.
 
 ### staff_can_create_api_keys
 
