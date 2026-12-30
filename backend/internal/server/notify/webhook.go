@@ -122,9 +122,7 @@ type EventRewriter interface {
 	RewriteEvent(ctx context.Context, id uuid.UUID, event []byte) error
 }
 
-// WebhookQueue is what turns a webhook send from fire-and-forget into
-// per-hook, retried deliveries (#448). Without one a dispatcher sends at once
-// and never retries.
+// WebhookQueue is what per-hook, retried deliveries need (#448).
 type WebhookQueue struct {
 	Outbox  notification.Outbox
 	Hooks   WebhookLookup
@@ -167,39 +165,27 @@ type WebhookDispatcher struct {
 	client  *http.Client
 	baseURL string // used only to build the staff ticket link chat/ITSM formats carry
 	log     *slog.Logger
-	queue   *WebhookQueue
+	queue   WebhookQueue
 }
 
 // SetSource sets the queue's EventSource after construction, for wiring where
-// the source (the ticket service) needs the dispatcher to exist first. The
-// dispatcher must have a queue.
+// the source (the ticket service) needs the dispatcher to exist first.
 func (d *WebhookDispatcher) SetSource(src EventSource) {
 	d.queue.Source = src
-}
-
-// WithQueue makes the dispatcher queue one retried delivery per subscribed
-// hook instead of sending at once. The webhook outbox channel then does two
-// jobs, told apart by Event.TargetWebhook: an event with none is fanned out
-// into one row per hook; an event with one is delivered to that hook.
-func (d *WebhookDispatcher) WithQueue(q WebhookQueue) *WebhookDispatcher {
-	d.queue = &q
-	return d
 }
 
 // NewWebhookDispatcher returns a WebhookDispatcher with sensible timeouts.
 // baseURL is the same value the email dispatcher uses for ticket links
 // (cfg.BaseURL); it is never used to reach the hook target itself.
 // log is used to report delivery failures and other operational issues.
-func NewWebhookDispatcher(store WebhookStore, baseURL string, log *slog.Logger) *WebhookDispatcher {
+func NewWebhookDispatcher(store WebhookStore, q WebhookQueue, baseURL string, log *slog.Logger) *WebhookDispatcher {
 	if log == nil {
-		// send runs unrecovered in its own goroutine; a nil logger would
-		// panic there on the first delivery failure and take the process
-		// down with it. Defaulting here removes that trap for any caller
-		// that builds a dispatcher without one.
+		// A nil logger would panic on the first delivery failure.
 		log = slog.Default()
 	}
 	return &WebhookDispatcher{
 		store:   store,
+		queue:   q,
 		baseURL: baseURL,
 		log:     log,
 		// Guarded: the URL is operator-supplied and the app container can
@@ -209,8 +195,10 @@ func NewWebhookDispatcher(store WebhookStore, baseURL string, log *slog.Logger) 
 	}
 }
 
-// Dispatch sends the event as JSON to every enabled webhook that subscribes
-// to this event type. Failures are logged but do not propagate.
+// Dispatch does the webhook outbox channel's two jobs, told apart by
+// Event.TargetWebhook: an event with none is fanned out into one queued row per
+// subscribed hook; an event with one is delivered to that hook. An error has the
+// worker try the row again.
 func (d *WebhookDispatcher) Dispatch(ctx context.Context, event notification.Event) error {
 	// guest.link_resent (and any other event type not in WebhookEvents) is
 	// deliberately excluded from webhooks — IsWebhookEvent already rejects it
@@ -223,67 +211,10 @@ func (d *WebhookDispatcher) Dispatch(ctx context.Context, event notification.Eve
 	if !slices.ContainsFunc(event.AllKinds(), func(k notification.EventType) bool { return IsWebhookEvent(string(k)) }) {
 		return nil
 	}
-	if d.queue != nil {
-		if event.TargetWebhook != uuid.Nil {
-			return d.deliverQueued(ctx, event)
-		}
-		return d.fanOut(ctx, event)
+	if event.TargetWebhook != uuid.Nil {
+		return d.deliverQueued(ctx, event)
 	}
-
-	hooks, err := d.store.ListEnabledWebhooks(ctx)
-	if err != nil {
-		// A DB error listing hooks means zero deliveries to every webhook;
-		// previously this was indistinguishable from "nothing subscribed".
-		// See #213.
-		d.log.ErrorContext(ctx, "webhook dispatch skipped: could not list enabled webhooks",
-			"event", event.Type, "error", err)
-		return nil // store failure is non-fatal
-	}
-
-	for _, hook := range hooks {
-		if d.paused(ctx, hook) {
-			continue
-		}
-		// One delivery per change, labelled with the first kind this hook
-		// subscribes to (#506, ruling 6).
-		ev, ok := forHook(hook, event)
-		if !ok {
-			continue
-		}
-		// The ticket filter (#413) decides whether this hook fires for this
-		// event, and nothing else: the body below is built the same way for
-		// every hook. A filtered-out event is not a delivery, so nothing is
-		// recorded for the hook.
-		if !d.admits(ctx, hook, ev) {
-			continue
-		}
-		// The raw wire body every "raw" (and empty-format) subscription
-		// receives, ids only (rawBody). bodyFor reshapes the full event per
-		// format for the others; it never touches these bytes for those hooks.
-		payload, err := rawBody(ev)
-		if err != nil {
-			d.log.ErrorContext(ctx, "webhook skipped: event could not be marshalled",
-				"webhook_id", hook.ID, "event", ev.Type, "error", err)
-			continue
-		}
-		body, err := bodyFor(hook, ev, payload, d.baseURL)
-		if err != nil {
-			// Unknown payload_format: skip this hook rather than falling
-			// back to raw. A Slack URL fed the full raw event is a
-			// delivery bug, not a degraded-but-working delivery.
-			d.log.WarnContext(ctx, "webhook skipped: payload could not be built",
-				"webhook_id", hook.ID, "payload_format", hook.PayloadFormat,
-				"event", ev.Type, "error", err)
-			continue
-		}
-		// Fire-and-forget per webhook, as before; the result is recorded on the
-		// hook so a failing one shows on the admin page (#157), not only in the log.
-		go func(hook authstore.WebhookConfig, body []byte, label notification.EventType) {
-			res, _ := d.post(context.Background(), hook, body, uuid.New(), label)
-			d.record(hook, res)
-		}(hook, body, ev.Type)
-	}
-	return nil
+	return d.fanOut(ctx, event)
 }
 
 // paused reports whether the hook is paused because the API key that made or
@@ -330,8 +261,6 @@ func (d *WebhookDispatcher) admits(ctx context.Context, hook authstore.WebhookCo
 func (d *WebhookDispatcher) fanOut(ctx context.Context, ev notification.Event) error {
 	hooks, err := d.store.ListEnabledWebhooks(ctx)
 	if err != nil {
-		// Unlike the unqueued path this is worth failing: the worker tries
-		// again, where there it meant zero deliveries (#213).
 		return fmt.Errorf("listing enabled webhooks: %w", err)
 	}
 	parent := RowID(ctx)
@@ -488,7 +417,7 @@ func (d *WebhookDispatcher) deliverQueued(ctx context.Context, ev notification.E
 // must not hold a notification back, and a failed attempt would leave the row's
 // content in the outbox past the scrub, which runs only after a failed POST.
 func (d *WebhookDispatcher) withPlacement(ctx context.Context, hook authstore.WebhookConfig, ev notification.Event) notification.Event {
-	if !needsNames(layoutFor(hook, ev.Type)) || ev.Ticket == nil || d.queue == nil || d.queue.Source == nil {
+	if !needsNames(layoutFor(hook, ev.Type)) || ev.Ticket == nil || d.queue.Source == nil {
 		return ev
 	}
 	p, err := d.queue.Source.Placement(ctx, *ev.Ticket)
@@ -538,9 +467,6 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 // as a new delivery with a new id: a receiver that de-duplicates by id would
 // otherwise drop the replay, which is the opposite of what was asked.
 func (d *WebhookDispatcher) Redeliver(ctx context.Context, hookID, deliveryID uuid.UUID) error {
-	if d.queue == nil {
-		return errors.New("webhook delivery is not queued")
-	}
 	hook, err := d.queue.Hooks.GetWebhook(ctx, hookID)
 	switch {
 	case errors.Is(err, auth.ErrNotFound):
@@ -712,12 +638,6 @@ const (
 	DeliveryHeader = "X-GHD-Delivery"
 	EventHeader    = "X-GHD-Event"
 )
-
-// send makes one unnamed attempt; see post.
-func (d *WebhookDispatcher) send(hook authstore.WebhookConfig, payload []byte) authstore.WebhookDelivery {
-	res, _ := d.post(context.Background(), hook, payload, uuid.New(), "")
-	return res
-}
 
 // post makes one attempt and returns its result, and how long the receiver
 // asked us to wait (Retry-After) when it refused with a status.
@@ -898,7 +818,7 @@ func (d *WebhookDispatcher) recordAttempt(hook authstore.WebhookConfig, delivery
 // store leaves it that way.
 func (d *WebhookDispatcher) markDropped(ctx context.Context, hookID uuid.UUID, reason string) {
 	deliveryID := RowID(ctx)
-	if d.queue == nil || deliveryID == uuid.Nil {
+	if deliveryID == uuid.Nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

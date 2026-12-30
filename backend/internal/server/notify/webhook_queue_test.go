@@ -31,6 +31,19 @@ type queueStore struct {
 	attempts []authstore.WebhookAttempt
 	events   map[uuid.UUID][]byte
 	dropped  []droppedMark
+	results  []recorded // RecordWebhookDelivery calls, the hook's "last delivery"
+	// recordErr and listErr are returned by RecordWebhookDelivery and
+	// ListEnabledWebhooks when set.
+	recordErr, listErr error
+}
+
+// recorded is a call to RecordWebhookDelivery. CtxIsDone says whether it was
+// given a context that had already ended.
+type recorded struct {
+	ID        uuid.UUID
+	URL       string
+	D         authstore.WebhookDelivery
+	CtxIsDone bool
 }
 
 // droppedMark is a call to MarkWebhookDeliveryDropped.
@@ -50,6 +63,9 @@ func newQueueStore(hooks ...authstore.WebhookConfig) *queueStore {
 func (s *queueStore) ListEnabledWebhooks(context.Context) ([]authstore.WebhookConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	var out []authstore.WebhookConfig
 	for _, h := range s.hooks {
 		if h.Enabled {
@@ -69,8 +85,11 @@ func (s *queueStore) GetWebhook(_ context.Context, id uuid.UUID) (authstore.Webh
 	return h, nil
 }
 
-func (s *queueStore) RecordWebhookDelivery(context.Context, uuid.UUID, string, authstore.WebhookDelivery) error {
-	return nil
+func (s *queueStore) RecordWebhookDelivery(ctx context.Context, id uuid.UUID, url string, d authstore.WebhookDelivery) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.results = append(s.results, recorded{ID: id, URL: url, D: d, CtxIsDone: ctx.Err() != nil})
+	return s.recordErr
 }
 
 func (s *queueStore) RecordWebhookAttempt(_ context.Context, a authstore.WebhookAttempt) error {
@@ -171,8 +190,7 @@ func newQueueRig(t *testing.T, client *http.Client, hooks ...authstore.WebhookCo
 	t.Helper()
 	outbox := newFakeOutbox()
 	hs := newQueueStore(hooks...)
-	disp := NewWebhookDispatcher(hs, fixtureBaseURL, quietLog()).
-		WithQueue(WebhookQueue{Outbox: outbox, Hooks: hs, History: hs})
+	disp := NewWebhookDispatcher(hs, WebhookQueue{Outbox: outbox, Hooks: hs, History: hs}, fixtureBaseURL, quietLog())
 	disp.client = client
 	w := NewWorker(outbox, map[string]notification.Dispatcher{"webhook": disp}, quietLog())
 	w.Backoff = func(int) time.Duration { return time.Second }
@@ -680,24 +698,6 @@ func TestRedeliver_Refusals(t *testing.T) {
 	require.Equal(t, 1, rc.count(), "none of the refusals may send")
 }
 
-// ── Legacy path ──────────────────────────────────────────────────────────────
-
-// A dispatcher built without a queue still sends at once, and still names the
-// delivery: the headers do not depend on the queue.
-func TestDispatch_WithoutAQueueStillSendsTheHeaders(t *testing.T) {
-	rc := newReceiver(t, 200)
-	hook := hookFor(rc.srv.URL)
-	disp := NewWebhookDispatcher(fakeWebhookStore{hook}, fixtureBaseURL, quietLog())
-	disp.client = rc.srv.Client()
-
-	require.NoError(t, disp.Dispatch(context.Background(), fixtureReplyEvent(false)))
-	require.Eventually(t, func() bool { return rc.count() == 1 }, 2*time.Second, 10*time.Millisecond)
-
-	_, err := uuid.Parse(rc.header(0, "X-GHD-Delivery"))
-	require.NoError(t, err)
-	require.Equal(t, "ticket.replied", rc.header(0, "X-GHD-Event"))
-}
-
 // A fan-out that fails part way queues nothing: each hook's row is queued with
 // the fan-out row's settling, or not at all. Queued one at a time, the first
 // hook's row would be sent and deleted before the retry queued it again.
@@ -705,8 +705,7 @@ func TestFanOut_AFailedInsertLeavesNoChildAndEachHookIsSentOnce(t *testing.T) {
 	a, b := newReceiver(t, 200), newReceiver(t, 200)
 	outbox := &flakyOutbox{fakeOutbox: newFakeOutbox(), failAt: 2} // the second hook's row
 	hs := newQueueStore(hookFor(a.srv.URL), hookFor(b.srv.URL))
-	disp := NewWebhookDispatcher(hs, fixtureBaseURL, quietLog()).
-		WithQueue(WebhookQueue{Outbox: outbox, Hooks: hs, History: hs})
+	disp := NewWebhookDispatcher(hs, WebhookQueue{Outbox: outbox, Hooks: hs, History: hs}, fixtureBaseURL, quietLog())
 	disp.client = a.srv.Client()
 	w := NewWorker(outbox, map[string]notification.Dispatcher{"webhook": disp}, quietLog())
 	w.Backoff = func(int) time.Duration { return time.Hour }

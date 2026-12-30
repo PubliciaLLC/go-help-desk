@@ -452,15 +452,14 @@ func run(ctx context.Context) error {
 	var outboxWorker *notify.Worker
 	// Each subscribed hook gets its own queued, retried delivery (#448); the
 	// worker below sends them.
-	webhookDisp := notify.NewWebhookDispatcher(authStore, cfg.BaseURL, slog.Default()).
-		WithQueue(notify.WebhookQueue{
-			Outbox: outboxStore, Hooks: authStore, History: authStore,
-			Wake: func() {
-				if outboxWorker != nil {
-					outboxWorker.Wake()
-				}
-			},
-		})
+	webhookDisp := notify.NewWebhookDispatcher(authStore, notify.WebhookQueue{
+		Outbox: outboxStore, Hooks: authStore, History: authStore,
+		Wake: func() {
+			if outboxWorker != nil {
+				outboxWorker.Wake()
+			}
+		},
+	}, cfg.BaseURL, slog.Default())
 	dispatcher := notify.NewOutboxDispatcher(outboxStore, outboxChannels(), func() {
 		if outboxWorker != nil {
 			outboxWorker.Wake()
