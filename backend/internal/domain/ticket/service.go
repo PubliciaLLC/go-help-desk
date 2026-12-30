@@ -661,10 +661,32 @@ func checkCreateText(in CreateInput) error {
 	return nil
 }
 
-// checkSourceChannel refuses a missing or unknown channel.
-func checkSourceChannel(in CreateInput) error {
+// checkCreateInput is every check of a create's own fields that needs no store
+// and does not depend on who the ticket is for. An empty priority is allowed:
+// create gives it the default.
+func checkCreateInput(in CreateInput) error {
+	if err := checkCreateText(in); err != nil {
+		return err
+	}
+	if _, err := ParseTextFormat(string(in.DescriptionFormat)); err != nil {
+		return fmt.Errorf("description: %w", err)
+	}
 	if !in.SourceChannel.Valid() {
 		return ErrInvalidSourceChannel
+	}
+	if strings.TrimSpace(in.Subject) == "" {
+		return fmt.Errorf("subject is required: %w", ErrValidation)
+	}
+	if len(in.Subject) > MaxSubjectLength {
+		return fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
+	}
+	if len(in.Description) > MaxDescriptionLength {
+		return fmt.Errorf("description must be at most %d bytes: %w", MaxDescriptionLength, ErrValidation)
+	}
+	if in.Priority != "" && !in.Priority.Valid() {
+		// Refused here, not by the CHECK constraint: that fails after NextSeq has
+		// taken a tracking number.
+		return fmt.Errorf("priority must be one of critical, high, medium, low: %w", ErrValidation)
 	}
 	return nil
 }
@@ -691,26 +713,8 @@ func checkPhoneHasFiler(in CreateInput) error {
 // does not affect, a bad category would tell the caller which addresses have
 // accounts, for free (#290, "no enumeration surface").
 func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
-	if err := checkCreateText(in); err != nil {
+	if err := checkCreateInput(in); err != nil {
 		return err
-	}
-	if _, err := ParseTextFormat(string(in.DescriptionFormat)); err != nil {
-		return fmt.Errorf("description: %w", err)
-	}
-	if err := checkSourceChannel(in); err != nil {
-		return err
-	}
-	if strings.TrimSpace(in.Subject) == "" {
-		return fmt.Errorf("subject is required: %w", ErrValidation)
-	}
-	if len(in.Subject) > MaxSubjectLength {
-		return fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
-	}
-	if len(in.Description) > MaxDescriptionLength {
-		return fmt.Errorf("description must be at most %d bytes: %w", MaxDescriptionLength, ErrValidation)
-	}
-	if in.Priority != "" && !in.Priority.Valid() {
-		return fmt.Errorf("priority must be one of critical, high, medium, low: %w", ErrValidation)
 	}
 	return s.validateClassification(ctx, in, nil)
 }
@@ -820,26 +824,11 @@ func (s *Service) doorPick(ctx context.Context, in CreateInput) error {
 // create (Create passes them), the member of staff for a follow-up. followUpOf
 // is the closed ticket a follow-up continues, or nil.
 func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, followUpOf *Ticket) (Ticket, error) {
-	if err := checkCreateText(in); err != nil {
-		return Ticket{}, err
-	}
-	if strings.TrimSpace(in.Subject) == "" {
-		return Ticket{}, fmt.Errorf("subject is required: %w", ErrValidation)
-	}
-	if len(in.Subject) > MaxSubjectLength {
-		return Ticket{}, fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
-	}
-	if _, err := ParseTextFormat(string(in.DescriptionFormat)); err != nil {
-		return Ticket{}, fmt.Errorf("description: %w", err)
-	}
-	if err := checkSourceChannel(in); err != nil {
+	if err := checkCreateInput(in); err != nil {
 		return Ticket{}, err
 	}
 	if err := checkPhoneHasFiler(in); err != nil {
 		return Ticket{}, err
-	}
-	if len(in.Description) > MaxDescriptionLength {
-		return Ticket{}, fmt.Errorf("description must be at most %d bytes: %w", MaxDescriptionLength, ErrValidation)
 	}
 	if in.ReporterUserID == nil && (in.GuestEmail == nil || *in.GuestEmail == "") {
 		return Ticket{}, fmt.Errorf("reporter user or guest email is required: %w", ErrValidation)
@@ -866,17 +855,9 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		in.GuestEmail = &normalised
 	}
-	// Priority is optional; both callers were defaulting it to medium
-	// themselves, so the default lives here now rather than in two places.
-	// A value that is present but wrong is a different matter: unchecked it
-	// reached the priority CHECK constraint and failed the transaction AFTER
-	// NextSeq had consumed a tracking number, so a typo cost a 500 and a
-	// permanent gap in the ticket sequence.
+	// Priority is optional, and this is the only place that gives the default.
 	if in.Priority == "" {
 		in.Priority = PriorityMedium
-	}
-	if !in.Priority.Valid() {
-		return Ticket{}, fmt.Errorf("priority must be one of critical, high, medium, low: %w", ErrValidation)
 	}
 
 	if err := s.validateClassification(ctx, in, followUpOf); err != nil {
@@ -2741,37 +2722,9 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 	now := time.Now()
 
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
-		// Lock both ticket rows FOR UPDATE up front, always in the same order
-		// regardless of which is source and which is target.
-		//
-		// Without this, two opposite-direction calls on the same pair (A
-		// dup-of B, and concurrently B dup-of A) deadlock (#196): CreateLink's
-		// FK check takes a FOR KEY SHARE lock on both referenced rows, and
-		// resolveInTx's GetByIDForUpdate later takes FOR UPDATE on the source.
-		// Call 1 ends up holding KEY SHARE on {A,B} and waiting for FOR UPDATE
-		// on A, while call 2 holds KEY SHARE on {B,A} and waits for FOR
-		// UPDATE on B — a cycle Postgres has to abort with 40P01. Taking a
-		// FOR UPDATE lock on both rows here first, in a fixed order (the
-		// lexicographically smaller id first), means both calls queue behind
-		// the same single row instead of forming a cycle: whichever call gets
-		// there first holds both locks by the time it reaches CreateLink and
-		// resolveInTx, and the second call simply waits for the whole first
-		// transaction to finish.
-		first, second := sourceID, targetID
-		if bytes.Compare(second[:], first[:]) < 0 {
-			first, second = second, first
-		}
-		lockedFirst, err := st.GetByIDForUpdate(ctx, first)
+		source, target, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
-		}
-		lockedSecond, err := st.GetByIDForUpdate(ctx, second)
-		if err != nil {
-			return err
-		}
-		target := lockedFirst
-		if target.ID != targetID {
-			target = lockedSecond
 		}
 
 		// Apply default notes if empty.
@@ -2826,10 +2779,6 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 			// a genuine double-submit, reported the same link as freshly made
 			// every time. On the source ticket, in the same event as the
 			// resolution below: one change, one event (#506).
-			source := lockedFirst
-			if source.ID != sourceID {
-				source = lockedSecond
-			}
 			linked := raiseOn(source, actor, now)
 			linked.Kinds = []notification.EventType{notification.EventTicketLinked}
 			linked.Payload = map[string]any{"target_id": targetID, "link_type": LinkDuplicateOf}
@@ -3187,15 +3136,13 @@ func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, target
 	return nil
 }
 
-// lockLinkPair locks both ticket rows FOR UPDATE up front, in the same fixed
-// order (lexicographically smaller id first) ResolveAsDuplicate uses, before
-// a link is written or deleted. Without this, a plain AddLink relies only on
-// CreateLink's FK-triggered FOR KEY SHARE lock, which does not participate in
-// that ordering discipline: a concurrent ResolveAsDuplicate on the same ticket
-// pair, holding its ordered FOR UPDATE locks, can still deadlock against it
-// (40P01, surfacing as an unhandled 500). See #210. RemoveLink takes the same
-// two locks in the same order for the same reason. Returns the rows as source
-// and target, whichever was locked first.
+// lockLinkPair locks both ticket rows FOR UPDATE, always the lexicographically
+// smaller id first, before a link is written or deleted. Every link write goes
+// through it (AddLink, RemoveLink, ResolveAsDuplicate). CreateLink's foreign keys
+// alone take FOR KEY SHARE on both rows, so two opposite calls on one pair, or a
+// link write beside a resolve of the source, would each wait for the other and
+// Postgres would abort one with 40P01, a 500 (#196, #210). Returns the rows as
+// source and target, whichever was locked first.
 func lockLinkPair(ctx context.Context, st Store, sourceID, targetID uuid.UUID) (source, target Ticket, err error) {
 	first, second := sourceID, targetID
 	if bytes.Compare(second[:], first[:]) < 0 {
@@ -3482,11 +3429,6 @@ func (s *Service) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]Reply,
 // ListLinks returns all links for a ticket.
 func (s *Service) ListLinks(ctx context.Context, ticketID uuid.UUID) ([]TicketLink, error) {
 	return s.store.ListLinks(ctx, ticketID)
-}
-
-// ListResolvedBefore is used by the auto-close scheduler.
-func (s *Service) ListResolvedBefore(ctx context.Context, before time.Time, limit int) ([]Ticket, error) {
-	return s.store.ListResolvedBefore(ctx, before, s.sys.resolvedID, limit)
 }
 
 // PlacementNames is the names behind a ticket state's ids, for a Slack or Teams

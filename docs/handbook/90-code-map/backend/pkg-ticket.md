@@ -137,7 +137,6 @@ The symbols below are exported from the package and not named in the table above
 | `FilterError, FilterErrorKind` | type | A refused listing request and the kind of answer it gets. `FilterError.Is` makes an invalid filter an `ErrValidation`. (src: backend/internal/domain/ticket/filter.go#FilterError) |
 | `Service.ListStatuses` | method | All configured statuses. (src: backend/internal/domain/ticket/service.go#Service.ListStatuses) |
 | `Service.ListStatusHistory` | method | The status transition history of a ticket. (src: backend/internal/domain/ticket/service.go#Service.ListStatusHistory) |
-| `Service.ListResolvedBefore` | method | The resolved tickets whose resolution is before a given time; the auto-close scheduler uses it. (src: backend/internal/domain/ticket/service.go#Service.ListResolvedBefore) |
 | `Service.ListMailableFollowerIDs` | method | The followers that staff email can go to. (src: backend/internal/domain/ticket/followers.go#Service.ListMailableFollowerIDs) |
 | `IsFollowAuditAction` | func | Whether an audit action records following or unfollowing. (src: backend/internal/domain/ticket/followers.go#IsFollowAuditAction) |
 | `Service.AttachmentOn` | method | The attachment with a given id on a given ticket. (src: backend/internal/domain/ticket/service.go#Service.AttachmentOn) |
