@@ -59,7 +59,7 @@ func verifyV2(secret string, h http.Header, body []byte) bool {
 }
 
 func sigDispatcher(srv *httptest.Server) *WebhookDispatcher {
-	d := NewWebhookDispatcher(nil, fixtureBaseURL, quietLog())
+	d := NewWebhookDispatcher(nil, WebhookQueue{}, fixtureBaseURL, quietLog())
 	d.client = srv.Client()
 	return d
 }

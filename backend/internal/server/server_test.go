@@ -520,8 +520,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	srvOpts = append(srvOpts, server.WithPasswordReset(resetSvc))
 	// The real webhook dispatcher over the harness transaction, so Redeliver
 	// writes a real outbox row a test can read.
-	webhookDisp := notify.NewWebhookDispatcher(authSt, "https://help.example.com", nil).
-		WithQueue(notify.WebhookQueue{Outbox: outboxstore.New(q), Hooks: authSt, History: authSt, Source: server.NewWebhookEventSource(ticketSvc)})
+	webhookDisp := notify.NewWebhookDispatcher(authSt, notify.WebhookQueue{Outbox: outboxstore.New(q), Hooks: authSt, History: authSt, Source: server.NewWebhookEventSource(ticketSvc)}, "https://help.example.com", nil)
 	srvOpts = append(srvOpts, server.WithWebhookRedeliverer(webhookDisp))
 	srvOpts = append(srvOpts, server.WithEmailHealth(outboxstore.New(q)))
 	// Over the harness transaction, so counts roll back with the test.
