@@ -8,20 +8,28 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/plugin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/stretchr/testify/require"
 )
 
 // TestHandleError_MapsSentinelsToStatus runs entirely without a database
 // (package server, not server_test, so it can call the unexported handleError
 // directly): it pins the four sentinels this PR's fixes touch (#276, #277)
-// plus the 500 fallthrough, so a reshuffle of their specific arms in the
-// errors.Is chain is caught here instead of only through an integration
+// plus the 500 fallthrough, so a reshuffle of their rows in the
+// errorAnswers table is caught here instead of only through an integration
 // test. It does not cover every sentinel handleError maps — the rest are
 // exercised through their own handlers' integration tests. Runs in CI's
 // non-DB `go test ./...` step.
@@ -156,5 +164,99 @@ func TestHandleError_AnUnknownCommitSaysTheChangeMayHaveBeenSaved(t *testing.T) 
 			require.Equal(t, want, body.Error.Message)
 			require.NotContains(t, rr.Body.String(), "connection reset")
 		})
+	}
+}
+
+// TestHandleError_KnownErrors pins the status, code and message of every error
+// handleError knows, bare and wrapped. An empty message means the answer carries
+// the error's own words. No database.
+func TestHandleError_KnownErrors(t *testing.T) {
+	const ended = "Your session has ended. Sign in again."
+	cases := []struct {
+		err     error
+		status  int
+		code    string
+		message string
+	}{
+		{userstore.ErrNotFound, 404, "not_found", ""},
+		{user.ErrNotFound, 404, "not_found", ""},
+		{ticketstore.ErrNotFound, 404, "not_found", ""},
+		{cannedresponse.ErrNotFound, 404, "not_found", ""},
+		{tag.ErrNotFound, 404, "not_found", ""},
+		{ticket.ErrStatusNotFound, 404, "not_found", ""},
+		{group.ErrNotFound, 404, "not_found", ""},
+		{auth.ErrNotFound, 404, "not_found", ""},
+		{plugin.ErrNotFound, 404, "not_found", ""},
+		{category.ErrNotFound, 404, "not_found", ""},
+		{customfield.ErrNotFound, 404, "not_found", ""},
+		{sla.ErrNotFound, 404, "not_found", ""},
+		{errSessionEnded, 401, "session_ended", ended},
+		{user.ErrSessionStale, 401, "session_ended", ended},
+		{webauthn.ErrSessionStale, 401, "session_ended", ended},
+		{user.ErrOwnAccount, 409, "own_account", "Another administrator must change this on your account."},
+		{user.ErrExemptNeedsAdmin, 400, "bad_request", "Only an administrator can be exempt from the allowed-domain list."},
+		{user.ErrServiceAccount, 409, "service_account", ""},
+		{ticket.ErrReplyTooLong, 400, "body_too_long", ""},
+		{ticket.ErrFollowerNotEligible, 422, "follower_not_eligible", ""},
+		{ticket.ErrInvalidTextFormat, 400, "invalid_format", ""},
+		{ticket.ErrValidation, 400, "bad_request", ""},
+		{tag.ErrValidation, 400, "bad_request", ""},
+		{ticket.ErrNotClosed, 409, "ticket_not_closed", "this applies only to a closed ticket"},
+		{ticket.ErrFollowUpExists, 409, "follow_up_exists", "this ticket already has a follow-up"},
+		{ticket.ErrReporterDeleted, 409, "reporter_deleted", "the account that reported this ticket has been deleted: restore the account, or open a new ticket"},
+		{&ticket.ReopenRefusedError{}, 409, "ticket_closed", ""},
+		{ticket.ErrClosed, 409, "ticket_closed", "this ticket is closed"},
+		{ticket.ErrReopenWindowClosed, 409, "reopen_window_closed", ticket.ErrReopenWindowClosed.Error()},
+		{customfield.ErrValidation, 400, "bad_request", ""},
+		{customfield.ErrConflict, 409, "conflict", ""},
+		{customfield.ErrInvalidReference, 400, "invalid_reference", ""},
+		{customfield.ErrForbidden, 403, "forbidden", ""},
+		{ticket.ErrLinkAlreadyExists, 409, "link_already_exists", "this link already exists"},
+		{sla.ErrPolicyInUse, 409, "policy_in_use", ""},
+		{sla.ErrPolicyExists, 409, "policy_exists", ""},
+		{ticket.ErrStatusInUse, 409, "status_in_use", ""},
+		{ticket.ErrStatusInactive, 409, "status_inactive", ""},
+		{ticket.ErrStatusNameTaken, 409, "status_name_taken", ""},
+		{ticket.ErrSystemStatusImmutable, 403, "forbidden", ""},
+		{group.ErrInvalidReference, 400, "invalid_reference", ""},
+		{group.ErrNameTaken, 409, "group_name_taken", ""},
+		{group.ErrInUse, 409, "group_in_use", "This group is used by tickets, so it cannot be deleted. Archive it instead."},
+		{category.ErrCategoryInUse, 409, "category_in_use", ""},
+		{category.ErrTypeInUse, 409, "type_in_use", ""},
+		{category.ErrItemInUse, 409, "item_in_use", ""},
+		{user.ErrEmailTaken, 409, "email_taken", ""},
+		{user.ErrValidation, 400, "bad_request", ""},
+		{registration.ErrInvalidEmail, 400, "bad_request", ""},
+		{ticket.ErrInvalidLinkType, 400, "bad_request", ""},
+		{ticket.ErrInvalidStatusName, 400, "bad_request", ""},
+		{sla.ErrValidation, 400, "bad_request", ""},
+		{sla.ErrUnknownCategory, 400, "bad_request", ""},
+		{group.ErrValidation, 400, "bad_request", ""},
+		{category.ErrValidation, 400, "bad_request", ""},
+		{ticket.ErrSelfLink, 400, "cannot_link_self", ticket.ErrSelfLink.Error()},
+	}
+	for _, c := range cases {
+		for name, err := range map[string]error{"bare": c.err, "wrapped": fmt.Errorf("doing it: %w", c.err)} {
+			t.Run(c.code+" "+name+" "+c.err.Error(), func(t *testing.T) {
+				w := httptest.NewRecorder()
+				handleError(w, err)
+
+				require.Equal(t, c.status, w.Code)
+				var got struct {
+					Error struct{ Code, Message string }
+				}
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+				require.Equal(t, c.code, got.Error.Code)
+				want := c.message
+				if want == "" {
+					want = err.Error()
+					var refused *ticket.ReopenRefusedError
+					if errors.As(err, &refused) {
+						want = refused.Error()
+					}
+				}
+				require.Equal(t, want, got.Error.Message)
+			})
+		}
 	}
 }
