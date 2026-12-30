@@ -402,3 +402,11 @@ func countSealedAudit(t *testing.T, db *testutil.DB) int {
 		WHERE entity_type = 'secrets' AND action = 'secrets_sealed'`).Scan(&n))
 	return n
 }
+
+// storedSettingJSON is the row's JSON text, as the database holds it.
+func storedSettingJSON(t *testing.T, db *testutil.DB, key string) string {
+	t.Helper()
+	var v string
+	require.NoError(t, db.SQL.QueryRow(`SELECT value::text FROM settings WHERE key = $1`, key).Scan(&v))
+	return v
+}
