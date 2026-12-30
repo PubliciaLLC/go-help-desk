@@ -636,8 +636,8 @@ func TestRecordFirstResponse_NoRecordIsNotAnError(t *testing.T) {
 	require.Zero(t, f.updates, "nothing to update when the ticket is not under an SLA")
 }
 
-// Nothing wrote ResolvedAt, so IsResolutionBreached saw NULL on every ticket
-// and would have reported each one as breached once its deadline passed,
+// Nothing wrote ResolvedAt, so every ticket's resolution target read as still
+// open and would have been reported as breached once its deadline passed,
 // however promptly it had been resolved.
 //
 // #219 and #220 changed this test's shape: a resolution with no prior reply
@@ -833,10 +833,10 @@ func TestRecordResolved_NoPriorReplyDoesNotShowFalseResponseBreach(t *testing.T)
 
 	// The false-breach shape #219 fixes: checked much later, wall-clock time
 	// has long since passed the 30-minute response target. Without the fix,
-	// IsResponseBreached would recompute against `now` and read this as
-	// breached; with FirstResponseAt now set, it must not.
+	// the response target would be read against `now` and come out red; with
+	// FirstResponseAt now set, it must not.
 	muchLater := resolvedAt.Add(10 * time.Hour)
-	require.False(t, sla.IsResponseBreached(rec, policy, tk, muchLater),
+	require.Equal(t, sla.Green, sla.StatusFor(rec, policy, tk, muchLater).Response.Color,
 		"a resolved ticket with no prior reply must never show a false response breach")
 }
 
@@ -875,30 +875,6 @@ func TestRecordResolved_ClosedWithoutResolvingFreezesStatusInsteadOfGrowingLive(
 	require.Equal(t, statusSoonAfter.Resolution.ElapsedMin, statusMuchLater.Resolution.ElapsedMin,
 		"a frozen reading must not keep growing the longer the closed ticket sits untouched")
 	require.Equal(t, sla.Red, statusMuchLater.Resolution.Color)
-}
-
-// A resolved ticket is judged by WHEN it was resolved, not by the clock now.
-func TestIsResolutionBreached_UsesTheResolutionTime(t *testing.T) {
-	created := time.Now().Add(-10 * time.Hour)
-	policy := sla.Policy{ResolutionTargetMin: 60} // one hour
-	deadline := created.Add(time.Hour)
-	tk := ticket.Ticket{CreatedAt: created}
-
-	onTime := deadline.Add(-10 * time.Minute)
-	late := deadline.Add(10 * time.Minute)
-	now := time.Now()
-
-	require.False(t,
-		sla.IsResolutionBreached(sla.Record{ResolvedAt: &onTime}, policy, tk, now),
-		"resolved before the deadline is not a breach, however long ago that was")
-
-	require.True(t,
-		sla.IsResolutionBreached(sla.Record{ResolvedAt: &late}, policy, tk, now),
-		"resolved after the deadline is a breach")
-
-	require.True(t,
-		sla.IsResolutionBreached(sla.Record{}, policy, tk, now),
-		"unresolved past the deadline is a breach")
 }
 
 // TestSLAService_PolicyPriorityValidation covers priority: a policy's

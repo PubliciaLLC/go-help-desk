@@ -335,7 +335,7 @@ func TestSLARecordSuperseded_BreachCandidatesAreASupersetForRestartedRecords(t *
 			rec, err := f.ss.GetRecord(f.ctx, tk.ID)
 			require.NoError(t, err)
 			require.EqualValues(t, tc.pausedBase/time.Second, rec.PausedSecondsAtStart)
-			if sla.IsResponseBreached(rec, policy, loaded, f.now) || sla.IsResolutionBreached(rec, policy, loaded, f.now) {
+			if c := sla.Crossings(rec, policy, loaded, f.now); c.Breach[0].Due || c.Breach[1].Due {
 				require.True(t, containsUUID(got, tk.ID), "SQL candidate query missed a ticket Go would stamp")
 			}
 		})
