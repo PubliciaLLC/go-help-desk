@@ -954,20 +954,11 @@ func buildAllowProbe(root chi.Routes) *chi.Mux {
 	return probe
 }
 
-// routingPath is the path chi routes on: RawPath when the request has one
-// (an encoded %2F stays one segment), else Path.
-func routingPath(r *http.Request) string {
-	if r.URL.RawPath != "" {
-		return r.URL.RawPath
-	}
-	return r.URL.Path
-}
-
 // allowedFor lists, in allowedMethods order, the methods allowProbe answers
 // for r's path.
 func (s *Server) allowedFor(r *http.Request) []string {
 	var out []string
-	path := routingPath(r)
+	path := authmw.RoutingPath(r)
 	for _, m := range allowedMethods {
 		if s.allowProbe.Match(chi.NewRouteContext(), m, path) {
 			out = append(out, m)
