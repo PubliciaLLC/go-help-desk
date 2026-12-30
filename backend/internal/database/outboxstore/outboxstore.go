@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
@@ -42,17 +42,10 @@ func (s *Store) Split(ctx context.Context, parent uuid.UUID, rows []notification
 	// child's key can close one). Safe to repeat: every attempt opens a new
 	// transaction and keeps nothing from the last; parent and rows are
 	// arguments, and a retry that finds the parent already taken queues nothing.
-	return dbretry.Do(ctx, nil, func() error { return s.splitOnce(ctx, parent, rows) })
+	return database.InTxRetry(ctx, s.db, s.q, func(q *dbgen.Queries) error { return split(ctx, q, parent, rows) })
 }
 
-func (s *Store) splitOnce(ctx context.Context, parent uuid.UUID, rows []notification.NewRow) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("beginning split: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-	q := s.q.WithTx(tx)
-
+func split(ctx context.Context, q *dbgen.Queries, parent uuid.UUID, rows []notification.NewRow) error {
 	// The parent goes first, and its deletion is the lock. A split that outlasts
 	// the claim lease lets a second worker claim and split the same parent, and
 	// the first split's children may be sent and gone by then, so ON CONFLICT
@@ -70,9 +63,6 @@ func (s *Store) splitOnce(ctx context.Context, parent uuid.UUID, rows []notifica
 		if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: r.ID, Channel: r.Channel, Event: r.Event}); err != nil {
 			return fmt.Errorf("queueing split row: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing split: %w", err)
 	}
 	return nil
 }
