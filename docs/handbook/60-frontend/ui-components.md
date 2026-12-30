@@ -85,7 +85,7 @@ Not applicable: no tables.
 9. While `isPending` is true the cancel button of `ConfirmDialog` is disabled as well. (src: frontend/src/components/ui/confirm-dialog.tsx#ConfirmDialog)
 
    > [!question] No test pins this.
-10. Of the Radix packages, only `@radix-ui/react-dialog` is imported by the source: by `ConfirmDialog` and by five other files (`Layout.tsx`, `ticket/AttachmentList.tsx`, `ticket/FilterDialog.tsx`, `ReauthDialog.tsx` and `admin/settings/ConnectionsSwitchOff.tsx`). Seven other Radix packages are declared in `frontend/package.json` (dropdown-menu, label, select, separator, slot, toast and tooltip), and no file under `frontend/src`, `frontend/e2e`, `frontend/e2e-csp` or `frontend/scripts` imports them, nor `@tanstack/react-query-devtools`. A rebuilder does not need them; the facts were found by searching for the package names. (src: frontend/package.json:21)
+10. Of the Radix packages, only `@radix-ui/react-dialog` is imported by the source: by `ConfirmDialog` and by five other files (`Layout.tsx`, `ticket/AttachmentList.tsx`, `ticket/FilterDialog.tsx`, `ReauthDialog.tsx` and `admin/settings/ConnectionsSwitchOff.tsx`). (src: frontend/package.json:21)
 11. `cn(...inputs)` joins class names with `clsx` and merges Tailwind conflicts with `tailwind-merge`, so a later class wins. (src: frontend/src/lib/utils.ts#cn)
 
 ### Colour tokens
@@ -266,7 +266,7 @@ The non-test `.ts` and `.tsx` files in each folder, counted with `find` at 8e082
 
 ## Configuration
 
-Settings keys: none. Environment variables: none. Build configuration is in `frontend/components.json` and `frontend/vite.config.ts`. See [[env-vars]]. The UI libraries in `frontend/package.json` are `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react` and `@radix-ui/react-dialog` (the others are in rule 10), with `tailwindcss` and `@tailwindcss/vite` as build dependencies. `axe-core` and `@axe-core/playwright` are development dependencies for the accessibility checks in the component unit tests and in the Playwright specs.
+Settings keys: none. Environment variables: none. Build configuration is in `frontend/components.json` and `frontend/vite.config.ts`. See [[env-vars]]. The UI libraries in `frontend/package.json` are `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react` and `@radix-ui/react-dialog` (rule 10), with `tailwindcss` and `@tailwindcss/vite` as build dependencies. `axe-core` and `@axe-core/playwright` are development dependencies for the accessibility checks in the component unit tests and in the Playwright specs.
 
 ## Events and audit
 
