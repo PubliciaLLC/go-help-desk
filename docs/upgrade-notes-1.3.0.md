@@ -17,7 +17,7 @@ The things to do or check, in order. The linked sections have the commands and t
 - [ ] Single sign-on: make sure at least one administrator can sign in with a password. [Confirm it's you](#confirm-its-you-fresh-proof-for-actions-that-make-credentials-from-12)
 - [ ] Single sign-on: check the allowed-domain list (SAML sign-ins are now held to it) and, for an `https` OIDC issuer, that discovery names only `https` endpoints. [Linking rules](#oidc-and-saml-one-rule-for-who-may-be-linked-and-an-administrators-way-out-of-a-binding), [OIDC](#oidc-an-https-issuer-a-save-that-must-load-an-hourly-retry-and-the-redirect-url)
 - [ ] Email: a relay without STARTTLS or AUTH that worked before may now fail. [SMTP rules](#email-smtp-encryption-and-setup-rules)
-- [ ] Warn people: anyone with an authenticator app is now always asked for it, including in browsers already signed in. [Second step](#a-second-step-you-have-set-up-is-always-asked-for-from-12)
+- [ ] Warn people: anyone with an authenticator app is now always asked for it, including in browsers already signed in. A sole administrator who has lost the app runs `docker compose exec app /app/server reset-factors <email>` after the upgrade. [Second step](#a-second-step-you-have-set-up-is-always-asked-for-from-12)
 
 ### During
 
@@ -30,7 +30,7 @@ The things to do or check, in order. The linked sections have the commands and t
 
 ### After
 
-- [ ] Sign in as an administrator and read **Admin → Security warnings**. [New warnings](#new-security-warnings)
+- [ ] Sign in as an administrator and read the server problems bar at the top of every page. [New warnings](#new-security-warnings)
 - [ ] Staff email and SLA alerts start off: turn them on when ready. [Staff email](#staff-email-about-tickets-441), [SLA alerts](#sla-breach-and-at-risk-alerts-670)
 - [ ] Guest uploads are now off: turn them on if guests need to attach files. [Guest uploads](#guests-can-no-longer-upload-until-you-turn-it-on-445)
 - [ ] Within 30 days of first start (the default), have non-administrators who rarely sign in do so, or reset their password later. [Old password hashes](#old-password-hashes-must-be-reset-after-30-days-453)
@@ -61,7 +61,7 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 - **An `https` `BASE_URL` turns on HSTS** (`Strict-Transport-Security: max-age=31536000`) on every response, the web page included. Once a browser has seen it, going back to plain `http` on that host locks that browser out for up to a year. Be sure of `https` before you set it.
 - A request with **no** `Origin` and no `Sec-Fetch-Site` (`curl`, SDKs, a cookie-jar script, Node or Python HTTP clients, CI) is not affected. A script that **sends its own `Origin`** must send `BASE_URL`'s. A browser tool on another web page, or one that sets `Sec-Fetch-Site: cross-site` or `same-site` on a `POST`, `PATCH`, `PUT` or `DELETE`, is refused. One exemption: the SAML sign-in form that your identity provider posts to `POST /api/v1/auth/saml/acs` from its own origin, and the single-logout landing `POST /api/v1/auth/saml/slo` (see *SAML and sign-in settings*).
 - The refusal is `403 origin_not_allowed`, and **its message names both origins**: "This request came from `<what the browser sent>`, but this help desk is configured as `<BASE_URL's origin>`. If that is not the address in your browser, the administrator must set BASE_URL to it." The sign-in page and the setup page show that text as it is. The server also logs a `WARN` naming both (at most once a minute per received origin), and at start it logs one line, "browser requests are accepted only from … (BASE_URL)".
-- Once someone can sign in from the right address, **Admin → Security warnings** lists up to five refused origins from the last 24 hours with counts (`origin_refused`; see *New security warnings* below). What it shows is what the browser sent, not something the server has verified.
+- Once someone can sign in from the right address, the server problems bar at the top of every page (administrators only) lists up to five refused origins from the last 24 hours with counts (`origin_refused`; see *New security warnings* below). What it shows is what the browser sent, not something the server has verified.
 - If you are locked out: set `BASE_URL` in `docker/.env` to the address you type and run `docker compose up -d` again. The server needs no other change.
 
 #### Before you upgrade (From 1.2 unless marked)
@@ -1264,7 +1264,7 @@ What changes:
 - **They are hidden from assignee pickers and round-robin, do not count as administrators, and are never mailed.** A ticket a client opens sends no requester email.
 - **`POST /admin/oauth-clients` now refuses scopes a staff account cannot use. This breaks scripts that create clients with admin-only scopes.** The service user is staff, so a request carrying `audit:read`, `settings:read`/`write`, `users:read`/`write`, `categories:*`, `credentials:*` or any other scope outside what a staff-owned key may hold answers `400 invalid_scope` and creates nothing (the same refusal a staff key gets). Such a scope never opened anything for a client, because the role check refused the request first. The OAuth clients page now offers only the staff scopes. Clients that already exist are not changed and keep working as before; only creating a new one is checked.
 - **`POST /admin/oauth-clients` returns `user_id`**; `GET /admin/oauth-clients` returns `user_id` and `groups` for each client.
-- **With ticket scope enforcement off, clients behave as before.** Turning it on now tells you, on save, which clients have a service user in no group (they will see no tickets), and **Security warnings** (`oauth_clients_without_groups`) keeps listing them until each has a group or is disabled. Add the groups before you turn enforcement on.
+- **With ticket scope enforcement off, clients behave as before.** Turning it on now tells you, on save, which clients have a service user in no group (they will see no tickets), and the server problems bar (`oauth_clients_without_groups`) keeps listing them until each has a group or is disabled. Add the groups before you turn enforcement on.
 - `GET /me` for a client keeps its shape, and a client still cannot reach the password, MFA and passkey routes.
 
 If you downgrade, the `down` migration deletes the service users. Tickets they wrote stay, with no author link.
