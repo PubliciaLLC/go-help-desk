@@ -638,9 +638,8 @@ func TestMigration_EstimatedResolutionIsRecordedButNeitherFrozenNorStamped(t *te
 		"#246: same, for the #226(a) response cascade — S5's gate must exclude S4's copy of an estimated instant")
 	require.Nil(t, recClosed.ResponseBreachedAt, "#243: same, for the #226(a) response cascade")
 
-	// The live indicator must still read this as a late (red) resolution, and
-	// IsResolutionBreached must still agree, via the live-recompute fallback
-	// targetStatus/IsResolutionBreached use for a NULL frozen elapsed value —
+	// The live indicator must still read this as a late (red) resolution, via
+	// the live recompute targetStatus uses for a NULL frozen elapsed value —
 	// "no stamp" must never mean "reads as on time" (DESIGN.md allows red
 	// without a stamp; it does not allow green instead of red).
 	statusClosed := sla.StatusFor(recClosed, f.policy, tkClosed, now.Add(30*24*time.Hour))
@@ -649,8 +648,6 @@ func TestMigration_EstimatedResolutionIsRecordedButNeitherFrozenNorStamped(t *te
 	require.NotNil(t, statusClosed.Resolution.MetAt)
 	require.True(t, statusClosed.Resolution.MetAt.Equal(updatedAt))
 	require.Equal(t, sla.Red, statusClosed.Response.Color)
-	require.True(t, sla.IsResolutionBreached(recClosed, f.policy, tkClosed, now.Add(30*24*time.Hour)),
-		"IsResolutionBreached must fall back to the same live recompute as the indicator, not read NULL as met")
 
 	// resolvedNoHistory
 	tkResolved := f.getTicket(t, resolvedNoHistory.ID)

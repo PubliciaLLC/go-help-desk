@@ -191,7 +191,7 @@ func TestChangePriority_NoRecordYetStartsFromTicketCreationAgainstRealRows(t *te
 	require.NoError(t, err)
 	stored, err := f.ts.GetByID(f.ctx, f.tk.ID)
 	require.NoError(t, err)
-	require.True(t, sla.IsResponseBreached(rec, f.pol[ticket.PriorityHigh], stored, time.Now()), "breached at once, as decided")
+	require.Equal(t, sla.Red, sla.StatusFor(rec, f.pol[ticket.PriorityHigh], stored, time.Now()).Response.Color, "breached at once, as decided")
 }
 
 // A Resolved ticket is refused with the closed-ticket conflict, priority
