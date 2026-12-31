@@ -19,7 +19,8 @@ var ErrNotFound = errors.New("not found")
 type Store interface {
 	// MFA attempt tracking. Durable rather than in memory, because a counter
 	// that a restart clears is not a limit on a six-digit secret.
-	ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (attempts int, lockedUntil *time.Time, err error)
+	// Each lock is twice as long as the last, from lockFor up to maxLock.
+	ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor, maxLock time.Duration) (attempts int, lockedUntil *time.Time, err error)
 	RecordMFAFailure(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (attempts int, lockedUntil *time.Time, err error)
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
 	// AcceptTOTPStep records step as the last TOTP step the account accepted

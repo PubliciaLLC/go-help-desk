@@ -150,6 +150,10 @@ type Querier interface {
 	//                             Without this the count stays at the maximum and
 	//                             the next single attempt re-locks immediately.
 	//   not locked                count it, and lock once the budget is spent.
+	//
+	// Each lock lasts twice as long as the one before it, up to max_lock_seconds.
+	// mfa_lock_count is the locks since a correct code; an expired lock does not
+	// clear it.
 	ClaimMFAAttempt(ctx context.Context, arg ClaimMFAAttemptParams) (ClaimMFAAttemptRow, error)
 	// Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
 	// replicas claim at once without two taking the same row; the lease
