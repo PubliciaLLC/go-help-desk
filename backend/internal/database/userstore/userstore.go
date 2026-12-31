@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -251,16 +249,14 @@ func (s *Store) Update(ctx context.Context, u user.User) error {
 // NameID: two links raced. It reads as "not applied", so the caller looks again
 // and finds the account that holds it.
 func samlSubjectTaken(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "users_saml_subject_idx"
+	return database.IsConstraint(err, "23505", "users_saml_subject_idx")
 }
 
 // inertViolation turns the database's refusal to give a service account a way
 // to sign in (users_service_account_inert) into user.ErrServiceAccount, so a
 // caller can answer it. Any other error, and nil, come back unchanged.
 func inertViolation(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == "users_service_account_inert" {
+	if database.IsConstraint(err, "23514", "users_service_account_inert") {
 		return user.ErrServiceAccount
 	}
 	return err
@@ -404,8 +400,8 @@ func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string,
 
 func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error) {
 	rows, err := s.q.ListUsers(ctx, dbgen.ListUsersParams{
-		Limit:  pageInt32(limit),
-		Offset: pageInt32(offset),
+		Limit:  database.PageInt32(limit),
+		Offset: database.PageInt32(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)
@@ -417,12 +413,8 @@ func (s *Store) List(ctx context.Context, limit, offset int) ([]user.User, error
 	return out, nil
 }
 
-// likeEscaper makes %, _ and the escape character itself match literally in
-// an ILIKE pattern, so searching for "50%" finds "50%" rather than everyone.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
 func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount, disabled *bool, limit, offset int) ([]user.User, int64, error) {
-	pattern := likeEscaper.Replace(q)
+	pattern := database.EscapeLike(q)
 	svc := nullBool(serviceAccount)
 	dis := nullBool(disabled)
 	rows, err := s.q.SearchUsersAdmin(ctx, dbgen.SearchUsersAdminParams{
@@ -430,8 +422,8 @@ func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount,
 		ServiceAccount: svc,
 		Disabled:       dis,
 		Q:              pattern,
-		PageLimit:      pageInt32(limit),
-		PageOffset:     pageInt32(offset),
+		PageLimit:      database.PageInt32(limit),
+		PageOffset:     database.PageInt32(offset),
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("searching users (admin): %w", err)
@@ -451,7 +443,7 @@ func (s *Store) SearchAdmin(ctx context.Context, role, q string, serviceAccount,
 // ticket can be filed for (not disabled, deleted or a service identity) whose
 // name or address contains q, by display name. One query.
 func (s *Store) LookupRequesters(ctx context.Context, q string) ([]user.User, error) {
-	rows, err := s.q.LookupRequesters(ctx, likeEscaper.Replace(q))
+	rows, err := s.q.LookupRequesters(ctx, database.EscapeLike(q))
 	if err != nil {
 		return nil, fmt.Errorf("looking up requesters: %w", err)
 	}
@@ -1115,21 +1107,4 @@ func wrapNotFound(err error, kind, id string) error {
 		return fmt.Errorf("%w: %s %s", ErrNotFound, kind, id)
 	}
 	return fmt.Errorf("getting %s %s: %w", kind, id, err)
-}
-
-// pageInt32 narrows a page bound to what the generated queries accept.
-//
-// sqlc emits int32 for LIMIT and OFFSET. Converting a Go int directly wraps
-// past MaxInt32: 2147483648 goes negative and Postgres answers "OFFSET must not
-// be negative" as a 500, and 4294967296 wraps to zero and silently serves the
-// first page. The HTTP handlers bound their own input, but a store takes any
-// int from any caller, and the conversion is the place the value stops fitting.
-func pageInt32(n int) int32 {
-	if n < 0 {
-		return 0
-	}
-	if n > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	return int32(n)
 }
