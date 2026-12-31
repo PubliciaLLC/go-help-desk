@@ -15,7 +15,7 @@ import (
 // Admin category/type/item management — the three-level CTI taxonomy.
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
-// unrelated resources. Moved verbatim: no handler logic changed.
+// unrelated resources.
 
 // ── The path chain ───────────────────────────────────────────────────────────
 
