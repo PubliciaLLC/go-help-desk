@@ -8245,8 +8245,11 @@ survives the session's revocation. So the actions that **create or replace a
 way to act as someone, add, replace or remove a way to sign in, decide who may
 authenticate, or open a standing channel that outlives the session** ask for a
 proof of identity from the last **15 minutes** (`auth.RecentAuthWindow`, a
-constant, no setting). Actions that only remove someone else's access never
-ask: incident response must not wait for a prompt.
+constant, no setting). Actions that only end access never ask, whoever's it is:
+disabling an account and disconnecting connected apps, one, a person's, an
+app's or all (owner decision, 2026-12-31). Incident response must not wait for
+a prompt. Removing a passkey is not one of these: it changes how the person
+can sign in.
 
 - **What counts as proof.** The session records `ProvedAt`
   (`auth.SessionData`, so no migration; a session saved before it decodes zero
@@ -8297,7 +8300,7 @@ ask: incident response must not wait for a prompt.
   credential that reaches it is refused `403 session_required`, so a route
   wrongly opened to keys fails closed. Handlers that ask only for some bodies
   call the same function (`authmw.RecentAuthOrRefuse`), never a copy.
-- **Routes that always ask (twenty-three):** `POST /me/api-keys`, `POST /admin/api-keys`,
+- **Routes that always ask (twenty):** `POST /me/api-keys`, `POST /admin/api-keys`,
   `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`,
   `POST /admin/users`, `POST /admin/users/{id}/password`,
   `DELETE /admin/users/{id}/sso-binding` (clearing an account's SAML and OIDC
@@ -8307,10 +8310,7 @@ ask: incident response must not wait for a prompt.
   `POST /admin/webhooks/{id}/reapprove`, `PUT /admin/email-templates/{name}`
   (a borrowed session could point the reset mail at its own link, and the
   template outlives the session), `DELETE /admin/users/{id}/passkeys/{credId}`,
-  `POST /connect/approve` (a connection outlives the session that approved it)
-  and the three administrator deletes of connections (`DELETE /admin/connections`,
-  `DELETE /admin/users/{id}/connections` and
-  `DELETE /admin/users/{id}/connections/{grantId}`),
+  `POST /connect/approve` (a connection outlives the session that approved it),
   and every route that adds, replaces or removes the caller's own factor:
   `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm`,
   `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`,
@@ -8420,8 +8420,8 @@ ask: incident response must not wait for a prompt.
   token (a connection, see MCP connections) is a machine credential (`Machine`
   true), so every route here refuses it. Granting one at the consent screen
   creates a way to act as someone, so that consent is a step-up action under this
-  rule: `POST /connect/approve` always asks, and so do the three administrator
-  deletes of connections.
+  rule: `POST /connect/approve` always asks. The three administrator deletes of
+  connections only end access, so they do not.
 
 #### A credential's life follows its owner's (C-03, F5)
 
@@ -9108,7 +9108,7 @@ Every URL is built from `BASE_URL`, never from `Host` or `X-Forwarded-*`.
 | `/api/v1/connect/approve` | POST | consent page | session, the binding cookie and a fresh proof |
 | `/api/v1/connect/deny` | POST | consent page | the binding cookie |
 | `/api/v1/me/connections` and `/api/v1/me/connections/{id}` | GET, DELETE | Account page | session |
-| `/api/v1/admin/connections` and `/api/v1/admin/users/{id}/connections[/{grantId}]` | GET, DELETE | administrator | administrator session; deletes need a fresh proof |
+| `/api/v1/admin/connections` and `/api/v1/admin/users/{id}/connections[/{grantId}]` | GET, DELETE | administrator | administrator session |
 
 **The consent handle is never in an API path.** The three `/api/v1/connect/*`
 routes carry it in the JSON body (`{"handle": "…"}`), so the request log, which
@@ -9140,7 +9140,7 @@ are in the `/api` router, behind `originGuard` and the JSON body rules.
 | `POST /api/v1/connect/deny` | `classPublic` | none | Cancelling needs no sign-in, and the app learns only `access_denied`. Refuses a machine credential in the handler, as request does. |
 | `GET` and `DELETE /api/v1/me/connections*` | `classSession` | none | The machine-refusing group of `/me`. |
 | `GET /api/v1/admin/connections`, `GET /api/v1/admin/users/{id}/connections` | `classSession` | none | Administrators only. |
-| every `DELETE` under `/api/v1/admin/…connections…` | `classSession` | `stepUpAlways` | Administrators only, with a fresh proof. |
+| every `DELETE` under `/api/v1/admin/…connections…` | `classSession` | none | Administrators only; audited. |
 
 **Errors.**
 
@@ -10212,7 +10212,7 @@ hardening section's, with these additions.
   - The page learns why from `GET /admin/settings/policy`, which gains
     `connections_base_url: {"usable": bool, "reason": "…"}`.
   - **Switching it off** asks "Also disconnect all N connections?". Yes calls
-    `DELETE /api/v1/admin/connections`, which is step-up and audited.
+    `DELETE /api/v1/admin/connections`, which is audited.
 - **"Only allow apps that return to"** (`mcp_connection_redirect_hosts`): a list
   editor, with the entry forms and caveat described under Redirect URIs.
   Empty means any app.
@@ -10229,14 +10229,14 @@ hardening section's, with these additions.
     count and the last use.
   - **Disconnect everyone from this app** calls
     `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
-    step-up. It answers `{"revoked": n}` and writes one audit entry per
+    asks for no fresh proof. It answers `{"revoked": n}` and writes one audit entry per
     connection, `connection_reason` `admin_app`, in the same transaction. The
     transaction takes every account's row first (*Lock order*), so an approval
     in flight for the app is deleted with the rest.
   - **Disconnect all connections** (shown while any connection exists) asks
     "Disconnect all connections?", naming the count, and calls
     `DELETE /api/v1/admin/connections` with no `client`, which is session only
-    and step-up. It answers `{"revoked": n}` and writes **one**
+    and asks for no fresh proof. It answers `{"revoked": n}` and writes **one**
     `all_connections_revoked` entry (entity `oauth_connections`,
     `connections_revoked` the count) in the same transaction. It takes every
     account's row first (*Lock order*), as the app delete does.
@@ -10463,8 +10463,8 @@ connector or MCP server.
   - `TestSignOutEverywhere_DisconnectAppsBox`.
 - Admin:
   - `TestAdminConnections_ListByClient`;
-  - `TestAdminConnections_DisconnectEveryoneFromApp`, which is step-up and
-    audited;
+  - `TestAdminConnections_DisconnectEveryoneFromApp`, which is audited and
+    asks for no fresh proof;
   - `TestAdminConnections_DisconnectAll`.
 - Boundaries:
   - `TestConnectionToken_RefusedOnEveryAPIRoute`;

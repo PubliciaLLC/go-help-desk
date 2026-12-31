@@ -95,7 +95,7 @@ var routePolicy = map[string]routeRule{
 	"POST /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields":                  {class: classMachine, keyScopes: []string{"categories:write"}},
 	"DELETE /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}": {class: classMachine, keyScopes: []string{"categories:write"}},
 	"PATCH /api/v1/admin/categories/{id}/types/{typeId}/items/{itemId}/fields/{assignmentId}":  {class: classMachine, keyScopes: []string{"categories:write"}},
-	"DELETE /api/v1/admin/connections":                                                         {class: classSession, stepUp: stepUpAlways},
+	"DELETE /api/v1/admin/connections":                                                         {class: classSession},
 	"GET /api/v1/admin/connections":                                                            {class: classSession},
 	"GET /api/v1/admin/custom-fields":                                                          {class: classMachine, keyScopes: []string{"categories:read"}},
 	"POST /api/v1/admin/custom-fields":                                                         {class: classMachine, keyScopes: []string{"categories:write"}},
@@ -162,9 +162,9 @@ var routePolicy = map[string]routeRule{
 	"DELETE /api/v1/admin/users/{id}":                                                          {class: classSession},
 	"GET /api/v1/admin/users/{id}":                                                             {class: classMachine, keyScopes: []string{"users:read"}},
 	"PATCH /api/v1/admin/users/{id}":                                                           {class: classSession, stepUp: stepUpConditional},
-	"DELETE /api/v1/admin/users/{id}/connections":                                              {class: classSession, stepUp: stepUpAlways},
+	"DELETE /api/v1/admin/users/{id}/connections":                                              {class: classSession},
 	"GET /api/v1/admin/users/{id}/connections":                                                 {class: classSession},
-	"DELETE /api/v1/admin/users/{id}/connections/{grantId}":                                    {class: classSession, stepUp: stepUpAlways},
+	"DELETE /api/v1/admin/users/{id}/connections/{grantId}":                                    {class: classSession},
 	"GET /api/v1/admin/users/{id}/passkeys":                                                    {class: classSession},
 	"DELETE /api/v1/admin/users/{id}/passkeys/{credId}":                                        {class: classSession, stepUp: stepUpAlways},
 	"DELETE /api/v1/admin/users/{id}/sso-binding":                                              {class: classSession, stepUp: stepUpAlways},
@@ -446,12 +446,11 @@ func TestRoutePolicy_StepUpCounts(t *testing.T) {
 	for _, rule := range routePolicy {
 		steps[rule.stepUp]++
 	}
-	// DESIGN, Fresh proof: twenty-three routes always ask, three ask for some bodies
-	// (seventeen, four more: approving a connection and the administrator's
-	// three deletes of connections, one more: clearing an account's SSO
-	// binding, and one more: an account's exemption from the allowed-domain list).
-	if steps[stepUpAlways] != 23 || steps[stepUpConditional] != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; want 23 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
+	// DESIGN, Fresh proof: twenty routes always ask, three ask for some bodies
+	// (seventeen, and three more: approving a connection, clearing an account's
+	// SSO binding, and an account's exemption from the allowed-domain list).
+	if steps[stepUpAlways] != 20 || steps[stepUpConditional] != 3 {
+		t.Errorf("step-up rows: %d always, %d conditional; want 20 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
 	}
 }
 

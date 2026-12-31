@@ -12,7 +12,7 @@ import { ORG_CONNECTIONS_KEY } from '@/lib/connections'
 // switch is off (tokens are refused, and switching back on restores them), so
 // this is the moment to end them for good.
 //
-// Yes ends them all (step-up, audited) and then saves the switch. No saves the
+// Yes ends them all (audited, no fresh proof) and then saves the switch. No saves the
 // switch and ends nothing. Cancel sends nothing. If the disconnect fails nothing
 // is saved, so the page is left as it was and says why.
 

@@ -119,11 +119,10 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 
 ### Routes that always ask
 
-9. Twenty-three routes are wrapped in `RequireRecentAuth` in `routes.go`:
+9. Twenty routes are wrapped in `RequireRecentAuth` in `routes.go`:
    `POST /admin/users`, `POST /admin/users/{id}/password`,
    `DELETE /admin/users/{id}/passkeys/{credId}`, `DELETE /admin/users/{id}/sso-binding`,
-   `PUT /admin/users/{id}/domain-exemption`, `DELETE /admin/users/{id}/connections`,
-   `DELETE /admin/users/{id}/connections/{grantId}`, `DELETE /admin/connections`,
+   `PUT /admin/users/{id}/domain-exemption`,
    `PUT /admin/saml`, `PUT /admin/oidc`, `POST /admin/api-keys`,
    `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`,
    `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`,
@@ -131,13 +130,9 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
    `POST /me/mfa/enroll/confirm`, `POST /me/passkeys/register/start`,
    `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}` and
    `POST /me/api-keys` (all under `/api/v1`). Counted by grep of `RequireRecentAuth` in
-   `routes.go` (25 matches, two of them comments). `TestRoutes_AlwaysAskForAFreshProof`
-   probes nineteen of them with a stale session. The other four are `POST /connect/approve`
-   and the three administrator deletes of connections (`DELETE /admin/connections`,
-   `DELETE /admin/users/{id}/connections`, `DELETE /admin/users/{id}/connections/{grantId}`),
-   which `TestAdminConnections_DisconnectEveryoneFromApp`, `TestAdminConnections_DisconnectAll`
-   and `TestAdminConnections_DisconnectAPersonAndOne` probe with a `reauth_required` answer. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/routes.go#Server.connectRouter) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof) (test: backend/internal/server/handler_connect_test.go#TestConsent_StaleProofAsks) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectEveryoneFromApp) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectAll) (test: backend/internal/server/handler_admin_connections_test.go#TestAdminConnections_DisconnectAPersonAndOne)
-10. The route-policy table (`routePolicy` in `route_policy_test.go`) holds 23 `always` rows and 3
+   `routes.go` (22 matches, two of them comments). `TestRoutes_AlwaysAskForAFreshProof`
+   probes nineteen of them with a stale session. The other one is `POST /connect/approve`, which `TestConsent_StaleProofAsks` probes. The administrator's deletes of connections are not among them: they ask for no fresh proof. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/routes.go#Server.connectRouter) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof) (test: backend/internal/server/handler_connect_test.go#TestConsent_StaleProofAsks)
+10. The route-policy table (`routePolicy` in `route_policy_test.go`) holds 20 `always` rows and 3
     `conditional` rows, pinned by a count test. The router walk probes every route with
     a session whose proof is 30 minutes old (twice `RecentAuthWindow`); it fails an
     `always` row whose route does not refuse that session with `403 reauth_required`,
@@ -146,7 +141,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     `reauth_required`. Every one of them also carries `DenyMachineCredentials` (on the
     route line or on its group), and `RequireRecentAuth` refuses a machine credential by
     itself, so a route wrongly opened to keys still fails closed. Checks that run earlier
-    answer first. On the sixteen `/admin/...` always-ask routes the admin router's
+    answer first. On the thirteen `/admin/...` always-ask routes the admin router's
     `RequireRole(user.RoleAdmin)` is the router's first middleware, so an API key whose owner is
     not an administrator, and every OAuth client (it acts as a `staff` or `user` service
     user), get `403 forbidden` ("insufficient permissions"); where the route sits in a
@@ -379,19 +374,12 @@ their own entries; see [[audit]].
   is another administrator or `server unlock <email>`. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)")
 - The decision record is [[adr-0010-fresh-proof-for-credentials]].
 
-> [!question] DESIGN.md says: "Actions that only remove someone else's access never
-> ask: incident response must not wait for a prompt." The same section's list of
-> routes that always ask names "the three administrator deletes of connections
-> (`DELETE /admin/connections`, `DELETE /admin/users/{id}/connections` and
-> `DELETE /admin/users/{id}/connections/{grantId}`)", and the code wraps each of the
-> three in `RequireRecentAuth` in `routes.go`. (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (src: backend/internal/server/routes.go#Server.adminRouter)
-
 ## Tests that pin it
 
 - `backend/internal/middleware/reauth_test.go#TestRecentAuth_Window`: the window's edges and the clock skew (DB-free).
 - `backend/internal/middleware/reauth_test.go#TestRequireRecentAuth_Refusals`: the three refusals, from the middleware and the function (DB-free).
-- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 23 always, 3 conditional (DB-free).
-- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: nineteen of the twenty-three always-ask routes refuse a stale session; the other four have their own tests (rule 9).
+- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 20 always, 3 conditional (DB-free).
+- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: nineteen of the twenty always-ask routes refuse a stale session; the other one has its own test (rule 9).
 - `backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt`: enrolment is not a proof.
 - `backend/internal/server/stepup_sso_test.go#TestOIDCReauth_FreshAuthTimeProves`: a fresh provider time proves.
 - `backend/internal/server/signin_policy_fault_test.go#TestReauth_AnUnreadableSAMLSwitchIs500`: an unreadable `saml_enabled` at `POST /me/reauth` is `500 internal_error` and writes no session.
@@ -416,7 +404,5 @@ their own entries; see [[audit]].
 
 ## Open questions
 
-- Open: the DESIGN.md disagreement on the administrator's deletes of connections,
-  recorded in Security notes.
 - Open: edge case 10 (a failed `saml_enabled` read taken as off by `GET /me`, where
   `POST /me/reauth` and `PATCH /me/password` answer `500`) is pinned by no test.
