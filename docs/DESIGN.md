@@ -8316,9 +8316,9 @@ ask: incident response must not wait for a prompt.
   or updated, SAML included: a refused re-authentication writes nothing. An
   ordinary SSO sign-in is not held to this (it may be a different person
   signing in); it sets `ProvedAt` from the provider's time as above. The SAML
-  flag rides in the URL the library records in its signed tracking cookie
-  (`/saml/complete?reauth=1`), a constant and the only place the return trip
-  is decided; dropping it gives an ordinary sign-in, which is the milder check.
+  flag is recorded, with the request's ID, in the library's signed tracking
+  cookie (`/saml/complete?reauth=1`). A sign-in whose assertion does not answer
+  such a request is an ordinary sign-in, wherever the browser comes back to.
   Whether a given provider honours `prompt=login`/`ForceAuthn` and sends
   `auth_time` is **a manual pre-beta check against Microsoft Entra ID and
   Google** (the contract's release gates): an OIDC-only account on a provider
