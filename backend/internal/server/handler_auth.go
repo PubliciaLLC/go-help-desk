@@ -84,7 +84,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	u, err := s.users.VerifyPasswordForSignIn(r.Context(), body.Email, body.Password, samlOn)
+	u, err := s.users.VerifyPasswordForSignIn(r.Context(), s.signInClient(r), body.Email, body.Password, samlOn)
 	if errors.Is(err, user.ErrPasswordResetRequired) {
 		// The password was right, so this is not a failed guess: it is not
 		// counted, and it does not reset the counter either. It costs the same

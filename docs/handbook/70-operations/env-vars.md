@@ -97,7 +97,7 @@ Not applicable: environment variables are not stored. The database setting one o
 
 1. `SETUP_TOKEN` of 15 characters: refused at start; 16 characters: accepted. (test: backend/internal/config/config_test.go#TestLoad_SetupTokenMinimumLength)
 2. A host name in `TRUSTED_PROXIES`: refused at start, and the error names the entry. A trailing comma is tolerated, a bare address is a single-address prefix, and an IPv4-mapped entry or range is read as its IPv4 form. (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
-3. An IPv4-mapped `TRUSTED_PROXIES` range wider than `/96` (a prefix length under 96 on a `::ffff:` address) is refused. (src: backend/internal/config/config.go#parsePrefix)
+3. An IPv4-mapped `TRUSTED_PROXIES` range wider than `/96` (a prefix length under 96 on a `::ffff:` address) is refused. (src: backend/internal/config/config.go#PrefixList.Decode)
 
 > [!question] No test pins this.
 
@@ -267,9 +267,17 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 ### TRUSTED_PROXIES
 
 - Type comma-separated list of IP addresses and CIDR ranges. Default empty, which trusts no header. Compose default empty. (src: backend/internal/config/config.go#PrefixList) (src: docker/docker-compose.yml:172)
-- Parsed by `PrefixList.Decode`: entries are trimmed, empty entries are skipped, a bare address is a single-address prefix, an IPv4-mapped address or range is its IPv4 form, a mapped range wider than `/96` is refused, other ranges are masked, and a bad entry stops the start naming it. (src: backend/internal/config/config.go#PrefixList.Decode) (src: backend/internal/config/config.go#parsePrefix) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
+- Parsed by `PrefixList.Decode`: entries are trimmed, empty entries are skipped, a bare address is a single-address prefix, an IPv4-mapped address or range is its IPv4 form, a mapped range wider than `/96` is refused, other ranges are masked, and a bad entry stops the start naming it. (src: backend/internal/config/config.go#PrefixList.Decode) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
 - The client-address middleware is outermost on the main router and on the OAuth router. With no list it reports the connecting address and reads nothing else. When the connecting address is in the list it joins every `X-Forwarded-For` line, splits on commas, reads from the right, skips entries that are themselves listed, and takes the first that is not; an entry may carry a port or brackets; an entry that is not an address stops the walk and the connecting address wins. Only `X-Forwarded-For` is read. (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/oauth_server.go#Server.OAuthHandler) (src: backend/internal/middleware/ratelimit.go#ClientAddress) (src: backend/internal/middleware/ratelimit.go#clientFor) (test: backend/internal/middleware/clientaddress_test.go#TestClientAddress) (test: backend/internal/middleware/clientaddress_test.go#TestClientAddress_OnlyXForwardedFor) (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
 - With it empty and OAuth requests arriving from a private or loopback address while `BASE_URL` names a real host, the server sets a per-process flag that the security warning `trusted_proxies_unset` reports, and the connections start-up line says the limits count the connecting address. (src: backend/internal/server/connections.go#Server.noteUnlistedProxy) (src: backend/internal/server/connections.go#Server.LogConnectionsNotice) (test: backend/internal/server/connections_test.go#TestOAuthLimitKey_NoticesAnUnlistedProxy)
+- It also decides the address behind the sign-in share and the trusted-networks exemption ([[local-auth-and-passwords]]). Without it behind a proxy, everyone together gets one quarter of the sign-in turns.
+- What the sign-in check does with an address:
+
+| Situation | At sign-in | On saving trusted networks |
+|---|---|---|
+| The address is a proxy in `TRUSTED_PROXIES` | never exempt | allowed |
+| An unlisted address that sends `X-Forwarded-For`, `X-Real-IP` or `Forwarded` | never exempt, and raises `trusted_proxies_unset` when the address is private | `400 trusted_network_is_proxy` when the list includes it |
+| An unlisted proxy or gateway that sends no such header | cannot be recognised: listing it exempts everyone | the page shows the address and warns not to list a shared one |
 - Since 1.3.0. (doc: docs/upgrade-notes-1.3.0.md, section "Client addresses and rate limits (From 1.2; the variables are new)")
 
 ### ACTOR_RATE_LIMIT_PER_MINUTE

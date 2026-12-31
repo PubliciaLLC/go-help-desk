@@ -1239,6 +1239,11 @@ func (s *Service) ReadAllowedEmailDomains(ctx context.Context) ([]string, error)
 	return s.readList(ctx, KeyAllowedEmailDomains)
 }
 
+// ReadTrustedNetworks is the trusted_networks list as it was saved.
+func (s *Service) ReadTrustedNetworks(ctx context.Context) ([]string, error) {
+	return s.readList(ctx, KeyTrustedNetworks)
+}
+
 // SelfSignupEnabled returns whether the self-service signup page is enabled.
 func (s *Service) SelfSignupEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeySelfSignupEnabled)

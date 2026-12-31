@@ -126,7 +126,7 @@ func (l *PrefixList) Decode(value string) error {
 		if entry == "" {
 			continue
 		}
-		p, err := parsePrefix(entry)
+		p, err := ParsePrefix(entry)
 		if err != nil {
 			return fmt.Errorf("%q is not an IP address or CIDR range", entry)
 		}
@@ -136,7 +136,9 @@ func (l *PrefixList) Decode(value string) error {
 	return nil
 }
 
-func parsePrefix(s string) (netip.Prefix, error) {
+// ParsePrefix reads one entry of such a list. The trusted_networks setting reads
+// its entries with it too, so both lists spell an address the same way.
+func ParsePrefix(s string) (netip.Prefix, error) {
 	if !strings.Contains(s, "/") {
 		a, err := netip.ParseAddr(s)
 		if err != nil {

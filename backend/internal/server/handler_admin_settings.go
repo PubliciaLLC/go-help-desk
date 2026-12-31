@@ -253,9 +253,12 @@ func (s *Server) handleGetSettingsPolicy(w http.ResponseWriter, r *http.Request)
 			Usable bool   `json:"usable"`
 			Reason string `json:"reason"`
 		} `json:"connections_base_url"`
+		// Where this server sees the caller, for the trusted networks list.
+		YourAddress callerAddress `json:"your_address"`
 	}{
-		StepUp:     nonNil(admin.StepUpKeys()),
-		ServerKept: nonNil(admin.ServerKeptKeys()),
+		YourAddress: s.callerAddress(r),
+		StepUp:      nonNil(admin.StepUpKeys()),
+		ServerKept:  nonNil(admin.ServerKeptKeys()),
 		ConnectionsBaseURL: struct {
 			Usable bool   `json:"usable"`
 			Reason string `json:"reason"`
@@ -522,6 +525,7 @@ var (
 		{admin.KeyStaffEmailSLAOverride, choice},
 		{admin.KeyAttachmentAllowedTypes, allowedTypes},
 		{admin.KeyAllowedEmailDomains, allowedDomains},
+		{admin.KeyTrustedNetworks, trustedNetworks},
 	}
 )
 
@@ -615,6 +619,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// The name is printed by the email header and footer, so a long one can push
 	// an email's HTML part over the size limit.
 	if raw, ok := body[admin.KeySiteName]; ok && s.refuseSiteNameTooLongForEmail(w, r, raw) {
+		return
+	}
+
+	if s.refuseTrustedProxy(w, r, body) {
 		return
 	}
 

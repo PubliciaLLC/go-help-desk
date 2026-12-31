@@ -616,6 +616,11 @@ Code: (src: backend/internal/config/config.go#Config), (src: backend/internal/mi
 (src: backend/internal/middleware/ratelimit.go#clientFor).
 See [[env-vars]], [[configuration-loading]], [[request-lifecycle]], [[rate-limits]].
 
+### Trusted networks
+
+The `trusted_networks` setting: addresses and ranges an administrator lists, whose password sign-ins never wait for a turn. Not [[glossary#Trusted proxies]], which names reverse proxies.
+See [[local-auth-and-passwords]], [[settings-keys]].
+
 ## V
 
 ### Viewer

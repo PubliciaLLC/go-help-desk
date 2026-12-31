@@ -599,7 +599,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       title,
     }, (
       <p className="mt-1">
-        Requests to the AI assistant sign-in addresses are arriving from a private address, and{' '}
+        Sign-in requests are arriving from a private address, and{' '}
         <code className={CODE}>TRUSTED_PROXIES</code> is not set. Behind a reverse proxy that makes every visitor look
         like the proxy, so the limits on registering, signing in and refreshing count everyone together: one
         anonymous caller can use up the budget for all. Set <code className={CODE}>TRUSTED_PROXIES</code> to the

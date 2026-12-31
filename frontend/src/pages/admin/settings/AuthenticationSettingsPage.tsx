@@ -8,6 +8,7 @@ import { MFASection } from '@/pages/admin/settings/sections/MFASection'
 import { PasswordsSection } from '@/pages/admin/settings/sections/PasswordsSection'
 import { APIKeysSettingsSection } from '@/pages/admin/settings/sections/APIKeysSettingsSection'
 import { AllowedDomainsSection } from '@/pages/admin/settings/sections/AllowedDomainsSection'
+import { TrustedNetworksSection } from '@/pages/admin/settings/sections/TrustedNetworksSection'
 import { RegistrationSection } from '@/pages/admin/settings/sections/RegistrationSection'
 import { MCPSection } from '@/pages/admin/settings/sections/MCPSection'
 import { MCPConnectionsSection } from '@/pages/admin/settings/sections/MCPConnectionsSection'
@@ -31,6 +32,7 @@ export function AuthenticationSettingsPage() {
         <AllowedDomainsSection draft={draft} />
         <MFASection draft={draft} />
         <PasswordsSection draft={draft} />
+        <TrustedNetworksSection draft={draft} />
         <APIKeysSettingsSection draft={draft} />
         <RegistrationSection draft={draft} />
         <MCPSection draft={draft} />

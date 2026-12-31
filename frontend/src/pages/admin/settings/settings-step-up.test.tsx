@@ -157,6 +157,7 @@ const STEP_UP_KEYS = [
   'attachment_scan_policy', 'attachment_infected_handling',
   'saml_mfa_profile', 'oidc_mfa_profile', 'saml_sign_requests',
   'mcp_connections_enabled', 'mcp_connection_redirect_hosts',
+  'trusted_networks',
 ]
 
 // Keys that deliberately carry no lock, each with the reason. Empty today: every

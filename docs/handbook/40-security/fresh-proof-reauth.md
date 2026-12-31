@@ -62,7 +62,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 |---|---|---|
 | `sessions` | `ProvedAt` is a field of the session payload (`auth.SessionData`), so it needs no column | [[data-identity-and-sessions#sessions]] |
 | `rate_limit_counters` | `POST /me/reauth` spends the `auth:change-password:<user id>` budget on a wrong password | [[data-instance-and-misc]] |
-| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 30 step-up keys; `POST /me/reauth` and `PATCH /me/password` read `saml_enabled` | [[settings-keys]] |
+| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 31 step-up keys; `POST /me/reauth` and `PATCH /me/password` read `saml_enabled` | [[settings-keys]] |
 
 ## Rules
 

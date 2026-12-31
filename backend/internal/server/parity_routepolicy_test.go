@@ -816,7 +816,7 @@ var (
 		"PATCH /api/v1/admin/users/{id}",
 		"PATCH /api/v1/admin/webhooks/{id}",
 	}
-	// parityStepUpSettings is the thirty settings DESIGN lists as step-up writes:
+	// parityStepUpSettings is the thirty-one settings DESIGN lists as step-up writes:
 	// the twenty-five of the request policy and five more (mcp_connections_enabled, which lets
 	// people hand a credential for their account to a program,
 	// mcp_connection_redirect_hosts, which decides where an app is sent back to, and
@@ -831,6 +831,7 @@ var (
 		"audit_retention_days", "attachment_scan_policy", "attachment_infected_handling",
 		"attachment_mismatch_handling", "attachment_allowed_types",
 		"mcp_connections_enabled", "mcp_connection_redirect_hosts", "saml_mfa_profile", "oidc_mfa_profile",
+		"trusted_networks",
 		"saml_sign_requests",
 	}
 )
@@ -838,7 +839,7 @@ var (
 // stepUp: routePolicy's step-up marks held to a session whose proof is twenty
 // minutes old (admin_stale): it is told 403 reauth_required on the 21 routes that
 // always ask and on the bodies of the 3 that ask for some, and by no other row; a
-// fresh session (admin) is never told it. The 21, the 3 and the 30 settings are the
+// fresh session (admin) is never told it. The 21, the 3 and the 31 settings are the
 // literal lists above, and the rows of routePolicy and the settings policy are held
 // to them as well as the behaviour.
 func (r *rpRun) stepUp(t *testing.T) {

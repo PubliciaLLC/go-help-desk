@@ -30,7 +30,7 @@ The table itself is in [[data-instance-and-misc#settings]]. This note is the cat
 feature notes state the behaviour that uses each key.
 
 **Spec:** `DESIGN.md`, section "Settings: one table (C-04, DE-9, C-20)". That section and the code
-agree on the counts below (87 keys: 30 step-up, 3 server, 46 session, 8 route; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
+agree on the counts below (88 keys: 31 step-up, 3 server, 46 session, 8 route; the seven copy-recipient keys of 1.3.0 are session keys). DESIGN.md wins on conflict.
 
 ## Scope
 
@@ -88,21 +88,21 @@ until an administrator saves it or the setup wizard writes it (see [[setup-and-f
 
 ## Counts
 
-The 87 keys split four ways by writer. The split is the same in the code and in DESIGN.md.
+The 88 keys split four ways by writer. The split is the same in the code and in DESIGN.md.
 
 | Writer | Keys | What the class means |
 |---|---|---|
-| step-up | 30 | A session must have proved identity within `auth.RecentAuthWindow`, 15 minutes. These keys decide who may sign in, what the instance accepts or keeps, or where data or a credential may go. |
+| step-up | 31 | A session must have proved identity within `auth.RecentAuthWindow`, 15 minutes. These keys decide who may sign in, what the instance accepts or keeps, or where data or a credential may go. |
 | server | 3 | Only the server writes them. PATCH refuses them with `readonly_setting`, and the dump hides them. |
 | session | 46 | Any administrator session may write them, with no fresh proof. |
 | route | 8 | `saml_signed_required` (written by `PUT /admin/saml`), and the outgoing-mail keys (#872), written only through the store's own transaction for them; no route calls it yet. PATCH refuses them with `readonly_setting`. The dump hides six and flags the password. |
 
 The dump class is a second, separate split. Six keys are write-only secrets (dump `flag`), three
-server keys, six outgoing-mail keys and `saml_signed_required` are `hidden`, and the other 71 are `shown`.
+server keys, six outgoing-mail keys and `saml_signed_required` are `hidden`, and the other 72 are `shown`.
 
 | Writer and dump | Keys | Note |
 |---|---|---|
-| step-up, shown | 28 | |
+| step-up, shown | 29 | |
 | step-up, flag | 2 | `saml_key_pem`, `oidc_client_secret` |
 | server, hidden | 3 | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
 | session, shown | 43 | includes the seven copy-recipient keys added in 1.3.0 (below) |
@@ -221,6 +221,7 @@ Policy: (src: backend/internal/domain/admin/settings.go#settingPolicy). Validati
 | `self_signup_enabled` | boolean; turning it on is refused while email is off | `false` | step-up, shown | `Service.SelfSignupEnabled` | [[self-service-signup]] |
 | `open_registration_enabled` | boolean | `false` | step-up, shown | `Service.OpenRegistrationEnabled` | [[self-service-signup]] |
 | `allowed_email_domains` | JSON array of strings; each must be ASCII (`xn--` form for an internationalised name). A null or a value that is not an array of strings is refused (`bad_request`). A save of a non-empty list also runs the SSO guard (see below): the list applies to every SAML and OIDC sign-in, so it is refused when no active administrator would be able to sign in, and it answers a warning that names the administrators it excludes | `[]`, which is unrestricted; a stored value that is not an array of strings reads the same | step-up, shown | `Service.AllowedEmailDomains`, `Service.ReadAllowedEmailDomains` | [[self-service-signup]] |
+| `trusted_networks` | JSON array of at most 50 addresses or CIDR ranges, none wider than /8 (IPv4) or /32 (IPv6; /7 inside `fc00::/7`), else `invalid_trusted_networks`; a list holding the caller's address while that address looks like a proxy is `trusted_network_is_proxy` | `[]`, nobody exempt; an unreadable list exempts nobody | step-up, shown | `Service.ReadTrustedNetworks` at each sign-in | [[local-auth-and-passwords]] |
 | `password_rehash_grace_days` | integer 1 to 365; outside that is refused | `30` (`PasswordRehashGraceDefault`) | step-up, shown | `Service.PasswordRehashGraceDays` | [[local-auth-and-passwords]] |
 | `password_rehash_started_at` | RFC 3339 string, written once by migration 000044 with the time it ran; the PATCH refuses it | none; then no deadline and nothing is refused | server, hidden | `Service.PasswordRehashDeadline` | [[local-auth-and-passwords]] |
 
@@ -806,7 +807,7 @@ Environment variables that feed a setting: `SLA_ENABLED` pre-enables `sla_enable
 
 - **Secrets are sealed at rest.** The admin store seals each of the five secret keys (`SecretKeys()`) on every write, as an envelope under the at-rest key; an empty JSON string is stored as it is, and a write with no key to seal with is refused (`admin.ErrSecretKeyMissing`). The start-up seal reads each stored secret and writes a plaintext one left from before back as an envelope. The keys are write-only over the API and redacted in audit diffs. (src: backend/internal/database/adminstore/adminstore.go#Store.seal) (src: backend/internal/database/adminstore/adminstore.go#Store.Set) (src: backend/internal/database/atreststore/open.go#settingsLocations) (src: backend/internal/database/atreststore/open.go#Open) See [[secrets-and-crypto]].
 - **The SSO configuration is read in a session only.** A machine credential is not shown the twelve SAML and OIDC rows of the dump, nor the `saml_key_pem_set` and `oidc_client_secret_set` flags (rule 7), so the dump is no wider for a key than the dedicated SSO routes, which refuse a key. (src: backend/internal/domain/admin/settings.go#SettingPolicy.SessionRead) (spec: DESIGN.md, section "REST API") (test: backend/internal/server/handler_me_machine_test.go#TestMachineCredential_CannotSetLoginProvidersByAnyRoute)
-- **Step-up on sign-in and data-moving keys.** The 30 step-up keys include every key that decides who may sign in, the scanner address, the attachment acceptance rules, the MCP connection switch and its redirect allow-list, and audit retention (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)"). The reasons are stated in the DESIGN section and the policy comments.
+- **Step-up on sign-in and data-moving keys.** The 31 step-up keys include every key that decides who may sign in, the scanner address, the attachment acceptance rules, the MCP connection switch and its redirect allow-list, and audit retention (spec: DESIGN.md, section "Settings: one table (C-04, DE-9, C-20)"). The reasons are stated in the DESIGN section and the policy comments.
 - **Machine credentials cannot write any key.** The handler refuses them before reading the body, and the route refuses them too, with its own codes for the callers it turns away first (see Interfaces). A test sends a machine every key (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_MachineRefusedEveryKey).
 - **Fail closed on damaged values.** A damaged `ticket_scope_enforced` reads as on; a damaged `attachment_infected_handling` reads as refuse; a damaged `attachment_reputation_refresh` reads as biweekly and never as `never`; a damaged `audit_mask_requester_names` reads as `everywhere`; a damaged `saml_mfa_profile` reads as `none` and the dump reports it as `none`.
 - **Fail closed on a read fault.** The readers that answer an error rather than a default are listed in rule 20. Two of them are named here as well: `SAMLSettings`, which reads the four SAML configuration keys (`saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`) and returns an error on a read fault, so a reload keeps the SAML that is running; and the viewer snapshot, which reads the eight keys of `viewerSettings` (`server/viewer.go`), where a read fault fails the viewer build and `BuildViewer` answers `500 internal_error`. (src: backend/internal/domain/admin/service.go#Service.SAMLSettings) (src: backend/internal/server/viewer.go#viewerSettings) (src: backend/internal/middleware/viewer.go#BuildViewer)
