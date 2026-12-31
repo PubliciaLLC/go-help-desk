@@ -148,7 +148,7 @@ func TestClearFactors(t *testing.T) {
 				if tc.lockedFor > 0 {
 					until = time.Now().Add(tc.lockedFor)
 				}
-				_, err := db.SQL.Exec("UPDATE users SET mfa_failed_attempts = $2, mfa_locked_until = $3 WHERE id = $1", u.ID, tc.attempts, until)
+				_, err := db.SQL.Exec("UPDATE users SET mfa_failed_attempts = $2, mfa_locked_until = $3, mfa_lock_count = 3 WHERE id = $1", u.ID, tc.attempts, until)
 				require.NoError(t, err)
 
 				_, err = store.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
@@ -159,7 +159,9 @@ func TestClearFactors(t *testing.T) {
 				require.Zero(t, attempts, "the failure count outlived the secret it counted against")
 				require.Nil(t, locked, "the lock outlived the secret it guarded")
 
-				n, _, err := store.ClaimMFAAttempt(ctx, u.ID, user.MFAMaxFailedAttempts, user.MFALockDuration)
+				require.Zero(t, lockCount(t, db, u.ID), "the next lock would not start at the first length")
+
+				n, _, err := store.ClaimMFAAttempt(ctx, u.ID, user.MFAMaxFailedAttempts, user.MFALockDuration, user.MFAMaxLockDuration)
 				require.NoError(t, err)
 				require.EqualValues(t, 1, n, "the re-enrolment confirm was refused")
 			})

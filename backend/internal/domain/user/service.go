@@ -1625,7 +1625,12 @@ func (s *Service) AdminResetPassword(ctx context.Context, id uuid.UUID, plain st
 // and pquerna/otp accepts a +/-1 window, so three codes are live at once.
 const (
 	MFAMaxFailedAttempts = 5
-	MFALockDuration      = 15 * time.Minute
+	// The first lock. Each further one, with no correct code in between, lasts
+	// twice as long, up to MFAMaxLockDuration: 15, 30, then 60 minutes.
+	MFALockDuration = 15 * time.Minute
+	// The limit is short on purpose. Whoever knows the password can cause a
+	// lock, so this is also the longest the owner waits once that stops.
+	MFAMaxLockDuration = time.Hour
 )
 
 // MinPasswordLength is the shortest password this application will store,
@@ -1695,10 +1700,10 @@ func (e *MFALockedError) Error() string        { return ErrMFALocked.Error() }
 func (e *MFALockedError) Is(target error) bool { return target == ErrMFALocked }
 
 // mfaLocked builds that error. The end of the lock is the database's clock and
-// "now" is ours, so the answer is capped at the lock's length in case the two
-// disagree. With no end to read, the whole length is the safe answer.
+// "now" is ours, so the answer is capped at the longest lock in case the two
+// disagree. With no end to read, that length is the safe answer.
 func mfaLocked(until *time.Time) error {
-	left := MFALockDuration
+	left := MFAMaxLockDuration
 	if until != nil {
 		left = min(left, time.Until(*until))
 	}
@@ -1728,7 +1733,7 @@ func mfaLocked(until *time.Time) error {
 // — which would leave the account open to whoever already knows the password
 // until the legitimate user re-enrols.
 func (s *Service) ClaimMFAAttempt(ctx context.Context, id uuid.UUID) error {
-	attempts, lockedUntil, err := s.store.ClaimMFAAttempt(ctx, id, MFAMaxFailedAttempts, MFALockDuration)
+	attempts, lockedUntil, err := s.store.ClaimMFAAttempt(ctx, id, MFAMaxFailedAttempts, MFALockDuration, MFAMaxLockDuration)
 	if err != nil {
 		return err
 	}

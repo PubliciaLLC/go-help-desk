@@ -115,9 +115,11 @@ func TestAcceptTOTPStep_ClearsTheAttemptCount(t *testing.T) {
 	secret := f.totpSecret(owner)
 
 	for range 2 {
-		_, _, err := f.store.ClaimMFAAttempt(f.ctx, owner.ID, user.MFAMaxFailedAttempts, user.MFALockDuration)
+		_, _, err := f.store.ClaimMFAAttempt(f.ctx, owner.ID, user.MFAMaxFailedAttempts, user.MFALockDuration, user.MFAMaxLockDuration)
 		require.NoError(t, err)
 	}
+	_, err := f.tx.Exec(`UPDATE users SET mfa_lock_count = 3 WHERE id = $1`, owner.ID)
+	require.NoError(t, err)
 	ok, err := f.store.AcceptTOTPStep(f.ctx, owner.ID, secret, 100)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -126,6 +128,9 @@ func TestAcceptTOTPStep_ClearsTheAttemptCount(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, attempts)
 	require.Nil(t, locked)
+	var locks int
+	require.NoError(t, f.tx.QueryRow(`SELECT mfa_lock_count FROM users WHERE id = $1`, owner.ID).Scan(&locks))
+	require.Zero(t, locks, "the next lock would not start at the first length")
 }
 
 func TestClearFactors_ForgetsTheLastTOTPStep(t *testing.T) {
