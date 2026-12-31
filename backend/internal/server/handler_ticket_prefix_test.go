@@ -18,7 +18,7 @@ import (
 func createTicketAs(t *testing.T, h *harness, subject string) string {
 	t.Helper()
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject":     subject,
+		"subject": subject, "description": "d",
 		"category_id": h.catID.String(),
 		"priority":    "low",
 	})

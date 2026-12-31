@@ -197,7 +197,7 @@ func (s *Store) Update(ctx context.Context, t ticket.Ticket) error {
 // wildcard only; everything else is wrapped in %…% for substring matching. What
 // was typed matches literally: a "_" is not "any character".
 func searchPattern(q string) string {
-	q = likeEscaper.Replace(q)
+	q = database.EscapeLike(q)
 	upper := strings.ToUpper(strings.TrimSpace(q))
 	if len(upper) > 0 && upper[0] >= 'A' && upper[0] <= 'Z' && strings.Contains(upper, "-") {
 		return upper + "%"
@@ -1209,7 +1209,7 @@ func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time
 		}
 	}
 	if r := strings.TrimSpace(f.Requester); r != "" {
-		p.RequesterPattern = sql.NullString{String: "%" + likeEscaper.Replace(r) + "%", Valid: true}
+		p.RequesterPattern = sql.NullString{String: "%" + database.EscapeLike(r) + "%", Valid: true}
 	}
 	// The copied tickets are read only for a requester whose request takes them
 	// (relation cc or all, with a copy reach), and a guest's tickets only where a
@@ -1271,11 +1271,6 @@ func cutSnippet(s string) string {
 	}
 	return cut
 }
-
-// likeEscaper makes %, _ and the escape character itself match literally in an
-// ILIKE pattern, so searching for "50%" finds "50%" rather than everyone. The
-// same replacer the user lookup uses.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func queueName(q ticket.Queue) string {
 	switch q {

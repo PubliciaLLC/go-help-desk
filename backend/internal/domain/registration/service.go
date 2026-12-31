@@ -106,19 +106,22 @@ func NewService(store Store, users userCreator, mailer Mailer, queue notificatio
 // password, and later still with someone else's name.
 func (s *Service) Register(ctx context.Context, email string, allowedDomains []string, openReg bool) error {
 
-	// Validated before anything is stored. isEmailDomainAllowed does not
-	// inspect the address when open registration is on — it returns openReg
-	// without looking — so without this any string at all was accepted, written
-	// to pending_registrations, and became a user account on verification.
+	// Validated before anything is stored. With no domain list the address is
+	// not otherwise inspected, so without this any string at all was accepted,
+	// written to pending_registrations, and became a user account on
+	// verification.
 	email, err := user.ValidateEmail(email)
 	if err != nil {
 		return fmt.Errorf("%w: %s", ErrInvalidEmail, err)
 	}
 
-	if !isEmailDomainAllowed(email, allowedDomains, openReg) {
-		if len(allowedDomains) == 0 {
+	// An empty list leaves it to the open-registration setting; otherwise the
+	// list decides, judged the way every other sign-up path judges it.
+	if len(allowedDomains) == 0 {
+		if !openReg {
 			return ErrOpenRegistrationRequired
 		}
+	} else if !user.IsEmailDomainAllowed(email, allowedDomains) {
 		return ErrDomainNotAllowed
 	}
 
@@ -321,23 +324,4 @@ func (s *Service) find(ctx context.Context, token string) (PendingRegistration, 
 		return s.store.GetByToken(ctx, id)
 	}
 	return s.store.GetByTokenHash(ctx, auth.HashToken(strings.ToLower(token)))
-}
-
-// isEmailDomainAllowed returns true when the email domain is in allowedDomains,
-// or when allowedDomains is empty and openReg is true.
-func isEmailDomainAllowed(email string, allowed []string, openReg bool) bool {
-	if len(allowed) == 0 {
-		return openReg
-	}
-	parts := strings.SplitN(email, "@", 2)
-	if len(parts) != 2 || parts[1] == "" {
-		return false
-	}
-	domain := parts[1]
-	for _, d := range allowed {
-		if strings.ToLower(strings.TrimSpace(d)) == domain {
-			return true
-		}
-	}
-	return false
 }

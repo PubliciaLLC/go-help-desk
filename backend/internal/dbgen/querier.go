@@ -774,6 +774,10 @@ type Querier interface {
 	// first 255 characters of the value, not the whole of a long one); the exact
 	// test after it is the answer.
 	FirstHeldCustomFieldValue(ctx context.Context, arg FirstHeldCustomFieldValueParams) (string, error)
+	// The first public reply by staff at or after since: what a late SLA record
+	// missed (#1054). Staff is what the reply path counted when it was written: not
+	// a copy, and not the user role (a guest's reply has no author to join).
+	FirstStaffReplyAt(ctx context.Context, arg FirstStaffReplyAtParams) (time.Time, error)
 	GetAPIKeyByHash(ctx context.Context, hashedToken string) (ApiKey, error)
 	// The path of a node as the audit log records it: "Hardware", "Hardware › Laptop",
 	// "Hardware › Laptop › Dell". A snapshot, so an entry still reads correctly after

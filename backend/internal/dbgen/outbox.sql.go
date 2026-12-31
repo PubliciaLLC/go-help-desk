@@ -147,21 +147,28 @@ func (q *Queries) EmailOutboxHealth(ctx context.Context) (EmailOutboxHealthRow, 
 }
 
 const enqueueNotification = `-- name: EnqueueNotification :exec
-INSERT INTO notification_outbox (id, channel, event) VALUES ($1, $2, $3)
+INSERT INTO notification_outbox (id, channel, event, available_at)
+VALUES ($1, $2, $3, now() + make_interval(secs => $4::int))
 ON CONFLICT (id) DO NOTHING
 `
 
 type EnqueueNotificationParams struct {
-	ID      uuid.UUID       `json:"id"`
-	Channel string          `json:"channel"`
-	Event   json.RawMessage `json:"event"`
+	ID           uuid.UUID       `json:"id"`
+	Channel      string          `json:"channel"`
+	Event        json.RawMessage `json:"event"`
+	DelaySeconds int32           `json:"delay_seconds"`
 }
 
 // A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
 // from the fan-out row, can be re-run after a crash without queueing a hook
 // twice (#448).
 func (q *Queries) EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error {
-	_, err := q.db.ExecContext(ctx, enqueueNotification, arg.ID, arg.Channel, arg.Event)
+	_, err := q.db.ExecContext(ctx, enqueueNotification,
+		arg.ID,
+		arg.Channel,
+		arg.Event,
+		arg.DelaySeconds,
+	)
 	return err
 }
 

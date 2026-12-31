@@ -568,8 +568,12 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 	} else if body.AssigneeUserID != nil || body.AssigneeGroupID != nil {
 		patch.Assign = &ticket.Assignment{UserID: body.AssigneeUserID, GroupID: body.AssigneeGroupID}
 	}
-	if body.CategoryID != nil {
-		patch.CTI = &ticket.Classification{CategoryID: *body.CategoryID, TypeID: body.TypeID, ItemID: body.ItemID}
+	if body.CategoryID != nil || body.TypeID != nil || body.ItemID != nil {
+		patch.CTI = &ticket.Classification{TypeID: body.TypeID, ItemID: body.ItemID}
+		// Left zero without one, which ValidatePatch refuses.
+		if body.CategoryID != nil {
+			patch.CTI.CategoryID = *body.CategoryID
+		}
 	}
 	if body.Priority != nil {
 		p := ticket.Priority(*body.Priority)
@@ -1023,6 +1027,13 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
+	// Before the diff gate: with the diff off, the action alone would still say
+	// the ticket is linked to one the links list hides from this viewer.
+	entries, err = ticket.AuditEntriesFor(authmw.GetViewer(r), entries, s.canViewLinkEnd(r, ticketFrom(r)))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 
 	views := make([]ticketAuditEntryView, len(entries))
 	// Cached per request: the same actor (an assignee working a long
@@ -1098,7 +1109,18 @@ func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	links, err = ticket.LinksFor(authmw.GetViewer(r), links, func(id uuid.UUID) (bool, error) {
+	links, err = ticket.LinksFor(authmw.GetViewer(r), links, s.canViewLinkEnd(r, t))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, links)
+}
+
+// canViewLinkEnd says whether the caller may open the ticket at one end of a
+// link of t's. The links list and the audit feed both ask it.
+func (s *Server) canViewLinkEnd(r *http.Request, t ticket.Ticket) func(uuid.UUID) (bool, error) {
+	return func(id uuid.UUID) (bool, error) {
 		if id == t.ID {
 			return true, nil // the gate already let the request in
 		}
@@ -1110,12 +1132,7 @@ func (s *Server) handleListLinks(w http.ResponseWriter, r *http.Request) {
 			return false, err
 		}
 		return s.canViewTicket(r, other)
-	})
-	if err != nil {
-		handleError(w, err)
-		return
 	}
-	JSON(w, http.StatusOK, links)
 }
 
 // Routing works out who a newly created ticket may be routed to, best first:

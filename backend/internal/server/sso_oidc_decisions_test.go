@@ -774,6 +774,36 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 	})
 }
 
+// Clearing an administrator's binding does not lead to a new link: an
+// administrator is never linked by address, so the next single sign-on is
+// refused and they sign in with their password. The admin user page says so.
+func TestAdminSSOSignInAfterAClearIsRefused(t *testing.T) {
+	for _, d := range ssoDrivers {
+		t.Run(d.name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			ctx := context.Background()
+			idp := d.setup(t, h)
+
+			in := user.CreateUserInput{
+				Email: "pw-admin@test.local", DisplayName: "PW Admin", Role: user.RoleAdmin, Password: "password",
+			}
+			d.bindOwn(&in, "the-old-subject")
+			u, err := h.userSvc.Create(ctx, in)
+			require.NoError(t, err)
+
+			res, body := adminSession(t, h).send(t, http.MethodDelete, ssoBindingURL(u.ID), nil)
+			require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
+
+			got := idp.signIn(t, ssoPerson{Subject: "the-old-subject", Email: u.Email, Name: u.DisplayName})
+			require.Equal(t, codeLinkRefused, got.code(), "location: %s", got.Location)
+			after, err := h.userSvc.GetByIDAdmin(ctx, u.ID)
+			require.NoError(t, err)
+			require.Empty(t, d.own(after), "nothing was linked")
+		})
+	}
+}
+
 // auditActionsOf is the entries with this action.
 func auditActionsOf(entries []audit.Entry, action string) []audit.Entry {
 	var out []audit.Entry

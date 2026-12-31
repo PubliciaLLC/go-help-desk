@@ -33,11 +33,13 @@ const DETAILS_SEARCH_MAX_DAYS = 90
 // The 400 codes the server answers a bad date range with, on a text search.
 const DATE_RANGE_REFUSALS = ['date_range_too_long', 'invalid_date_range']
 
-// Known entity types an audit entry can name today (audit.Entry.EntityType's
-// own comment: "ticket", "user", "group", etc.) — a starting set, not an
-// enum the server enforces. The filter still accepts any string typed
-// directly; this is only what the dropdown offers.
-const ENTITY_TYPES = ['ticket', 'user', 'user_import', 'group', 'sla_policy', 'category', 'type', 'item', 'custom_field', 'oauth_client', 'webhook', 'oauth_grant', 'oauth_connections']
+// Every entity type the server writes. A kind added to a writer belongs here too:
+// the dropdown is the only way to filter by it.
+const ENTITY_TYPES = [
+  'ticket', 'user', 'user_import', 'group', 'category', 'type', 'item', 'custom_field',
+  'setting', 'api_key', 'oauth_client', 'webhook', 'email', 'email_template', 'secrets',
+  'oauth_grant', 'oauth_connections',
+]
 
 // Actions whose label is not the action's name spelled out. user_created is
 // the account a person was given (#878), on the user entity.

@@ -280,7 +280,7 @@ func TestMCPStreamable_ReportingUserCanFileButNotAssign(t *testing.T) {
 	defer cleanup()
 	c := openStream(t, h, h.asRequester)
 
-	reply := c.call(t, "create_ticket", map[string]any{"subject": "x", "category_id": h.catID.String()})
+	reply := c.call(t, "create_ticket", map[string]any{"subject": "x", "description": "d", "category_id": h.catID.String()})
 	var filed ticket.Ticket
 	require.NoError(t, json.Unmarshal([]byte(toolText(t, reply)), &filed), reply)
 	require.Equal(t, "x", filed.Subject)
@@ -310,7 +310,7 @@ func TestMCPStreamable_ActorIsTakenFromEachRequest(t *testing.T) {
 		h.authorizeHeader(t, c.header, token)
 		return c
 	}
-	args := map[string]any{"subject": "who am i", "category_id": h.catID.String()}
+	args := map[string]any{"subject": "who am i", "description": "d", "category_id": h.catID.String()}
 
 	admin := as(h.adminKey)
 	resp, body := admin.rpc(t, "initialize", initializeParams)
@@ -393,7 +393,7 @@ func TestMCPStreamable_NoCrossSiteSurface(t *testing.T) {
 		body, err := json.Marshal(map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 			"params": map[string]any{"name": "create_ticket", "arguments": map[string]any{
-				"subject": "cross-site", "category_id": h.catID.String(),
+				"subject": "cross-site", "description": "d", "category_id": h.catID.String(),
 			}},
 		})
 		require.NoError(t, err)
@@ -405,7 +405,7 @@ func TestMCPStreamable_NoCrossSiteSurface(t *testing.T) {
 
 	t.Run("a non-JSON POST from another origin runs nothing either", func(t *testing.T) {
 		before := latestTicketNumber(t, h)
-		body := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_ticket","arguments":{"subject":"cross-site","category_id":"` + h.catID.String() + `"}}}`)
+		body := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_ticket","arguments":{"subject":"cross-site","description":"d","category_id":"` + h.catID.String() + `"}}}`)
 		cross := withOrigin(&streamConn{base: c.base, url: c.url, header: c.header.Clone()}, foreignOrigin)
 		requireOriginRefused(t, cross.send(t, http.MethodPost, c.url, "text/plain", body))
 		require.Equal(t, before+1, latestTicketNumber(t, h), "only the probe may have taken a ticket number")

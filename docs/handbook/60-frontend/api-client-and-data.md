@@ -208,6 +208,7 @@ The client calls the routes of the REST API that the pages use. The routes and t
 | `removeTicketCC` | `DELETE /tickets/{id}/ccs/{ccId}` | `removeTicketCC` |
 | `redeemCCLink` | `POST /me/cc-link` | `meCCLink` |
 | `listGuestCCs` | `GET /guest/ccs` | `guestListCCs` |
+| `addGuestCC` | `POST /guest/ccs` | `guestAddCCs` |
 | `removeGuestCC` | `DELETE /guest/ccs/{ccId}` | `guestRemoveCC` |
 | `updateGroup` (with `active`) | `PATCH /admin/groups/{id}` | `updateGroup` |
 | `getSiteConfig` | `GET /site` | `getSiteConfig` |
