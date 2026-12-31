@@ -118,12 +118,6 @@ SELECT id, data FROM sessions WHERE user_id = $1 FOR UPDATE;
 -- ids it read for the account under the lock.
 DELETE FROM sessions WHERE id = ANY(sqlc.arg(ids)::text[]);
 
--- name: DeleteSessionsForUser :exec
--- Every session a user holds. Used for disable, role change, password change
--- and MFA reset — the events after which a cookie minted under the old state
--- must stop working.
-DELETE FROM sessions WHERE user_id = $1;
-
 -- name: DeleteExpiredSessions :execrows
 -- Up to batch rows, called in a loop, as DeleteExpiredRateLimits is and for the
 -- same reasons, the repeated expiry test included: a session saved again while
