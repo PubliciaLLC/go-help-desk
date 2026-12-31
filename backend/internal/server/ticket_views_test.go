@@ -110,6 +110,91 @@ func TestLinks_StaffInScopeDoNotSeeAnInvisibleOtherEnd(t *testing.T) {
 	require.Len(t, list(h.session(t, asAdmin)), 3, "an administrator is not narrowed by scope")
 }
 
+// The audit feed leaves out what the links list does, with the change details on
+// or off, for a link made or removed and from either end.
+func TestTicketAudit_StaffInScopeDoNotSeeALinkToAnInvisibleTicket(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	other, err := h.categorySvc.CreateCategory(ctx, "Elsewhere "+uuid.NewString()[:6], 9)
+	require.NoError(t, err)
+	grp, err := h.groupSvc.Create(ctx, "Scoped "+uuid.NewString()[:6], "d")
+	require.NoError(t, err)
+	require.NoError(t, h.groupSvc.AddMember(ctx, grp.ID, h.staffID))
+	require.NoError(t, h.groupSvc.AddScope(ctx, group.GroupScope{GroupID: grp.ID, CategoryID: h.catID}))
+
+	here := ticketFor(t, h, "In scope", h.userID)
+	alsoHere := ticketFor(t, h, "Also in scope", h.userID)
+	away, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+		Subject: "Out of scope", Description: "x", CategoryID: other.ID, ReporterUserID: &h.userID})
+	require.NoError(t, err)
+	adm := ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}
+	require.NoError(t, addLinkAs(h.ticketSvc, ctx, here.ID, alsoHere.ID, ticket.LinkRelatedTo, adm))
+	require.NoError(t, addLinkAs(h.ticketSvc, ctx, here.ID, away.ID, ticket.LinkParentChild, adm))
+	require.NoError(t, h.ticketSvc.RemoveLink(ctx, viewerOfActor(adm), here.ID, away.ID, ticket.LinkParentChild, adm))
+	require.NoError(t, addLinkAs(h.ticketSvc, ctx, away.ID, here.ID, ticket.LinkCausedBy, adm))
+	require.NoError(t, h.adminSvc.SetBool(ctx, adminKeyScope(), true))
+
+	feed := func(cookie string) (string, int) {
+		res := h.doSession(t, cookie, http.MethodGet, fmt.Sprintf("/api/v1/tickets/%s/audit", here.ID), nil)
+		b := readAll(t, res)
+		require.Equal(t, http.StatusOK, res.StatusCode, string(b))
+		var es []struct{ Action string }
+		require.NoError(t, json.Unmarshal(b, &es))
+		n := 0
+		for _, e := range es {
+			if e.Action == "linked" || e.Action == "unlinked" {
+				n++
+			}
+		}
+		return string(b), n
+	}
+	for _, details := range []bool{false, true} {
+		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyStaffCanViewTicketChangeHistory, details))
+		body, n := feed(h.session(t, asStaff))
+		require.Equal(t, 1, n, "details %v: only the link whose other end they may open", details)
+		require.NotContains(t, body, away.ID.String())
+		require.Equal(t, details, strings.Contains(body, alsoHere.ID.String()))
+	}
+	_, n := feed(h.session(t, asAdmin))
+	require.Equal(t, 3, n, "an administrator sees both links made and the one removed; the link from the other ticket is on that ticket's feed")
+}
+
+// A follow-up's "created" entry names its original only to somebody who may open
+// that ticket, here one outside the staff member's groups.
+func TestTicketAudit_TheOriginalOfAFollowUpFollowsScope(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	other, err := h.categorySvc.CreateCategory(ctx, "Elsewhere "+uuid.NewString()[:6], 9)
+	require.NoError(t, err)
+	original, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+		Subject: "Out of scope", Description: "x", CategoryID: other.ID, ReporterUserID: &h.userID})
+	require.NoError(t, err)
+	adm := ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}
+	require.NoError(t, h.ticketSvc.Close(ctx, original.ID, adm))
+	followUp, err := h.ticketSvc.CreateFollowUp(ctx, original.ID, "GHD", ticket.ChannelWeb, adm)
+	require.NoError(t, err)
+	// Assigned to them, so they may open the follow-up and not the original.
+	_, err = h.ticketSvc.Update(ctx, followUp.ID, ticket.Patch{Assign: &ticket.Assignment{UserID: &h.staffID}}, adm)
+	require.NoError(t, err)
+	require.NoError(t, h.adminSvc.SetBool(ctx, adminKeyScope(), true))
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyStaffCanViewTicketChangeHistory, true))
+
+	for name, tc := range map[string]struct {
+		role  who
+		named bool
+	}{"limited staff": {asStaff, false}, "administrator": {asAdmin, true}} {
+		t.Run(name, func(t *testing.T) {
+			res := h.doSession(t, h.session(t, tc.role), http.MethodGet, fmt.Sprintf("/api/v1/tickets/%s/audit", followUp.ID), nil)
+			b := readAll(t, res)
+			require.Equal(t, http.StatusOK, res.StatusCode, string(b))
+			require.Contains(t, string(b), `"created"`)
+			require.Equal(t, tc.named, strings.Contains(string(b), original.ID.String()))
+		})
+	}
+}
+
 func adminKeyScope() string { return admin.KeyTicketScopeEnforced }
 
 // ── H3.5 attachments ─────────────────────────────────────────────────────────

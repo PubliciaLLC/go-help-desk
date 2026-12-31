@@ -1051,6 +1051,9 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 			if err := st.CreateLink(ctx, link); err != nil {
 				return fmt.Errorf("linking follow-up to the closed ticket: %w", err)
 			}
+			if err := auditLink(ctx, au, actor, AuditActionLinked, link); err != nil {
+				return err
+			}
 		}
 		// A guest's first link. Created at send time, not here (#164): see
 		// hasGuestRecipient.
@@ -2740,6 +2743,9 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 			if err := st.CreateLink(ctx, link); err != nil {
 				return fmt.Errorf("creating duplicate link: %w", err)
 			}
+			if err := auditLink(ctx, au, actor, AuditActionLinked, link); err != nil {
+				return err
+			}
 			// #229: announced only when a link was made — AddLink (or an
 			// earlier ResolveAsDuplicate call) already announced the link that
 			// existed, and announcing it again on every repeat call, including
@@ -3013,7 +3019,7 @@ func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, target
 		return fmt.Errorf("%q: %w", lt, ErrInvalidLinkType)
 	}
 
-	if err := s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
+	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
@@ -3025,6 +3031,9 @@ func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, target
 		if err := st.CreateLink(ctx, link); err != nil {
 			return fmt.Errorf("creating link: %w", err)
 		}
+		if err := auditLink(ctx, au, actor, AuditActionLinked, link); err != nil {
+			return err
+		}
 		ev := raiseOn(source, actor, time.Now())
 		ev.Kinds = []notification.EventType{notification.EventTicketLinked}
 		ev.Payload = map[string]any{"target_id": targetID, "link_type": lt}
@@ -3032,6 +3041,26 @@ func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, target
 		return nil
 	}); err != nil {
 		return err
+	}
+	return nil
+}
+
+// Audit actions for a link made or removed.
+const (
+	AuditActionLinked   = "linked"
+	AuditActionUnlinked = "unlinked"
+)
+
+// auditLink records a link made or removed, on the source ticket, as the event
+// is announced there. It says which ticket and what kind of link, by id.
+func auditLink(ctx context.Context, au audit.Store, actor Actor, action string, l TicketLink) error {
+	what := map[string]any{"target_ticket_id": l.TargetTicketID, "link_type": l.LinkType}
+	before, after := map[string]any(nil), what
+	if action == AuditActionUnlinked {
+		before, after = what, nil
+	}
+	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", l.SourceTicketID, action, before, after)); err != nil {
+		return fmt.Errorf("auditing a ticket link: %w", err)
 	}
 	return nil
 }
@@ -3064,8 +3093,8 @@ func lockLinkPair(ctx context.Context, st Store, sourceID, targetID uuid.UUID) (
 }
 
 // RemoveLink deletes a directed link between two tickets and announces it as
-// ticket.unlinked on the source ticket, as ticket.linked is (#630). It writes
-// no audit entry, for symmetry with AddLink, which writes none (D41).
+// ticket.unlinked on the source ticket, as ticket.linked is (#630). Both write
+// an audit entry in the same transaction (auditLink).
 //
 // actor is who removed it; a credential with no person behind it passes an
 // Actor with a nil UserID and the event names nobody. Removing a link that is
@@ -3075,7 +3104,7 @@ func (s *Service) RemoveLink(ctx context.Context, v viewer.Viewer, sourceID, tar
 	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
 		return err
 	}
-	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
+	return s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
@@ -3086,6 +3115,10 @@ func (s *Service) RemoveLink(ctx context.Context, v viewer.Viewer, sourceID, tar
 		}
 		if !removed {
 			return nil
+		}
+		link := TicketLink{SourceTicketID: sourceID, TargetTicketID: targetID, LinkType: lt}
+		if err := auditLink(ctx, au, actor, AuditActionUnlinked, link); err != nil {
+			return err
 		}
 		ev := raiseOn(source, actor, time.Now())
 		ev.Kinds = []notification.EventType{notification.EventTicketUnlinked}

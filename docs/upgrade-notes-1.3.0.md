@@ -1806,7 +1806,7 @@ If a receiver switches on the event name and treats an unknown name as an error,
 **Other behaviour.**
 
 - Removing a link that does not exist still answers 204 and announces nothing.
-- Removing a link writes no audit entry, the same as adding one.
+- Adding and removing a link each write an audit entry (`linked`, `unlinked`) on the source ticket. Links made before the upgrade have none.
 - History and Redeliver list and replay the new names. A hook that no longer lists `ticket.followed` or `ticket.unfollowed` by name is refused a replay (`409 webhook_not_subscribed`), even if it is on "All events".
 - Chat and Jira messages are headed "Unlinked from ...", "Attachment added", "Ticket followed" and "Ticket unfollowed". They name no file and no person.
 - The new names are in the `WebhookEvent` enum in `docs/api/openapi.yaml`.

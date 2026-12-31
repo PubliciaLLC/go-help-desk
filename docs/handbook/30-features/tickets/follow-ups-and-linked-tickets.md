@@ -227,7 +227,7 @@ does not change follow-up (rule 25).
 - A follow-up writes the new ticket's `created` audit entry with `follow_up_of` set to the closed ticket. (src: backend/internal/domain/ticket/service.go#Service.create)
 - When routing assigns the new ticket, the create also writes an audit entry `assigned` with no actor, and raises `ticket.assigned` (with `RoutedAssignment` set) in the same transaction. (src: backend/internal/domain/ticket/service.go#Service.create)
 - A follow-up raises `ticket.created` on the new ticket with the `FollowUp` flag, and `ticket.linked` on the original, with `link_type` `parent_child` and the new ticket as the target. Both are raised in the create transaction. (src: backend/internal/domain/ticket/service.go#Service.create) (src: backend/internal/domain/notification/notification.go#Event)
-- `AddLink` and `RemoveLink` write no audit entry. Their change is recorded by the `ticket.linked` and `ticket.unlinked` events only. (src: backend/internal/domain/ticket/service.go#Service.AddLink)
+- Every link made or removed writes a `linked` or `unlinked` audit entry on the source ticket, with `target_ticket_id` and `link_type`, in the same transaction: `AddLink`, `RemoveLink`, `ResolveAsDuplicate` when it makes the link, and a follow-up (whose source is the closed ticket). The ticket feed leaves out an entry whose other ticket the viewer may not open. (`TestLinks_AreAudited` and `TestAuditEntriesFor_FollowsTheLinksList` in the ticket package's tests, not yet at verified_at.) (src: backend/internal/domain/ticket/service.go#Service.AddLink)
 - The event delivery path is [[events-and-outbox]].
 
 ## Security notes
@@ -276,6 +276,4 @@ does not change follow-up (rule 25).
 > [!question] Migration 000064 marks every existing `parent_child` link between two tickets of one requester, whether or not it was made by the follow-up action or the parent is Closed. So a hand-made link made before 1.3.0 between one requester's own tickets counts as that requester's one follow-up. DESIGN.md says the backfill is meant to keep real follow-ups counting. Is the wider match intended? (src: backend/internal/database/migrations/000064_ticket_links_follow_up.up.sql:1)
 
 > [!question] A link is directional and the reverse pair is accepted. Nothing in the code or the schema refuses `A → B` and `B → A` with the same type. Should the reverse pair of a symmetric type such as `related_to` be refused? (src: backend/internal/database/migrations/000001_init.up.sql:150)
-
-> [!question] Adding and removing links writes no audit entry. The change is in the event stream only. Is that intended, given that status and assignment changes are audited? (src: backend/internal/domain/ticket/service.go#Service.AddLink)
 
