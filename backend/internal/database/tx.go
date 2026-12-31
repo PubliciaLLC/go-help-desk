@@ -49,7 +49,7 @@ func InSnapshot(ctx context.Context, db *sql.DB, q *dbgen.Queries, fn func(q *db
 	if db == nil {
 		return fn(q)
 	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("beginning snapshot: %w", err)
 	}

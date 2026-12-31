@@ -1094,6 +1094,7 @@ WHERE
       AND NOT $2::bool
       AND (
         t.reporter_user_id = $4::uuid
+        OR EXISTS (SELECT 1 FROM ticket_ccs x WHERE x.ticket_id = t.id AND x.user_id = $4::uuid)
         OR t.assignee_user_id = $4::uuid
         OR t.assignee_group_id = ANY($6::uuid[])
         OR t.category_id = ANY($7::uuid[])
@@ -1204,6 +1205,7 @@ WHERE
       AND NOT $2::bool
       AND (
         t.reporter_user_id = $4::uuid
+        OR EXISTS (SELECT 1 FROM ticket_ccs x WHERE x.ticket_id = t.id AND x.user_id = $4::uuid)
         OR t.assignee_user_id = $4::uuid
         OR t.assignee_group_id = ANY($6::uuid[])
         OR t.category_id = ANY($7::uuid[])
@@ -1308,6 +1310,7 @@ WHERE
       AND NOT $3::bool
       AND (
         t.reporter_user_id = $5::uuid
+        OR EXISTS (SELECT 1 FROM ticket_ccs x WHERE x.ticket_id = t.id AND x.user_id = $5::uuid)
         OR t.assignee_user_id = $5::uuid
         OR t.assignee_group_id = ANY($7::uuid[])
         OR t.category_id = ANY($8::uuid[])
@@ -1409,6 +1412,7 @@ WHERE
       AND NOT $2::bool
       AND (
         t.reporter_user_id = $4::uuid
+        OR EXISTS (SELECT 1 FROM ticket_ccs x WHERE x.ticket_id = t.id AND x.user_id = $4::uuid)
         OR t.assignee_user_id = $4::uuid
         OR t.assignee_group_id = ANY($6::uuid[])
         OR t.category_id = ANY($7::uuid[])
@@ -1507,6 +1511,7 @@ WHERE
       AND NOT $2::bool
       AND (
         t.reporter_user_id = $4::uuid
+        OR EXISTS (SELECT 1 FROM ticket_ccs x WHERE x.ticket_id = t.id AND x.user_id = $4::uuid)
         OR t.assignee_user_id = $4::uuid
         OR t.assignee_group_id = ANY($6::uuid[])
         OR t.category_id = ANY($7::uuid[])
@@ -1609,6 +1614,7 @@ WITH w AS (
       AND NOT $5::bool
       AND (
         t.reporter_user_id = $7::uuid
+        OR EXISTS (SELECT 1 FROM ticket_ccs x WHERE x.ticket_id = t.id AND x.user_id = $7::uuid)
         OR t.assignee_user_id = $7::uuid
         OR t.assignee_group_id = ANY($9::uuid[])
         OR t.category_id = ANY($10::uuid[])
@@ -1657,6 +1663,7 @@ WITH w AS (
       AND NOT $5::bool
       AND (
         t.reporter_user_id = $7::uuid
+        OR EXISTS (SELECT 1 FROM ticket_ccs x WHERE x.ticket_id = t.id AND x.user_id = $7::uuid)
         OR t.assignee_user_id = $7::uuid
         OR t.assignee_group_id = ANY($9::uuid[])
         OR t.category_id = ANY($10::uuid[])

@@ -1517,7 +1517,7 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 	// the server can tell that apart from a download. What stops that is not
 	// writing it, which is what the frontend test is for.
 	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" && dest != "empty" {
-		Error(w, http.StatusForbidden, "not_downloadable",
+		Error(w, http.StatusForbidden, "forbidden",
 			"attachments can only be downloaded, not rendered in the page")
 		return
 	}

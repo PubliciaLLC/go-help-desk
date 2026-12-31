@@ -101,6 +101,7 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 		f.ActorID = v.UserID
 		f.Visibility = vis
 		f.IncludeInternal = v.IsStaff()
+		f.Copies, f.Relation = v.CopyReach, ticket.RelationAll
 		if err := f.AllowedForViewer(v); err != nil {
 			fail(err)
 			return
