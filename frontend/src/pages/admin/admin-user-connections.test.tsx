@@ -8,9 +8,8 @@ import type { AdminConnectionView } from '@/api/types'
 
 // Admin -> Users -> a person -> Connected apps: the person's connections,
 // with each app's software id and version, a way to see what one did, and
-// Disconnect one / all. Every delete is step-up: the API client's interceptor
-// asks for the proof (reauth_required) and sends the call again; a proof that
-// does not come leaves the dialog open with the server's reason.
+// Disconnect one / all. No delete asks for a fresh proof. A delete
+// the server refuses leaves the dialog open with its reason.
 
 const USER = '33333333-3333-4333-8333-333333333333'
 const G1 = '11111111-1111-4111-8111-111111111111'
@@ -129,16 +128,16 @@ describe('Disconnect', () => {
     expect(c.getByText('Inspector')).toBeTruthy()
   })
 
-  it('a refused proof leaves the dialog open with the reason, and the connection in place', async () => {
+  it('a refused delete leaves the dialog open with the reason, and the connection in place', async () => {
     vi.spyOn(api, 'delete').mockRejectedValue(Object.assign(new Error('x'), {
-      isAxiosError: true, response: { status: 403, data: { error: { code: 'reauth_required', message: 'Confirm it is you first.' } } },
+      isAxiosError: true, response: { status: 500, data: { error: { code: 'internal_error', message: 'Something went wrong.' } } },
     }))
     renderWithQuery(<UserDetailPage />)
     const c = within(await card())
     await userEvent.click(await c.findByRole('button', { name: 'Disconnect Claude' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('Confirm it is you first.')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Something went wrong.')
     expect(c.getByText('Claude')).toBeTruthy()
   })
 

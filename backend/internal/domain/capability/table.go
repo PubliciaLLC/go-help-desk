@@ -294,7 +294,7 @@ func buildTable() map[Cap][6]Rule {
 			no, no, sessSet(connectionsOn), sessSet(connectionsOn), sessSet(connectionsOn), sessSet(connectionsOn)),
 		AccountConnections: row("", "a person lists and ends their own connections; a key that could would end the connection it is running as, so it is a session action, and it works while connections are off (ending access); no MCP tool",
 			no, no, sess, sess, sess, sess),
-		AdminConnections: row("", "the administrator's view of every connection and the deletes of them (behind step-up): a key that could list them would map who has connected what, so it is a session action; no MCP tool",
+		AdminConnections: row("", "the administrator's view of every connection and the deletes of them (no fresh proof: they only take access away): a key that could list them would map who has connected what, so it is a session action; no MCP tool",
 			no, no, no, no, no, sess),
 	}
 }

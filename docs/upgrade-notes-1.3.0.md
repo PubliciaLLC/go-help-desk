@@ -121,7 +121,7 @@ Reading with the right scope is unchanged for every route in this list. Where a 
 
 A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. These actions now ask for a proof of identity from the **last 15 minutes**, a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider, otherwise `403 reauth_required` ("Confirm it's you to continue."). The web app shows a "Confirm it's you" dialog and sends the action again by itself (after single sign-on, the person returns to the page and presses the button again). Actions that only take access away from someone else (revoking a key, disabling an account) never ask.
 
-**Twenty-three routes always ask:**
+**Twenty routes always ask:**
 
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
@@ -131,7 +131,7 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
 - `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm` (authenticator app, start and confirm);
 - `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}`;
-- `POST /connect/approve` (allow an AI assistant to act as you: see *MCP connections*), and the three administrator deletes of connections, `DELETE /admin/connections`, `DELETE /admin/users/{id}/connections` and `DELETE /admin/users/{id}/connections/{grantId}`.
+- `POST /connect/approve` (allow an AI assistant to act as you: see *MCP connections*). Disconnecting apps never asks, for yourself or for others.
 
 **Three ask for some bodies:**
 
@@ -541,7 +541,7 @@ These must be released together, in this order, and never apart: migration 00007
 
 - `POST /api/v1/auth/saml/relink` (session only, no body: links the single sign-on identity a SAML sign-in parked for an administrator who has a help desk password, once they have signed in locally) and the login page's `/login?sso_step=saml_relink`.
 - **Account → Connected apps** lists each connection (app, where it returns, Read only or Read and write, last used, expiry) with **Disconnect** and **Disconnect all apps**, the MCP address to give an assistant, and the line "Never paste your browser session into a tool".
-- **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are step-up and audited.
+- **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are audited.
 - `GET /me` gains `connections_enabled` and `mcp_url` (sessions only). `GET /admin/security-warnings` gains `mcp_connections_need_https` and `trusted_proxies_unset`. `GET /admin/settings/policy` gains `connections_base_url`.
 - The OAuth endpoints are `GET /.well-known/oauth-protected-resource[/mcp[/ | /sse]]`, `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`; the consent page is `/connect` and its three routes `POST /api/v1/connect/request`, `/approve` and `/deny` take the request's handle in the JSON body, never in a path. They are in the OpenAPI document under the tag **MCP connections**.
 - (Beta only) The answer to `POST /api/v1/connect/request` no longer has `default_scopes`. The consent page never used it: it decides what is ticked from `you.role`.

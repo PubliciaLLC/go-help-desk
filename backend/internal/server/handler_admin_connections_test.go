@@ -18,8 +18,8 @@ import (
 
 // The administrator's view of every connection: list them, by app or by
 // person, and end them: one, a person's, everyone's from one app, all. Session
-// only for the reason the person's own are, and every delete asks for a fresh
-// proof and is audited with the administrator as the actor.
+// only for the reason the person's own are, and every delete works without a
+// fresh proof and is audited with the administrator as the actor.
 
 const adminConnections = "/api/v1/admin/connections"
 
@@ -166,7 +166,7 @@ func firstNamed(gs []adminGrant, name string) adminGrant {
 
 // Everyone from one app: one audit entry per connection, written in the same
 // transaction, with the administrator as the actor and the reason admin_app. It
-// asks for a fresh proof.
+// never asks for a fresh proof.
 func TestAdminConnections_DisconnectEveryoneFromApp(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
@@ -175,13 +175,6 @@ func TestAdminConnections_DisconnectEveryoneFromApp(t *testing.T) {
 
 	stale, _ := h.staleSessionFor(t, authSessionOf(h.adminID, user.RoleAdmin))
 	res, b := stale.send(t, http.MethodDelete, path, nil)
-	require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
-	require.Equal(t, "reauth_required", errCode(t, b))
-	all, _ := h.adminList(t, adminConnections)
-	require.Len(t, all, 5, "a stale session ended nothing")
-
-	res = h.doSession(t, h.session(t, asAdmin), http.MethodDelete, path, nil)
-	b = readAll(t, res)
 	require.Equal(t, http.StatusOK, res.StatusCode, string(b))
 	require.JSONEq(t, `{"revoked": 3}`, string(b))
 
@@ -204,11 +197,6 @@ func TestAdminConnections_DisconnectAll(t *testing.T) {
 
 	stale, _ := h.staleSessionFor(t, authSessionOf(h.adminID, user.RoleAdmin))
 	res, b := stale.send(t, http.MethodDelete, adminConnections, nil)
-	require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
-	require.Equal(t, "reauth_required", errCode(t, b))
-
-	res = h.doSession(t, h.session(t, asAdmin), http.MethodDelete, adminConnections, nil)
-	b = readAll(t, res)
 	require.Equal(t, http.StatusOK, res.StatusCode, string(b))
 	require.JSONEq(t, `{"revoked": 5}`, string(b))
 	left, _ := h.adminList(t, adminConnections)
@@ -230,26 +218,20 @@ func TestAdminConnections_DisconnectAPersonAndOne(t *testing.T) {
 	mine := h.grantIDs(t, h.staffID)
 	require.Len(t, mine, 2)
 
-	// One of theirs: asks for a fresh proof; the path names the person, so a
+	// One of theirs, with no fresh proof; the path names the person, so a
 	// connection that is somebody else's is not found.
 	stale, _ := h.staleSessionFor(t, authSessionOf(h.adminID, user.RoleAdmin))
-	res, b := stale.send(t, http.MethodDelete, person+"/"+mine[0].String(), nil)
-	require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
-	require.Equal(t, "reauth_required", errCode(t, b))
 
 	requesters := h.grantIDs(t, h.userID)
-	res = h.doSession(t, h.session(t, asAdmin), http.MethodDelete, person+"/"+requesters[0].String(), nil)
+	res := h.doSession(t, h.session(t, asAdmin), http.MethodDelete, person+"/"+requesters[0].String(), nil)
 	require.Equal(t, http.StatusNotFound, res.StatusCode, "the connection is the requester's, not the staff member's")
-	res = h.doSession(t, h.session(t, asAdmin), http.MethodDelete, person+"/"+mine[0].String(), nil)
-	require.Equal(t, http.StatusNoContent, res.StatusCode, string(readAll(t, res)))
+	res, b := stale.send(t, http.MethodDelete, person+"/"+mine[0].String(), nil)
+	require.Equal(t, http.StatusNoContent, res.StatusCode, string(b))
 	require.Len(t, h.grantIDs(t, h.staffID), 1)
 	require.Equal(t, 1, h.revokedEntries(t, "admin"), "audited as an administrator's act")
 
 	// All of theirs: the same, and only theirs.
 	res, b = stale.send(t, http.MethodDelete, person, nil)
-	require.Equal(t, http.StatusForbidden, res.StatusCode, string(b))
-	res = h.doSession(t, h.session(t, asAdmin), http.MethodDelete, person, nil)
-	b = readAll(t, res)
 	require.Equal(t, http.StatusOK, res.StatusCode, string(b))
 	require.JSONEq(t, `{"revoked": 1}`, string(b))
 	require.Empty(t, h.grantIDs(t, h.staffID))

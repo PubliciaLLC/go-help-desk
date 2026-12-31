@@ -259,7 +259,7 @@ need every route, so they close the final gate, not this one.
 Rows that pass after M6:
 
 - `TestParityCallers_AreWhoTheTableDeclares`, `TestParityMatrix_RESTPlanShape` and `TestParityGuard` (M8): they call helpers in `parity_harness_test.go`, which uses `domain/customfield`.
-- `TestRoutePolicy_StepUpCounts` (M9): it wants exactly 23 routes that always ask for a fresh proof and 3 that ask for some bodies; the test's own comment says four of the 23 are connection routes (approving a connection and the administrator's three deletes of connections), which M9 builds, and the other two newest are the clearing of an account's SSO binding and an account's exemption from the allowed-domain list.
+- `TestRoutePolicy_StepUpCounts` (M9): it wants exactly 20 routes that always ask for a fresh proof and 3 that ask for some bodies; the test's own comment says one of the 20 is a connection route (approving a connection), which M9 builds, and the two newest are the clearing of an account's SSO binding and an account's exemption from the allowed-domain list.
 - `TestRoutes_AlwaysAskForAFreshProof` (M9): it opens the server harness.
 
 `TestRoutePolicy_EveryMachineRouteIsListed` and `TestCapability_EveryRouteHasACap` check both
