@@ -77,7 +77,7 @@ The package owns ticket tags: a label with a globally unique, lower-case name th
 5. Resolve when the lookup fails with an error that is not `ErrNotFound`: that error is returned and `Create` is not called. (test: backend/internal/domain/tag/service_test.go#TestResolve_LookupAndCreate)
 6. Eight callers resolve one new name at once: all of them get the same tag and none sees an error. The test is a smoke test; the interleaving is likely but not forced. (test: backend/internal/database/tagstore/race_test.go#TestResolve_ConcurrentNewNameBothGetTheSameTag)
 7. A search prefix that is not valid UTF-8 still searches. (test: backend/internal/domain/tag/service_test.go#TestSearch_InvalidUTF8StillSearches)
-8. A search prefix containing `%`, `_` or `\`: matched as that character (Rule 7).
+8. A search prefix containing `%`, `_` or `\`: matched as that character (Rule 7). (src: backend/internal/database/tagstore/tagstore.go#Store.Search)
 
 ## Flows
 
