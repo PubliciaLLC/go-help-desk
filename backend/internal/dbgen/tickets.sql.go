@@ -625,15 +625,6 @@ func (q *Queries) CreateTicketLink(ctx context.Context, arg CreateTicketLinkPara
 	return err
 }
 
-const deleteAttachment = `-- name: DeleteAttachment :exec
-DELETE FROM attachments WHERE id = $1
-`
-
-func (q *Queries) DeleteAttachment(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, deleteAttachment, id)
-	return err
-}
-
 const deleteTicketLink = `-- name: DeleteTicketLink :execrows
 DELETE FROM ticket_links
 WHERE source_ticket_id = $1 AND target_ticket_id = $2 AND link_type = $3

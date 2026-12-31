@@ -25,7 +25,7 @@ import (
 func TestPlacementNames(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
 	ts := ticketstore.New(q)
@@ -46,7 +46,7 @@ func TestPlacementNames(t *testing.T) {
 	gone := user.User{ID: uuid.New(), Email: "placement-gone-" + suffix + "@test.local", DisplayName: "Former Person",
 		Role: user.RoleStaff, CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, userstore.New(q).Create(ctx, gone))
-	require.NoError(t, userstore.New(q).SoftDelete(ctx, gone.ID))
+	testutil.SoftDeleteUser(t, tx, gone.ID)
 
 	cases := []struct {
 		name string

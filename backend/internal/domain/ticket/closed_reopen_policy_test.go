@@ -264,7 +264,7 @@ func TestForceReopen_IsRecordedAsForced(t *testing.T) {
 	require.NotEmpty(t, ev.GuestToken, "the reopen mail carries a link, as Reopen always did")
 
 	// And it is an ordinary open ticket again: the guest writes.
-	_, err = h.svc.TicketForGuestWrite(context.Background(), ev.GuestToken)
+	_, err = h.svc.GuestLinkForWrite(context.Background(), ev.GuestToken)
 	require.NoError(t, err)
 	_, err = h.svc.AddGuestReply(context.Background(), tk.ID, "thanks", ticket.TextFormatPlain, 7, h.newStatus.ID)
 	require.NoError(t, err)

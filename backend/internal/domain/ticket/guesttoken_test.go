@@ -35,14 +35,14 @@ func TestGuestToken_ReachesItsOwnTicketAndNoOther(t *testing.T) {
 	h := newHarness(t)
 	tk, token := guestTicket(t, h)
 
-	got, err := h.svc.TicketForGuestToken(context.Background(), token)
+	got, err := h.svc.GuestLinkForToken(context.Background(), token)
 	require.NoError(t, err)
-	require.Equal(t, tk.ID, got.ID)
+	require.Equal(t, tk.ID, got.Ticket.ID)
 
-	_, err = h.svc.TicketForGuestToken(context.Background(), token+"x")
+	_, err = h.svc.GuestLinkForToken(context.Background(), token+"x")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound)
 
-	_, err = h.svc.TicketForGuestToken(context.Background(), "")
+	_, err = h.svc.GuestLinkForToken(context.Background(), "")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound)
 }
 
@@ -95,9 +95,9 @@ func TestGuestToken_RotatesOnlyOnWhatTheGuestIsTold(t *testing.T) {
 		require.NotEqual(t, first, ev.GuestToken, "the link must change")
 		require.Equal(t, 1, h.store.guestTokenCount(tk.ID), "rotation replaces, it does not accumulate")
 
-		_, err = h.svc.TicketForGuestToken(context.Background(), first)
+		_, err = h.svc.GuestLinkForToken(context.Background(), first)
 		require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "no grace period")
-		_, err = h.svc.TicketForGuestToken(context.Background(), ev.GuestToken)
+		_, err = h.svc.GuestLinkForToken(context.Background(), ev.GuestToken)
 		require.NoError(t, err)
 	})
 
@@ -113,7 +113,7 @@ func TestGuestToken_RotatesOnlyOnWhatTheGuestIsTold(t *testing.T) {
 		require.Empty(t, ev.GuestToken, "an internal note must mint nothing")
 		require.Empty(t, ev.Recipient, "and must reach nobody")
 
-		_, err = h.svc.TicketForGuestToken(context.Background(), first)
+		_, err = h.svc.GuestLinkForToken(context.Background(), first)
 		require.NoError(t, err, "the guest's existing link must keep working")
 	})
 
@@ -147,7 +147,7 @@ func TestGuestToken_RotatesOnlyOnWhatTheGuestIsTold(t *testing.T) {
 		_, err := h.svc.Assign(context.Background(), tk.ID, &assignee, nil, staff)
 		require.NoError(t, err)
 
-		_, err = h.svc.TicketForGuestToken(context.Background(), first)
+		_, err = h.svc.GuestLinkForToken(context.Background(), first)
 		require.NoError(t, err, "internal bookkeeping must not lock the guest out")
 	})
 }
@@ -169,9 +169,9 @@ func TestGuestToken_ClosingKeepsTheLinkForReading(t *testing.T) {
 	require.NoError(t, h.svc.Close(context.Background(), tk.ID, staff))
 	require.Equal(t, 1, h.store.guestTokenCount(tk.ID), "closing neither deletes nor replaces the token")
 
-	got, err := h.svc.TicketForGuestToken(context.Background(), first)
+	got, err := h.svc.GuestLinkForToken(context.Background(), first)
 	require.NoError(t, err, "the link sent before the close must still read the ticket")
-	require.Equal(t, tk.ID, got.ID)
+	require.Equal(t, tk.ID, got.Ticket.ID)
 }
 
 // A closed ticket is readable through its link and writable through none: the
@@ -183,18 +183,18 @@ func TestGuestToken_ClosedIsReadableAndNeverWritable(t *testing.T) {
 	tk, token := guestTicket(t, h)
 	ctx := context.Background()
 
-	_, err := h.svc.TicketForGuestWrite(ctx, token)
+	_, err := h.svc.GuestLinkForWrite(ctx, token)
 	require.NoError(t, err, "while the ticket is open the same link writes")
 
 	require.NoError(t, h.svc.Close(ctx, tk.ID, staff))
 
-	_, err = h.svc.TicketForGuestToken(ctx, token)
+	_, err = h.svc.GuestLinkForToken(ctx, token)
 	require.NoError(t, err, "closed: read")
-	_, err = h.svc.TicketForGuestWrite(ctx, token)
+	_, err = h.svc.GuestLinkForWrite(ctx, token)
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "closed: no write")
-	_, err = h.svc.TicketForGuestWrite(ctx, token+"x")
+	_, err = h.svc.GuestLinkForWrite(ctx, token+"x")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound)
-	_, err = h.svc.TicketForGuestToken(ctx, token+"x")
+	_, err = h.svc.GuestLinkForToken(ctx, token+"x")
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "a wrong token reads nothing on a closed ticket either")
 }
 
@@ -218,10 +218,10 @@ func TestGuestToken_AutoCloseKeepsTheLinkForReading(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 
-	got, err := h.svc.TicketForGuestToken(ctx, resolved)
+	got, err := h.svc.GuestLinkForToken(ctx, resolved)
 	require.NoError(t, err, "auto-close must not revoke the link the guest was last sent")
-	require.Equal(t, tk.ID, got.ID)
-	_, err = h.svc.TicketForGuestWrite(ctx, resolved)
+	require.Equal(t, tk.ID, got.Ticket.ID)
+	_, err = h.svc.GuestLinkForWrite(ctx, resolved)
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound)
 }
 
@@ -335,7 +335,7 @@ func TestGuestToken_SurvivesEveryReplyThatMailsNothing(t *testing.T) {
 		_, err := h.svc.AddGuestReply(context.Background(), tk.ID, "still broken", ticket.TextFormatPlain, 7, h.newStatus.ID)
 		require.NoError(t, err)
 
-		_, err = h.svc.TicketForGuestToken(context.Background(), token)
+		_, err = h.svc.GuestLinkForToken(context.Background(), token)
 		require.NoError(t, err, "a guest must not lose their link by using it")
 		require.Equal(t, 1, h.store.guestTokenCount(tk.ID))
 	})
@@ -348,7 +348,7 @@ func TestGuestToken_SurvivesEveryReplyThatMailsNothing(t *testing.T) {
 			false, false, "", staff, 7, h.newStatus.ID)
 		require.NoError(t, err)
 
-		_, err = h.svc.TicketForGuestToken(context.Background(), token)
+		_, err = h.svc.GuestLinkForToken(context.Background(), token)
 		require.NoError(t, err, "nothing was mailed, so nothing may be replaced")
 	})
 
@@ -360,7 +360,7 @@ func TestGuestToken_SurvivesEveryReplyThatMailsNothing(t *testing.T) {
 			true, false, "", staff, 7, h.newStatus.ID)
 		require.NoError(t, err)
 
-		_, err = h.svc.TicketForGuestToken(context.Background(), token)
+		_, err = h.svc.GuestLinkForToken(context.Background(), token)
 		require.NoError(t, err)
 	})
 }
@@ -405,7 +405,7 @@ func TestGuestToken_StatusChangeToClosedChangesNothing(t *testing.T) {
 		"closing must not mail a link to a ticket that accepts nothing")
 	require.Equal(t, 1, h.store.guestTokenCount(tk.ID),
 		"and must neither remove nor add a token")
-	_, err = h.svc.TicketForGuestToken(context.Background(), first)
+	_, err = h.svc.GuestLinkForToken(context.Background(), first)
 	require.NoError(t, err, "the guest's link keeps reading the archive")
 }
 
@@ -487,11 +487,11 @@ func TestGuestLink_IssueOnAClosedTicketAddsAReadLinkAndKeepsTheOthers(t *testing
 	require.Equal(t, "guest@example.test", ev.Recipient)
 
 	require.Equal(t, 2, h.store.guestTokenCount(tk.ID), "added, not rotated")
-	_, err = h.svc.TicketForGuestToken(ctx, first)
+	_, err = h.svc.GuestLinkForToken(ctx, first)
 	require.NoError(t, err, "the link the guest already holds keeps working")
-	_, err = h.svc.TicketForGuestToken(ctx, ev.GuestToken)
+	_, err = h.svc.GuestLinkForToken(ctx, ev.GuestToken)
 	require.NoError(t, err, "the new link reads")
-	_, err = h.svc.TicketForGuestWrite(ctx, ev.GuestToken)
+	_, err = h.svc.GuestLinkForWrite(ctx, ev.GuestToken)
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound,
 		"a link minted for a closed ticket must grant nothing but a read")
 }
@@ -522,9 +522,9 @@ func TestGuestLink_ReplyThenCloseDeliversAWorkingLink(t *testing.T) {
 	require.True(t, ok, "#346 sent nothing here: the guest never heard about the answer")
 	require.NotEmpty(t, sent.GuestToken)
 
-	got, err := h.svc.TicketForGuestToken(ctx, sent.GuestToken)
+	got, err := h.svc.GuestLinkForToken(ctx, sent.GuestToken)
 	require.NoError(t, err, "and the link in the mail must open the thread")
-	require.Equal(t, tk.ID, got.ID)
+	require.Equal(t, tk.ID, got.Ticket.ID)
 }
 
 // "Existing link" has no meaning when none exists — the ticket never had one,
@@ -538,16 +538,16 @@ func TestGuestLink_ClosedTicketWithNoLiveLinkGetsANewReadOnlyOne(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, h.svc.Close(ctx, tk.ID, staff))
 	h.store.expireGuestTokens(tk.ID)
-	_, err := h.svc.TicketForGuestToken(ctx, first)
+	_, err := h.svc.GuestLinkForToken(ctx, first)
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "precondition: the old link has expired")
 
 	ev, ok, err := h.svc.IssueGuestLink(ctx,
 		notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID, GuestLink: true})
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = h.svc.TicketForGuestToken(ctx, ev.GuestToken)
+	_, err = h.svc.GuestLinkForToken(ctx, ev.GuestToken)
 	require.NoError(t, err)
-	_, err = h.svc.TicketForGuestWrite(ctx, ev.GuestToken)
+	_, err = h.svc.GuestLinkForWrite(ctx, ev.GuestToken)
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound)
 	require.WithinDuration(t, time.Now().Add(ticket.GuestTokenTTL), h.store.latestGuestTokenExpiry(tk.ID), time.Minute)
 }
@@ -563,9 +563,9 @@ func TestGuestLink_IssueOnAnOpenTicketStillRotates(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, 1, h.store.guestTokenCount(tk.ID))
-	_, err = h.svc.TicketForGuestToken(ctx, first)
+	_, err = h.svc.GuestLinkForToken(ctx, first)
 	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound)
-	_, err = h.svc.TicketForGuestWrite(ctx, ev.GuestToken)
+	_, err = h.svc.GuestLinkForWrite(ctx, ev.GuestToken)
 	require.NoError(t, err, "an open ticket's link writes")
 }
 
@@ -588,8 +588,7 @@ func mintCCLink(t *testing.T, h *harness, ticketID, ccID uuid.UUID) string {
 }
 
 // A CC's own link resolves to its ticket and names the copy row it belongs to.
-// The guest's link names none. A guest-only caller (TicketForGuestToken) still
-// refuses a CC's link, so no existing caller gains a CC's powers.
+// The guest's link names none.
 func TestGuestLinkForToken_ReportsTheCCRow(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -605,9 +604,6 @@ func TestGuestLinkForToken_ReportsTheCCRow(t *testing.T) {
 	guestLink, err := h.svc.GuestLinkForToken(ctx, guestTok)
 	require.NoError(t, err)
 	require.Equal(t, uuid.Nil, guestLink.CCID, "the guest's own link names no copy row")
-
-	_, err = h.svc.TicketForGuestToken(ctx, ccTok)
-	require.ErrorIs(t, err, ticket.ErrGuestTokenNotFound, "a guest-only lookup refuses a CC's link")
 }
 
 // Issuing a CC's link rotates that CC's link alone: the guest's link and the

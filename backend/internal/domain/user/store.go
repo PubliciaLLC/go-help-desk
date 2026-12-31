@@ -21,7 +21,6 @@ type Store interface {
 	// that a restart clears is not a limit on a six-digit secret.
 	// Each lock is twice as long as the last, from lockFor up to maxLock.
 	ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor, maxLock time.Duration) (attempts int, lockedUntil *time.Time, err error)
-	RecordMFAFailure(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (attempts int, lockedUntil *time.Time, err error)
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
 	// AcceptTOTPStep records step as the last TOTP step the account accepted
 	// and clears the attempt count, in one statement, only while the account
@@ -29,11 +28,9 @@ type Store interface {
 	// reports whether it did; false means the code was used already, or the
 	// secret changed after it was read.
 	AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string, step int64) (bool, error)
-	GetMFALock(ctx context.Context, id uuid.UUID) (attempts int, lockedUntil *time.Time, err error)
 
-	// CountAll counts every row, including disabled and soft-deleted
-	// accounts. Count, which excludes them, is the wrong question for
-	// "has this instance ever been set up".
+	// CountAll counts every row, including disabled and soft-deleted accounts:
+	// only that answers "has this instance ever been set up".
 	CountAll(ctx context.Context) (int64, error)
 	// ListAssignableStaff is the id-and-name list staff need to assign work.
 	ListAssignableStaff(ctx context.Context) ([]AssignableStaff, error)
@@ -47,11 +44,11 @@ type Store interface {
 	// SetTheme writes only the appearance choice (#709), for the same reason,
 	// and leaves updated_at alone. No live row is ErrNotFound.
 	SetTheme(ctx context.Context, id uuid.UUID, t Theme) error
-	// SetPasswordHash, SetMFA and SyncFederated each write the one thing they
-	// name. The whole-row Update below carries a copy of every column, so a
-	// caller that reads, thinks, and then writes puts back whatever changed
-	// while it was thinking — and for a password change, the thinking is a
-	// bcrypt hash the account holder chose the moment of.
+	// SetPasswordHash and SyncFederated each write only what they name. A write
+	// that carried a copy of every column would let a caller that reads, thinks,
+	// and then writes put back whatever changed while it was thinking — and for
+	// a password change, the thinking is a bcrypt hash the account holder chose
+	// the moment of.
 	//
 	// disconnectApps ends the account's MCP connections in the same
 	// statement, and writes the connections_revoked entry (the owner is the
@@ -73,9 +70,6 @@ type Store interface {
 	// FactorHoldersByRole counts the accounts that hold an authenticator app or
 	// a passkey, by role, with every role present.
 	FactorHoldersByRole(ctx context.Context) (map[Role]int, error)
-	// SetMFA writes the TOTP columns as given, with no condition. Not for a
-	// session's write: that is SetSessionMFA.
-	SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error
 	// SetSessionMFA is a session's TOTP write: refused with ErrSessionStale
 	// (nothing written) once the account's security epoch is no longer the
 	// session's epoch. replace says the session proved a factor and may
@@ -88,11 +82,6 @@ type Store interface {
 	// caller's proof decides which sessions end or are restricted, under the
 	// lock. The replacement's sessions are decided here, not by the caller.
 	SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, step int64, epoch int64, replace bool, callerSession string, ends FactorChangeEnds) (bool, FactorChangeResult, error)
-	// EnableMFAIfStillEnrolled turns the flag on using the secret already on
-	// the row, so a caller that read, validated a code, and then wrote does
-	// not carry a copy of the secret across that gap. False means there was
-	// no secret left to enable.
-	EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (bool, error)
 	SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error
 	// AdoptOIDCSubject binds an OIDC subject to a live, enabled local account
 	// that still holds email (ignoring case), is not an administrator or a
@@ -185,16 +174,6 @@ type Store interface {
 	GetByEmail(ctx context.Context, email string) (User, error)
 	GetBySAMLSubject(ctx context.Context, subject string) (User, error)
 	GetByOIDCSubject(ctx context.Context, subject string) (User, error)
-	// Update, SoftDelete and Disable below do NOT delete the account's API keys
-	// (C-03), and Update writes the role without doing so either. They are not
-	// the way to change a role, delete an account or disable one: those are
-	// SetRoleUnlessLastAdmin, SoftDeleteUnlessLastAdmin and
-	// DisableUnlessLastAdmin, which also hold the last-administrator guard. Do
-	// not call these three for that, however convenient they look.
-	Update(ctx context.Context, u User) error
-	SoftDelete(ctx context.Context, id uuid.UUID) error
-	Restore(ctx context.Context, id uuid.UUID) error
-	Disable(ctx context.Context, id uuid.UUID) error
 	Enable(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context, limit, offset int) ([]User, error)
 	// SearchAdmin is the paged admin list: one page of the accounts matching
@@ -221,7 +200,6 @@ type Store interface {
 	// SSO-settings guard (#300) has to know WHICH administrators would still
 	// have a way to authenticate after a change, not merely how many remain.
 	ListActiveAdmins(ctx context.Context) ([]User, error)
-	Count(ctx context.Context) (int64, error)
 	// ClearFactors removes the authenticator AND every passkey, and ends every
 	// session, in one statement; it reports how many passkeys went. All or
 	// nothing, and ErrNotFound for an id that matches no user.

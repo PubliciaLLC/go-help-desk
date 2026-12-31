@@ -74,7 +74,7 @@ func TestUserStore_OIDCSubjectAllowsManyEmpty(t *testing.T) {
 func TestGetUserByOIDCSubject_ExcludesSoftDeleted(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	s := userstore.New(q)
@@ -87,7 +87,7 @@ func TestGetUserByOIDCSubject_ExcludesSoftDeleted(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, u.ID, got.ID)
 
-	require.NoError(t, s.SoftDelete(ctx, u.ID))
+	testutil.SoftDeleteUser(t, tx, u.ID)
 
 	_, err = s.GetByOIDCSubject(ctx, "deleted-sub")
 	require.ErrorIs(t, err, userstore.ErrNotFound,

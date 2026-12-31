@@ -72,24 +72,19 @@ func recordIDOf(t *testing.T, ctx context.Context, sls *slastore.Store, ticketID
 	return rec.ID
 }
 
-// TestSetResolved_ConcurrentCallsLeaveNoStrayBreachStamp pins #228 against the
+// TestSetResolvedAndFirstResponse_ConcurrentCallsLeaveNoStrayBreachStamp pins #228 against the
 // REAL SQL (not a Go reimplementation of its semantics): two near-simultaneous
-// SetResolved calls for the same ticket — modelled as two sequential calls,
+// SetResolvedAndFirstResponse calls for the same ticket — modelled as two sequential calls,
 // exactly as two overlapping transactions committing one after the other
 // would land — must not leave a resolution_breached_at stamp that disagrees
 // with whichever call's write actually took.
 //
-// Before #228, SetResolved wrote only resolved_at/resolution_elapsed_at_met_seconds;
-// the breach decision was a separate StampSLABreaches statement, decided by
-// the CALLER from a record it read before either write landed. The losing
-// call here would have computed its own (later, breaching) elapsed reading
-// against that stale read and stamped resolution_breached_at with it — a
-// stray stamp sitting next to the winning call's genuinely on-time
-// resolved_at, impossible to clear afterward (StampSLABreaches never
-// overwrites a set column). Folding the decision into SetSLAResolved's own
-// statement, guarded on the PRE-UPDATE resolved_at, means the losing call's
-// statement changes nothing at all once it finds resolved_at already set.
-func TestSetResolved_ConcurrentCallsLeaveNoStrayBreachStamp(t *testing.T) {
+// Before #228 the breach was a second statement, decided by the CALLER from a
+// record it read before either write landed, so the losing call stamped
+// resolution_breached_at next to the winning call's on-time resolved_at, and a
+// stamp is never cleared. Folding the decision into the statement, guarded on
+// the PRE-UPDATE resolved_at, means the losing call changes nothing.
+func TestSetResolvedAndFirstResponse_ConcurrentCallsLeaveNoStrayBreachStamp(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
@@ -106,12 +101,12 @@ func TestSetResolved_ConcurrentCallsLeaveNoStrayBreachStamp(t *testing.T) {
 
 	onTimeAt := time.Now().UTC().Truncate(time.Millisecond)
 	// The "on time" call: comfortably under the one-hour target.
-	require.NoError(t, sls.SetResolved(ctx, recordIDOf(t, ctx, sls, ticketID), onTimeAt, 1800, resolutionTargetMin*60))
+	require.NoError(t, sls.SetResolvedAndFirstResponse(ctx, recordIDOf(t, ctx, sls, ticketID), onTimeAt, 1800, resolutionTargetMin*60, resolutionTargetMin*60))
 
 	// The "losing" near-simultaneous call: a later instant with an elapsed
 	// reading that WOULD have breached, had its write been the one to land.
 	lateAt := onTimeAt.Add(time.Hour)
-	require.NoError(t, sls.SetResolved(ctx, recordIDOf(t, ctx, sls, ticketID), lateAt, 5000, resolutionTargetMin*60))
+	require.NoError(t, sls.SetResolvedAndFirstResponse(ctx, recordIDOf(t, ctx, sls, ticketID), lateAt, 5000, resolutionTargetMin*60, resolutionTargetMin*60))
 
 	rec, err := sls.GetRecord(ctx, ticketID)
 	require.NoError(t, err)
@@ -127,8 +122,7 @@ func TestSetResolved_ConcurrentCallsLeaveNoStrayBreachStamp(t *testing.T) {
 // against the real SQL: RecordResolved's resolution fact and its #219
 // response backfill must commit together, in the same statement, so a
 // process death or dropped connection between them (which used to be
-// possible when they were SetResolved then SetFirstResponse, two separate
-// statements) cannot happen at all — there is no "between" left for it to
+// possible when they were two separate statements) cannot happen at all — there is no "between" left for it to
 // land in.
 func TestSetResolvedAndFirstResponse_FoldsBothFactsIntoOneStatement(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
@@ -169,7 +163,7 @@ func TestSetResolvedAndFirstResponse_FoldsBothFactsIntoOneStatement(t *testing.T
 // TestSetResolvedAndFirstResponse_StampsBothBreachesWhenLate is the late
 // control: a resolution recorded past both targets must stamp BOTH breach
 // columns, in the same call, mirroring what two separate #217/#228-folded
-// SetSLAResolved/SetSLAFirstResponse calls would have produced — but as one
+// separate resolution and first-response calls would have produced — but as one
 // statement instead of two.
 func TestSetResolvedAndFirstResponse_StampsBothBreachesWhenLate(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
@@ -246,7 +240,7 @@ func TestSetResolvedAndFirstResponse_LeavesAnEarlierGenuineResponseUntouched(t *
 // TestSetFirstResponse_StampsBreachAtomicallyWithTheFact pins the other half
 // of #228 against the real SQL: a late first response must land its breach
 // stamp in the SAME statement as the fact, so there is no window between them
-// for a separate StampSLABreaches call to fail in and lose the signal.
+// for a separate breach-stamping call to fail in and lose the signal.
 func TestSetFirstResponse_StampsBreachAtomicallyWithTheFact(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
@@ -305,7 +299,7 @@ func TestSetFirstResponse_OnTimeDoesNotStampABreach(t *testing.T) {
 }
 
 // A target met at exactly its length is breached, matching the indicator's
-// "at or past 100%" (DESIGN.md). One test, the three record-time statements,
+// "at or past 100%" (DESIGN.md). One test, the record-time statements,
 // elapsed == target in whole seconds: the frozen reading a met record carries.
 func TestRecordTimeStatements_ElapsedExactlyAtTargetStampsABreach(t *testing.T) {
 	const targetMin = 30
@@ -324,16 +318,6 @@ func TestRecordTimeStatements_ElapsedExactlyAtTargetStampsABreach(t *testing.T) 
 			check: func(t *testing.T, rec sla.Record, at time.Time) {
 				require.NotNil(t, rec.ResponseBreachedAt)
 				require.True(t, rec.ResponseBreachedAt.Equal(at))
-			},
-		},
-		{
-			name: "SetResolved",
-			write: func(ctx context.Context, sls *slastore.Store, id uuid.UUID, at time.Time) error {
-				return sls.SetResolved(ctx, id, at, targetSec, targetSec)
-			},
-			check: func(t *testing.T, rec sla.Record, at time.Time) {
-				require.NotNil(t, rec.ResolutionBreachedAt)
-				require.True(t, rec.ResolutionBreachedAt.Equal(at))
 			},
 		},
 		{

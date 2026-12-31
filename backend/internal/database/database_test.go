@@ -93,34 +93,6 @@ func TestUserStore_NotFound(t *testing.T) {
 	require.ErrorIs(t, err, userstore.ErrNotFound)
 }
 
-func TestUserStore_Update(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
-	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
-	defer rollback()
-
-	s := userstore.New(q)
-	ctx := context.Background()
-
-	u := user.User{
-		ID:          uuid.New(),
-		Email:       "carol@example.com",
-		DisplayName: "Carol",
-		Role:        user.RoleUser,
-		CreatedAt:   time.Now().UTC().Truncate(time.Millisecond),
-		UpdatedAt:   time.Now().UTC().Truncate(time.Millisecond),
-	}
-	require.NoError(t, s.Create(ctx, u))
-
-	u.DisplayName = "Carol Updated"
-	u.UpdatedAt = time.Now().UTC().Truncate(time.Millisecond)
-	require.NoError(t, s.Update(ctx, u))
-
-	got, err := s.GetByID(ctx, u.ID)
-	require.NoError(t, err)
-	require.Equal(t, "Carol Updated", got.DisplayName)
-}
-
 // ── Category store ───────────────────────────────────────────────────────────
 
 func TestCategoryStore_CreateAndList(t *testing.T) {
@@ -1473,93 +1445,6 @@ func containsUUID(ids []uuid.UUID, id uuid.UUID) bool {
 		}
 	}
 	return false
-}
-
-// TestSLAStore_StampBreaches pins the lost-update guard the design relies on:
-// StampBreaches only ever fills a NULL breach column, never overwrites one
-// already set, and never touches any column it does not own.
-func TestSLAStore_StampBreaches(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
-	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
-	defer rollback()
-
-	ctx := context.Background()
-	ss := slastore.New(q)
-	us := userstore.New(q)
-	cs := categorystore.New(q)
-	ts := ticketstore.New(q)
-
-	u := user.User{
-		ID: uuid.New(), Email: "stamp@example.com", DisplayName: "Stamp",
-		Role: user.RoleUser, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}
-	require.NoError(t, us.Create(ctx, u))
-	cat := category.Category{ID: uuid.New(), Name: "StampCat", SortOrder: 1, Active: true}
-	require.NoError(t, cs.CreateCategory(ctx, cat))
-	newSt, err := ts.GetStatusByName(ctx, ticket.StatusNameNew)
-	require.NoError(t, err)
-
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	tk := ticket.Ticket{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		ID:             uuid.New(),
-		TrackingNumber: ticket.GenerateTrackingNumber(ticket.DefaultTrackingPrefix, 2025, 701),
-		Subject:        "Stamp test ticket",
-		CategoryID:     cat.ID,
-		Priority:       ticket.PriorityHigh,
-		StatusID:       newSt.ID,
-		ReporterUserID: &u.ID,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-	}
-	require.NoError(t, ts.Create(ctx, tk))
-
-	p := sla.Policy{ID: uuid.New(), Name: "StampPolicy", ResponseTargetMin: 30, ResolutionTargetMin: 120}
-	require.NoError(t, ss.CreatePolicy(ctx, p))
-	require.NoError(t, ss.CreateRecord(ctx, sla.Record{TicketID: tk.ID, PolicyID: p.ID}))
-
-	rec0, err := ss.GetRecord(ctx, tk.ID)
-	require.NoError(t, err)
-
-	// First stamp: response only.
-	t1 := now.Add(10 * time.Minute)
-	require.NoError(t, ss.StampBreaches(ctx, rec0.ID, &t1, nil))
-
-	rec, err := ss.GetRecord(ctx, tk.ID)
-	require.NoError(t, err)
-	require.NotNil(t, rec.ResponseBreachedAt)
-	require.True(t, t1.Equal(*rec.ResponseBreachedAt))
-	require.Nil(t, rec.ResolutionBreachedAt)
-
-	// A later stamp for both columns: the already-set response column must
-	// not move, and the still-NULL resolution column must be filled in.
-	t2 := now.Add(20 * time.Minute)
-	require.NoError(t, ss.StampBreaches(ctx, rec0.ID, &t2, &t2))
-
-	rec, err = ss.GetRecord(ctx, tk.ID)
-	require.NoError(t, err)
-	require.True(t, t1.Equal(*rec.ResponseBreachedAt), "response stamp must not move once set")
-	require.NotNil(t, rec.ResolutionBreachedAt)
-	require.True(t, t2.Equal(*rec.ResolutionBreachedAt))
-
-	// The lost-update guard: a first_response_at written by the request path
-	// between two stamp calls must survive a later stamp.
-	firstResp := now.Add(5 * time.Minute)
-	require.NoError(t, ss.SetFirstResponse(ctx, rec0.ID, firstResp, 300, 1800))
-
-	t3 := now.Add(30 * time.Minute)
-	require.NoError(t, ss.StampBreaches(ctx, rec0.ID, &t3, &t3))
-
-	rec, err = ss.GetRecord(ctx, tk.ID)
-	require.NoError(t, err)
-	require.NotNil(t, rec.FirstResponseAt, "a stamp call must not clear a field it does not own")
-	require.True(t, firstResp.Equal(*rec.FirstResponseAt))
-	require.True(t, t1.Equal(*rec.ResponseBreachedAt))
-	require.True(t, t2.Equal(*rec.ResolutionBreachedAt))
-
-	// Stamping a record id that is not a current sla_records row is refused,
-	// so the caller knows its decision was not applied (#623).
-	require.ErrorIs(t, ss.StampBreaches(ctx, uuid.New(), &t1, nil), sla.ErrRecordSuperseded)
 }
 
 // ── Admin store ──────────────────────────────────────────────────────────────

@@ -18,13 +18,13 @@ func TestGetByIDs(t *testing.T) {
 	defer closeDB()
 	// Rolled back, so the users made here are not left for the setup tests,
 	// which need an empty users table.
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	a, b, gone := seedStaff(t, store), seedStaff(t, store), seedStaff(t, store)
-	require.NoError(t, store.SoftDelete(ctx, gone))
+	testutil.SoftDeleteUser(t, tx, gone)
 
 	got, err := store.GetByIDs(ctx, []uuid.UUID{a, b, gone, uuid.New()})
 	require.NoError(t, err)

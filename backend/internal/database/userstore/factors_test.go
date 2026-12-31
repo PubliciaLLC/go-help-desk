@@ -154,8 +154,7 @@ func TestClearFactors(t *testing.T) {
 				_, err = store.ClearFactors(ctx, u.ID, nil, user.ConnReasonMFAReset)
 				require.NoError(t, err)
 
-				attempts, locked, err := store.GetMFALock(ctx, u.ID)
-				require.NoError(t, err)
+				attempts, locked := testutil.UserMFALock(t, db.SQL, u.ID)
 				require.Zero(t, attempts, "the failure count outlived the secret it counted against")
 				require.Nil(t, locked, "the lock outlived the secret it guarded")
 

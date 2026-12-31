@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // awaiting_reply (#675): the ticket is not Resolved or Closed and the newest
@@ -25,7 +26,7 @@ func TestListFiltered_AwaitingReply(t *testing.T) {
 	gone := user.User{ID: uuid.New(), Email: "gone.staff@example.com", DisplayName: "Gone Staff", Role: user.RoleStaff,
 		CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, f.us.Create(f.ctx, gone))
-	require.NoError(t, f.us.SoftDelete(f.ctx, gone.ID))
+	testutil.SoftDeleteUser(t, f.tx, gone.ID)
 
 	step := 0
 	reply := func(tk ticket.Ticket, author *user.User, internal bool) {

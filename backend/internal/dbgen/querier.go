@@ -200,18 +200,8 @@ type Querier interface {
 	// secret this statement removes, and a kept lock refuses the re-enrolment the
 	// reset exists for (S-34).
 	//
-	// Works on a disabled or deleted account, like ClearMFA before it.
+	// Works on a disabled or deleted account, like the authenticator-only reset before it.
 	ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error)
-	// :execrows, not :exec: an UPDATE matching zero rows still reports no error,
-	// so a nonexistent id looked like a successful clear. Service.ResetMFA writes
-	// an audit entry once this returns without error, and #306's own adversarial
-	// review caught that: a nonexistent target got a permanent, falsely-attributed
-	// audit row for an account that never existed. The caller checks rows
-	// affected and reports ErrNotFound when it is zero.
-	//
-	// Ends the account's MCP connections like the other recovery statements,
-	// and returns how many, with no row when nothing matched.
-	ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error)
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
@@ -344,7 +334,6 @@ type Querier interface {
 	// statement and the service needs no group lookup.
 	CountTicketsPerStatusForAssignee(ctx context.Context, userID uuid.UUID) ([]CountTicketsPerStatusForAssigneeRow, error)
 	CountTicketsPerStatusForReporter(ctx context.Context, reporterUserID uuid.NullUUID) ([]CountTicketsPerStatusForReporterRow, error)
-	CountUsers(ctx context.Context) (int64, error)
 	// Accounts that would have to reset their password once the grace period
 	// ends (#453): enabled, not an administrator (every administrator is exempt),
 	// not a service account, and holding a bcrypt hash made below cost $1. An
@@ -464,7 +453,6 @@ type Querier interface {
 	// revoke them too (#450). Returns how many, which the audit entry records.
 	DeleteAllAPIKeysForUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	DeleteAllGrants(ctx context.Context) (int64, error)
-	DeleteAttachment(ctx context.Context, id uuid.UUID) error
 	// The retention sweep's hard delete, one batch (#629). No archive table — see
 	// audit.Store's own comment on DeleteOlderThan for why. Oldest first, so the
 	// created_at index serves it; SKIP LOCKED so a row someone else holds is left
@@ -619,7 +607,6 @@ type Querier interface {
 	// Adoption, for a hook whose signing secret cannot be opened. The secret is
 	// cleared and the hook disabled, so it is never sent unsigned.
 	DisableUnreadableWebhook(ctx context.Context, id uuid.UUID) (int64, error)
-	DisableUser(ctx context.Context, id uuid.UUID) error
 	// Disables a user, refusing if that would leave the instance with no active
 	// administrator. Returns the id and how many keys went when it applied,
 	// nothing when it did not.
@@ -719,21 +706,6 @@ type Querier interface {
 	// Delivered rows are deleted, so a healthy mailer leaves nothing to count, and
 	// a failed row older than a day no longer says anything about now.
 	EmailOutboxHealth(ctx context.Context) (EmailOutboxHealthRow, error)
-	// Turns MFA on using whatever secret the row still holds, and reports whether
-	// it applied.
-	//
-	// The flag and nothing else. ConfirmMFAEnrollment used to read the row,
-	// validate a code against the secret it found, and then write that same
-	// secret back alongside the flag — a read-modify-write with a TOTP validation
-	// in the middle of it. An administrator's "reset MFA" committing in that
-	// window was undone: the cleared secret came back and MFA was re-enabled with
-	// the authenticator the reset existed to revoke.
-	//
-	// Writing only the flag removes the carried copy. The `mfa_secret <> ''` test
-	// is what makes the reset win: once the secret is cleared there is nothing to
-	// enable, no row comes back, and the caller reports that enrolment was
-	// reset rather than silently turning MFA on against an empty secret.
-	EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	EnableUser(ctx context.Context, id uuid.UUID) error
 	// Ends every session of one person, in the transaction that ends their
 	// connections (sign out everywhere with the box ticked; a suspected cloned key;
@@ -829,7 +801,6 @@ type Querier interface {
 	// be live, enabled and not a service account: a deleted or disabled account's
 	// row is inert and copies nobody (S16). No row is sql.ErrNoRows.
 	GetLinkedTicketCC(ctx context.Context, arg GetLinkedTicketCCParams) (GetLinkedTicketCCRow, error)
-	GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error)
 	// The client as it is while its delete is written, for the audit entry that
 	// says what was removed. FOR UPDATE so a concurrent delete waits, and the entry
 	// cannot describe a client the other delete already took.
@@ -962,7 +933,7 @@ type Querier interface {
 	// Closed tickets are NOT excluded (#349): closing stops rotating the link
 	// instead of revoking it, so the last link sent keeps reading the archive until
 	// it expires. Whether a link may WRITE is decided by the caller from the
-	// ticket's status (ticket.Service.TicketForGuestWrite), so the one query serves
+	// ticket's status (ticket.Service.GuestLinkForWrite), so the one query serves
 	// both and the write refusal is the same "not found" as any bad link.
 	// A revoked token (its CC was converted to an account) resolves to nothing,
 	// the same as a missing one.
@@ -1623,13 +1594,6 @@ type Querier interface {
 	PruneWebhookDeliveries(ctx context.Context, arg PruneWebhookDeliveriesParams) error
 	// A signed-in administrator vouching for a hook a key made: clears the link.
 	ReapproveWebhookConfig(ctx context.Context, id uuid.UUID) (int64, error)
-	// Counts a failed TOTP attempt and locks the account once the threshold is
-	// reached. Returns the resulting lock time so the caller can refuse
-	// immediately without a second round trip.
-	//
-	// The count and the lock are set in one statement so concurrent attempts
-	// cannot both read "4 failures" and both decide they are allowed.
-	RecordMFAFailure(ctx context.Context, arg RecordMFAFailureParams) (RecordMFAFailureRow, error)
 	// Deliveries to one hook run concurrently, across goroutines and replicas.
 	// The attempt that STARTED latest wins, so a slow timeout cannot overwrite a
 	// newer success. Matching on url drops a result for a URL the hook no longer
@@ -1802,7 +1766,6 @@ type Querier interface {
 	// Clears a key's budget, after a successful sign-in.
 	ResetRateLimit(ctx context.Context, key string) error
 	RestoreTag(ctx context.Context, id uuid.UUID) (int64, error)
-	RestoreUser(ctx context.Context, id uuid.UUID) error
 	RetryNotification(ctx context.Context, arg RetryNotificationParams) error
 	// Step 2 of SetUserRoleUnlessLastAdmin: the keys of the account that hold a
 	// scope outside keep_scopes (all of them when it is empty), as that statement's
@@ -1884,17 +1847,16 @@ type Querier interface {
 	//
 	// Marks the first response, freezes elapsed-toward-target as of that same
 	// moment, AND stamps a response breach if it is already late — all in ONE
-	// statement. COALESCE-guarded like StampSLABreaches below: it only ever
-	// writes first_response_at / response_elapsed_at_met_seconds /
-	// response_breached_at, and only while each is still NULL, so it cannot race
-	// with StampSLABreaches clobbering a breach stamp the way a full-row
-	// read-then-write could. Idempotent for the
+	// statement. COALESCE-guarded: it only ever writes first_response_at /
+	// response_elapsed_at_met_seconds / response_breached_at, and only while each
+	// is still NULL, so it cannot clobber a breach stamp written meanwhile the
+	// way a full-row read-then-write could. Idempotent for the
 	// same reason: a retried call finds every column already set and changes
 	// nothing.
 	//
 	// #228: this used to be the fact write alone, with the caller separately
 	// reading the record, deciding whether to breach from that (possibly stale)
-	// read, and issuing a second StampSLABreaches statement. Two consequences:
+	// read, and issuing a second breach-stamping statement. Two consequences:
 	// two near-simultaneous calls could both decide from a stale pre-write read,
 	// so the LOSING call's own (later, larger) elapsed reading could still land
 	// a breach stamp even though the WINNING call's earlier, on-time write is
@@ -1914,14 +1876,9 @@ type Querier interface {
 	// already NOT NULL) touches nothing at all, including response_breached_at,
 	// so it can never stamp a breach the winning call did not itself decide.
 	SetSLAFirstResponse(ctx context.Context, arg SetSLAFirstResponseParams) (int64, error)
-	// The resolution-side twin of SetSLAFirstResponse: see its comment for why
-	// the fact write and the breach stamp are one statement (#228), why
-	// every right-hand-side column reference here reads the PRE-UPDATE row, and
-	// why it is addressed by record id (#623).
-	SetSLAResolved(ctx context.Context, arg SetSLAResolvedParams) (int64, error)
 	// #233: RecordResolved's own fold of TWO facts into one statement, the same
 	// way #228 folded each fact with its own breach decision. Before this,
-	// RecordResolved issued SetSLAResolved then SetSLAFirstResponse as two
+	// RecordResolved wrote the resolution and then SetSLAFirstResponse as two
 	// separate statements (the #219 "a resolution is a response too" backfill).
 	// A failure between them left resolved_at set and first_response_at
 	// permanently NULL: RecordResolved's own fast no-op guard (resolved_at
@@ -1934,8 +1891,8 @@ type Querier interface {
 	//
 	// Addressed by record id, like SetSLAFirstResponse (#623).
 	//
-	// Same COALESCE-guarded, first-writer-wins shape as SetSLAFirstResponse /
-	// SetSLAResolved, applied to both column pairs independently: each pair's
+	// Same COALESCE-guarded, first-writer-wins shape as SetSLAFirstResponse,
+	// applied to both column pairs independently: each pair's
 	// CASE reads only ITS OWN pre-image column (resolution_breached_at's
 	// condition reads resolved_at; response_breached_at's reads
 	// first_response_at), so a ticket that already has a genuine EARLIER
@@ -1953,8 +1910,8 @@ type Querier interface {
 	SetSettingIfEmpty(ctx context.Context, arg SetSettingIfEmptyParams) (int64, error)
 	// The person's staff-email switches (#441, and the SLA-alerts switch of #670),
 	// each changed only when given.
-	// Narrow for the reason UpdateUserProfile is: UpdateUser writes a whole row
-	// from an earlier read, and must not be the way a choice made a moment ago is
+	// Narrow for the reason UpdateUserProfile is: a whole-row write carries an
+	// earlier read, and must not be the way a choice made a moment ago is
 	// put back. updated_at is left alone; the account itself did not change.
 	SetUserEmailPreferences(ctx context.Context, arg SetUserEmailPreferencesParams) error
 	// Writes only the TOTP secret, its fingerprint, whether it is enabled, and the
@@ -2000,7 +1957,7 @@ type Querier interface {
 	SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (SetUserPasswordHashRow, error)
 	// The same guard for a role change. See DisableUserUnlessLastAdmin.
 	//
-	// A separate statement from UpdateUser because a role change is a different
+	// A separate statement from the other user edits because a role change is a different
 	// operation from renaming somebody: it revokes sessions, it is refused to
 	// machine credentials, and it is the one that can leave an instance with no
 	// administrator.
@@ -2026,8 +1983,8 @@ type Querier interface {
 	// answers that as the no-op it is, not as a refusal.
 	SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error)
 	// The person's own appearance choice (#709): light, dark or device.
-	// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
-	// row from an earlier read. updated_at is left alone; the account did not change.
+	// Narrow for the reason SetUserEmailPreferences is: a whole-row write carries
+	// an earlier read. updated_at is left alone; the account did not change.
 	SetUserTheme(ctx context.Context, arg SetUserThemeParams) (int64, error)
 	// Stores the sealed secret of one hook. Only atreststore writes it, under the
 	// hook's row lock.
@@ -2035,7 +1992,6 @@ type Querier interface {
 	// A tag that is already deleted keeps its original deleted_at but still counts
 	// as found, so only an unknown id reports zero rows.
 	SoftDeleteTag(ctx context.Context, id uuid.UUID) (int64, error)
-	SoftDeleteUser(ctx context.Context, id uuid.UUID) error
 	// The same guard for deletion. See DisableUserUnlessLastAdmin.
 	//
 	// Never a service user (#420): it goes when its OAuth client does, in
@@ -2057,23 +2013,6 @@ type Querier interface {
 	// that group covers. A group with no scope is one row whose category_id is NULL,
 	// so membership is not lost.
 	StaffScopeForUser(ctx context.Context, userID uuid.UUID) ([]StaffScopeForUserRow, error)
-	// Deprecated (#670): it reports rows affected, which is 1 whenever the record is
-	// current, even when every column was already set, so a caller cannot tell what
-	// it newly stamped and cannot announce only that. StampSLACrossings below
-	// reports per column what it set, and replaced this statement on the sweep's
-	// path. Kept, deprecated, with no production caller (only tests reach it);
-	// removal is a separate change.
-	//
-	// Addressed by the id of the record the caller evaluated, like SetSLAFirstResponse
-	// (#623): the breach was decided from that record's clock and policy, and means
-	// nothing on a record that replaced it. Zero rows is a superseded record, and the
-	// caller skips; the next sweep evaluates the new one.
-	//
-	// Sets only the breach columns, and only where still NULL. Two evaluators
-	// racing on the same row cannot overwrite each other's stamp or, worse, the
-	// request path's first_response_at / resolved_at. A stamp, once set, is a
-	// fact about what happened (DESIGN.md) and is never cleared here.
-	StampSLABreaches(ctx context.Context, arg StampSLABreachesParams) (int64, error)
 	// The sweep's one write (#670), and the only one that says what it newly set.
 	// Addressed by the id of the record the caller evaluated (#623). No row back is
 	// a record that is not current (a re-match superseded it): nothing was written,
@@ -2199,15 +2138,9 @@ type Querier interface {
 	// both an account and a guest address. UpdateTicket does not write them.
 	UpdateTicketRequester(ctx context.Context, arg UpdateTicketRequesterParams) error
 	UpdateType(ctx context.Context, arg UpdateTypeParams) error
-	// Writes role among the rest and deletes no API key (C-03) and no MCP
-	// connection: a role change goes through SetUserRoleUnlessLastAdmin, which
-	// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
-	// the server calls them for a person's account, and one that did would leave
-	// the connections standing.
-	UpdateUser(ctx context.Context, arg UpdateUserParams) error
 	// The parts of a user an administrator edits: the address and the name.
 	//
-	// Its own statement because UpdateUser writes the WHOLE row from a struct
+	// Its own statement because a whole-row write from a struct
 	// read earlier in the request — role, password hash, MFA secret, federated
 	// subjects — so anything that changed in between was silently written back.
 	// Measured: read a user for a rename, have them change their password, let

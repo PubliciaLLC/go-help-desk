@@ -2,6 +2,7 @@ package ticketstore_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 // (#443b), against real Postgres.
 
 type rematchStoreFx struct {
+	tx  *sql.Tx
 	ctx context.Context
 	ts  *ticketstore.Store
 	ss  *slastore.Store
@@ -42,7 +44,7 @@ func newRematchStoreFx(t *testing.T) *rematchStoreFx {
 	t.Helper()
 	db, closeDB := testutil.NewDB(t)
 	t.Cleanup(closeDB)
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	t.Cleanup(rollback)
 	ctx := context.Background()
 
@@ -63,7 +65,7 @@ func newRematchStoreFx(t *testing.T) *rematchStoreFx {
 		StatusID: newSt.ID, ReporterUserID: &rep.ID, CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now,
 	}
 	require.NoError(t, ts.Create(ctx, tk))
-	return &rematchStoreFx{ctx: ctx, ts: ts, ss: ss, tk: tk, cat: cat}
+	return &rematchStoreFx{tx: tx, ctx: ctx, ts: ts, ss: ss, tk: tk, cat: cat}
 }
 
 func (f *rematchStoreFx) policy(t *testing.T, name string, prio *ticket.Priority) sla.Policy {
@@ -108,15 +110,15 @@ func TestCurrentSLARecordForUpdate(t *testing.T) {
 			want: ticket.SLAFacts{FirstResponseAt: &at, ResponseElapsedAtMetSeconds: ptr(int64(60))},
 		},
 		"resolved_at": {
-			set:  func(f *rematchStoreFx) error { return f.ss.SetResolved(f.ctx, f.recordID(), at, 90, 7200) },
+			set:  func(f *rematchStoreFx) error { testutil.MarkSLAResolved(t, f.tx, f.recordID(), at, 90); return nil },
 			want: ticket.SLAFacts{ResolvedAt: &at, ResolutionElapsedAtMetSeconds: ptr(int64(90))},
 		},
 		"response_breached_at": {
-			set:  func(f *rematchStoreFx) error { return f.ss.StampBreaches(f.ctx, f.recordID(), &at, nil) },
+			set:  func(f *rematchStoreFx) error { testutil.MarkSLABreached(t, f.tx, f.recordID(), &at, nil); return nil },
 			want: ticket.SLAFacts{ResponseBreachedAt: &at},
 		},
 		"resolution_breached_at": {
-			set:  func(f *rematchStoreFx) error { return f.ss.StampBreaches(f.ctx, f.recordID(), nil, &at) },
+			set:  func(f *rematchStoreFx) error { testutil.MarkSLABreached(t, f.tx, f.recordID(), nil, &at); return nil },
 			want: ticket.SLAFacts{ResolutionBreachedAt: &at},
 		},
 	}

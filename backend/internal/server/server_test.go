@@ -125,6 +125,7 @@ type harness struct {
 	authStore       *authstore.Store
 	auditStore      *auditstore.Store
 	tx              *sql.Tx             // the harness transaction, for SQL the generated queries do not offer
+	dbtx            dbgen.DBTX          // the connection the stores write on, committed harness or not
 	rec             *recorder           // every statement the stores send, nil for a committed harness
 	q               *dbgen.Queries      // raw queries on the test transaction, for fixtures the stores won't build
 	dispatcher      *sendTimeDispatcher // see newHarnessWith
@@ -583,8 +584,13 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	srv.SetOIDCHTTPClientForTest(testTLSClient())
 	resetNow.Dispatcher = notify.NewVerificationDispatcher(registrationSvc.SendVerification).
 		WithPasswordReset(srv.SendPasswordReset)
+	var conn dbgen.DBTX = db.SQL
+	if !committed {
+		conn = tx
+	}
 	h := &harness{
 		cfg:             cfg,
+		dbtx:            conn,
 		verifyMail:      verifyMail,
 		resetMail:       resetMail,
 		resetQueue:      resetNow,
@@ -2247,20 +2253,20 @@ func TestSetup_MissingFields(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
-// enrollMFA gives the account an authenticator app in the store, so the user
+// enrollMFA gives the account an authenticator app in the database, so the user
 // ends up with MFAEnabled=true in the DB. It has no session effects: it is the
 // state a finished enrolment leaves, without the enrolment flow.
-func enrollMFA(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) {
+func enrollMFA(t *testing.T, ctx context.Context, db dbgen.DBTX, id uuid.UUID) {
 	t.Helper()
-	setTOTP(t, ctx, store, id)
+	setTOTP(t, ctx, db, id)
 }
 
 // setTOTP writes a fresh TOTP secret for the account, enabled, and returns it.
-func setTOTP(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) string {
+func setTOTP(t *testing.T, ctx context.Context, db dbgen.DBTX, id uuid.UUID) string {
 	t.Helper()
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "test", AccountName: "test@test.local"})
 	require.NoError(t, err)
-	require.NoError(t, store.SetMFA(ctx, id, key.Secret(), true))
+	testutil.SetUserTOTP(t, db, harnessAtRestKey(t), id, key.Secret(), true)
 	return key.Secret()
 }
 
@@ -2303,7 +2309,7 @@ func TestLocalLogin_MFADisabled_HolderIsStillAskedForTheFactor(t *testing.T) {
 	ctx := context.Background()
 
 	// The account holds a factor while the global MFA setting is disabled.
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",
@@ -2386,7 +2392,7 @@ func TestLocalLogin_MFAEnrolled_DemandsVerification(t *testing.T) {
 
 	// Global enabled and user enrolled → mfa_needed (verify flow).
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",

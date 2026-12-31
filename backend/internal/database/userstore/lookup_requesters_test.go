@@ -14,6 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // queryCounter counts the statements that read rows, so a test can say how many
@@ -59,7 +60,7 @@ func TestLookupRequesters_OneQueryTenEnabledAccounts(t *testing.T) {
 		if i%7 != 0 {
 			u, err := store.GetByEmail(ctx, fmt.Sprintf("find%02d@test.local", i))
 			require.NoError(t, err)
-			require.NoError(t, store.Disable(ctx, u.ID))
+			testutil.DisableUser(t, db.SQL, u.ID)
 		}
 	}
 	_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role, deleted_at)
@@ -128,7 +129,7 @@ func TestLookupRequesterByID_ExcludesWhatTheSearchExcludes(t *testing.T) {
 		Role: user.RoleUser, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	require.NoError(t, store.Create(ctx, off))
-	require.NoError(t, store.Disable(ctx, off.ID))
+	testutil.DisableUser(t, db.SQL, off.ID)
 
 	deleted, svc := uuid.New(), uuid.New()
 	_, err = db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role, deleted_at)
@@ -172,7 +173,7 @@ func TestLookupRequesterByEmail_ExcludesWhatTheSearchExcludes(t *testing.T) {
 		Role: user.RoleUser, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	require.NoError(t, store.Create(ctx, off))
-	require.NoError(t, store.Disable(ctx, off.ID))
+	testutil.DisableUser(t, db.SQL, off.ID)
 	_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role, deleted_at)
 		VALUES ($1, 'bymail-del@test.local', 'ByMail Deleted', 'user', now())`, uuid.New())
 	require.NoError(t, err)

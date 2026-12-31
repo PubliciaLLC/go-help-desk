@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // #494: when BASE_URL cannot be a relying-party id, main.go starts the server
@@ -231,7 +232,7 @@ func TestPasskeysUnavailable_PasskeyPlusTOTPUsesTOTP(t *testing.T) {
 	ctx := context.Background()
 	enforceMFA(t, h)
 	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(h.userID, "key")))
-	require.NoError(t, h.userStore.SetMFA(ctx, h.userID, "ATOTPSECRET", true))
+	testutil.SetUserTOTP(t, h.dbtx, harnessAtRestKey(t), h.userID, "ATOTPSECRET", true)
 
 	_, res, out := signIn(t, h, "user@test.local")
 	require.Equal(t, http.StatusOK, res.StatusCode, "%v", out)

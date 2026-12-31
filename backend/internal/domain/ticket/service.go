@@ -3825,12 +3825,6 @@ func (s *Service) QuarantinedTicketIDs(ctx context.Context, ticketIDs []uuid.UUI
 	return out, nil
 }
 
-// DeleteAttachment removes attachment metadata from the DB. Callers are
-// responsible for deleting the file on disk.
-func (s *Service) DeleteAttachment(ctx context.Context, id uuid.UUID) error {
-	return s.store.DeleteAttachment(ctx, id)
-}
-
 // ListFiltered returns tickets matching a Filter. The caller is responsible
 // for setting Filter.Visibility correctly — this does not re-derive the
 // actor's authority, it applies what it is given.

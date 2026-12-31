@@ -90,22 +90,11 @@ type Store interface {
 	// breach the winning call did not itself decide.
 	SetFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, responseTargetSeconds int64) error
 
-	// SetResolved is SetFirstResponse's resolution-side twin.
-	//
-	// Not called by Service.RecordResolved any more (#233): see
-	// SetResolvedAndFirstResponse below for why that door needs both writes
-	// folded into one statement. Kept as its own primitive because it is
-	// still exercised directly (and independently regression-tested) at the
-	// store level; nothing stops a future caller that only ever needs the
-	// resolution fact alone from using it.
-	SetResolved(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds int64) error
-
 	// SetResolvedAndFirstResponse is what Service.RecordResolved actually
-	// calls: SetResolved and SetFirstResponse's own writes (the #219 "a
+	// calls: the resolution write and SetFirstResponse's own (the #219 "a
 	// resolution is a response too" backfill), folded into ONE statement.
 	//
-	// #233: RecordResolved used to call SetResolved then SetFirstResponse as
-	// two separate statements. A failure between them left resolved_at set
+	// #233: RecordResolved used to write them as two separate statements. A failure between them left resolved_at set
 	// and first_response_at permanently NULL — RecordResolved's own fast
 	// no-op guard (resolved_at already set) means nothing ever retries the
 	// second write, and the sweep's response branch (first_response_at IS
@@ -143,15 +132,4 @@ type Store interface {
 	// still returns a superset, not an exact answer: Go makes the final call
 	// at the equality instant, from a fresh read of the row.
 	ListBreachCandidates(ctx context.Context, now time.Time) ([]uuid.UUID, error)
-
-	// StampBreaches sets response and/or resolution as the breach timestamps
-	// of record recordID, but never overwrites a column that is already set
-	// (first writer wins) and never touches any other column: a full-row write
-	// decided from a possibly-stale read could clear a response recorded since.
-	// A nil argument leaves that column untouched.
-	//
-	// Addressed by record id like the Set* writes above (#623): the breach was
-	// decided from that record's clock and policy, so a record a re-match has
-	// superseded since is ErrRecordSuperseded and nothing is written.
-	StampBreaches(ctx context.Context, recordID uuid.UUID, response, resolution *time.Time) error
 }

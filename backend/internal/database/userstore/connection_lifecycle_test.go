@@ -379,10 +379,6 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 			r, err := q.AdminSetPassword(ctx, dbgen.AdminSetPasswordParams{ID: id, PasswordHash: "$2a$04$x"})
 			return r.ConnectionsRevoked, err
 		}},
-		{"ClearMFA", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
-			r, err := q.ClearMFA(ctx, id)
-			return r.ConnectionsRevoked, err
-		}},
 		{"UnlockUser", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
 			r, err := q.UnlockUser(ctx, dbgen.UnlockUserParams{ID: id, PasswordHash: "$2a$04$x"})
 			return r.ConnectionsRevoked, err

@@ -263,9 +263,6 @@ SELECT EXISTS (SELECT 1 FROM attachments);
 SELECT DISTINCT ticket_id FROM attachments
 WHERE ticket_id = ANY(sqlc.arg(ticket_ids)::uuid[]) AND virus_name IS NOT NULL;
 
--- name: DeleteAttachment :exec
-DELETE FROM attachments WHERE id = $1;
-
 -- name: CreateTicketLink :exec
 -- follow_up is true only for the link the follow-up action writes (#625); it is
 -- what a requester's one-follow-up cap counts.

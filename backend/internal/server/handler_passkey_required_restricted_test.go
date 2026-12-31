@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // S1 (Opus): a session restricted in a role that requires a passkey must not
@@ -54,7 +55,7 @@ func TestPasskeyRequiredRole_ARestrictedSessionCannotLiftWithTOTPAlone(t *testin
 func TestPasskeyRequiredRole_PasskeysUnavailableStillLiftsWithTOTP(t *testing.T) {
 	h, cleanup := newHarnessPasskeysOff(t)
 	defer cleanup()
-	enrollMFA(t, context.Background(), h.userStore, h.staffID)
+	enrollMFA(t, context.Background(), h.dbtx, h.staffID)
 	requirePasskeysFor(t, h, "staff")
 
 	s, got := loginAs(t, h, "staff@test.local")
@@ -66,7 +67,7 @@ func TestPasskeyRequiredRole_PasskeysUnavailableStillLiftsWithTOTP(t *testing.T)
 
 	// The owner replaces the TOTP the session proved (written under the store, as
 	// the service refuses a second enrolment while one is set).
-	require.NoError(t, h.userStore.SetMFA(context.Background(), h.staffID, "JBSWY3DPEHPK3PXP", true))
+	testutil.SetUserTOTP(t, h.dbtx, harnessAtRestKey(t), h.staffID, "JBSWY3DPEHPK3PXP", true)
 	require.True(t, isRestricted(t, s), "precondition: the session proved the replaced TOTP")
 
 	res, body = s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify",

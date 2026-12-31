@@ -155,7 +155,7 @@ func (s *Store) GetRecord(ctx context.Context, ticketID uuid.UUID) (sla.Record, 
 	return recordFromRow(r), nil
 }
 
-// The three Set* writes and StampBreaches are addressed by record id and report a record that
+// The Set* writes are addressed by record id and report a record that
 // is no longer current as sla.ErrRecordSuperseded (#623). A record that is
 // current but already holds the fact is not that error: the statement matches
 // it and changes nothing.
@@ -168,16 +168,6 @@ func (s *Store) SetFirstResponse(ctx context.Context, recordID uuid.UUID, at tim
 		ResponseTargetSeconds: responseTargetSeconds,
 	})
 	return recordWrite(n, err, "setting SLA first response", recordID)
-}
-
-func (s *Store) SetResolved(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds int64) error {
-	n, err := s.q.SetSLAResolved(ctx, dbgen.SetSLAResolvedParams{
-		ID:                      recordID,
-		At:                      at,
-		ElapsedSeconds:          elapsedSeconds,
-		ResolutionTargetSeconds: resolutionTargetSeconds,
-	})
-	return recordWrite(n, err, "setting SLA resolution", recordID)
 }
 
 func (s *Store) SetResolvedAndFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds, responseTargetSeconds int64) error {
@@ -253,15 +243,6 @@ func (s *Store) ListBreachCandidates(ctx context.Context, now time.Time) ([]uuid
 		return nil, fmt.Errorf("listing SLA breach candidates: %w", err)
 	}
 	return ids, nil
-}
-
-func (s *Store) StampBreaches(ctx context.Context, recordID uuid.UUID, response, resolution *time.Time) error {
-	n, err := s.q.StampSLABreaches(ctx, dbgen.StampSLABreachesParams{
-		ID:                   recordID,
-		ResponseBreachedAt:   database.NullTime(response),
-		ResolutionBreachedAt: database.NullTime(resolution),
-	})
-	return recordWrite(n, err, "stamping SLA breaches", recordID)
 }
 
 func policyFromRow(r dbgen.SlaPolicy) sla.Policy {

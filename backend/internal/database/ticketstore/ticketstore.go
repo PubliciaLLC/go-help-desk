@@ -524,10 +524,6 @@ func (s *Store) ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]tick
 	return out, nil
 }
 
-func (s *Store) DeleteAttachment(ctx context.Context, id uuid.UUID) error {
-	return s.q.DeleteAttachment(ctx, id)
-}
-
 func (s *Store) CreateLink(ctx context.Context, link ticket.TicketLink) error {
 	err := s.q.CreateTicketLink(ctx, dbgen.CreateTicketLinkParams{
 		SourceTicketID: link.SourceTicketID,
