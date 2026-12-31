@@ -22,6 +22,15 @@ const (
 	// standard | entra | entra-pki-only. Each is a fixed list in
 	// auth.SAMLMFAProfile. Anything else reads as none.
 	KeySAMLMFAProfile = "saml_mfa_profile"
+	// KeySAMLSignRequests signs the authentication requests sent to the SAML
+	// identity provider. Setup writes it on for a new install; no row (an
+	// upgrade) is off. Once on, the app never turns it off.
+	KeySAMLSignRequests = "saml_sign_requests"
+	// KeySAMLSignedRequired is an administrator's statement that the identity
+	// provider refuses unsigned requests, which this server cannot see. It holds
+	// what the statement was about (server.samlRequestRoute), so it stops
+	// counting when that changes. PUT /admin/saml writes it.
+	KeySAMLSignedRequired = "saml_signed_required"
 	// KeyOIDCMFAProfile is the same for an OIDC provider's amr and acr values:
 	// none (the default) | standard | factors. Each is a fixed rule in
 	// auth.OIDCMFAProfile. Anything else reads as none.
@@ -640,7 +649,8 @@ var settingPolicy = func() map[string]SettingPolicy {
 		// Which of the provider's claims count as a proved factor: it decides
 		// who may add or replace a factor, so it asks like the rest of the SSO
 		// configuration, and a key may not read it either.
-		KeySAMLMFAProfile: sessionOnly(stepUp), KeyOIDCMFAProfile: sessionOnly(stepUp),
+		KeySAMLSignRequests: sessionOnly(stepUp),
+		KeySAMLMFAProfile:   sessionOnly(stepUp), KeyOIDCMFAProfile: sessionOnly(stepUp),
 		KeyMFAEnabled: stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
 		// Exempts whoever is on it from the limit that keeps a flood of sign-ins
 		// off the processors.
@@ -694,7 +704,8 @@ var settingPolicy = func() map[string]SettingPolicy {
 		// Outgoing email. The password is the one write-only secret of the
 		// set: the dump says only whether it is stored, to a session.
 		KeySMTPHost: route, KeySMTPPort: route, KeySMTPUser: route,
-		KeySMTPFrom: route, KeySMTPSecurity: route, KeySMTPEnabled: route,
+		KeySAMLSignedRequired: sessionOnly(route),
+		KeySMTPFrom:           route, KeySMTPSecurity: route, KeySMTPEnabled: route,
 		KeySMTPPassword: sessionOnly(secret(WriterRoute)),
 	}
 }()

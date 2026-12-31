@@ -816,11 +816,12 @@ var (
 		"PATCH /api/v1/admin/users/{id}",
 		"PATCH /api/v1/admin/webhooks/{id}",
 	}
-	// parityStepUpSettings is the twenty-nine settings DESIGN lists as step-up writes:
-	// the twenty-five of the request policy and four more (mcp_connections_enabled, which lets
+	// parityStepUpSettings is the thirty settings DESIGN lists as step-up writes:
+	// the twenty-five of the request policy and five more (mcp_connections_enabled, which lets
 	// people hand a credential for their account to a program,
 	// mcp_connection_redirect_hosts, which decides where an app is sent back to, and
-	// saml_mfa_profile and oidc_mfa_profile, which decide which of an identity provider's claims count as a proved factor).
+	// saml_mfa_profile and oidc_mfa_profile, which decide which of an identity provider's claims count as a proved factor,
+	// and saml_sign_requests, which decides whether a SAML confirmation can be trusted).
 	parityStepUpSettings = []string{
 		"saml_enabled", "saml_metadata_url", "saml_metadata_xml", "saml_cert_pem", "saml_key_pem",
 		"oidc_enabled", "oidc_issuer_url", "oidc_client_id", "oidc_client_secret", "oidc_redirect_url",
@@ -831,13 +832,14 @@ var (
 		"attachment_mismatch_handling", "attachment_allowed_types",
 		"mcp_connections_enabled", "mcp_connection_redirect_hosts", "saml_mfa_profile", "oidc_mfa_profile",
 		"trusted_networks",
+		"saml_sign_requests",
 	}
 )
 
 // stepUp: routePolicy's step-up marks held to a session whose proof is twenty
 // minutes old (admin_stale): it is told 403 reauth_required on the 21 routes that
 // always ask and on the bodies of the 3 that ask for some, and by no other row; a
-// fresh session (admin) is never told it. The 21, the 3 and the 29 settings are the
+// fresh session (admin) is never told it. The 21, the 3 and the 30 settings are the
 // literal lists above, and the rows of routePolicy and the settings policy are held
 // to them as well as the behaviour.
 func (r *rpRun) stepUp(t *testing.T) {

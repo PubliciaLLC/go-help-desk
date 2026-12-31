@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -587,6 +588,30 @@ func emptyList(v any) bool {
 	return !rv.IsValid() || (rv.Kind() == reflect.Slice && rv.Len() == 0)
 }
 
+// listsPerAccount is how many ticket lists one account may have running at once;
+// the next one waits. The pool can be as small as four connections, and a wide
+// text search holds one for as long as its ranking takes.
+// Past listsWaiting, or listWait, the answer is ticket.ErrListTimeout: together
+// with the list's own limit that is well inside the server's WriteTimeout.
+//
+// What acts for a person (a key, an OAuth client, an MCP connection) has a turn
+// of its own, as it has its own write budget (actorBucket), so it cannot use up
+// the ones the person's browser needs. One, so that both together still leave a
+// connection of the smallest pool.
+const (
+	listsPerAccount        = 2
+	machineListsPerAccount = 1
+	listsWaiting           = 20
+	listWait               = 10 * time.Second
+)
+
+func (s *Server) listTurnsFor(v viewer.Viewer) *turns {
+	if v.Machine {
+		return s.machineListTurns
+	}
+	return s.listTurns
+}
+
 // ListTickets is the list door: GET /tickets and MCP's list_tickets as one
 // function of the viewer and the query. q is the query string (REST's, or MCP's
 // arguments written as one); def is the scope the surface reads an absent
@@ -650,6 +675,16 @@ func (s *Server) ListTickets(ctx context.Context, v viewer.Viewer, q url.Values,
 	f.ActorID = v.UserID
 	f.IncludeInternal = v.IsStaff()
 
+	// From here on the request holds a database connection for as long as the
+	// search takes, so one account gets listsPerAccount at once.
+	done, err := s.listTurnsFor(v).take(ctx, v.UserID)
+	if errors.Is(err, errNoTurn) {
+		return ticket.Listing{}, ticket.ErrListTimeout
+	}
+	if err != nil {
+		return ticket.Listing{}, err
+	}
+	defer done()
 	res, err := s.tickets.ListFilteredWithMeta(ctx, f)
 	if err != nil {
 		return ticket.Listing{}, err

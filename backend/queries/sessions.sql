@@ -125,7 +125,17 @@ DELETE FROM sessions WHERE id = ANY(sqlc.arg(ids)::text[]);
 DELETE FROM sessions WHERE user_id = $1;
 
 -- name: DeleteExpiredSessions :execrows
-DELETE FROM sessions WHERE expires_at <= clock_timestamp();
+-- Up to batch rows, called in a loop, as DeleteExpiredRateLimits is and for the
+-- same reasons, the repeated expiry test included: a session saved again while
+-- this statement waits for its row is live and must stay.
+DELETE FROM sessions
+WHERE expires_at <= clock_timestamp()
+  AND id IN (
+    SELECT id FROM sessions
+    WHERE expires_at <= clock_timestamp()
+    ORDER BY expires_at
+    LIMIT sqlc.arg(batch)::int
+);
 
 -- name: SpendSAMLHandover :execrows
 -- One row affected: this is the cookie's first use. Zero: it was spent before.

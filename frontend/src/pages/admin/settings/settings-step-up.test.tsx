@@ -155,7 +155,7 @@ const STEP_UP_KEYS = [
   'attachment_scan_address', 'audit_retention_days',
   'attachment_allowed_types', 'attachment_mismatch_handling',
   'attachment_scan_policy', 'attachment_infected_handling',
-  'saml_mfa_profile', 'oidc_mfa_profile',
+  'saml_mfa_profile', 'oidc_mfa_profile', 'saml_sign_requests',
   'mcp_connections_enabled', 'mcp_connection_redirect_hosts',
   'trusted_networks',
 ]

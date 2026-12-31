@@ -27,6 +27,7 @@ type Store struct {
 	db           *sql.DB // nil: KPI reads on q as it is (see NewWithDB)
 	replyCap     int
 	replyTimeout time.Duration
+	listTimeout  time.Duration
 }
 
 const (
@@ -44,6 +45,10 @@ const (
 	// statement is answered again without the reply arm. The cap above is
 	// unchanged.
 	DefaultReplyTimeout = 5 * time.Second
+	// DefaultListTimeout is how long one ticket list statement without the reply
+	// arm may run, the answer after a dropped reply arm included. Past it the
+	// caller is told (ticket.ErrListTimeout) and the connection is free again.
+	DefaultListTimeout = 5 * time.Second
 )
 
 // pageInt32 narrows a page bound to what the generated queries accept.
@@ -69,7 +74,7 @@ func pageInt32(n int) int32 {
 
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store {
-	return &Store{q: q, replyCap: DefaultReplyCap, replyTimeout: DefaultReplyTimeout}
+	return &Store{q: q, replyCap: DefaultReplyCap, replyTimeout: DefaultReplyTimeout, listTimeout: DefaultListTimeout}
 }
 
 // NewWithDB is New with the handle KPI opens its read-only snapshot transaction
@@ -87,6 +92,14 @@ func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store {
 func (s *Store) WithReplyLimits(replyCap int, timeout time.Duration) *Store {
 	c := *s
 	c.replyCap, c.replyTimeout = replyCap, timeout
+	return &c
+}
+
+// WithListTimeout returns a Store with a different limit on a list without the
+// reply arm, for a test that needs one that has already passed.
+func (s *Store) WithListTimeout(timeout time.Duration) *Store {
+	c := *s
+	c.listTimeout = timeout
 	return &c
 }
 
@@ -905,7 +918,7 @@ func (s *Store) ListFilteredWithMeta(ctx context.Context, f ticket.Filter) (tick
 func (s *Store) searchFilteredAt(ctx context.Context, f ticket.Filter, now time.Time) (ticket.ListResult, error) {
 	if !f.SearchReplies || buildSearchTSQuery(f.Query) == "" {
 		f.SearchReplies = false
-		return s.listFilteredAt(ctx, f, now)
+		return s.listFilteredAt(ctx, f, now, s.listTimeout)
 	}
 
 	ready, err := s.q.ReplySearchReady(ctx)
@@ -914,22 +927,20 @@ func (s *Store) searchFilteredAt(ctx context.Context, f ticket.Filter, now time.
 	}
 	if !ready {
 		f.SearchReplies = false
-		res, err := s.listFilteredAt(ctx, f, now)
+		res, err := s.listFilteredAt(ctx, f, now, s.listTimeout)
 		res.Replies = ticket.ReplySearchMeta{Searched: ptr(false), IndexBuilding: true}
 		return res, err
 	}
 
-	limited, cancel := context.WithTimeout(ctx, s.replyTimeout)
-	defer cancel()
-	res, err := s.listFilteredAt(limited, f, now)
+	res, err := s.listFilteredAt(ctx, f, now, s.replyTimeout)
 	switch {
 	case err == nil:
 		res.Replies = ticket.ReplySearchMeta{Searched: ptr(true)}
 		return res, nil
-	case ctx.Err() == nil && isTimeout(err):
+	case errors.Is(err, ticket.ErrListTimeout):
 		// Our limit, not the caller's: answer without the reply arm.
 		f.SearchReplies = false
-		res, err = s.listFilteredAt(ctx, f, now)
+		res, err = s.listFilteredAt(ctx, f, now, s.listTimeout)
 		res.Replies = ticket.ReplySearchMeta{Searched: ptr(false)}
 		return res, err
 	}
@@ -948,14 +959,21 @@ func isTimeout(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "57014" // query_canceled
 }
 
-// listFilteredAt runs ListTicketsFiltered for f exactly as it stands.
-func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Time) (ticket.ListResult, error) {
-	p, err := s.filterParams(ctx, f, now)
-	if err != nil {
-		return ticket.ListResult{}, err
+// listFilteredAt runs ListTicketsFiltered for f exactly as it stands, for at most
+// limit. Running out is ticket.ErrListTimeout; the caller's own cancellation is
+// not, and stays the error it was.
+func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Time, limit time.Duration) (ticket.ListResult, error) {
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	p, err := s.filterParams(limited, f, now)
+	var rows []dbgen.ListTicketsFilteredRow
+	if err == nil {
+		rows, err = s.q.ListTicketsFiltered(limited, p)
 	}
-	rows, err := s.q.ListTicketsFiltered(ctx, p)
 	if err != nil {
+		if ctx.Err() == nil && isTimeout(err) {
+			return ticket.ListResult{}, fmt.Errorf("%w: %w", ticket.ErrListTimeout, err)
+		}
 		return ticket.ListResult{}, fmt.Errorf("listing filtered tickets: %w", err)
 	}
 	out := make([]ticket.Ticket, len(rows))

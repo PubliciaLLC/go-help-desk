@@ -180,7 +180,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
     `password_reset_tokens.token_hash`. Issuing a new link for an account replaces the row for that
     account, so one account holds at most one live link. (src: backend/internal/domain/auth/apikey.go#GenerateToken) (src: backend/internal/domain/auth/apikey.go#HashToken) (src: backend/queries/password_reset.sql:14) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_TheLinkIsStoredHashed) (test: backend/internal/domain/passwordreset/service_test.go#TestSend_MailsALinkWhoseTokenIsStoredHashed)
 23. The token is made when the mail is sent, not when the request is queued, so the queued row holds no
-    token. The mail link is `BASE_URL` followed by `/reset-password?token=`. The link is built from the
+    token. The mail link is `BASE_URL` followed by `/reset-password#token=`. The link is built from the
     configured base URL, not from the request. The token row is written before the mail is handed to the dispatcher. If email is off when the worker sends (`SMTP_HOST` or `SMTP_FROM` unset), `SendPasswordResetEmail` sends nothing and returns no error, so the row is settled with no mail. (src: backend/internal/domain/passwordreset/service.go#Service.Send) (src: backend/internal/server/notify/email.go#EmailDispatcher.SendPasswordResetEmail) (spec: DESIGN.md, section "Forgot password (#451)")
 24. A link is valid for `passwordreset.TokenTTL`, 30 minutes, judged by the database clock
     (`expires_at > clock_timestamp()`). It is single use. (src: backend/internal/domain/passwordreset/passwordreset.go#TokenTTL) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkWorksOnce) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ALinkIsGoodForThirtyMinutes)
@@ -202,6 +202,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
     account's `session_epoch` last moved (a password set or changed, sign out everywhere, and anything
     else that adds one to it): the statement also requires `session_epoch` to equal the link's
     `account_epoch`, and the link is spent all the same. A change of address moves no epoch.
+    The link is refused all the same: it works only while the account's address is the one it was mailed to (`sent_to`, ignoring case; a link with no recorded address is refused), with the same `token_invalid`.
     (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ARefusedPasswordLeavesTheLinkWorking) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_AWrongTokenForARealAccountChangesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_EndsEverySessionTheAccountHolds)
 26. A reset answers `204` with no cookie. The person signs in again, with the new password and any
     second factor. After a successful reset the handler converts the copy-recipient rows that the

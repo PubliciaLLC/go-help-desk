@@ -249,6 +249,8 @@ var errorAnswers = []struct {
 	// well-formed, and what it names is not somebody who can.
 	{[]error{ticket.ErrFollowerNotEligible}, http.StatusUnprocessableEntity, "follower_not_eligible", ""},
 	{[]error{ticket.ErrInvalidTextFormat}, http.StatusBadRequest, "invalid_format", ""},
+	// 503: the server stopped its own work on the list. Asking for less helps.
+	{[]error{ticket.ErrListTimeout}, http.StatusServiceUnavailable, "list_timeout", ticket.ErrListTimeout.Error()},
 	{[]error{ticket.ErrValidation, tag.ErrValidation}, http.StatusBadRequest, "bad_request", ""},
 	// 409, like ErrClosed: the ticket's state refuses a follow-up, not the
 	// caller's permissions.

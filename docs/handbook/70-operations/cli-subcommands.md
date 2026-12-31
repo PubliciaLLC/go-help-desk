@@ -7,6 +7,7 @@ status: draft
 verified_at: 8d561888dc32bf10a1a280f5a60c26cc151889e2
 reviewed_by: ""
 code_sources:
+  - backend/cmd/server/samlsigningoff.go
   - backend/cmd/server/main.go
   - backend/cmd/server/args.go
   - backend/cmd/server/resetfactors.go
@@ -29,12 +30,12 @@ design_sections:
   - User Management (Admin)
 migrations: ["000062", "000078", "000090"]
 openapi_tags: []
-aliases: [subcommands, cli, reset-factors, unlock, prepare-reply-search, rotate-secrets, adopt-secrets-key, unseal-secrets, email-twins]
+aliases: [subcommands, cli, reset-factors, unlock, prepare-reply-search, rotate-secrets, adopt-secrets-key, unseal-secrets, email-twins, saml-signing-off]
 ---
 # Server subcommands
 
-The server binary has seven subcommands that run on the server's own command line and then exit:
-`reset-factors`, `unlock`, `prepare-reply-search` and `email-twins` (the pre-upgrade check, which also resolves a pair of addresses), and three commands for the secrets at rest,
+The server binary has eight subcommands that run on the server's own command line and then exit:
+`reset-factors`, `unlock`, `prepare-reply-search` and `email-twins` (the pre-upgrade check, which also resolves a pair of addresses), `saml-signing-off`, and three commands for the secrets at rest,
 `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets`. Each one is a recovery, preparation, pre-upgrade check or
 secrets tool for an operator who has shell access. None of them is reachable over the network. Any
 other first argument stops the binary before it starts a server.
@@ -48,7 +49,7 @@ This note maps the code. DESIGN.md wins on conflict.
 
 ## Scope
 
-In: the dispatch in `main`, the argument refusal, and the seven commands with their flags, exit codes,
+In: the dispatch in `main`, the argument refusal, and the eight commands with their flags, exit codes,
 writes and output, and the store functions the secrets commands call.
 
 Out: the web paths that do similar things (an administrator's reset of another account, and a
@@ -90,9 +91,9 @@ See also [[email-case]] for how email addresses are stored and compared ignoring
 
 ## Rules
 
-Rules 1 to 7 apply to every subcommand (rule 5 has one exception, `email-twins`). Rules 8 to 12 are `reset-factors`, 13 to 20 are `unlock`, 21 to 28 are `prepare-reply-search`, 29 to 36 are the three secrets commands, and 37 to 51 are `email-twins`.
+Rules 1 to 7 apply to every subcommand (rule 5 has one exception, `email-twins`). Rules 8 to 12 are `reset-factors`, 13 to 20 are `unlock`, 21 to 28 are `prepare-reply-search`, 29 to 36 are the three secrets commands, and 37 to 51 are `email-twins`. `saml-signing-off` is described after them.
 
-1. The binary refuses any first argument that is not one of the seven subcommand names, before it reads configuration or opens a database. It prints `unknown argument "<the word>". The server takes no arguments, and these commands: reset-factors, unlock, prepare-reply-search, rotate-secrets, adopt-secrets-key, unseal-secrets, email-twins.` to standard error and exits with status 2. The word is printed with Go's `%q` quoting. (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands) (src: backend/cmd/server/main.go#main) (test: backend/cmd/server/args_test.go#TestMainRefusesAStrayArgument) (test: backend/cmd/server/args_test.go#TestServerArgs_KnowsSecretsSubcommands) (test: backend/cmd/server/emailtwins_test.go#TestServerArgs_EmailTwinsIsACommand)
+1. The binary refuses any first argument that is not one of the eight subcommand names, before it reads configuration or opens a database. It prints `unknown argument "<the word>". The server takes no arguments, and these commands: reset-factors, unlock, prepare-reply-search, rotate-secrets, adopt-secrets-key, unseal-secrets, email-twins, saml-signing-off.` to standard error and exits with status 2. The word is printed with Go's `%q` quoting. (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands) (src: backend/cmd/server/main.go#main) (test: backend/cmd/server/args_test.go#TestMainRefusesAStrayArgument) (test: backend/cmd/server/args_test.go#TestServerArgs_KnowsSecretsSubcommands) (test: backend/cmd/server/emailtwins_test.go#TestServerArgs_EmailTwinsIsACommand)
 2. The refusal checks only the first argument, and the match is exact and case-sensitive. Words after a valid subcommand are passed on to it. (src: backend/cmd/server/args.go#serverArgsProblem) (test: backend/cmd/server/args_test.go#TestServerArgsProblem)
 3. A first argument that starts with `/`, such as `/app/server`, gets a hint appended: ``The container's entrypoint is already the server binary: leave /app/server out, for example `docker run --rm <image> prepare-reply-search`.`` The image's entrypoint is `/app/server`, so `docker run <image> unlock <email>` reaches the command. (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/Dockerfile:145)
 4. The subcommands are dispatched in `main` in this order: argument refusal, `reset-factors`, `prepare-reply-search`, the three secrets commands (any name in `secretsSubcommands`), `email-twins`, `unlock`, and then `run` for the server. Each of the five dispatches returns or exits before `run`, so no subcommand starts a server, the migrations, the schedulers or a listener. (src: backend/cmd/server/main.go#main) (src: backend/cmd/server/secrets.go#secretsSubcommands)
@@ -235,6 +236,10 @@ sequenceDiagram
 
 One run of a secrets command. Drawn from the shared transaction in the store functions. (src: backend/internal/database/atreststore/ops.go#begin) (src: backend/internal/database/atreststore/rotate.go#rotate) (src: backend/internal/database/atreststore/adopt.go#adopt) (src: backend/internal/database/atreststore/unseal.go#unseal)
 
+## saml-signing-off
+
+`saml-signing-off` takes no argument. It turns signed SAML requests off for an identity provider that cannot accept them; the app itself only turns them on. In one transaction it writes `saml_sign_requests` false, empties `saml_signed_required` (the administrator's confirmation) and writes a `saml_signing_off` audit entry on entity `setting`, with no actor and `actor: "server console"`, `source: "cli"` in `after`. It exits 1 on any error. The running server applies the change after a restart. Until signing is on again, nobody can confirm who they are through SAML. (spec: DESIGN.md, section "SAML (Optional, Off by Default)")
+
 ## Interfaces
 
 ### REST
@@ -256,6 +261,7 @@ How an operator reaches the commands. The image's entrypoint is `/app/server`, s
 | Command | Arguments | Reads | Exit codes |
 |---|---|---|---|
 | `reset-factors` | `<email>` | the loader's variables (rule 6) | 0 done; 1 any error, usage included |
+| `saml-signing-off` | none | the loader's variables | 0 done; 1 any error |
 | `unlock` | `<email>` | the loader's variables | 0 done, password printed; 1 any error, usage included |
 | `prepare-reply-search` | `[--progress-interval 30s] [--maintenance-work-mem 1GB] [--batch-size 1000]` | `DATABASE_URL` only | 0 ready or already prepared, and `--help`; 1 error or interruption; 2 bad arguments; 3 lock held |
 | `rotate-secrets` | `[--confirm]` | the loader's variables, and `SESSION_SECRET_PREVIOUS` | 0 done or dry run; 1 any error, a refusal included |
@@ -286,6 +292,7 @@ The secrets commands print these lines (src: backend/cmd/server/secrets.go#rotat
 | Command | Audit action | Entity | Actor | Keys in `after` |
 |---|---|---|---|---|
 | `reset-factors` | `mfa_reset` | `user` | none | `source`, `os_user`, `host`, `passkeys_removed`, `totp_cleared`, `sessions_revoked` |
+| `saml-signing-off` | `saml_signing_off` | `setting` | none | `actor`, `source` |
 | `unlock` | `account_unlock` | `user` | none | `actor`, `source`, `os_user`, `host`, `passkeys_removed`, `totp_cleared`, `sessions_revoked`, `was_disabled`, `mfa_lockout_cleared`, `password_replaced`, `must_change_password` |
 | `reset-factors` and `unlock`, when the account had MCP connections | `connections_revoked` | `user` | none | `connections_revoked` (a count), `connection_reason` (`mfa_reset` for `reset-factors`, `unlocked` for `unlock`) |
 | `prepare-reply-search` | none | none | none | none |

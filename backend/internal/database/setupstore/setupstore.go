@@ -99,6 +99,9 @@ func (s *Store) Run(ctx context.Context, in FirstAdmin) error {
 			// On for a fresh install when BASE_URL allows it; an upgrade has no
 			// setup and no row, which reads as off.
 			admin.KeyMCPConnectionsEnabled: in.MCPConnections,
+			// On for a fresh install. An upgrade has no row, which is off, so a
+			// SAML set-up that works keeps working until its operator turns it on.
+			admin.KeySAMLSignRequests: true,
 		}
 		if in.CCSwitches {
 			written[admin.KeyTicketCCEnabled] = true

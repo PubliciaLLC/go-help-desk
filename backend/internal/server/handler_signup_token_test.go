@@ -242,3 +242,19 @@ func TestVerifyEmail_Limited(t *testing.T) {
 		require.Equal(t, http.StatusUnprocessableEntity, get("198.51.100.2"), "another client behind the proxy is not refused")
 	})
 }
+
+// The page sends the token in a header, so that no access log holds it. The
+// query form (lookupLink) is what an older client sends.
+func TestLookupVerification_TakesTheTokenFromAHeader(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.openSignup(t)
+	h.signupFor(t, "hal@signup.test")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/verify-email", nil)
+	req.Header.Set("X-Verification-Token", h.verifyMail.latest(t))
+	rr := httptest.NewRecorder()
+	h.srv.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "hal@signup.test")
+}

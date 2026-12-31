@@ -387,3 +387,19 @@ func (s *Server) OIDCReachableForTest() bool { return s.oidcReachableNow() }
 // SetOIDCHTTPClientForTest gives every OIDC fetch a client that trusts the
 // test's TLS server.
 func (s *Server) SetOIDCHTTPClientForTest(c *http.Client) { s.oidcHTTPClient = c }
+
+// HoldListTurns takes every ticket list turn id has, as a browser and as a
+// machine, and leaves no queue, so the next list is refused at once.
+func (s *Server) HoldListTurns(id uuid.UUID) {
+	s.listTurns = newTurns(listsPerAccount, 0, time.Millisecond)
+	s.machineListTurns = newTurns(machineListsPerAccount, 0, time.Millisecond)
+	for _, t := range []*turns{s.listTurns, s.machineListTurns} {
+		for range t.max {
+			// An empty set of turns cannot refuse or wait.
+			_, _ = t.take(context.Background(), id)
+		}
+	}
+}
+
+// SetDiskSpaceForTest replaces what the upload path reads as free disk space.
+func (s *Server) SetDiskSpaceForTest(f func(dir string) (free, total uint64)) { s.diskSpace = f }

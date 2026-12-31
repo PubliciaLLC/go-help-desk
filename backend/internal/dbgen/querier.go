@@ -535,7 +535,10 @@ type Querier interface {
 	// the test here the row is re-read after the lock wait, and a reopened one no
 	// longer matches.
 	DeleteExpiredRateLimits(ctx context.Context, arg DeleteExpiredRateLimitsParams) (int64, error)
-	DeleteExpiredSessions(ctx context.Context) (int64, error)
+	// Up to batch rows, called in a loop, as DeleteExpiredRateLimits is and for the
+	// same reasons, the repeated expiry test included: a session saved again while
+	// this statement waits for its row is live and must stay.
+	DeleteExpiredSessions(ctx context.Context, batch int32) (int64, error)
 	DeleteFailedNotificationsBefore(ctx context.Context, failedAt sql.NullTime) (int64, error)
 	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
 	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)
@@ -1103,7 +1106,7 @@ type Querier interface {
 	// clock decides the lifetime, and now() would be the start of the transaction.
 	//
 	// sent_to is the address the link was mailed to (design §2.3). An empty value
-	// stores NULL, which proves nothing when the link is spent.
+	// stores NULL, and such a link is refused.
 	//
 	// account_epoch is the account's security epoch as the link is made. Redeem
 	// refuses the link once the epoch has moved.
@@ -1647,12 +1650,13 @@ type Querier interface {
 	//
 	// The same goes for a link made before the account's security epoch last moved
 	// (a password set or changed, sign out everywhere): a mailed link must not
-	// undo the recovery that came after it.
+	// undo the recovery that came after it. And for a link mailed to an address the
+	// account no longer has: the reset proves that mailbox, not the current one. A
+	// link with no recorded address (NULL) matches nothing and is refused.
 	//
 	// Also clears must_change_password: this is the account holder choosing a
 	// password, which is what that flag is waiting for (#497).
-	// The address the link was sent to, and the account's address as it is now: the
-	// caller compares them (a proof only when they match).
+	// The address the link was sent to, and the account's address as it is now.
 	RedeemPasswordResetToken(ctx context.Context, arg RedeemPasswordResetTokenParams) (RedeemPasswordResetTokenRow, error)
 	// Gives back one attempt TakeRateLimit counted, for a caller that spent before
 	// the work and found the work did not happen. Only inside the window the attempt

@@ -68,6 +68,7 @@ func TestUpdateSettings_CheckOrder(t *testing.T) {
 		{"12 mcp", `{"mcp_enabled":"x"}`, badReq, inv + "mcp_enabled" + wrong},
 		{"13 connections", `{"mcp_connections_enabled":null}`, badReq, ""},
 		{"14 older toggle", `{"mfa_enabled":"x"}`, badReq, inv + "mfa_enabled" + wrong},
+		{"14 saml signing", `{"saml_sign_requests":"x"}`, badReq, inv + "saml_sign_requests" + wrong},
 		{"15 reopen window", `{"reopen_window_days":-1}`, badReq, "reopen_window_days must be 0 or more"},
 		{"16 enforced roles", `{"mfa_enforced_roles":["x"]}`, badReq, "mfa_enforced_roles may only list admin, staff or user"},
 		{"17 passkey roles", `{"passkey_required_roles":["x"]}`, badReq, "passkey_required_roles may only list admin, staff or user"},

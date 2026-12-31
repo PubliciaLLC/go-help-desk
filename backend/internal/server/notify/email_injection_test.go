@@ -207,7 +207,7 @@ func TestEmail_VerificationLinkComesFromConfigNotTheRequest(t *testing.T) {
 	// looking, or a split URL reads as absent when it is present.
 	unwrapped := strings.ReplaceAll(raw, "=\r\n", "")
 
-	require.Contains(t, unwrapped, "https://help.example.com/verify-email?token=3Dthe-secret-token",
+	require.Contains(t, unwrapped, "https://help.example.com/verify-email#token=3Dthe-secret-token",
 		"the link must be built from the configured base URL")
 	require.NotContains(t, unwrapped, "127.0.0.1",
 		"the link must not carry the host the request arrived on")
