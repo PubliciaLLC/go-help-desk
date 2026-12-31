@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
 
@@ -139,4 +140,35 @@ func TestSendPasswordReset_ARetryOfAChargedRowIsNotChargedTwice(t *testing.T) {
 	}
 	require.Equal(t, 1, counters)
 	require.Equal(t, 1, markers)
+}
+
+// And for the first mail of a ticket filed on the public form.
+func TestGuestFiling_ARetryOfAChargedRowIsNotChargedTwice(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	enableGuests(t, h)
+	email := "guest@test.local"
+	tk, err := h.ticketSvc.Create(context.Background(), ticket.CreateInput{
+		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelGuest,
+		Subject: "Printer jammed", Description: "again", CategoryID: h.catID, GuestEmail: &email, GuestName: "Ada"})
+	require.NoError(t, err)
+	ev := notification.Event{
+		Type: notification.EventTicketCreated, TicketID: tk.ID, Recipient: "guest@test.local", GuestLink: true}
+	row := uuid.New()
+
+	for range 2 {
+		_, ok, err := h.srv.PrepareGuestLink(notify.WithDeliveryForTest(context.Background(), row), ev)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+
+	counters := 0
+	for k, n := range rateRows(t, h, "recipient-mail:") {
+		if strings.HasPrefix(k, "recipient-mail:once:") {
+			continue
+		}
+		counters++
+		require.Equal(t, 1, n, "charged once, not once per attempt")
+	}
+	require.Equal(t, 1, counters)
 }
