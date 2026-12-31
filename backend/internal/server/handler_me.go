@@ -13,12 +13,33 @@ import (
 	"github.com/google/uuid"
 	qrcode "github.com/skip2/go-qrcode"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
+
+// meSettings is every setting GET /me can ask for, read in one statement. One
+// left out is still answered, at the cost of a statement of its own.
+var meSettings = []string{
+	admin.KeyAttachmentMaxMB,
+	admin.KeyAttachmentAllowedTypes,
+	admin.KeySAMLEnabled,
+	admin.KeySAMLSignedRequired,
+	admin.KeyUsersShowItems,
+	admin.KeyStaffCanCreateAPIKeys,
+	admin.KeyAPIKeyMaxLifetimeYears,
+	admin.KeyAvailableQueueRoles,
+	admin.KeySLAEnabled,
+	admin.KeyStaffEmailAssignedOverride,
+	admin.KeyStaffEmailActivityOverride,
+	admin.KeyStaffEmailGroupOverride,
+	admin.KeyStaffEmailSLAOverride,
+	admin.KeyMCPConnectionsEnabled,
+	admin.KeyMCPEnabled,
+}
 
 // GET /api/v1/me
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +66,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r = r.WithContext(s.adminSvc.Prefetch(r.Context(), meSettings...))
 	u, err := s.users.GetByID(r.Context(), a.UserID)
 	if err != nil {
 		handleError(w, err)
