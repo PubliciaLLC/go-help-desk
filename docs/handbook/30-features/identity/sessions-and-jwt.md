@@ -319,4 +319,4 @@ Logout writes no audit entry. (src: backend/internal/server/handler_auth.go#Serv
 
 ## Open questions
 
-The items that no test pins are marked with a callout in Rules (rule 5) and Edge cases (edge case 12).
+The items that no test pins are marked with a callout in Rules (rule 5).
