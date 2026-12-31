@@ -332,6 +332,19 @@ type Server struct {
 	// ccReplyLimiter). A refused reply is not stored.
 	requesterReplyLimiter *ratelimit.Limiter
 
+	// uploadLimiter bounds the files one reporting account may upload in an hour
+	// (uploadsPerHour). Staff are not charged it.
+	uploadLimiter *ratelimit.Limiter
+
+	// uploadTurns holds one uploader to uploadsAtOnce files at once, from before
+	// the body is read until it is stored.
+	uploadTurns *turns
+
+	// diskHold is the disk space the uploads in progress may still take.
+	diskHold diskHold
+	// diskSpace reads the free space behind that and behind the storage probe.
+	diskSpace spaceFunc
+
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
 	// "we have received your ticket" message with a link, and each answers
@@ -693,6 +706,7 @@ func New(
 ) *Server {
 	s := &Server{
 		cfg:              cfg,
+		diskSpace:        diskSpace,
 		sessions:         sessionStore,
 		users:            users,
 		tickets:          tickets,
@@ -771,6 +785,7 @@ func New(
 	s.ccReplyLimiter = ratelimit.New(s.rateStore, "cc-reply", ccReplyPerHour, time.Hour)
 	s.guestReplyLimiter = ratelimit.New(s.rateStore, "guest-reply", guestReplyPerHour, time.Hour)
 	s.requesterReplyLimiter = ratelimit.New(s.rateStore, "requester-reply", requesterReplyPerHour, time.Hour)
+	s.uploadLimiter = ratelimit.New(s.rateStore, "upload", uploadsPerHour, time.Hour)
 	// Keyed by ticket, with the figure read from the setting on each use
 	// (TakeWithLimit): the constructor's limit is not consulted.
 	s.guestUploadLimiter = ratelimit.New(s.rateStore, "guest-upload", 1, time.Hour)
@@ -803,6 +818,7 @@ func New(
 	}
 	s.listTurns = newTurns(listsPerAccount, listsWaiting, listWait)
 	s.machineListTurns = newTurns(machineListsPerAccount, listsWaiting, listWait)
+	s.uploadTurns = newTurns(uploadsAtOnce, uploadsWaiting, uploadWait)
 	s.origin = newOriginGuard(cfg.BaseURL)
 	s.buildOAuthLimiters()
 	s.router = s.buildRouter()

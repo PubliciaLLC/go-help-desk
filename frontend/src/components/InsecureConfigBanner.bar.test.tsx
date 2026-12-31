@@ -64,7 +64,7 @@ describe('the slim bar', () => {
     expect(details.getAttribute('aria-expanded')).toBe('true')
     expect(panel.hidden).toBe(false)
     expect(screen.getByText(/reset-factors <email>/)).toBeTruthy()
-    expect(screen.getByText(/The server cannot write to its attachment directory \(permission denied\)/)).toBeTruthy()
+    expect(screen.getByText(/The server cannot store new attachments: permission denied/)).toBeTruthy()
 
     fireEvent.click(details)
     expect(details.getAttribute('aria-expanded')).toBe('false')

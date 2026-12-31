@@ -1704,7 +1704,7 @@ type scanStatus struct {
 // Telling an anonymous visitor that this instance signs sessions with a
 // publicly known key is not a warning, it is an invitation.
 func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Request) {
-	problem := attachmentStorageProblem(s.cfg.AttachmentDir)
+	problem := s.attachmentStorageProblem()
 	unscoped := []string{}
 	if s.adminSvc.TicketScopeEnforced(r.Context()) {
 		names, err := s.authStore.ListOAuthClientsWithoutGroups(r.Context())

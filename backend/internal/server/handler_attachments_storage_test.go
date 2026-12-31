@@ -209,3 +209,30 @@ func TestAttachmentStorage_ProbeCoversTheTicketsDirectory(t *testing.T) {
 	require.False(t, attachmentStorageWarning(t, h).Writable)
 	requireUnavailable(t, uploadAttachment(t, h, id, "notes.txt", []byte("hello")))
 }
+
+// A reporting account has an hourly budget of uploads over all its tickets.
+// Staff have none.
+func TestAttachmentUploads_ARequesterHasAnHourlyBudget(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	var ids []string
+	for range 2 {
+		tk, err := h.ticketSvc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+			Subject: "Mine", Description: "x", CategoryID: h.catID, ReporterUserID: &h.userID,
+		})
+		require.NoError(t, err)
+		ids = append(ids, tk.ID.String())
+	}
+	up := func(key, id string) *http.Response {
+		res := uploadAttachmentAs(t, h, key, id, "log.txt", []byte("log"))
+		t.Cleanup(func() { res.Body.Close() })
+		return res
+	}
+	for range 20 {
+		require.Equal(t, http.StatusCreated, up(h.asRequester, ids[0]).StatusCode)
+	}
+	res := up(h.asRequester, ids[1])
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "another ticket is the same budget")
+	require.NotEmpty(t, res.Header.Get("Retry-After"))
+	require.Equal(t, http.StatusCreated, uploadAttachment(t, h, ids[1], "log.txt", []byte("log")).StatusCode, "staff are not charged")
+}
