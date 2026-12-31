@@ -56,6 +56,7 @@ code_sources:
   - backend/internal/domain/capability/gates.go
   - frontend/src/components/ticket/CCChips.tsx
   - frontend/src/components/ticket/CopiedOnCard.tsx
+  - frontend/src/components/ticket/GuestCopies.tsx
   - frontend/src/components/ticket/CanReplyBox.tsx
   - frontend/src/components/ticket/RelationPicker.tsx
   - frontend/src/components/ticket/AuditFeed.tsx
@@ -439,6 +440,8 @@ through MCP calls only `get_ticket`
 - `frontend/src/components/ticket/CCChips.tsx#CCChips`: the address field on the new-ticket form
   (`frontend/src/pages/NewTicketPage.tsx`), bounded by `ticket_cc_max_per_ticket` from `/site`.
 - `frontend/src/components/ticket/CanReplyBox.tsx#CanReplyBox`: the staff "Can reply" box.
+- `frontend/src/components/ticket/GuestCopies.tsx` (`GuestCopies`): "People in copy" on the guest
+  ticket page, for the guest's own link only: list, add, and remove the rows marked `removable`.
 - `frontend/src/components/ticket/RelationPicker.tsx`: the picker above the requester's ticket list, with
   three options: "All" (`all`), "My requests" (`mine`) and "Copied to me" (`cc`). It shows only for a
   requester where a copy can reach a ticket: `/site` reports `ticket_cc_enabled` on and guest submission or guest copies on (`mayAddCopies` in `frontend/src/lib/copyPosition.ts`; in Off the server answers the caller's own tickets for every `relation`, so the picker is hidden) (`frontend/src/pages/TicketListPage.tsx`). The
