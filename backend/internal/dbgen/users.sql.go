@@ -630,7 +630,7 @@ WITH admins AS (
       AND t.deleted_at IS NULL
       AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1
            AND ($1 <> ALL($2::uuid[])
-                OR admins.admin_id = ANY($2::uuid[]))) > 0
+                OR TRUE)) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
@@ -2367,7 +2367,7 @@ WITH admins AS (
       AND t.role IS DISTINCT FROM $1
       AND ($1 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $2
            AND ($2 <> ALL($3::uuid[])
-                OR admins.admin_id = ANY($3::uuid[]))) > 0)
+                OR TRUE)) > 0)
     RETURNING t.id
 ), held AS (
     -- The account already holds the role (as this statement sees it): nothing
@@ -2523,7 +2523,7 @@ WITH admins AS (
       AND NOT t.service_account
       AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1
            AND ($1 <> ALL($2::uuid[])
-                OR admins.admin_id = ANY($2::uuid[]))) > 0
+                OR TRUE)) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id

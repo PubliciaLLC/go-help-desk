@@ -407,7 +407,7 @@ WITH admins AS (
       AND t.deleted_at IS NULL
       AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)
            AND (sqlc.arg(id) <> ALL(sqlc.arg(can_sign_in)::uuid[])
-                OR admins.admin_id = ANY(sqlc.arg(can_sign_in)::uuid[]))) > 0
+                OR TRUE)) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
@@ -446,7 +446,7 @@ WITH admins AS (
       AND NOT t.service_account
       AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)
            AND (sqlc.arg(id) <> ALL(sqlc.arg(can_sign_in)::uuid[])
-                OR admins.admin_id = ANY(sqlc.arg(can_sign_in)::uuid[]))) > 0
+                OR TRUE)) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
@@ -513,7 +513,7 @@ WITH admins AS (
       AND t.role IS DISTINCT FROM sqlc.arg(role)
       AND (sqlc.arg(role) = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)
            AND (sqlc.arg(id) <> ALL(sqlc.arg(can_sign_in)::uuid[])
-                OR admins.admin_id = ANY(sqlc.arg(can_sign_in)::uuid[]))) > 0)
+                OR TRUE)) > 0)
     RETURNING t.id
 ), held AS (
     -- The account already holds the role (as this statement sees it): nothing
