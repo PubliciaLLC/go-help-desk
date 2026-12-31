@@ -713,13 +713,3 @@ Not applicable: routing raises no event and writes no audit entry.
   count (233) as numbers. The equality tests hold each table to the router, so adding a route
   by decision changes these counts without a count test failing. The step-up counts are pinned
   (rule 6). (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts)
-
-> [!question] The comment above `TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes` reads: "The endpoints the spec documents outside /api are the ones OAuthHandler serves,
-> no more and no fewer: specOnlyRoutes would otherwise let the spec describe a
-> route that does not exist. The /mcp/ form of the protected resource metadata
-> is the same document as /mcp's, which a path of the spec (no trailing slash)
-> cannot spell, so both walk to one key." The comment on `handleProtectedResource` reads: "handleProtectedResource serves RFC 9728 metadata. Claude requires the
-> resource to equal the URL the person entered, path included, so each of the
-> four documents names its own (suffix is "" for the root document, which names
-> the origin). Everything comes from BASE_URL, never from Host." The code registers `/mcp/` with the suffix `/mcp/`, so its `resource` is the issuer followed by `/mcp/`, and differs from `/mcp`'s (rule 11), as `TestMetadata_ResourceFollowsPath` pins.
-> (src: backend/internal/server/oauth_metadata.go#Server.handleProtectedResource) (src: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes) (test: backend/internal/server/oauth_metadata_test.go#TestMetadata_ResourceFollowsPath)

@@ -239,5 +239,3 @@ Not applicable: the theme is not audited. DESIGN.md, section "The choice and whe
 ## Open questions
 
 > [!question] DESIGN.md, section "The switch", says: "Targets are 28 px (44 px on a coarse pointer, as elsewhere in the sidebar)." The code comment in `ThemeSwitch.tsx` says in full: "The checked option is told apart by colour and a border, not by a fill alone (a gray on white is 1.1:1, under the 3:1 WCAG asks of a state indicator). 32px wide on a coarse pointer: three of them and Sign out fit the sidebar's row; the height stays 44px." The classes are `h-7 w-7` at rest and `pointer-coarse:h-11 pointer-coarse:w-8` on a touch screen (rule 27).
-
-> [!question] The comment above `RootShell` in `frontend/src/components/theme/RootShell.tsx` says: "The root route's component (#709): the page, plus the appearance switch in the top right corner of every page that has no sidebar to hold it. Absolute, so it stays at the top of a long page (a guest's thread) instead of floating over the text. Mounted once here so the nine page files do not each have to remember it." The list it reads has eleven entries, not nine (rule 31).

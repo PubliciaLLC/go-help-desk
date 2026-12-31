@@ -142,7 +142,7 @@ A `ScopeRule` is one `CategoryID` with an optional `TypeID`; a nil `TypeID` cove
 category. Items never enter scope. (src: backend/internal/domain/viewer/viewer.go#ScopeRule)
 
 A `CCParty` is the copy party: `RowID` is the `ticket_ccs` row, and `Access` is a `CCAccess` tier.
-The tiers are `CCRead` (reads the public replies, no reply and no attachment), `CCReply` (reads the
+The tiers are `CCRead` (reads the public replies and the files, no reply and no upload), `CCReply` (reads the
 public replies and replies and attaches as a requester does) and `CCReplyNotes` (`CCReply`, and reads
 the internal notes too). The tiers are ordered. (src: backend/internal/domain/viewer/viewer.go#CCParty) (src: backend/internal/domain/viewer/viewer.go#CCAccess)
 

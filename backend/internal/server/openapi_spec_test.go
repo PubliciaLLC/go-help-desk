@@ -370,8 +370,8 @@ func TestOpenAPISpec_CoversEveryRoute(t *testing.T) {
 // The endpoints the spec documents outside /api are the ones OAuthHandler serves,
 // no more and no fewer: specOnlyRoutes would otherwise let the spec describe a
 // route that does not exist. The /mcp/ form of the protected resource metadata
-// is the same document as /mcp's, which a path of the spec (no trailing slash)
-// cannot spell, so both walk to one key.
+// differs from /mcp's only in its "resource", which ends in the slash. A path of
+// the spec (no trailing slash) cannot spell that form, so both walk to one key.
 func TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes(t *testing.T) {
 	r, ok := routeOnlyServer(nil).OAuthHandler().(chi.Routes)
 	if !ok {

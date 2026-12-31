@@ -201,9 +201,9 @@ const (
 	// an app and scanning a code.
 	MFAEnrolWindow = 15 * time.Minute
 	// PreLoginWindow is how long a session that belongs to nobody yet (the
-	// OIDC state, a passkey challenge) lives. GET /auth/oidc/login is anonymous
-	// and writes one per hit, so it must not get the full session lifetime; it
-	// only has to outlast one trip to the identity provider.
+	// OIDC state, for one) lives. GET /auth/oidc/login is anonymous and writes
+	// one per hit, so it must not get the full session lifetime; it only has to
+	// outlast one trip to the identity provider.
 	PreLoginWindow = 10 * time.Minute
 	// SAMLRelinkWindow is how long a new NameID waits for the administrator it
 	// belongs to to confirm it with their password. Derived, not chosen: the

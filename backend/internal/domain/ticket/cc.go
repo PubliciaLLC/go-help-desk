@@ -22,7 +22,7 @@ const maxCCAddressOctets = 254
 type CCTier = viewer.CCAccess
 
 const (
-	// CCRead reads the public replies. No reply, no attachment.
+	// CCRead reads the public replies and the files. It may not reply or upload.
 	CCRead = viewer.CCRead
 	// CCReply reads the public replies, and replies and attaches as the
 	// requester's side does.

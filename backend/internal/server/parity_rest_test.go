@@ -1014,9 +1014,11 @@ func TestParityBodies_StrictJSON(t *testing.T) {
 // parityOptionalBody is the routes whose body is optional (decodeOptionalJSON,
 // respond.go).
 var parityOptionalBody = map[string]bool{
-	"PATCH /api/v1/tickets/{id}":        true,
-	"POST /api/v1/tickets/{id}/resolve": true,
-	"POST /api/v1/guest/resend":         true,
+	"PATCH /api/v1/tickets/{id}":              true,
+	"POST /api/v1/tickets/{id}/resolve":       true,
+	"POST /api/v1/guest/resend":               true,
+	"POST /api/v1/me/sessions/revoke":         true,
+	"POST /api/v1/me/sessions/end-unverified": true,
 }
 
 // TestParityMatrix_RESTKnownRowsStillHappen holds each known row to rows of the golden

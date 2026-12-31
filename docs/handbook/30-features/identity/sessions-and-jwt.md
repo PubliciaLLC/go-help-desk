@@ -320,6 +320,3 @@ Logout writes no audit entry. (src: backend/internal/server/handler_auth.go#Serv
 ## Open questions
 
 The items that no test pins are marked with a callout in Rules (rule 5) and Edge cases (edge case 12).
-
-> [!question] The comment on `PreLoginWindow` in `backend/internal/domain/auth/session.go` says: "PreLoginWindow is how long a session that belongs to nobody yet (the OIDC state, a passkey challenge) lives. GET /auth/oidc/login is anonymous and writes one per hit, so it must not get the full session lifetime; it only has to outlast one trip to the identity provider." The code stages a passkey challenge only for a session with a user: `handlePasskeyLoginStart` and `handlePasskeyLoginFinish` each begin `if a == nil || a.UserID == uuid.Nil { Error(w, http.StatusUnauthorized, "unauthorized", "sign in with your password first"); return }`, and the registration routes go through `requireFactorOrFirstEnrolment`, which begins `if a == nil || a.UserID == uuid.Nil { Error(w, http.StatusUnauthorized, "unauthorized", "sign in first"); return false }`. The comment names a passkey challenge as a pre-login session; the code writes none. (src: backend/internal/domain/auth/session.go#PreLoginWindow) (src: backend/internal/server/handler_passkeys.go#Server.handlePasskeyLoginStart) (src: backend/internal/server/handler_passkeys.go#Server.requireFactorOrFirstEnrolment)
-

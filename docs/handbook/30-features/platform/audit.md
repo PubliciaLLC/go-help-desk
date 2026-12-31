@@ -360,5 +360,3 @@ The retention sweep writes no audit entry; it logs `purged expired audit entries
 - [ ] Feature-specific: keep the catalogue of 100 action names and the 129 shown keys in step: a writer that adds a key must add it to `shownKeys` and `searchSpellings` together, or `audit_searchable_test.go` fails.
 
 ## Open questions
-
-> [!question] The comment on the `audit.Store` interface says: "Store persists audit entries. Implementations must not return errors for individual entry failures — log and continue rather than blocking the caller." `auditstore.Store.Create` returns the error of the insert (`return s.q.CreateAuditEntry(...)`), and the transactional writers (rule 7) roll the change back when it does. The two do not describe the same behaviour.
