@@ -145,7 +145,7 @@ func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) e
 	if err != nil {
 		return err
 	}
-	return q.CreateUser(ctx, dbgen.CreateUserParams{
+	err = q.CreateUser(ctx, dbgen.CreateUserParams{
 		ID:           u.ID,
 		Email:        u.Email,
 		DisplayName:  u.DisplayName,
@@ -159,6 +159,13 @@ func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) e
 		UpdatedAt:    u.UpdatedAt,
 		MfaFp:        fp,
 	})
+	// Any unique violation, as UpdateProfile reads it: the address is the one a
+	// caller can hit, and the domain layer imports no driver to tell for itself.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return user.ErrEmailTaken
+	}
+	return err
 }
 
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (user.User, error) {
