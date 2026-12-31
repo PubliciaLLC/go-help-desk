@@ -727,7 +727,10 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/AdminAuditPage.tsx` | [[audit]] |
 | `frontend/src/pages/admin/CannedResponsesPage.tsx` | [[canned-responses]] |
 | `frontend/src/pages/admin/CategoriesPage.tsx` | [[cti-classification]], [[cti-linked-groups]], [[custom-field-rules]] |
+| `frontend/src/pages/admin/CategoryFields.tsx` | [[custom-field-rules]] |
+| `frontend/src/pages/admin/CategoryGroups.tsx` | [[cti-linked-groups]] |
 | `frontend/src/pages/admin/CustomFieldsPage.tsx` | [[custom-field-rules]] |
+| `frontend/src/pages/admin/FieldPlacesSection.tsx` | [[custom-field-rules]] |
 | `frontend/src/pages/admin/GroupsPage.tsx` | [[groups-and-scope]] |
 | `frontend/src/pages/admin/RolesPage.tsx` | [[personas-and-roles]] |
 | `frontend/src/pages/admin/RoutingPage.tsx` | [[cti-linked-groups]] |
@@ -737,6 +740,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/pages/admin/WebhookLayoutFields.tsx` | [[accessibility]], [[api-client-and-data]], [[webhook-message-layouts]] |
 | `frontend/src/pages/admin/WebhooksPage.layout.test.tsx` | [[accessibility]] |
 | `frontend/src/pages/admin/WebhooksPage.tsx` | [[webhook-message-layouts]], [[webhooks]] |
+| `frontend/src/pages/admin/customFields.ts` | [[custom-field-rules]] |
 | `frontend/src/pages/admin/settings/**` | [[settings]] |
 | `frontend/src/pages/admin/settings/AttachmentSettingsPage.tsx` | [[settings-shell-and-drafts]] |
 | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` | [[settings-shell-and-drafts]] |

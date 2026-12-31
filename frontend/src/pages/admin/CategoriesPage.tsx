@@ -1,19 +1,7 @@
-import { useState, useRef, useEffect, useId, type ReactNode } from 'react'
+import { useState, useRef, useEffect, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
 import { SortableList } from '@/components/admin/SortableList'
-import {
-  listCategories, createCategory, updateCategory, deleteCategory,
-  listTypes, createType, updateType, deleteType,
-  listItems, createItem, updateItem, deleteItem,
-  listGroups, addGroupScope, removeGroupScope,
-  listGroupsForCategory, listGroupsForType,
-  listFieldDefs,
-  listCategoryAssignments, listTypeAssignments, listItemAssignments,
-  createCategoryAssignment, createTypeAssignment, createItemAssignment,
-  updateCategoryAssignment, updateTypeAssignment, updateItemAssignment,
-  deleteCategoryAssignment, deleteTypeAssignment, deleteItemAssignment,
-} from '@/api/admin'
+import { listCategories, createCategory, updateCategory, deleteCategory, listTypes, createType, updateType, deleteType, listItems, createItem, updateItem, deleteItem } from '@/api/admin'
 import { extractError, extractErrorCode } from '@/api/client'
 import { Layout } from '@/components/Layout'
 import { QueryError } from '@/components/QueryError'
@@ -23,14 +11,11 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { TOUCH_SIZE, ROW_BTN } from '@/components/admin/touchTargets'
 import { DescriptionField } from '@/components/admin/DescriptionField'
-import { FieldFormHint } from '@/pages/admin/FieldFormHint'
 import { isDescriptionTooLong, trimDescription } from '@/lib/ctiDescription'
-import {
-  ChevronRightIcon, ChevronDownIcon, PlusIcon, TrashIcon,
-  PencilIcon, CheckIcon, XIcon, UsersRoundIcon, SlidersIcon,
-  ArchiveIcon, ArchiveRestoreIcon,
-} from 'lucide-react'
-import type { Category, TicketType, TicketItem, Group, Assignment } from '@/api/types'
+import { ChevronRightIcon, ChevronDownIcon, PlusIcon, TrashIcon, PencilIcon, CheckIcon, XIcon, ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react'
+import type { Category, TicketType, TicketItem } from '@/api/types'
+import { GroupsSubsection } from '@/pages/admin/CategoryGroups'
+import { FieldsSubsection } from '@/pages/admin/CategoryFields'
 
 // ── Inline name editor ────────────────────────────────────────────────────────
 
@@ -293,363 +278,6 @@ function ReorderError({ text }: { text: string }) {
   return text ? <p role="alert" className="px-3 py-2 text-xs text-danger-fg wrap-anywhere">{text}</p> : null
 }
 
-// ── Groups subsection ─────────────────────────────────────────────────────────
-
-function GroupsSubsection({
-  categoryId,
-  typeId,
-}: {
-  categoryId: string
-  typeId?: string
-}) {
-  const qc = useQueryClient()
-  const [addingGroup, setAddingGroup] = useState(false)
-  const [selectedGroupId, setSelectedGroupId] = useState('')
-
-  const queryKey = typeId
-    ? ['ctiGroups', categoryId, typeId]
-    : ['ctiGroups', categoryId]
-
-  const { data: assignedGroups = [] } = useQuery<Group[]>({
-    queryKey,
-    queryFn: () => typeId
-      ? listGroupsForType(categoryId, typeId)
-      : listGroupsForCategory(categoryId),
-  })
-
-  const { data: allGroups = [] } = useQuery<Group[]>({
-    queryKey: ['admin', 'groups'],
-    queryFn: listGroups,
-    enabled: addingGroup,
-  })
-
-  const addMutation = useMutation({
-    mutationFn: () => addGroupScope(selectedGroupId, { category_id: categoryId, type_id: typeId }),
-    onSuccess: () => {
-      setAddingGroup(false)
-      setSelectedGroupId('')
-      qc.invalidateQueries({ queryKey })
-    },
-  })
-
-  const removeMutation = useMutation({
-    mutationFn: (groupId: string) => removeGroupScope(groupId, { category_id: categoryId, type_id: typeId }),
-    onSuccess: () => qc.invalidateQueries({ queryKey }),
-  })
-  const removeError = removeMutation.isError ? extractError(removeMutation.error) : ''
-
-  const assignedIds = new Set(assignedGroups.map((g) => g.id))
-  // An archived group is never offered for a new scope, but one already in scope
-  // stays listed, labelled (S-4).
-  const available = allGroups.filter((g) => g.active && !assignedIds.has(g.id))
-
-  return (
-    <div className="px-3 py-2 border-t border-border">
-      <div className="flex items-center gap-1.5 mb-2">
-        <UsersRoundIcon className="h-3 w-3 text-fg-faint" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-fg-faint">Groups</span>
-      </div>
-      {removeError && <p role="alert" className="mb-2 text-xs text-danger-fg">{removeError}</p>}
-      {addMutation.isError && <p role="alert" className="mb-2 text-xs text-danger-fg wrap-anywhere">{extractError(addMutation.error)}</p>}
-      <div className="flex flex-wrap gap-1.5">
-        {assignedGroups.map((g) => (
-          <span
-            key={g.id}
-            className="inline-flex max-w-full items-center gap-1 rounded-full bg-selected px-2.5 py-0.5 text-xs font-medium text-selected-fg"
-          >
-            <span className="min-w-0 wrap-anywhere">{g.active ? g.name : `${g.name} (archived)`}</span>
-            <button
-              onClick={() => removeMutation.mutate(g.id)}
-              className={`shrink-0 text-link hover:text-selected-fg ${TOUCH_SIZE}`}
-              title="Remove group"
-            >
-              <XIcon className="h-3 w-3" />
-            </button>
-          </span>
-        ))}
-        {addingGroup ? (
-          <div className="flex items-center gap-1.5">
-            <select
-              autoFocus
-              className="rounded border border-border-strong bg-background px-2 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-              value={selectedGroupId}
-              onChange={(e) => setSelectedGroupId(e.target.value)}
-            >
-              <option value="">Select group…</option>
-              {available.map((g) => (
-                <option key={g.id} value={g.id}>{g.name}</option>
-              ))}
-            </select>
-            <Button
-              size="sm"
-              className="h-6 px-2 text-xs"
-              onClick={() => addMutation.mutate()}
-              disabled={!selectedGroupId || addMutation.isPending}
-            >
-              Add
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-6 px-2 text-xs"
-              onClick={() => { setAddingGroup(false); setSelectedGroupId(''); addMutation.reset() }}
-            >
-              Cancel
-            </Button>
-          </div>
-        ) : (
-          <button
-            onClick={() => setAddingGroup(true)}
-            className="inline-flex items-center gap-1 rounded-full border border-dashed border-border-strong px-2.5 py-0.5 text-xs text-fg-faint hover:border-info-border hover:text-link"
-          >
-            <PlusIcon className="h-3 w-3" /> Add group
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
-
-// ── Fields subsection ─────────────────────────────────────────────────────────
-
-type FieldsScope =
-  | { kind: 'category'; categoryId: string }
-  | { kind: 'type'; categoryId: string; typeId: string }
-  | { kind: 'item'; categoryId: string; typeId: string; itemId: string }
-
-// visible_to_guests is sent for a category's own attachment only; the server
-// refuses it on a type or an item, where no guest can reach the field (#627).
-type AssignmentPatch = { visible_on_new?: boolean; required_on_new?: boolean; visible_to_guests?: boolean; required_to_resolve?: boolean }
-
-const FIELD_CHECK = `inline-flex cursor-pointer select-none items-center gap-2 text-fg-soft ${TOUCH_SIZE}`
-const fieldName = (a: Assignment) => a.field_def?.name ?? a.field_def_id
-
-function FieldsSubsection({ scope }: { scope: FieldsScope }) {
-  const qc = useQueryClient()
-  // The hint under Show on new-ticket form, which each of its checkboxes names.
-  const hintId = useId()
-  const [addingField, setAddingField] = useState(false)
-  const [selectedDefId, setSelectedDefId] = useState('')
-
-  const queryKey =
-    scope.kind === 'category'
-      ? ['ctiFields', scope.categoryId]
-      : scope.kind === 'type'
-      ? ['ctiFields', scope.categoryId, scope.typeId]
-      : ['ctiFields', scope.categoryId, scope.typeId, scope.itemId]
-
-  const { data: assignments = [] } = useQuery<Assignment[]>({
-    queryKey,
-    queryFn: () => {
-      if (scope.kind === 'category') return listCategoryAssignments(scope.categoryId)
-      if (scope.kind === 'type') return listTypeAssignments(scope.categoryId, scope.typeId)
-      return listItemAssignments(scope.categoryId, scope.typeId, scope.itemId)
-    },
-  })
-
-  const { data: allDefs = [] } = useQuery({
-    queryKey: ['admin', 'custom-fields'],
-    queryFn: listFieldDefs,
-    enabled: addingField,
-  })
-
-  const assignedDefIds = new Set(assignments.map((a) => a.field_def_id))
-  const available = allDefs.filter((d) => d.active && !assignedDefIds.has(d.id))
-
-  // The new-ticket form and the ticket page cache the resolved list under their
-  // own key (the one above holds a single level), and the Custom Fields page
-  // keeps each field's place count and places under ['admin', 'custom-fields'],
-  // so a change here clears all three.
-  function invalidateAssignments() {
-    qc.invalidateQueries({ queryKey })
-    qc.invalidateQueries({ queryKey: ['ctiFieldsResolved'] })
-    qc.invalidateQueries({ queryKey: ['admin', 'custom-fields'] })
-  }
-
-  const addMutation = useMutation({
-    mutationFn: () => {
-      const input = { field_def_id: selectedDefId, sort_order: assignments.length + 1, visible_on_new: true, required_on_new: false }
-      if (scope.kind === 'category') return createCategoryAssignment(scope.categoryId, input)
-      if (scope.kind === 'type') return createTypeAssignment(scope.categoryId, scope.typeId, input)
-      return createItemAssignment(scope.categoryId, scope.typeId, scope.itemId, input)
-    },
-    onSuccess: () => {
-      setAddingField(false)
-      setSelectedDefId('')
-      invalidateAssignments()
-    },
-  })
-
-  function removeAssignment(assignmentId: string) {
-    if (scope.kind === 'category') return deleteCategoryAssignment(scope.categoryId, assignmentId)
-    if (scope.kind === 'type') return deleteTypeAssignment(scope.categoryId, scope.typeId, assignmentId)
-    return deleteItemAssignment(scope.categoryId, scope.typeId, scope.itemId, assignmentId)
-  }
-
-  function updateAssignment(assignmentId: string, patch: AssignmentPatch) {
-    if (scope.kind === 'category') return updateCategoryAssignment(scope.categoryId, assignmentId, patch)
-    if (scope.kind === 'type') return updateTypeAssignment(scope.categoryId, scope.typeId, assignmentId, patch)
-    return updateItemAssignment(scope.categoryId, scope.typeId, scope.itemId, assignmentId, patch)
-  }
-
-  const removeMutation = useMutation({
-    mutationFn: (assignmentId: string) => removeAssignment(assignmentId),
-    onSuccess: invalidateAssignments,
-  })
-  const removeError = removeMutation.isError ? extractError(removeMutation.error) : ''
-
-  const toggleMutation = useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: AssignmentPatch }) =>
-      updateAssignment(id, patch),
-    onSuccess: invalidateAssignments,
-  })
-  const addError = addMutation.isError ? extractError(addMutation.error) : ''
-  const toggleError = toggleMutation.isError ? extractError(toggleMutation.error) : ''
-
-  if (assignments.length === 0 && !addingField) {
-    return (
-      <div className="px-3 py-2 border-t border-border">
-        <div className="flex items-center gap-1.5 mb-1">
-          <SlidersIcon className="h-3 w-3 text-fg-faint" />
-          <span className="text-xs font-semibold uppercase tracking-wide text-fg-faint">Fields</span>
-        </div>
-        <button
-          onClick={() => setAddingField(true)}
-          className="inline-flex items-center gap-1 rounded-full border border-dashed border-border-strong px-2.5 py-0.5 text-xs text-fg-faint hover:border-info-border hover:text-link"
-        >
-          <PlusIcon className="h-3 w-3" /> Assign field
-        </button>
-      </div>
-    )
-  }
-
-  return (
-    <div className="px-3 py-2 border-t border-border">
-      <div className="flex items-center gap-1.5 mb-2">
-        <SlidersIcon className="h-3 w-3 text-fg-faint" />
-        <span className="text-xs font-semibold uppercase tracking-wide text-fg-faint">Fields</span>
-      </div>
-      <p className="mb-2 text-xs text-fg-faint">Order is set on Custom Fields.</p>
-      <FieldFormHint id={hintId} />
-      {removeError && <p role="alert" className="mb-2 text-xs text-danger-fg">{removeError}</p>}
-      {toggleError && <p role="alert" className="mb-2 text-xs text-danger-fg">{toggleError}</p>}
-      {addError && <p role="alert" className="mb-2 text-xs text-danger-fg">{addError}</p>}
-      <div className="space-y-1">
-        {(assignments as Assignment[]).map((a) => (
-          <div key={a.id} className="group flex flex-wrap items-center gap-x-4 gap-y-1 rounded px-2 py-1 hover:bg-subtle text-xs">
-            <span className="min-w-0 flex-1 basis-40 font-medium text-fg-soft wrap-anywhere">
-              <Link
-                to="/admin/custom-fields"
-                search={{ field: a.field_def_id }}
-                className="rounded text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {a.field_def?.name ?? a.field_def_id}
-              </Link>
-              <span className="ml-1.5 text-fg-faint font-normal">{a.field_def?.field_type}</span>
-            </span>
-            <label className={FIELD_CHECK}>
-              {/* The field goes in the name so a screen reader can tell the rows apart. */}
-              <input
-                type="checkbox"
-                aria-label={`Show on new-ticket form for ${fieldName(a)}`}
-                aria-describedby={hintId}
-                checked={a.visible_on_new}
-                onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { visible_on_new: e.target.checked } })}
-                className="h-3 w-3"
-              />
-              Show on new-ticket form
-            </label>
-            <label className={FIELD_CHECK}>
-              <input
-                type="checkbox"
-                aria-label={`Required for ${fieldName(a)}`}
-                checked={a.required_on_new}
-                // Required only means anything on a form the field is shown on.
-                disabled={!a.visible_on_new}
-                onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { required_on_new: e.target.checked } })}
-                className="h-3 w-3"
-              />
-              Required
-            </label>
-            <label className={FIELD_CHECK}>
-              <input
-                type="checkbox"
-                aria-label={`Required to resolve for ${fieldName(a)}`}
-                checked={a.required_to_resolve ?? false}
-                onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { required_to_resolve: e.target.checked } })}
-                className="h-3 w-3"
-              />
-              Required to resolve
-            </label>
-            {scope.kind === 'category' && (
-              <label className={FIELD_CHECK}>
-                <input
-                  type="checkbox"
-                  aria-label={`Offer to guests for ${fieldName(a)}`}
-                  checked={a.visible_to_guests ?? false}
-                  // Guests are offered a field only while it is on the form, so it
-                  // cannot be switched on for one that is not. A box already on
-                  // stays enabled, so it can still be turned off.
-                  disabled={a.field_def?.staff_only ? !a.visible_to_guests : !a.visible_on_new && !a.visible_to_guests}
-                  onChange={(e) => toggleMutation.mutate({ id: a.id, patch: { visible_to_guests: e.target.checked } })}
-                  className="h-3 w-3"
-                />
-                Offer to guests
-                {a.field_def?.staff_only && <span className="text-fg-faint">Staff only: never offered to guests.</span>}
-              </label>
-            )}
-            <button
-              onClick={() => removeMutation.mutate(a.id)}
-              className={`${ROW_BTN} hover:text-danger-fg`}
-              title="Remove assignment"
-            >
-              <XIcon className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ))}
-        {addingField ? (
-          <div className="flex items-center gap-1.5 pt-1">
-            <select
-              autoFocus
-              className="rounded border border-border-strong bg-background px-2 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-              value={selectedDefId}
-              onChange={(e) => setSelectedDefId(e.target.value)}
-            >
-              <option value="">Select field…</option>
-              {available.map((d) => (
-                <option key={d.id} value={d.id}>{d.name} ({d.field_type})</option>
-              ))}
-            </select>
-            <Button
-              size="sm"
-              className="h-6 px-2 text-xs"
-              onClick={() => addMutation.mutate()}
-              disabled={!selectedDefId || addMutation.isPending}
-            >
-              Assign
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-6 px-2 text-xs"
-              onClick={() => { setAddingField(false); setSelectedDefId('') }}
-            >
-              Cancel
-            </Button>
-          </div>
-        ) : (
-          <button
-            onClick={() => setAddingField(true)}
-            className="inline-flex items-center gap-1 rounded-full border border-dashed border-border-strong px-2.5 py-0.5 text-xs text-fg-faint hover:border-info-border hover:text-link"
-          >
-            <PlusIcon className="h-3 w-3" /> Assign field
-          </button>
-        )}
-      </div>
-    </div>
-  )
-}
-
 // ── Sortable item row ─────────────────────────────────────────────────────────
 
 function SortableItemRow({
@@ -725,7 +353,7 @@ function SortableItemRow({
             save={(description) => updateItem(categoryId, typeId, item.id, { description })}
             onSaved={() => qc.invalidateQueries({ queryKey: ['admin', 'items', categoryId, typeId] })}
           />
-          <FieldsSubsection scope={{ kind: 'item', categoryId, typeId, itemId: item.id }} />
+          <FieldsSubsection scope={{ categoryId, typeId, itemId: item.id }} />
         </div>
       )}
       <ConfirmDialog
@@ -849,7 +477,7 @@ function SortableTypeRow({
             onSaved={() => qc.invalidateQueries({ queryKey: ['admin', 'types', categoryId] })}
           />
           <GroupsSubsection categoryId={categoryId} typeId={type.id} />
-          <FieldsSubsection scope={{ kind: 'type', categoryId, typeId: type.id }} />
+          <FieldsSubsection scope={{ categoryId, typeId: type.id }} />
           <div className="pt-1">
             {isLoading ? (
               <div className="py-2 pl-4"><Spinner /></div>
@@ -999,7 +627,7 @@ function SortableCategoryRow({ cat, handle }: { cat: Category; handle: ReactNode
             onSaved={() => qc.invalidateQueries({ queryKey: ['admin', 'categories'] })}
           />
           <GroupsSubsection categoryId={cat.id} />
-          <FieldsSubsection scope={{ kind: 'category', categoryId: cat.id }} />
+          <FieldsSubsection scope={{ categoryId: cat.id }} />
           <div className="pt-1">
             {isLoading ? (
               <div className="py-3"><Spinner /></div>
