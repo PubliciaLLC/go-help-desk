@@ -104,6 +104,10 @@ export type AuthType =
   | 'saml+oidc'
   | 'local+saml+oidc'
 
+/** What the administrator's account answers have in common: the list, a group's
+ *  members and the answer to creating one. */
+export type AdminUserSummary = Omit<AdminUser, 'has_password' | 'passkey_count' | 'groups'>
+
 export interface AdminUser {
   id: string
   email: string

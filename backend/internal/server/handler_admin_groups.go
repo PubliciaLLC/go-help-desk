@@ -170,10 +170,12 @@ func (s *Server) handleListGroupMembers(w http.ResponseWriter, r *http.Request) 
 		byID[u.ID] = u
 	}
 	// The query has no order of its own, so keep the membership list's.
-	members := make([]user.User, 0, len(memberIDs))
+	// The administrator's view of an account, not the account itself: the person's
+	// own preferences are theirs (B-01).
+	members := make([]adminUserSummary, 0, len(memberIDs))
 	for _, uid := range memberIDs {
 		if u, ok := byID[uid]; ok {
-			members = append(members, u)
+			members = append(members, toAdminSummary(u))
 		}
 	}
 	JSON(w, http.StatusOK, members)
