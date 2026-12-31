@@ -642,6 +642,23 @@ describe('kpiCsv', () => {
     expect(csv).toContain(`created_by_category,c9,${cell},1,,,count\r\n`)
   })
 
+  it.each([
+    ['a semicolon', 'Printers;=1+1', "Printers;'=1+1"],
+    ['a semicolon and a space', 'Printers; @x', "Printers; '@x"],
+    ['a line break', 'a\n-3', "a\n'-3"],
+    ['a tab', 'a\t+2', "a\t'+2"],
+    ['a semicolon and a quote', 'x;"=1+1;y', `x;"'=1+1;y`],
+    ['a tab and a quote', 'x\t"=1+1', `x\t"'=1+1`],
+    ['a quote at the start', '"=1+1', `'"=1+1`],
+    ['a space at the start', ' =1+1', `' =1+1`],
+    ['nothing: a hyphen inside a word', 'Wi-Fi; e-mail', 'Wi-Fi; e-mail'],
+  ])('prefixes a formula after %s', (_name, label, want) => {
+    const r = response()
+    r.volume.by_category = [{ id: 'c9', name: label, count: 1 }]
+    const cell = /[",\r\n]/.test(want) ? `"${want.replace(/"/g, '""')}"` : want
+    expect(kpiCsv(r, names)).toContain(`created_by_category,c9,${cell},1,,,count\r\n`)
+  })
+
   it('leaves a negative change as a number', () => {
     expect(kpiCsv(response(), names)).toContain('time_to_resolve_median,,Time to resolve (median),52200,55000,-0.0509,seconds')
   })
