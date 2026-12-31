@@ -26,7 +26,6 @@ func TestPlugin_JSONContract(t *testing.T) {
 			Description: "Posts to Slack", Author: "Example",
 		},
 		Enabled:     true,
-		WASMPath:    "/var/lib/ghd/plugins/slack.wasm",
 		InstalledAt: time.Date(2026, 9, 13, 8, 0, 0, 0, time.UTC),
 	}
 
@@ -42,12 +41,6 @@ func TestPlugin_JSONContract(t *testing.T) {
 		[]string{"manifest", "enabled", "installed_at"},
 		slices.Collect(maps.Keys(got)),
 		"unexpected key on the wire — a new field needs a json tag, or json:\"-\" if it is server-side only")
-
-	// A server filesystem path is not the browser's business. It also tells a
-	// reader where the install directory is, which is free reconnaissance.
-	require.NotContains(t, got, "wasm_path")
-	require.NotContains(t, got, "WASMPath")
-	require.NotContains(t, string(b), "/var/lib/ghd")
 
 	manifest := got["manifest"].(map[string]any)
 	require.ElementsMatch(t,

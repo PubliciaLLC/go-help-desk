@@ -422,7 +422,6 @@ type Querier interface {
 	// ".invalid" (RFC 2606) can never receive mail. The oauth_clients foreign key
 	// is checked at the end of the statement, so inserting both here is fine.
 	CreateOAuthClient(ctx context.Context, arg CreateOAuthClientParams) error
-	CreatePlugin(ctx context.Context, arg CreatePluginParams) error
 	// author_id is NULL for a reply written by a guest, who has no account. That is
 	// the only way it is NULL: every other path passes the acting user.
 	// body_format has no column default (migration 000055), so every writer names it.
@@ -570,7 +569,6 @@ type Querier interface {
 	// kept, not removed: tickets and replies it wrote keep their author's name.
 	DeleteOAuthClient(ctx context.Context, id uuid.UUID) (int64, error)
 	DeletePendingRegistration(ctx context.Context, id uuid.UUID) error
-	DeletePlugin(ctx context.Context, id string) error
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteSecretKeyCheck(ctx context.Context) error
 	// Reports how many rows went: a re-mint that finds its own row already gone
@@ -859,7 +857,6 @@ type Querier interface {
 	// caller leaves that level out. An assignee's name is the display name only,
 	// and a deleted account has none to show.
 	GetPlacementNames(ctx context.Context, arg GetPlacementNamesParams) (GetPlacementNamesRow, error)
-	GetPlugin(ctx context.Context, id string) (Plugin, error)
 	GetPublicClientByClientID(ctx context.Context, clientID string) (OauthPublicClient, error)
 	GetPublicClientByMetadataHash(ctx context.Context, metadataHash string) (OauthPublicClient, error)
 	// The count in a key's live window, without counting an attempt. No row back
@@ -1281,7 +1278,6 @@ type Querier interface {
 	// clock here would let a dead key's hooks keep firing for as long as the two
 	// disagree (#523). One clock, one rule.
 	ListPausedWebhookIDs(ctx context.Context, now time.Time) ([]uuid.UUID, error)
-	ListPlugins(ctx context.Context) ([]Plugin, error)
 	// Which of these tickets hold a file the scanner held back. One row per ticket
 	// however many files, because the ticket list shows a marker, not a count. Uses
 	// the attachments ticket_id index; the page is already cut, so $1 is one page.
@@ -2195,7 +2191,6 @@ type Querier interface {
 	UpdateCustomFieldDef(ctx context.Context, arg UpdateCustomFieldDefParams) error
 	UpdateGroup(ctx context.Context, arg UpdateGroupParams) error
 	UpdateItem(ctx context.Context, arg UpdateItemParams) error
-	UpdatePlugin(ctx context.Context, arg UpdatePluginParams) error
 	UpdateSLAPolicy(ctx context.Context, arg UpdateSLAPolicyParams) error
 	UpdateStatus(ctx context.Context, arg UpdateStatusParams) error
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error

@@ -9,7 +9,6 @@ reviewed_by: ""
 code_sources:
   - backend/internal/domain/plugin/**
   - backend/internal/server/handler_admin_plugins.go
-  - backend/queries/plugins.sql
   - backend/cmd/server/main.go
 design_sections:
   - "Plugin Infrastructure (v2)"
@@ -36,7 +35,7 @@ plugins in v2. The scope resource `plugins` ("Plugin administration") is in the 
 
 ## Scope
 
-In: the in-memory registry; the `plugins` table and its queries; the four admin routes and what
+In: the in-memory registry; the `plugins` table; the four admin routes and what
 each answers, to every kind of caller; what is deferred to v2 and to v4.
 
 Out: any plugin API, manifest format or runtime. None is specified in DESIGN beyond the list of
@@ -82,7 +81,7 @@ webhooks, documented in [[webhooks]]. The code map of the package is [[pkg-plugi
 
 4. `List` returns a new non-nil slice, so an empty registry serialises as `[]`. (src: backend/internal/domain/plugin/registry.go#registry.List) (test: backend/internal/server/parity_rest_test.go#TestParityMatrix_REST)
 5. Each item `List` returns carries the manifest and `Enabled` only: `InstalledAt` is never set,
-   so it would be the zero time, and `WASMPath` is never set. The order is the map's iteration
+   so it would be the zero time. The order is the map's iteration
    order, which Go leaves unspecified. (src: backend/internal/domain/plugin/registry.go#registry.List)
 
 > [!question] No test pins this.
@@ -138,11 +137,10 @@ The self-test pins only that both routes answer a status of 500 or above for an 
 ### Data and wire shape
 
 12. The JSON for a plugin has the keys `manifest`, `enabled` and `installed_at`. The manifest has
-    `id`, `name`, `version`, `description`, `author`, `hooks` and `runtime`. The server-side WASM
-    path is never sent. (src: backend/internal/domain/plugin/plugin.go#Plugin) (test: backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract)
-13. The `plugins` queries in `backend/queries/plugins.sql` (`CreatePlugin`, `GetPlugin`,
-    `UpdatePlugin`, `DeletePlugin`, `ListPlugins`) have generated code but no caller outside that
-    code. `plugin.Store` (create, get by id, update, delete, list) has no implementation. (src: backend/queries/plugins.sql:1) (src: backend/internal/domain/plugin/plugin.go#Store)
+    `id`, `name`, `version`, `description`, `author`, `hooks` and `runtime`. It holds no path to a
+    module on the server. (src: backend/internal/domain/plugin/plugin.go#Plugin) (test: backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract)
+13. Nothing reads or writes the `plugins` table: there are no queries and no store for it. The
+    table and its migration are kept for v2. (src: backend/internal/database/migrations/000001_init.up.sql:238)
 14. The `plugins.runtime` column accepts only `native` or `wasm`, as the Go constants
     `RuntimeNative` and `RuntimeWASM` do. (src: backend/internal/database/migrations/000001_init.up.sql:238) (src: backend/internal/domain/plugin/plugin.go#RuntimeNative)
 
@@ -231,7 +229,7 @@ Chat and ITSM messages are not plugins. They ship in v1 as payload formats of [[
 ## Tests that pin it
 
 - `backend/internal/domain/plugin/registry_test.go#TestRegistry_UnknownPluginIsErrNotFound`: enable and disable of an unknown id.
-- `backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract`: the exact JSON keys, and no WASM path.
+- `backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract`: the exact JSON keys.
 - `backend/internal/server/respond_test.go#TestHandleError_MapsSentinelsToStatus`: `plugin.ErrNotFound` maps to `404`.
 - `backend/internal/server/respond_decode_test.go#TestDecodeJSON_Refusals`: the shared body refusals that `PATCH` inherits.
 - `backend/internal/server/handler_admin_clienterrors_misc_test.go#TestAdminPluginsAndWebhooks_ClientErrors`: `404 not_found` for a PATCH of an unknown plugin.
@@ -264,5 +262,5 @@ The boxes above are unticked on purpose: no check against them has been recorded
 ## Open questions
 
 The open items are the `No test pins this.`
-callouts above. DESIGN does not say whether v2 reuses the `plugins` table and its queries or
+callouts above. DESIGN does not say whether v2 reuses the `plugins` table or
 replaces them with a new schema.
