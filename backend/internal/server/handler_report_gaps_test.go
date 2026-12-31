@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -19,11 +20,13 @@ import (
 // Dashboard, report and download behaviours that had no test (#1038).
 
 // copiedTicket files a ticket for the seeded requester and copies account on it,
-// with ticket copies switched on.
+// with copies switched on. A copy reaches nothing until copy recipients are on
+// too, so both switches are set.
 func copiedTicket(t *testing.T, h *harness, account uuid.UUID, email string) ticket.Ticket {
 	t.Helper()
 	ctx := context.Background()
 	setTicketCC(t, h, true)
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestCCEnabled, true))
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
 		Subject: "Copied", Description: "x", DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 		CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
