@@ -17885,8 +17885,10 @@ components:
             install too: setup does not write it. Independent of
             guest_attachments_enabled, which governs only the guest's own link
             and guest submissions. The requester and staff are not copies and are
-            not governed by it. Session-only. A JSON boolean only (null and
-            strings are refused 400 bad_request).
+            not governed by it. Turning it on while email is not configured is
+            refused 400 email_required; an install that already has it on keeps
+            it. Session-only. A JSON boolean only (null and strings are refused
+            400 bad_request).
         ticket_cc_max_per_ticket:
           type: integer
           minimum: 1

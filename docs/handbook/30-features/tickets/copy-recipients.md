@@ -282,7 +282,7 @@ Setup, settings and roles
 
 84. Setup writes `ticket_cc_enabled` and `guest_cc_enabled` as true only when email is configured. (src: backend/internal/database/setupstore/setupstore.go#Store.Run) (src: backend/internal/server/handler_setup.go#Server.handleSetup)
 85. A copy switch that cannot be read answers `500 internal_error`, and is never read as off. (src: backend/internal/domain/admin/service.go#Service.ReadGuestSwitches) (test: backend/internal/server/handler_ccs_faults_test.go#TestCCRoutes_AnUnreadableSwitchIs500NotTurnedOff)
-86. The copy switches and limits are session-only settings, and the three copy switches (`guest_cc_enabled`, `ticket_cc_enabled`, `ticket_cc_attachments_enabled`) must be JSON booleans. Turning `ticket_cc_enabled` or `guest_cc_enabled` on while email is not configured answers `400 email_required`. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/domain/admin/cc_settings_test.go#TestCCLimits_DefaultsAndRanges)
+86. The copy switches and limits are session-only settings, and the three copy switches (`guest_cc_enabled`, `ticket_cc_enabled`, `ticket_cc_attachments_enabled`) must be JSON booleans. Turning any of the three on while email is not configured answers `400 email_required`, unless it is already on. (src: backend/internal/domain/admin/settings.go#settingPolicy) (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (test: backend/internal/domain/admin/cc_settings_test.go#TestCCLimits_DefaultsAndRanges)
 87. A role change writes `user.role_changed` with the counts of copy rows whose tier changed in that transaction, as `cc_grants_widened` and `cc_grants_narrowed`. (src: backend/internal/database/userstore/userstore.go#Store.writeRoleChanged) (spec: DESIGN.md, section "Ticket CC recipients")
 
 Audit and events
@@ -560,8 +560,6 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 
 ## Open questions
 
-> [!question] DESIGN says `ticket_cc_attachments_enabled` "is refused without email". The email-off refusal in `backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings` lists self-signup, `guest_submission_enabled`, `guest_cc_enabled` and `ticket_cc_enabled`, but not `ticket_cc_attachments_enabled`. Owner to rule whether the upload switch should be refused without email.
-
 > [!question] DESIGN says the requester side sees one neutral `422 cc_address_unavailable` for every refusal that remains, and that a retired `.invalid` address is refused "whoever adds it" with `400` for staff. The code answers `400 bad_request` for a malformed address, a retired address and the sending address, to requesters as well as to staff (`backend/internal/server/handler_ccs.go#ccAnswerErr`). That answer shows that the address is retired or is the sending address, though not whether an account exists. Owner to rule which answer the requester side gets.
 
 > [!question] Copies at `reply_notes` see internal notes on the ticket (DESIGN, "Ticket CC recipients"), but the list's reply search includes internal notes only for staff: `backend/internal/server/doors.go#Server.ListTickets` sets `IncludeInternal` to `v.IsStaff()`, which is false for a copy. A copy at `reply_notes` therefore gets no internal-note hits from the list search. This is the item E4 of the owner's decisions (OD13). Owner to rule.
@@ -594,12 +592,11 @@ Under a rule:
 
 Under Open questions, numbered in the order they appear there:
 
-1. Whether the upload switch is refused without email.
-2. Which answer the requester side gets for a refused address.
-3. Whether a copy at `reply_notes` sees internal notes in the list search.
-4. Whether conversion excludes staff and administrator accounts.
-5. Whether rotation "revokes" a copy's earlier tokens, or deletes them.
-6. Which mail subjects are the product's.
-7. Whether the relation picker offers "All".
-8. Which refusal words are the product's.
-9. Which words the bad-link card uses.
+1. Which answer the requester side gets for a refused address.
+2. Whether a copy at `reply_notes` sees internal notes in the list search.
+3. Whether conversion excludes staff and administrator accounts.
+4. Whether rotation "revokes" a copy's earlier tokens, or deletes them.
+5. Which mail subjects are the product's.
+6. Whether the relation picker offers "All".
+7. Which refusal words are the product's.
+8. Which words the bad-link card uses.

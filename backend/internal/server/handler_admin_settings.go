@@ -649,7 +649,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// Signup, guest submission and copy recipients all end in an email: the
 	// verification link, the guest's ticket link, the copy notice. With email off
 	// they look like they work and deliver nothing, so turning any ON is refused
-	// (#456; the CC switches in 1.3.0).
+	// (#456; the CC switches in 1.3.0). Copy uploads are for the people those
+	// copy notices reach, so that switch is refused with them.
 	//
 	// Compared against the stored value, not just the incoming one: the
 	// settings page PATCHes the whole object, so an install that already has
@@ -658,7 +659,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if !s.cfg.EmailEnabled() {
 		for _, key := range []string{
 			admin.KeySelfSignupEnabled, admin.KeyGuestSubmissionEnabled,
-			admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled,
+			admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled,
 		} {
 			raw, ok := body[key]
 			if !ok {
@@ -675,7 +676,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				if already, _ := s.adminSvc.GetBool(r.Context(), key); !already {
 					Error(w, http.StatusBadRequest, "email_required",
 						key+" cannot be turned on while email is not configured: "+
-							"it sends an email the person needs. Set SMTP_HOST and SMTP_FROM first")
+							"it depends on an email the person needs. Set SMTP_HOST and SMTP_FROM first")
 					return
 				}
 			}
