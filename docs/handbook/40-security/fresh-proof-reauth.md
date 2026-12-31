@@ -99,8 +99,9 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
    current password or writes anything, and a read that fails is `500 internal_error`
    with the password, the sessions and `ProvedAt` unchanged: it is never taken as off.
    (src: backend/internal/server/handler_me.go#provedByPassword) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
-7. An SSO sign-in sets `ProvedAt` to the provider's own time (OIDC `auth_time`, SAML
-   `AuthnInstant`), never later than now, and to zero when the provider gave no time;
+7. An OIDC sign-in and a SAML re-authentication set `ProvedAt` to the provider's own
+   time (`auth_time`, `AuthnInstant`), never later than now, and to zero when the
+   provider gave no time; an ordinary SAML sign-in sets zero;
    except that a sign-in that leaves the session pending for a second factor is
    stamped now. In the code that pending case arises only for a role that requires a
    passkey, when `auth.SecondStep` says the sign-in has not passed. (src: backend/internal/domain/auth/session.go#SSOProvedAt) (src: backend/internal/server/handler_auth.go#Server.signInSSO) (test: backend/internal/server/stepup_sso_test.go#TestProvedAt_OIDCSignIn) (test: backend/internal/server/stepup_sso_test.go#TestProvedAt_SSOPendingEnrolment) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)")
@@ -212,8 +213,9 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     OIDC state and the flag and keeps the rest of the session; a failed subject lookup
     goes to the callback's internal-failure path. (src: backend/internal/domain/auth/oidc.go#OIDCProvider.AuthorizationURLForReauth) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/domain/auth/session.go#SSOFresh) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_StaleAuthTimeRefused) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_AnotherAccountIsRefused) (test: backend/internal/server/stepup_sso_test.go#TestOIDCReauth_RefusedBeforeAnythingIsProvisioned)
 18. `GET /auth/saml/login?reauth=1` starts the flow on a per-request copy of the
-    service provider with `ForceAuthn` true and a return path of
-    `/api/v1/auth/saml/complete?reauth=1`; the session hand-over applies the same
+    service provider with `ForceAuthn` true. Whether the answer is a re-authentication
+    is decided from the request ID in the signed assertion (see [[saml]] rule 7); the
+    session hand-over then applies the same
     freshness and same-account checks to `AuthnInstant` (redirects
     `/login?error=reauth_not_proved` and `/login?error=reauth_wrong_account`) before
     the allowed-domains read and the user upsert. With SAML not configured the login

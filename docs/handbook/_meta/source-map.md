@@ -242,6 +242,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/auth/saml_authncontext.go` | [[authn-overview]], [[saml]], [[sso-mfa-profiles]] |
 | `backend/internal/domain/auth/saml_authninstant.go` | [[saml]] |
 | `backend/internal/domain/auth/saml_metadata.go` | [[saml]] |
+| `backend/internal/domain/auth/saml_reauth.go` | [[saml]] |
 | `backend/internal/domain/auth/saml_spcert.go` | [[saml]], [[secrets-and-crypto]] |
 | `backend/internal/domain/auth/scope.go` | [[adr-0009-credentials-follow-owner]], [[adr-0026-audit-access-retention-provenance]], [[api-keys]], [[auth-methods-and-scopes]], [[credential-lifecycle]], [[personas-and-roles]] |
 | `backend/internal/domain/auth/secondstep.go` | [[mfa-totp]], [[passkey-required-roles]], [[sso-mfa-profiles]] |

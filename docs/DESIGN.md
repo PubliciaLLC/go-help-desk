@@ -4972,7 +4972,7 @@ one-second precision. It would also do nothing against a replay where
 nothing was revoked. OIDC has no equivalent cookie: its login state lives in
 the server-side session and is cleared on use.
 
-The request-tracking cookie is `SameSite=None; Secure` when the base URL is https, because the IdP returns the browser with a cross-site POST, and a cookie with any other SameSite value would be withheld from it. Over http (development) it carries no SameSite attribute: browsers refuse `None` without `Secure`, and explicit `Lax` would be withheld from the POST. The hand-over cookie (`token`) is `SameSite=Lax`, because it is only read on the top-level GET to `/complete` that the ACS redirects to ([#399](https://github.com/PubliciaLLC/go-help-desk/issues/399); pinned by `TestNewSAMLMiddleware_TrackingCookieIsSameSiteNoneOverHTTPS`, `TestNewSAMLMiddleware_TrackingCookieHasNoSameSiteOverHTTP` and `TestNewSAMLMiddleware_HandoverCookieIsSameSiteLax`). The whole sign-in (login, a signed assertion from a fake IdP, the ACS, `/complete`, and a refused replay) is covered by `TestSAMLSignIn_EndToEndWithASignedAssertion`.
+The request-tracking cookie is `SameSite=None; Secure` when the base URL is https, because the IdP returns the browser with a cross-site POST, and a cookie with any other SameSite value would be withheld from it. Over http (development) it carries no SameSite attribute: browsers refuse `None` without `Secure`, and explicit `Lax` would be withheld from the POST. The hand-over cookie (`token`) is host-only (no `Domain`) and `SameSite=Lax`, because it is only read on the top-level GET to `/complete` that the ACS redirects to ([#399](https://github.com/PubliciaLLC/go-help-desk/issues/399); pinned by `TestNewSAMLMiddleware_TrackingCookieIsSameSiteNoneOverHTTPS`, `TestNewSAMLMiddleware_TrackingCookieHasNoSameSiteOverHTTP` and `TestNewSAMLMiddleware_HandoverCookieIsSameSiteLax`). The whole sign-in (login, a signed assertion from a fake IdP, the ACS, `/complete`, and a refused replay) is covered by `TestSAMLSignIn_EndToEndWithASignedAssertion`.
 
 ### OIDC (Optional, Off by Default)
 
@@ -8209,9 +8209,12 @@ ask: incident response must not wait for a prompt.
     had**, at sign-in or mid-session (`POST /auth/local/mfa/verify`,
     `POST /auth/local/passkey/start|finish`, the routes the Account page
     already uses to prove a factor, #336);
-  - an SSO sign-in, at **the moment the provider says it authenticated the
-    person**: the OIDC `auth_time` claim or the SAML `AuthnInstant`, never
-    later than now. A silent sign-in on an old provider session therefore
+  - an OIDC sign-in, or a SAML **re-authentication** (`?reauth=1`), at **the
+    moment the provider says it authenticated the person**: the OIDC
+    `auth_time` claim or the SAML `AuthnInstant`, never later than now. An
+    **ordinary SAML sign-in carries no proof**, whatever time the assertion
+    holds, because some providers set `AuthnInstant` to the time the assertion
+    was issued. A silent sign-in on an old provider session therefore
     carries the old time and is asked again. An **OIDC sign-in whose ID token
     has no `auth_time` carries no proof at all** (`ProvedAt` stays zero): OIDC
     Core obliges a provider to send it only when `max_age` was asked for, so
@@ -8220,9 +8223,9 @@ ask: incident response must not wait for a prompt.
     fresh proof without ever asking for re-authentication. The session works
     and the first step-up action asks. `auth_time` is read as any JSON number
     (RFC 7519 NumericDate, whole or not, truncated to seconds); anything else
-    reads as absent; a sign-in never fails because of it. SAML is unchanged:
-    `AuthnInstant` is mandatory, and an assertion without one is malformed and
-    read as now. **One exception**: an SSO sign-in that leaves the session
+    reads as absent; a sign-in never fails because of it. A SAML
+    re-authentication whose assertion has no `AuthnInstant` is refused.
+    **One exception**: an SSO sign-in that leaves the session
     **pending for a second factor** (the role must hold a passkey or
     authenticator and the person must still enrol or verify it) is stamped now,
     as the password step is, whatever the provider said. The enrolment routes
@@ -8296,8 +8299,11 @@ ask: incident response must not wait for a prompt.
 - **Through the identity provider.** `GET /auth/oidc/login?reauth=1` sends
   `prompt=login` and `max_age=0`; `GET /auth/saml/login?reauth=1` sends
   `ForceAuthn="true"` (a per-request copy of the service provider with
-  `ForceAuthn` set; crewjam/saml v0.5.2 has the field). The pre-login session
-  remembers that a re-authentication was asked for, and the callback then
+  `ForceAuthn` set; crewjam/saml v0.5.2 has the field). OIDC: the pre-login
+  session remembers that a re-authentication was asked for. SAML: the ACS
+  compares the request ID inside the signed assertion (`InResponseTo`) with the
+  IDs of the requests this browser started with `reauth=1`; the address the
+  browser returns to decides nothing. The callback then
   requires the provider's `auth_time` or `AuthnInstant` to be present, at
   most five minutes old and not more than a minute ahead of this server;
   otherwise the sign-in is refused (`/login?error=reauth_not_proved`, "Your

@@ -229,6 +229,7 @@ func TestNewSAMLMiddleware_HandoverCookieLivesFiveMinutes(t *testing.T) {
 	// Assert the cookie's MaxAge is exactly 300 seconds (5 minutes).
 	cookies := rec.Result().Cookies()
 	require.Len(t, cookies, 1, "exactly one cookie must be created")
+	require.Empty(t, cookies[0].Domain, "host-only: not sent to subdomains")
 	require.Equal(t, 300, cookies[0].MaxAge, "cookie's MaxAge must be 300 seconds (5 minutes)")
 
 	// Assert the provider is the value type that the handler expects.

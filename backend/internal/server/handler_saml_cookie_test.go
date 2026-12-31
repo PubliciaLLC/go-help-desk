@@ -102,6 +102,7 @@ func newSAMLHarness(t *testing.T) (*samlHarness, func()) {
 	rec := httptest.NewRecorder()
 	provider := samlsp.DefaultSessionProvider(opts)
 	provider.MaxAge = auth.SAMLHandoverMaxAge
+	provider.Domain = "" // host-only, as NewSAMLMiddleware sets it
 	provider.Codec = codec
 	require.NoError(t, provider.CreateSession(rec, httptest.NewRequest(http.MethodPost, "/", nil),
 		&saml.Assertion{Subject: &saml.Subject{NameID: &saml.NameID{Value: "x"}}}))
@@ -109,7 +110,7 @@ func newSAMLHarness(t *testing.T) (*samlHarness, func()) {
 	require.Len(t, set, 1)
 	issued := cookieKey{name: set[0].Name, domain: set[0].Domain, path: set[0].Path}
 	require.Equal(t, "token", issued.name)
-	require.NotEmpty(t, issued.domain, "precondition: the library scopes its cookie to a domain")
+	require.Empty(t, issued.domain, "the hand-over cookie is host-only")
 	require.Equal(t, "/", issued.path)
 
 	return &samlHarness{harness: h, codec: codec, issued: issued}, cleanup
