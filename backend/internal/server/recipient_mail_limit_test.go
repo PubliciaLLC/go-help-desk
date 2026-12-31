@@ -41,6 +41,7 @@ func TestGuestFiling_MailPerAddressIsLimited(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, true))
+	h.dispatcher.record = true // filing only queues; the calls below are the sends
 	file := func(channel ticket.SourceChannel) ticket.Ticket {
 		email := "guest@test.local"
 		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{

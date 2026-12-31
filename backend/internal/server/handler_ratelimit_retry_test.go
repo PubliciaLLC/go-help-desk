@@ -147,6 +147,7 @@ func TestGuestFiling_ARetryOfAChargedRowIsNotChargedTwice(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	enableGuests(t, h)
+	h.dispatcher.record = true // nothing is mailed but by the calls below
 	email := "guest@test.local"
 	tk, err := h.ticketSvc.Create(context.Background(), ticket.CreateInput{
 		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelGuest,
@@ -155,20 +156,11 @@ func TestGuestFiling_ARetryOfAChargedRowIsNotChargedTwice(t *testing.T) {
 	ev := notification.Event{
 		Type: notification.EventTicketCreated, TicketID: tk.ID, Recipient: "guest@test.local", GuestLink: true}
 	row := uuid.New()
-
 	for range 2 {
 		_, ok, err := h.srv.PrepareGuestLink(notify.WithDeliveryForTest(context.Background(), row), ev)
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
 
-	counters := 0
-	for k, n := range rateRows(t, h, "recipient-mail:") {
-		if strings.HasPrefix(k, "recipient-mail:once:") {
-			continue
-		}
-		counters++
-		require.Equal(t, 1, n, "charged once, not once per attempt")
-	}
-	require.Equal(t, 1, counters)
+	requireOneRow(t, h, "recipient-mail:filing:", 1)
 }
