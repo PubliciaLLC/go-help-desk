@@ -268,6 +268,11 @@ export function UserDetailPage() {
   const ssoProviders = isService ? [] : user.auth_type === 'both' ? ['SAML'] : user.auth_type
     .split('+').filter((p) => p === 'saml' || p === 'oidc').map((p) => p.toUpperCase())
 
+  // The server never links an administrator by address, so clearing theirs does
+  // not lead to a new link and the text must not promise one.
+  const passwordAfterClear = 'They will sign in with their password. Single sign-on is not linked to an administrator by email address.'
+  const isAdmin = user.role === 'admin'
+
   const memberGroupIds = new Set(user.groups.map((g) => g.id))
   const availableGroups = allGroups.filter((g) => !memberGroupIds.has(g.id))
 
@@ -458,7 +463,7 @@ export function UserDetailPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-fg-soft">Single sign-on binding</p>
-                    <p className="text-xs text-fg-faint">Tied to {ssoProviders.join(' and ')}. An account that is bound to one provider is refused when it signs in through the other. Clearing the binding lets the next sign-in link it again.</p>
+                    <p className="text-xs text-fg-faint">Tied to {ssoProviders.join(' and ')}. An account that is bound to one provider is refused when it signs in through the other. {isAdmin ? passwordAfterClear : 'Clearing the binding lets the next sign-in link it again.'}</p>
                   </div>
                   <Button
                     variant="outline"
@@ -700,7 +705,9 @@ export function UserDetailPage() {
         open={confirmClearSSO}
         onOpenChange={setConfirmClearSSO}
         title={`Clear the single sign-on binding of "${user?.display_name ?? 'this account'}"?`}
-        description="Their password, authenticator, role and tickets are not touched, and nobody is signed out. The next time they sign in through single sign-on, the account is linked to that sign-in again, by its email address."
+        description={`Their password, authenticator, role and tickets are not touched, and nobody is signed out. ${isAdmin
+          ? passwordAfterClear
+          : 'The next time they sign in through single sign-on, the account is linked to that sign-in again, by its email address.'}`}
         confirmLabel="Clear"
         isPending={clearSSOMutation.isPending}
         onConfirm={() => clearSSOMutation.mutate()}

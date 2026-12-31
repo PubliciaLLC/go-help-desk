@@ -217,7 +217,7 @@ Not applicable: no MCP tool signs a person in or clears a binding.
 ### UI
 
 - Login page (`frontend/src/pages/LoginPage.tsx`): reads `?error=` through the `SSO_ERRORS` allowlist and `?sso_step=` through `SSO_STEPS`. (src: frontend/src/pages/LoginPage.tsx#SSO_ERRORS) (src: frontend/src/pages/LoginPage.tsx#SSO_STEPS)
-- User detail page (`frontend/src/pages/admin/UserDetailPage.tsx`): a **Single sign-on binding** row with a **Clear binding** button, shown when the account is not a service account and its `auth_type` lists SAML or OIDC. It opens a confirmation (title "Clear the single sign-on binding of ..."; the text says password, authenticator, role and tickets are not touched and nobody is signed out). The API client is `clearSSOBinding`. (src: frontend/src/pages/admin/UserDetailPage.tsx#UserDetailPage) (src: frontend/src/api/admin.ts#clearSSOBinding)
+- User detail page (`frontend/src/pages/admin/UserDetailPage.tsx`): a **Single sign-on binding** row with a **Clear binding** button, shown when the account is not a service account and its `auth_type` lists SAML or OIDC. It opens a confirmation (title "Clear the single sign-on binding of ..."; the text says password, authenticator, role and tickets are not touched and nobody is signed out). The row and the confirmation say the next single sign-on links the account again, except for an administrator, whom they tell to sign in with their password, because single sign-on is not linked to an administrator by email address. The API client is `clearSSOBinding`. (src: frontend/src/pages/admin/UserDetailPage.tsx#UserDetailPage) (src: frontend/src/api/admin.ts#clearSSOBinding)
 
 ## Configuration
 
