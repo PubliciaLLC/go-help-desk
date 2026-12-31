@@ -368,7 +368,9 @@ func siteName(key string, raw json.RawMessage) error {
 	if err := unmarshalSetting(raw, key, &v); err != nil {
 		return err
 	}
-	if admin.HasInvisible(strings.TrimSpace(v)) {
+	// A NUL is left to the check of the whole body, which answers it for every
+	// string setting alike (bad_request).
+	if !strings.ContainsRune(v, 0) && admin.HasInvisible(strings.TrimSpace(v)) {
 		return ssoRefusal{"invalid_site_name", "the site name cannot contain control or invisible characters"}
 	}
 	return nil
