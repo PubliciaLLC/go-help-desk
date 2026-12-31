@@ -110,18 +110,17 @@ func TestSetup_TokenIsNotTrimmed(t *testing.T) {
 // as any other new account. The 201 body is not asserted here: it is built from
 // the request, not read back.
 func TestSetup_TheFirstAdministratorIsStoredWithEmailSwitchesOn(t *testing.T) {
-	h, cleanup := newBareHarness(t)
+	h, db, cleanup := newCommittedBareHarness(t)
 	defer cleanup()
 	res := h.doUnauth(t, http.MethodPost, "/api/v1/setup", setupReqBody(nil))
 	res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
-	u, err := h.userSvc.GetByEmail(t.Context(), "admin@example.com")
-	require.NoError(t, err)
-	require.True(t, u.EmailNotifyAssigned, "assigned")
-	require.True(t, u.EmailNotifyActivity, "activity")
-	require.True(t, u.EmailNotifyGroup, "group")
-	require.True(t, u.EmailNotifySLA, "sla")
+	var assigned, activity, group, sla bool
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		`SELECT email_notify_assigned, email_notify_activity, email_notify_group, email_notify_sla FROM users`,
+	).Scan(&assigned, &activity, &group, &sla))
+	require.Equal(t, []bool{true, true, true, true}, []bool{assigned, activity, group, sla})
 }
 
 // The plugin routes: nothing is installed, and installing and uninstalling are
