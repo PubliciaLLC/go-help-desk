@@ -59,6 +59,18 @@ This pulls a published image. Nothing is compiled on your machine, and one image
 
 Open the address you set as `BASE_URL` (`http://localhost:8080` by default). It must be exactly what your browser's address bar shows, scheme, host and port, or sign-in and setup are refused (`403 origin_not_allowed`, naming both addresses). On a fresh database the app redirects to `/setup`, where you create the first admin account. If you set `SETUP_TOKEN` in `docker/.env` (at least 16 characters), setup asks for it, so whoever reaches an unconfigured instance first cannot take it. The setup route is permanently disabled once any user exists.
 
+### Behind a reverse proxy
+
+If nginx, Caddy, Traefik, a load balancer or similar stands in front of the help desk, set `TRUSTED_PROXIES` in `docker/.env` to that proxy's address and restart. Without a proxy, leave it empty.
+
+- **What it does.** To the server, a request through a proxy comes from the proxy. When the proxy's address is listed, the server reads the visitor's own address from the `X-Forwarded-For` header the proxy adds. From any other address the header is ignored, because anyone can write one.
+- **If you leave it out.** Every visitor looks like the proxy. The limits that count addresses (signup, guest forms, password reset, sign-ins at busy times) are then shared by everybody, and one visitor can use them up for all.
+- **What to list.** The address the proxy connects from, as the server sees it, for example `TRUSTED_PROXIES=10.0.0.1`. Separate several with commas; ranges such as `192.0.2.0/28` work. For a proxy on the Docker host this is usually the gateway of the Docker network, and not `127.0.0.1`. **System → Authentication → Trusted networks** shows the address the server sees you at: before you set the variable that is the proxy's, afterwards it must be your own.
+- **What not to list.** Anything but your proxies. A listed address may claim to be any visitor, so a range that includes clients lets them avoid the limits. Make sure nobody can go around the proxy to the published port: with the proxy on the same host, set `HTTP_BIND=127.0.0.1:8080`.
+- **The proxy must send the header.** nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Only `X-Forwarded-For` is read.
+
+`TRUSTED_PROXIES` names your proxies. **Trusted networks**, in the admin settings, names the networks people sign in from, whose sign-ins never wait at busy times. Set `TRUSTED_PROXIES` first: behind a proxy the server does not know, everybody has the proxy's address, and trusting that address would exempt everybody. The server refuses that where it can recognise the proxy, which it cannot when the proxy sends no forwarding header.
+
 These are covered on the site:
 
 - Building from source instead (needs Docker Buildx): https://gohelpdesk.org/docs/getting-started#build-from-source

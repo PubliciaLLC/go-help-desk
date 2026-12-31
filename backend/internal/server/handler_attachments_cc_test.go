@@ -157,6 +157,13 @@ func TestUploadAttachment_StaffCopyOutOfScope(t *testing.T) {
 	defer res.Body.Close()
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 
+	// Still staff: the requester's hourly upload budget (20) is not theirs.
+	for range 20 {
+		res = uploadAsSession(t, staff, tk.ID.String(), "more.txt", []byte("log"))
+		defer res.Body.Close()
+		require.Equal(t, http.StatusCreated, res.StatusCode)
+	}
+
 	require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}))
 	res = uploadAsSession(t, staff, tk.ID.String(), "note2.txt", []byte("log"))
 	defer res.Body.Close()

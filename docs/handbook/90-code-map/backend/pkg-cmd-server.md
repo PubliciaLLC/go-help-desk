@@ -51,6 +51,7 @@ This package is the `main` package of the one binary. It loads the configuration
 | `newGatedSLA`, `newLoggingSLA` | func | `newGatedSLA` wraps the SLA service so that attaching a policy is skipped while the live setting is off (the record methods always delegate, so a late breach is still stamped); `newLoggingSLA` logs the errors the ticket service discards at its boundary (src: backend/cmd/server/sla_wiring.go#newGatedSLA) (src: backend/cmd/server/sla_wiring.go#newLoggingSLA). |
 | `slaToggle`, `sweepSLA`, `logSLASweep` | func | The live SLA-enabled reader handed to the ticket service (an error counts as off), the sweep wrapper that reads `sla_alerts_enabled` on each tick and skips the tick when the read fails, and the one log line a sweep leaves (src: backend/cmd/server/sla_wiring.go#slaToggle) (src: backend/cmd/server/sla_wiring.go#sweepSLA) (src: backend/cmd/server/sla_wiring.go#logSLASweep). |
 | `serverArgsProblem` | func | Returns the message for an argument the binary does not understand, so that a typo does not start a server. The accepted first arguments are `serverSubcommands`, seven names: `reset-factors`, `unlock`, `prepare-reply-search`, `rotate-secrets`, `adopt-secrets-key`, `unseal-secrets` and `email-twins`. A first argument that starts with `/` also gets the hint that the container's entrypoint is already the server binary. The check runs first in `main`, and a refusal exits with code 2 (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands) (src: backend/cmd/server/main.go#main). |
+| `samlSigningOff` | func | `server saml-signing-off` (file samlsigningoff.go): turns signed SAML requests off and withdraws the confirmation, with the audit entry, in one transaction. |
 | `secretsCommand` | func | The entry for `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets` (`secretsSubcommands`): parses `--confirm` (without it the command only reports what it would do), refuses extra arguments, loads the config, opens the pool as `go-help-desk-cli` (which is how the fence tells the command from a running server), and dispatches (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/cmd/server/secrets.go#secretsSubcommands). |
 | `rotateSecrets` | func | Re-seals the stored secrets from the key that `SESSION_SECRET_PREVIOUS` derives to the key that `SESSION_SECRET` derives (src: backend/cmd/server/secrets.go#rotateSecrets). |
 | `adoptSecretsKey` | func | Clears the stored secrets that `SESSION_SECRET` cannot open, after listing them (src: backend/cmd/server/secrets.go#adoptSecretsKey). |
@@ -95,13 +96,14 @@ All but the last share `sweepCtx`: the signal context, made cancellable and stam
 | 1 | `outboxWorker.Run` | polls every 5 s, and on a wake | Delivers queued notification rows | `sweepCtx` ends; rows still queued stay queued |
 | 2 | `updatecheck.Run` | checks at once, then hourly | The opt-in release check; it makes no request unless an administrator turned it on, and then at most once a week | `sweepCtx` ends |
 | 3 | `replyindex.Run` | one run; after a failure, or while another replica holds the lock, it waits and tries again (the wait doubles after each failure, up to a maximum) | Fills the reply-search column and builds its indexes in the background; returns when reply search is ready, which on a prepared database is at once | it finishes, or `sweepCtx` ends |
-| 4 | Hourly sweep | 1 hour | `RefreshSSO` (SAML's metadata refresh first, then OIDC's retry while its provider is not loaded: a failure backs off by skipping 0, 1, 3 then 7 sweeps, and a provider still loaded after its saved settings turned OIDC off is unloaded), deletes expired guest tokens, deletes expired Idempotency-Key rows (`sweepIdempotencyKeys`), then deletes expired sessions, in that order so a failing session sweep does not starve the others | `sweepCtx` ends |
+| 4 | Hourly sweep | 1 hour | `RefreshSSO` (SAML's metadata refresh first, then OIDC's retry while its provider is not loaded: a failure backs off by skipping 0, 1, 3 then 7 sweeps, and a provider still loaded after its saved settings turned OIDC off is unloaded), deletes expired guest tokens, deletes expired Idempotency-Key rows (`sweepIdempotencyKeys`), then deletes old pending registrations | `sweepCtx` ends |
 | 5 | SLA sweep | `slaSweepInterval`, 1 minute | One breach sweep per tick, only when the live SLA setting is on (`runSLASweepTick`); always started, never gated on `SLA_ENABLED` | `sweepCtx` ends |
 | 6 | Auto-close | 5 minutes | Closes resolved tickets past the reopen window (read per tick), in batches of `autoCloseBatch` (500) | `sweepCtx` ends |
 | 7 | Rate-limit counter sweep | 5 minutes | `rateLimitStore.DeleteExpired` removes counters whose window has ended | `sweepCtx` ends |
-| 8 | `runConnectionCleanup` | 10 minutes | Removes expired MCP connection rows: requests, tokens, connections and clients | `sweepCtx` ends |
-| 9 | `runAuditRetention` | first after 2 minutes, then 24 hours | Deletes audit entries older than the configured retention | `sweepCtx` ends |
-| 10 | Shutdown | n/a | Waits for the signal, then calls `stopServing`: `Shutdown`, then `Close` if it timed out, then a wait for the outbox worker, all within 15 seconds | `stopServing` returns |
+| 8 | Session sweep | 5 minutes | `sessionStore.DeleteExpired` removes expired sessions in batches | `sweepCtx` ends |
+| 9 | `runConnectionCleanup` | 10 minutes | Removes expired MCP connection rows: requests, tokens, connections and clients | `sweepCtx` ends |
+| 10 | `runAuditRetention` | first after 2 minutes, then 24 hours | Deletes audit entries older than the configured retention | `sweepCtx` ends |
+| 11 | Shutdown | n/a | Waits for the signal, then calls `stopServing`: `Shutdown`, then `Close` if it timed out, then a wait for the outbox worker, all within 15 seconds | `stopServing` returns |
 
 (src: backend/cmd/server/main.go#run) (src: backend/internal/server/server.go#Server.RefreshSSO) (src: backend/internal/server/server.go#Server.RefreshOIDC) (src: backend/cmd/server/auditretention.go#runAuditRetention) (src: backend/cmd/server/main.go#runConnectionCleanup) (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/internal/updatecheck/updatecheck.go#Checker.Run)
 
@@ -156,7 +158,7 @@ No test starts `run` through to serving. The rest of the start-up order is read 
 - [ ] Tests named
 - [ ] Chapters linked
 - [ ] The start-up order (13 steps) and the ten goroutines with their stop conditions are listed
-- [ ] The seven subcommands are listed, with the audit entry each console command writes (`mfa_reset`, `account_unlock`, and for `email-twins rename` and `retire` `email_changed`, `account_deleted` and the entries beside it)
+- [ ] The eight subcommands are listed, with the audit entry each console command writes (`mfa_reset`, `account_unlock`, and for `email-twins rename` and `retire` `email_changed`, `account_deleted` and the entries beside it)
 
 ## Open questions
 

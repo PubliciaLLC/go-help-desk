@@ -121,6 +121,48 @@ func (s *Service) ReadSAMLEnabled(ctx context.Context) (bool, error) {
 	return s.readFlag(ctx, KeySAMLEnabled)
 }
 
+// ReadSAMLSignRequests returns whether SAML authentication requests are signed.
+func (s *Service) ReadSAMLSignRequests(ctx context.Context) (bool, error) {
+	return s.readFlag(ctx, KeySAMLSignRequests)
+}
+
+// ReadSAMLSignedRequired returns what an administrator last said requires
+// signed requests, "" for nothing.
+func (s *Service) ReadSAMLSignedRequired(ctx context.Context) (string, error) {
+	raw, err := s.store.Get(ctx, KeySAMLSignedRequired)
+	if errors.Is(err, ErrSettingNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", KeySAMLSignedRequired, err)
+	}
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "", nil
+	}
+	return v, nil
+}
+
+// SetSAMLSignedRequired stores the statement, or withdraws it (""), with its
+// audit entry in the same transaction.
+func (s *Service) SetSAMLSignedRequired(ctx context.Context, actor uuid.UUID, route string) error {
+	raw, err := json.Marshal(route)
+	if err != nil {
+		return err
+	}
+	action := "saml_signed_required_confirmed"
+	if route == "" {
+		action = "saml_signed_required_withdrawn"
+	}
+	return s.store.SetMany(ctx, map[string][]byte{KeySAMLSignedRequired: raw}, &audit.Entry{
+		ID: uuid.New(), ActorID: &actor, EntityType: "setting",
+		EntityID:  uuid.NewSHA1(uuid.NameSpaceOID, []byte("setting:"+KeySAMLSignedRequired)),
+		Action:    action,
+		After:     map[string]any{"identity_provider": route},
+		CreatedAt: time.Now(),
+	})
+}
+
 // readFlag and readList read a setting that a sign-in decides on. No row is
 // the default (off, none). A stored value that does not parse reads as it
 // always has (off, none). A read that FAILS is an error, never "off": an
@@ -1201,6 +1243,11 @@ func (s *Service) AllowedEmailDomains(ctx context.Context) []string {
 // fails is an error, never "unrestricted".
 func (s *Service) ReadAllowedEmailDomains(ctx context.Context) ([]string, error) {
 	return s.readList(ctx, KeyAllowedEmailDomains)
+}
+
+// ReadTrustedNetworks is the trusted_networks list as it was saved.
+func (s *Service) ReadTrustedNetworks(ctx context.Context) ([]string, error) {
+	return s.readList(ctx, KeyTrustedNetworks)
 }
 
 // SelfSignupEnabled returns whether the self-service signup page is enabled.

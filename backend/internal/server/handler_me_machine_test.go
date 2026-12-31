@@ -389,7 +389,7 @@ func TestMachineCredential_CannotSetLoginProvidersByAnyRoute(t *testing.T) {
 			"oidc_redirect_url",
 			"saml_metadata_url", "saml_enabled", "saml_cert_pem", "saml_key_pem",
 			"mfa_enabled", "mfa_enforced_roles",
-			"allowed_email_domains", "self_signup_enabled", "open_registration_enabled",
+			"allowed_email_domains", "self_signup_enabled", "open_registration_enabled", "trusted_networks",
 		} {
 			t.Run(key, func(t *testing.T) {
 				resp := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/settings",

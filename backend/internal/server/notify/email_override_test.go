@@ -158,7 +158,7 @@ func TestShell_TheLinkSurvivesWrapping(t *testing.T) {
 		return sendReset(d, "to@example.com", "tok", "https://help.example.com")
 	}, with(ov)))
 	require.True(t, strings.HasPrefix(body, "H\n"))
-	require.Contains(t, body, "https://help.example.com/reset-password?token=tok")
+	require.Contains(t, body, "https://help.example.com/reset-password#token=tok")
 }
 
 // ── a stale override fails the mail ──────────────────────────────────────────

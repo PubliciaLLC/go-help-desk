@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,10 @@ type Service struct {
 	// compare checks a password against a hash. bcrypt.CompareHashAndPassword
 	// outside tests, which swap it to count the work a sign-in spends.
 	compare func(hash, plain []byte) error
+
+	// signIns and proofs bound how many passwords are checked at once: anyone's at
+	// the sign-in form, and a signed-in person's own. See checkTurns.
+	signIns, proofs *checkTurns
 
 	// dummyHash makes a miss cost the same as a hit; see compareAgainstDummyHash.
 	// Made on first use, not in NewService: at cost 12 it is a quarter of a
@@ -88,7 +93,8 @@ func NewService(store Store, ceiling KeyCeiling, opts ...Option) *Service {
 	if ceiling == nil {
 		panic("user.NewService: a key ceiling is required")
 	}
-	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default(), now: time.Now, newPassword: generatePassword}
+	s := &Service{store: store, ceiling: ceiling, hashCost: ProductionBcryptCost, compare: bcrypt.CompareHashAndPassword, log: slog.Default(), now: time.Now, newPassword: generatePassword,
+		signIns: newCheckTurns(runtime.GOMAXPROCS(0) / 2), proofs: newCheckTurns(runtime.GOMAXPROCS(0) / 4)}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -570,14 +576,15 @@ func (s *Service) GetByEmail(ctx context.Context, email string) (User, error) {
 // It never refuses on the age of the hash: it is also how a signed-in person
 // proves their current password while changing it, and changing it is the cure.
 func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User, error) {
-	u, err := s.verifyPassword(ctx, email, plain, false, false)
+	u, err := s.verifyPassword(ctx, s.proofs, SignInClient{}, email, plain, false, false)
 	if err != nil {
 		return User{}, err
 	}
 	return u, nil
 }
 
-// VerifyPasswordForSignIn is VerifyPassword for the sign-in form. With
+// VerifyPasswordForSignIn is VerifyPassword for the sign-in form, for the client
+// from (see checkTurns). With
 // samlEnabled, a non-administrator's correct password returns
 // ErrLocalAuthNotAllowed, spending what a wrong password spends (S-19). After
 // the grace period a correct password on a hash below the current cost returns
@@ -586,11 +593,18 @@ func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User
 // found for (a wrong password, a disabled account, the two above), so the
 // caller can name it without reading the row again; it is zero when no account
 // holds the address.
-func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain string, samlEnabled bool) (User, error) {
-	return s.verifyPassword(ctx, email, plain, true, samlEnabled)
+func (s *Service) VerifyPasswordForSignIn(ctx context.Context, from SignInClient, email, plain string, samlEnabled bool) (User, error) {
+	return s.verifyPassword(ctx, s.signIns, from, email, plain, true, samlEnabled)
 }
 
-func (s *Service) verifyPassword(ctx context.Context, email, plain string, enforceExpiry, samlEnabled bool) (User, error) {
+func (s *Service) verifyPassword(ctx context.Context, turns *checkTurns, from SignInClient, email, plain string, enforceExpiry, samlEnabled bool) (User, error) {
+	// Before the account is read, so neither the wait nor the refusal depends on
+	// whether the address has one.
+	done, err := turns.take(ctx, from)
+	if err != nil {
+		return User{}, err
+	}
+	defer done()
 	email = strings.ToLower(strings.TrimSpace(email))
 	if strings.ContainsRune(email, 0) {
 		// Postgres refuses a NUL byte in text, so no account can have this
@@ -709,12 +723,15 @@ func (s *Service) rehashIfBelowTarget(ctx context.Context, u User, plain string)
 	if err != nil || c >= s.hashCost {
 		return u.PasswordHash
 	}
-	ctx = context.WithoutCancel(ctx)
 	hash, err := bcrypt.GenerateFromPassword([]byte(plain), s.hashCost)
 	if err != nil {
 		s.log.ErrorContext(ctx, "rehashing password failed", "user_id", u.ID, "error", err)
 		return u.PasswordHash
 	}
+	// Not ended by the caller hanging up, and not without an end: this holds a
+	// turn (checkTurns).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rehashWriteTimeout)
+	defer cancel()
 	stored, err := s.store.RehashPassword(ctx, u.ID, u.PasswordHash, string(hash))
 	if err != nil {
 		s.log.ErrorContext(ctx, "storing rehashed password failed", "user_id", u.ID, "error", err)

@@ -253,9 +253,12 @@ func (s *Server) handleGetSettingsPolicy(w http.ResponseWriter, r *http.Request)
 			Usable bool   `json:"usable"`
 			Reason string `json:"reason"`
 		} `json:"connections_base_url"`
+		// Where this server sees the caller, for the trusted networks list.
+		YourAddress callerAddress `json:"your_address"`
 	}{
-		StepUp:     nonNil(admin.StepUpKeys()),
-		ServerKept: nonNil(admin.ServerKeptKeys()),
+		YourAddress: s.callerAddress(r),
+		StepUp:      nonNil(admin.StepUpKeys()),
+		ServerKept:  nonNil(admin.ServerKeptKeys()),
 		ConnectionsBaseURL: struct {
 			Usable bool   `json:"usable"`
 			Reason string `json:"reason"`
@@ -490,6 +493,7 @@ var (
 		{admin.KeySelfSignupEnabled, boolean},
 		{admin.KeyOpenRegistrationEnabled, boolean},
 		{admin.KeySAMLEnabled, boolean},
+		{admin.KeySAMLSignRequests, boolean},
 		{admin.KeyReopenWindowDays, integer(func(d int) bool { return d >= 0 }, "reopen_window_days must be 0 or more")},
 	}
 	settingChecksBeforeSizes = []settingCheck{
@@ -536,6 +540,7 @@ var (
 		{admin.KeyStaffEmailSLAOverride, choice},
 		{admin.KeyAttachmentAllowedTypes, allowedTypes},
 		{admin.KeyAllowedEmailDomains, allowedDomains},
+		{admin.KeyTrustedNetworks, trustedNetworks},
 	}
 )
 
@@ -629,6 +634,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// The name is printed by the email header and footer, so a long one can push
 	// an email's HTML part over the size limit.
 	if raw, ok := body[admin.KeySiteName]; ok && s.refuseSiteNameTooLongForEmail(w, r, raw) {
+		return
+	}
+
+	if s.refuseTrustedProxy(w, r, body) {
 		return
 	}
 
@@ -799,6 +808,23 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if err := refuseUnstorableSettings(body); err != nil {
 		handleError(w, err)
 		return
+	}
+
+	// Signed SAML requests go on and stay on (server saml-signing-off is the way
+	// back). "false" is refused while they are on and never written otherwise,
+	// so it cannot undo a save made at the same moment.
+	if raw, ok := body[admin.KeySAMLSignRequests]; ok && string(bytes.TrimSpace(raw)) == "false" {
+		on, err := s.adminSvc.ReadSAMLSignRequests(r.Context())
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if on {
+			Error(w, http.StatusConflict, "saml_signing_stays_on",
+				"signed SAML requests cannot be turned off here; nothing was changed")
+			return
+		}
+		delete(body, admin.KeySAMLSignRequests)
 	}
 
 	// #300's guard, and the reason it lives here too rather than only on the
@@ -1104,7 +1130,10 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		return domainListGuard(admins, s.samlReachableNow(), s.oidcReachableNow(), domains)
 	}
 
-	c := s.storedSAMLSettings(ctx)
+	c, err := s.storedSAMLSettings(ctx)
+	if err != nil {
+		return "", err
+	}
 	if raw, ok := body[admin.KeySAMLMetadataURL]; ok {
 		if err := unmarshalSetting(raw, "saml_metadata_url", &c.MetadataURL); err != nil {
 			return "", err
@@ -1126,6 +1155,16 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	if raw, ok := body[admin.KeySAMLKeyPEM]; ok {
 		if err := unmarshalSetting(raw, "saml_key_pem", &c.KeyPEM); err != nil {
 			return "", err
+		}
+	}
+	if raw, ok := body[admin.KeySAMLSignRequests]; ok {
+		if err := unmarshalSetting(raw, "saml_sign_requests", &c.SignRequests); err != nil {
+			return "", err
+		}
+	}
+	if touchesSAML(body) {
+		if err := c.signingRefusal(); err != nil {
+			return "", fmt.Errorf("%w: %s", user.ErrValidation, err)
 		}
 	}
 	// The same refusals as PUT /admin/saml, reported the way this door reports
@@ -1431,6 +1470,15 @@ type securityWarnings struct {
 	// otherwise, whatever the SAML fields hold while the switch is off.
 	SAMLRequiredNotLoaded *samlRequiredStatus `json:"saml_required_not_loaded,omitempty"`
 
+	// SAMLRequestsUnsigned is true while SAML is loaded and its sign-in requests
+	// are not signed. Nobody can then confirm who they are through SAML.
+	SAMLRequestsUnsigned bool `json:"saml_requests_unsigned"`
+
+	// SAMLSignedUnconfirmed is true while requests are signed and no
+	// administrator has said that this provider refuses unsigned ones. Nobody
+	// can confirm who they are through SAML until then.
+	SAMLSignedUnconfirmed bool `json:"saml_signed_unconfirmed"`
+
 	// OriginRefused names up to five origins the origin guard refused in the
 	// last 24 hours, most refused first (B4): an administrator who can still
 	// sign in from the right address sees that others cannot, which is what a
@@ -1679,7 +1727,7 @@ type scanStatus struct {
 // Telling an anonymous visitor that this instance signs sessions with a
 // publicly known key is not a warning, it is an invitation.
 func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Request) {
-	problem := attachmentStorageProblem(s.cfg.AttachmentDir)
+	problem := s.attachmentStorageProblem()
 	unscoped := []string{}
 	if s.adminSvc.TicketScopeEnforced(r.Context()) {
 		names, err := s.authStore.ListOAuthClientsWithoutGroups(r.Context())
@@ -1709,6 +1757,8 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		OIDCIssuerHTTP:            s.oidcIssuerWarning(r.Context()),
 		OIDCRedirectURLDiffers:    s.oidcRedirectWarning(r.Context()),
 		SAMLRequiredNotLoaded:     s.samlRequiredNotLoadedWarning(r.Context()),
+		SAMLRequestsUnsigned:      s.samlReachableNow() && !s.samlRequestsSigned(),
+		SAMLSignedUnconfirmed:     s.samlRequestsSigned() && !s.samlMayProve(r.Context()),
 		ReopenTarget:              reopen,
 		InsecureSecrets:           s.cfg.InsecureSecrets(),
 		AttachmentScanning:        s.scanStatus(r.Context()),
@@ -1791,7 +1841,8 @@ func (s *Server) samlRequiredNotLoadedWarning(ctx context.Context) *samlRequired
 	if !s.samlRequiredNotLoaded(ctx) {
 		return nil
 	}
-	if !samlFieldsLookConfigured(s.storedSAMLSettings(ctx)) {
+	c, _ := s.storedSAMLSettings(ctx) // the signing switch is not looked at
+	if !samlFieldsLookConfigured(c) {
 		return &samlRequiredStatus{Reason: "incomplete"}
 	}
 	return &samlRequiredStatus{Reason: "not_loaded"}

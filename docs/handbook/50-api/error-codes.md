@@ -200,11 +200,13 @@ The table lists every envelope code: the status or statuses it is written under,
 | `invalid_theme` | `400` | (composed at run time) | (src: backend/internal/server/handler_me.go#Server.handleUpdateAppearance) |
 | `invalid_ticket_prefix` | `400` | ticket prefix must be 1-8 characters, uppercase letters or digits only | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_type` | `400` | (composed at run time) | (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
+| `invalid_trusted_networks` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_url` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveOIDCConfig) (src: backend/internal/server/handler_admin_settings.go#Server.ssoSettingsWarning) |
 | `item_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `last_passkey_required` | `409` | Your role requires a passkey. Add another passkey before removing this one. | (src: backend/internal/server/handler_passkeys.go#Server.handleDeletePasskey) |
 | `link_already_exists` | `409` | this link already exists | (src: backend/internal/server/respond.go#handleError) |
 | `list_failed` | `500` | an internal error occurred | 5 functions in 2 files, for example (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminListCannedResponses) |
+| `list_timeout` | `503` | this list could not be built in time; try again, with fewer or more specific search words or another filter | (src: backend/internal/server/respond.go#handleError) |
 | `method_not_allowed` | `405` | method not allowed | (src: backend/internal/server/server.go#Server.methodNotAllowed) |
 | `mfa_already_enrolled` | `403` | MFA is already enabled. Verify with your current authenticator before enrolling a new one, or ask an administrator to reset it. | (src: backend/internal/server/handler_me.go#Server.handleMFAEnrollStart) |
 | `mfa_cleanup_required` | `403` | Verify with your second step before disconnecting connected apps. Nothing was ended. | (src: backend/internal/middleware/cleanup_gate.go#CleanupOnlyGate) (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) |
@@ -259,6 +261,8 @@ The table lists every envelope code: the status or statuses it is written under,
 | `saml_metadata_too_large` | `400` | (composed at run time: the parser's error) | (src: backend/internal/server/handler_admin_sso_guard.go#samlSettings.metadataRefusal) |
 | `saml_not_configured` | `503` | SAML is not configured | 4 functions in 1 files, for example (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) |
 | `saml_relink_needs_password` | `403` | confirm with your help desk password to link a single sign-on identity | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) |
+| `saml_requests_unsigned` | `409` | SAML sign-in requests are not signed, so the identity provider cannot require it; turn signing on first | (spec: DESIGN.md, section "SAML (Optional, Off by Default)") |
+| `saml_signing_stays_on` | `409` | signed SAML requests cannot be turned off here; nothing was changed | (spec: DESIGN.md, section "SAML (Optional, Off by Default)") |
 | `saml_relink_not_pending` | `409` | there is no single sign-on identity waiting to be linked (a second message, "the single sign-on identity to link has expired or changed", answers a parked value that went stale) | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) |
 | `saml_relink_wrong_account` | `403` | you signed in as a different account from the one your identity provider named | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) |
 | `scanner_unavailable` | `503` | attachments cannot be accepted right now because the virus scanner is unavailable; please try again shortly | (src: backend/internal/server/handler_attachments.go#Server.scanUpload) |
@@ -268,6 +272,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `service_account` | `409` | (composed at run time) | (src: backend/internal/server/handler_admin_users.go#Server.handleUpdateUser) (src: backend/internal/server/handler_admin_users.go#Server.handleDeleteUser) (src: backend/internal/server/respond.go#handleError) |
 | `service_account_cannot_own_key` | `400` | a service account (an OAuth client's identity) cannot own an API key | (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateAPIKey) |
 | `session_ended` | `401` | Your session has ended. Sign in again. | (src: backend/internal/server/handler_connect.go#connectError) (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) (src: backend/internal/server/respond.go#handleError) |
+| `sign_in_busy` | `503` | too many sign-ins at once; please try again in a few seconds | (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/handler_me.go#Server.verifyOwnPassword) |
 | `session_required` | `403` | an API key or OAuth client cannot change instance settings; this requires a signed-in session | 5 functions in 5 files, for example (src: backend/internal/middleware/auth.go#writeSessionRequired) |
 | `sessions_not_ended` | `500` | The sessions could not be ended, so nothing was ended. Try again. | (src: backend/internal/server/handler_me_sessions.go#Server.handleEndUnverifiedSessions) |
 | `settings_error` | `500` | saving logo URL to settings | (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_logo.go#Server.handleDeleteLogo) |
@@ -290,6 +295,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `too_many_streams` | `429` | (composed at run time) | (src: backend/internal/mcp/server.go#sseSessionIDs.serveStream) |
 | `type_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `unauthorized` | `401` | authentication required | 16 functions in 12 files, for example (src: backend/internal/middleware/auth.go#RequireScope) |
+| `trusted_network_is_proxy` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `unavailable` | `404`, `503` | redelivery is not available | (src: backend/internal/server/handler_admin_webhook_history.go#Server.handleRedeliverWebhook) (src: backend/internal/server/handler_connect.go#connectUnavailable) |
 | `unknown_field` | `400` | (composed at run time) | (src: backend/internal/server/respond.go#refuseJSON) |
 | `unknown_filter_category` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#Server.checkFilter) |

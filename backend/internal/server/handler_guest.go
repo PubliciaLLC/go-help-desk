@@ -833,6 +833,16 @@ func (s *Server) handleGuestResend(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
+// recipientMailPerHour is how many mails each public form may send to one
+// address in an hour.
+const recipientMailPerHour = 10
+
+// recipientMailKey counts each purpose (signup, filing, resend) apart, so mail
+// from one form cannot use up what another owes the same person.
+func recipientMailKey(purpose, email string) string {
+	return purpose + ":" + loginRateKey(email)
+}
+
 // PrepareGuestLink is the send-time step for a guest link (#164), run by the
 // email channel just before it sends. A resend request arrives naming only
 // what the guest typed: it is matched here against a ticket — closed or not
@@ -886,9 +896,39 @@ func (s *Server) PrepareGuestLink(ctx context.Context, ev notification.Event) (n
 		if !ok {
 			return ev, false, nil
 		}
+		// And per address, over all its tickets.
+		ok, err = allowOncePerRow(ctx, s.recipientMailLimiter, recipientMailKey("resend", ev.Recipient))
+		if err != nil || !ok {
+			return ev, false, err
+		}
 		ev.TicketID = id
 	}
+	if ev.Type == notification.EventTicketCreated {
+		ok, err := s.guestFilingMailAllowed(ctx, ev.TicketID)
+		if err != nil || !ok {
+			return ev, false, err
+		}
+	}
 	return s.tickets.IssueGuestLink(ctx, ev)
+}
+
+// guestFilingMailAllowed charges the recipient's budget for the first mail of a
+// ticket filed on the public form, where nobody has shown the address is
+// theirs. A ticket staff filed for a guest is not charged. Over the budget the
+// ticket stands and only the mail is not sent; "send me a new link" has its own
+// count and still works.
+func (s *Server) guestFilingMailAllowed(ctx context.Context, id uuid.UUID) (bool, error) {
+	t, err := s.tickets.GetByID(ctx, id)
+	if errors.Is(err, ticket.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if t.SourceChannel != ticket.ChannelGuest || t.GuestEmail == nil {
+		return true, nil
+	}
+	return allowOncePerRow(ctx, s.recipientMailLimiter, recipientMailKey("filing", *t.GuestEmail))
 }
 
 // prepareCCResend is the resend for a CC's own link: the address is a copy
@@ -917,6 +957,10 @@ func (s *Server) prepareCCResend(ctx context.Context, ev notification.Event) (no
 	}
 	if !allowed {
 		return ev, false, nil
+	}
+	allowed, err = allowOncePerRow(ctx, s.recipientMailLimiter, recipientMailKey("resend", ev.Recipient))
+	if err != nil || !allowed {
+		return ev, false, err
 	}
 	ev.TicketID = tid
 	return s.tickets.IssueCCLink(ctx, ev, ccID)

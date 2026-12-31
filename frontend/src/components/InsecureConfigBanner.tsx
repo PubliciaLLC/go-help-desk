@@ -255,9 +255,9 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       title: 'Attachment uploads are disabled',
     }, (
       <p className="mt-1">
-        The server cannot write to its attachment directory ({storage.problem}). Uploads are refused until{' '}
-        <code className={CODE}>ATTACHMENT_DIR</code> exists and the
-        server can write to it. Existing attachments can still be downloaded. No restart is needed once it is fixed.
+        The server cannot store new attachments: {storage.problem}. Uploads are refused until{' '}
+        <code className={CODE}>ATTACHMENT_DIR</code> exists, the server can write to it and its disk has at
+        least 1 GiB free (a tenth of a disk smaller than 10 GiB). Existing attachments can still be downloaded. No restart is needed once it is fixed.
       </p>
     ))
   }
@@ -464,6 +464,42 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       </p>
     ))
   }
+  if (data?.saml_requests_unsigned) {
+    explain({
+      id: 'saml-requests-unsigned',
+      severity: 'failure',
+      signature: '',
+      title: 'SAML is insecure: sign-in requests are not signed',
+    }, (
+      <p className="mt-1">
+        Your identity provider cannot check that a sign-in request came from this server unchanged, so SAML cannot be
+        used to confirm it&apos;s you. Give the provider this server&apos;s certificate, then turn on &quot;Sign sign-in
+        requests&quot; under{' '}
+        <a className="font-medium underline" href="/admin/settings/authentication">
+          System → Authentication → SAML
+        </a>
+        , then have the provider refuse unsigned requests and confirm that on the same page. The upgrade notes have
+        the steps.
+      </p>
+    ))
+  }
+  if (data?.saml_signed_unconfirmed) {
+    explain({
+      id: 'saml-signed-unconfirmed',
+      severity: 'failure',
+      signature: '',
+      title: 'SAML is insecure: confirm that your identity provider requires signed requests',
+    }, (
+      <p className="mt-1">
+        Until then SAML cannot be used to confirm it&apos;s you. Set your identity provider to refuse unsigned sign-in
+        requests, then confirm it under{' '}
+        <a className="font-medium underline" href="/admin/settings/authentication">
+          System → Authentication → SAML
+        </a>
+        .
+      </p>
+    ))
+  }
   if (blindClients.length > 0) {
     explain({
       id: 'oauth-blind-clients',
@@ -563,7 +599,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       title,
     }, (
       <p className="mt-1">
-        Requests to the AI assistant sign-in addresses are arriving from a private address, and{' '}
+        Sign-in requests are arriving from a private address, and{' '}
         <code className={CODE}>TRUSTED_PROXIES</code> is not set. Behind a reverse proxy that makes every visitor look
         like the proxy, so the limits on registering, signing in and refreshing count everyone together: one
         anonymous caller can use up the budget for all. Set <code className={CODE}>TRUSTED_PROXIES</code> to the

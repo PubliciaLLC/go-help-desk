@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // CheckAttachmentDir reports why dir cannot take a new attachment, or nil.
@@ -16,6 +17,14 @@ import (
 // file, and it means fixing the permissions recovers at once with no restart
 // and no timer to get wrong.
 func CheckAttachmentDir(dir string) error {
+	return checkAttachmentDir(dir, diskSpace)
+}
+
+// spaceFunc is diskSpace's shape: the Server holds one so a test can fill the
+// disk without filling it.
+type spaceFunc func(dir string) (free, total uint64)
+
+func checkAttachmentDir(dir string, space spaceFunc) error {
 	// Refused outright: os.CreateTemp("") writes to the system temp directory
 	// and would pass, while uploads go to a path relative to the working
 	// directory.
@@ -31,7 +40,50 @@ func CheckAttachmentDir(dir string) error {
 			return err
 		}
 	}
+	if spaceLow(space(dir)) {
+		return errDiskLow
+	}
 	return nil
+}
+
+var errDiskLow = errors.New("less than 1 GiB is free on the attachment disk (a tenth of a disk smaller than 10 GiB)")
+
+// spaceFloor is the free space uploads leave alone: the database is often on
+// the same disk, and it stops when the disk is full.
+const spaceFloor = 1 << 30
+
+// spaceLow reports whether free is under the floor, or under a tenth of a
+// volume too small for that floor. total is 0 when the space is not known, and
+// that refuses nothing.
+func spaceLow(free, total uint64) bool {
+	return free < min(spaceFloor, total/10)
+}
+
+// diskHold counts the bytes that uploads in progress may still write, so uploads
+// that arrive together cannot each be promised the same free space. A file being
+// written is counted twice for a moment, which errs towards refusing.
+type diskHold struct {
+	mu   sync.Mutex
+	held uint64
+}
+
+// take sets n bytes aside on dir's disk, or reports false when that would leave
+// less than the floor. The caller releases what it took; release after a refusal
+// does nothing.
+func (h *diskHold) take(space spaceFunc, dir string, n int64) (release func(), ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	free, total := space(dir)
+	want := h.held + uint64(n)
+	if spaceLow(free-min(free, want), total) {
+		return func() {}, false
+	}
+	h.held = want
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.held -= uint64(n)
+	}, true
 }
 
 // probeWrite makes d if absent, then writes a byte into a scratch file there
@@ -59,8 +111,8 @@ func probeWrite(d string) error {
 // attachmentStorageProblem is CheckAttachmentDir's failure as a short reason
 // that is safe to show anyone: the operating system's words ("permission
 // denied") without the path, which belongs to the server.
-func attachmentStorageProblem(dir string) string {
-	err := CheckAttachmentDir(dir)
+func (s *Server) attachmentStorageProblem() string {
+	err := checkAttachmentDir(s.cfg.AttachmentDir, s.diskSpace)
 	if err == nil {
 		return ""
 	}

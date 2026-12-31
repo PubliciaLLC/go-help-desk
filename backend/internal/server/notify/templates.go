@@ -229,9 +229,9 @@ func SampleVars(def TemplateDef, baseURL, trackingPrefix string) map[string]stri
 		case "TicketURL":
 			out[v.Name] = base + "/tickets/00000000-0000-0000-0000-000000000000"
 		case "VerifyURL":
-			out[v.Name] = base + "/verify-email?token=sample-not-a-real-link"
+			out[v.Name] = base + "/verify-email#token=sample-not-a-real-link"
 		case "ResetURL":
-			out[v.Name] = base + "/reset-password?token=sample-not-a-real-link"
+			out[v.Name] = base + "/reset-password#token=sample-not-a-real-link"
 		case "SiteName":
 			out[v.Name] = "Go Help Desk"
 		case "SLAStatus":

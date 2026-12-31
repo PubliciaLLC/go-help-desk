@@ -408,6 +408,21 @@ describe('MFA at the identity provider', () => {
     expect(put).not.toHaveBeenCalled()
   })
 
+  it('turns signed requests on with the page Save, and never off', async () => {
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined })
+    const { user } = await openPage()
+    const toggle = () => screen.getByRole<HTMLButtonElement>('switch', { name: 'Sign sign-in requests' })
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+
+    await user.click(toggle())
+    settings = { ...settings, saml_sign_requests: true }
+    await user.click(pageSave())
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    expect(patch.mock.calls[0][1]).toEqual({ saml_sign_requests: true })
+    await waitFor(() => expect(toggle().disabled).toBe(true))
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+  })
+
   // Stage 4: the OIDC twin, its own setting in the same draft.
   it('offers the OIDC profile beside, and saves it with the same page Save', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue({ data: undefined })
@@ -449,5 +464,82 @@ describe('MFA at the identity provider', () => {
     fail = false
     await user.click(within(alert).getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('button', { name: 'Save SAML config' })).toBeTruthy()
+  })
+})
+
+// The server cannot see whether the identity provider refuses unsigned
+// requests, so an administrator says so, and can take it back.
+describe('confirming that the identity provider requires signed requests', () => {
+  const BUTTON = 'My provider requires signed requests'
+  const signing = () => {
+    settings = { ...settings, saml_sign_requests: true }
+    samlConfig = { ...samlConfig, configured: true, metadata_url: 'https://idp.example.com/metadata' }
+  }
+
+  it('is not offered while requests are unsigned', async () => {
+    samlConfig = { ...samlConfig, configured: true }
+    await openPage()
+    expect(screen.queryByRole('button', { name: BUTTON })).toBeNull()
+  })
+
+  it('asks first, then sends the statement alone and reads the new state', async () => {
+    signing()
+    const put = vi.spyOn(api, 'put').mockImplementation((() => {
+      samlConfig = { ...samlConfig, idp_requires_signed: true }
+      return Promise.resolve({ data: undefined })
+    }) as never)
+    const { user } = await openPage()
+
+    await user.click(await screen.findByRole('button', { name: BUTTON }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toMatch(/cannot check/i)
+    expect(put).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1]).toEqual({ idp_requires_signed: true })
+    expect(await screen.findByText('Confirmed: your identity provider requires signed requests.')).toBeTruthy()
+  })
+
+  it('can be withdrawn', async () => {
+    signing()
+    samlConfig.idp_requires_signed = true
+    const put = vi.spyOn(api, 'put').mockImplementation((() => {
+      samlConfig = { ...samlConfig, idp_requires_signed: false }
+      return Promise.resolve({ data: undefined })
+    }) as never)
+    const { user } = await openPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Withdraw' }))
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1]).toEqual({ idp_requires_signed: false })
+    expect(await screen.findByRole('button', { name: BUTTON })).toBeTruthy()
+  })
+
+  it('waits until the SAML form is saved', async () => {
+    signing()
+    const { user } = await openPage()
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: BUTTON })
+    await waitFor(() => expect(button.disabled).toBe(false))
+
+    await user.type(screen.getByLabelText('IdP metadata URL'), '/other')
+
+    expect(button.disabled).toBe(true)
+  })
+
+  it('warns about the signing key in the Regenerate dialog only while signing is on', async () => {
+    signing()
+    samlConfig.cert_pem = CERT
+    const { user } = await openPage()
+    await user.click(await screen.findByRole('button', { name: 'Regenerate' }))
+    expect((await screen.findByRole('dialog')).textContent).toMatch(/signed with this key/)
+  })
+
+  it('says nothing about signing in the Regenerate dialog while it is off', async () => {
+    samlConfig = { ...samlConfig, configured: true, cert_pem: CERT }
+    const { user } = await openPage()
+    await user.click(await screen.findByRole('button', { name: 'Regenerate' }))
+    expect((await screen.findByRole('dialog')).textContent).not.toMatch(/signed with this key/)
   })
 })

@@ -283,6 +283,13 @@ func (s *Server) verifyOwnPassword(w http.ResponseWriter, r *http.Request, id uu
 	s.tarpitIfExceeded(r.Context(), throttleKey)
 	u, err := s.users.VerifyPassword(r.Context(), email, password)
 	if err != nil {
+		if r.Context().Err() != nil && errors.Is(err, context.Canceled) {
+			return "", false // it hung up before the password was checked
+		}
+		if errors.Is(err, user.ErrBusy) {
+			passwordCheckBusy(w)
+			return "", false // not a failed attempt: no password was checked
+		}
 		if !allowOrRefuse(r.Context(), w, s.loginLimiter, throttleKey) {
 			return "", false
 		}

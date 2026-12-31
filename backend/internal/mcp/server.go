@@ -1961,6 +1961,10 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 	if errors.As(err, &fe) {
 		return errResult(fe.Msg)
 	}
+	// A list stopped at its time limit: REST's 503 list_timeout, in its words.
+	if errors.Is(err, ticket.ErrListTimeout) {
+		return errResult(ticket.ErrListTimeout.Error())
+	}
 	// A closed ticket's refusals say so, and say where to go instead (#349).
 	// Like a validation refusal they are about the ticket the caller already
 	// holds and can act on, and "update ticket status failed" sends an agent

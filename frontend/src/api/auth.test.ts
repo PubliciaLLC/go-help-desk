@@ -92,12 +92,12 @@ describe('responses that decide what the UI does next', () => {
   })
 })
 
-// The token goes as a query parameter, the one place the GET route reads it.
+// In a header: a token in the address would be written to access logs.
 describe('lookupVerification', () => {
-  it('sends the token as ?token= and returns the address', async () => {
+  it('sends the token in a header, not in the address, and returns the address', async () => {
     const get = vi.spyOn(api, 'get').mockResolvedValue({ data: { email: 'a@example.com' } })
     await expect(lookupVerification('tok-1')).resolves.toEqual({ email: 'a@example.com' })
-    expect(get).toHaveBeenCalledWith('/auth/verify-email', { params: { token: 'tok-1' } })
+    expect(get).toHaveBeenCalledWith('/auth/verify-email', { headers: { 'X-Verification-Token': 'tok-1' } })
   })
 })
 

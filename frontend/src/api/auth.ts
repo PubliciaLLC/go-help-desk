@@ -115,7 +115,7 @@ export async function signup(email: string): Promise<void> {
 
 // What a verification link is for, without using it (#370).
 export async function lookupVerification(token: string): Promise<{ email: string }> {
-  const res = await api.get<{ email: string }>('/auth/verify-email', { params: { token } })
+  const res = await api.get<{ email: string }>('/auth/verify-email', { headers: { 'X-Verification-Token': token } })
   return res.data
 }
 

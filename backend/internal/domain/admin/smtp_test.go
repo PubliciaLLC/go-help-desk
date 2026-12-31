@@ -560,6 +560,7 @@ func TestPlanSMTPSave(t *testing.T) {
 // flag, to a session. The route-owned keys are pinned by name below.
 func TestSettingPolicy_SMTPRows(t *testing.T) {
 	routeKeys := []string{
+		admin.KeySAMLSignedRequired, // PUT /admin/saml
 		admin.KeySMTPEnabled, admin.KeySMTPFrom, admin.KeySMTPHost,
 		admin.KeySMTPPassword, admin.KeySMTPPort, admin.KeySMTPSecurity, admin.KeySMTPUser,
 	}

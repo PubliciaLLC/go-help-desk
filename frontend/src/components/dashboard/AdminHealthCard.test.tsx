@@ -55,12 +55,24 @@ beforeEach(() => {
 
 describe('AdminHealthCard', () => {
   it('is one muted line when there is nothing to report', async () => {
-    serve({ data: QUIET_WARNINGS }, { data: QUIET_SETTINGS })
+    serve({ data: { ...QUIET_WARNINGS, saml_requests_unsigned: false, saml_signed_unconfirmed: false } }, { data: QUIET_SETTINGS })
     renderWithQuery(<AdminHealthCard />)
 
     expect(await screen.findByText('No problems to report.')).toBeTruthy()
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each([
+    ['saml_requests_unsigned', 'sign-in requests are not signed'],
+    ['saml_signed_unconfirmed', 'confirm that your identity provider requires signed requests'],
+  ])('lists %s', async (key, text) => {
+    serve({ data: { ...QUIET_WARNINGS, [key]: true } }, { data: QUIET_SETTINGS })
+    renderWithQuery(<AdminHealthCard />)
+    expect((await screen.findByRole('link', { name: /Authentication/ })).getAttribute('href')).toBe(
+      '/admin/settings/authentication',
+    )
+    expect(document.body.textContent).toContain(text)
   })
 
   it('says nothing while the two queries are in flight', () => {
