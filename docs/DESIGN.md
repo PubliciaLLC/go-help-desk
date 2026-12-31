@@ -7852,7 +7852,7 @@ so they are not removed as dead weight:
   (Teredo), `64:ff9b:1::/48` (local-use NAT64, which an operator may map to
   any IPv4 address), `::/96` (deprecated IPv4-compatible), `fec0::/10`
   (deprecated site-local), `100::/64` (discard-only), `2001:db8::/32`
-  (documentation), the three IPv4 documentation networks `192.0.2.0/24`,
+  (documentation), `::ffff:0:0:0/96` (IPv4-translated, which a stateless translator maps to any IPv4 address), the three IPv4 documentation networks `192.0.2.0/24`,
   `198.51.100.0/24` and `203.0.113.0/24`, and `192.88.99.0/24` (deprecated 6to4
   relay anycast). The list is closed and cannot be complete: a NAT64 prefix an
   operator chose for their own network (any `/96`) is just a public-looking
@@ -7879,7 +7879,8 @@ so they are not removed as dead weight:
   same summary the raw format's internal-note omission already produces, so
   an internal note's body reaches none of them, not just the raw payload.
   A message layout (#697) chooses only among fields escaped this way; it adds no
-  text of its own.
+  text of its own. Slack and Discord quote every line of a reply, whichever
+  line-break character ends it.
 
 **Scopes are enforced** (since 1.2.0). Before it they were accepted, stored and
 returned by the API and no code read them, so every credential issued as
@@ -9220,7 +9221,8 @@ same. Anything else is `invalid_target`.
   categories Cc, Cf, Zl or Zp (controls, zero-width and bidirectional marks,
   line and paragraph separators), and no space other than U+0020 (a
   no-break space and the other Zs spaces are refused). A value that breaks it
-  is `400 invalid_client_metadata`. The name is trimmed first; the length
+  is `400 invalid_client_metadata`. The name must also hold at least one visible
+  character. The name is trimmed first; the length
   rules above are unchanged.
 - Dropped and never stored, fetched, linked or shown: `client_uri`,
   `logo_uri`, `tos_uri`, `policy_uri`, `contacts`, `jwks`, `scope`.
@@ -10803,8 +10805,8 @@ only if the value parses as a UUID, `*_at` only if it is an RFC 3339 time,
 `reason` and `field` only if they are in their fixed vocabularies (`not_offered`
 and the custom-field reasons; `priority`, `type_id`, `item_id`, `custom_fields`,
 `notify_customer`), `color` only if it is `green`, `amber` or `red` or a hex
-colour (a status's colour is an administrator's text and is not validated when
-saved), `outcome` (`met` or `breached`), and the enum keys (priority is
+colour (a status's colour must be empty, `#rgb` or `#rrggbb` when it is set
+or changed, and a value saved before that rule is free text), `outcome` (`met` or `breached`), and the enum keys (priority is
 `critical`, `high`, `medium` or `low`; link type, status kind, level, field
 type, text format and source channel are their CHECK sets; tracking numbers,
 SHA-256 hashes and MIME types match their patterns). A value outside its rule is
@@ -10813,7 +10815,9 @@ default, rather than listing the people-written keys, is deliberate: a key that
 is both people-written in one answer and administrator-written in another
 (`description`, `name`) cannot be classified by name, wrapping administrator
 text costs nothing, and missing people-written text is the failure. An empty
-string is wrapped too, so a key has one type. One function applies it
+string is wrapped too, so a key has one type. Inside a wrapper, the tag
+characters (U+E0000 to U+E007F) are left out and a text-direction control is
+spelt out where it stands, as `[U+202E]`; the joiners stay. One function applies it
 (`wrapUntrusted`, which rewrites the marshalled answer with a byte scanner that
 keeps member order and number spelling, called from `jsonResult` and the list
 exit), and `TestMCPResultKeys_EveryStringIsWrappedOrStructural` drives every
@@ -11728,8 +11732,11 @@ on the existing webhook feature instead of as plugins.
   still carry other Unicode line separators and is sent at its full length; the
   golden files pin this. The reply keeps its lines, is quoted in Slack and
   Discord (Teams sends it as its own text block, not quoted), and is cut at
-  1000 characters. Slack escapes `&`,
-  `<` and `>`. Teams and Discord backslash-escape Markdown. Discord sends no
+  1000 characters. In Slack and Discord every line-break character (CR, LF, CR LF,
+  vertical tab, form feed, U+0085, U+2028, U+2029) starts a new quoted line.
+  Slack escapes `&`,
+  `<` and `>`. Teams and Discord backslash-escape Markdown, the backslash
+  included. Discord sends no
   mentions. Every body is built as JSON by the server, so no value can leave
   its field.
   **When it is applied.** The layout is read from the hook at every attempt,

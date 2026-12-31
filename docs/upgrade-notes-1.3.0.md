@@ -1611,6 +1611,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ## Changed behaviour
 
+### Status Colors and the Site Name Are Checked
+
+A status color must be empty, `#rgb` or `#rrggbb` when you set or change it (`400 bad_request`); a color saved before stays until you change it. The site name can no longer hold control, zero-width or text-direction characters (`400 invalid_site_name`). A stored name with one keeps working until the settings that include it are saved.
+
 ### Ticket Mail Is Retried for About a Day
 
 Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.

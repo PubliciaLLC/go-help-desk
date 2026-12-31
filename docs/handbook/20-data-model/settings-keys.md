@@ -304,7 +304,7 @@ Policy and PATCH checks for the attachment keys: (src: backend/internal/server/h
 
 | Key | Value and PATCH check | Absent reads as | Writer, dump | Read by | Owner |
 |---|---|---|---|---|---|
-| `site_name` | string; a null or a non-string is `bad_request` (`""` clears it); refused `site_name_too_long_for_email` when a stored email template's HTML part would newly pass 100 KiB with it (edge case 4) | `Go Help Desk` (`DefaultSiteName`; seeded by 000003). Blank or unreadable also reads as the default | session, shown | `Service.SiteName`, `Service.SiteNames` | [[branding-and-site-icon]] |
+| `site_name` | string; a null or a non-string is `bad_request` (`""` clears it); a control, zero-width or direction character is `400 invalid_site_name`; refused `site_name_too_long_for_email` when a stored email template's HTML part would newly pass 100 KiB with it (edge case 4) | `Go Help Desk` (`DefaultSiteName`; seeded by 000003). Blank or unreadable also reads as the default | session, shown | `Service.SiteName`, `Service.SiteNames` | [[branding-and-site-icon]] |
 | `site_short_name` | string of at most 30 characters after trim, with no control, format or line-separator character; otherwise `invalid_site_short_name` | empty, which means the site name | session, shown | `Service.SiteNames` | [[branding-and-site-icon]] |
 | `site_logo_url` | server-only; a PATCH is refused `readonly_setting` | `""` (seeded by 000003). Read as empty unless the stored value is the upload's own path | server, hidden | `Service.SiteLogoURL`, written by the logo upload and delete | [[branding-and-site-icon]] |
 | `update_check_enabled` | boolean | `false`; the checker makes no request. Setup writes it | session, shown | `updatecheck` `Load`, `Notice` and `Checker.Check` | [[update-check]] |
@@ -735,7 +735,7 @@ Caption: the order of checks in `PATCH /admin/settings`, and where each refusal 
 27. `attachment_infected_handling`: `invalid_infected_handling`.
 28. `attachment_mismatch_handling`: `invalid_mismatch_handling`.
 29. The reputation toggles and keys (`attachment_reputation_virustotal_enabled` and its key, then metadefender, polyswarm and circl, in that order): `invalid_reputation_config` for a wrong type, a null, or a provider that is on with no key, checked only for the providers the body names.
-29a. `site_name`, `oidc_redirect_url` and the three reputation keys, when the body names them: a null or a non-string is `bad_request`.
+29a. `site_name`, `oidc_redirect_url` and the three reputation keys, when the body names them: a null or a non-string is `bad_request`. A `site_name` with a control or invisible character is `400 invalid_site_name`.
 30. `attachment_reputation_refresh`: `invalid_reputation_refresh`. `saml_mfa_profile`: `invalid_saml_mfa_profile`, for null, a wrong type, an empty string and an unlisted value alike (#538); then `oidc_mfa_profile`: `invalid_oidc_mfa_profile`, the same.
 31. The four staff email overrides (`staff_email_assigned_override`, `staff_email_activity_override`, `staff_email_group_override`, `staff_email_sla_override`): `invalid_staff_email_override`.
 32. `attachment_allowed_types`: a null or a non-array is `bad_request`; an entry that is a string but fails the pattern is `invalid_allowed_types`; a non-string entry is `bad_request`.
