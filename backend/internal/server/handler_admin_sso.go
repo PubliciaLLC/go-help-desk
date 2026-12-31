@@ -512,7 +512,11 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 
 	// Omitted fields retain the existing saved value; a field present in the
 	// body, even as "", is the caller's explicit answer.
-	c := s.storedSAMLSettings(ctx)
+	c, err := s.storedSAMLSettings(ctx)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	if body.MetadataURL != nil {
 		c.MetadataURL = *body.MetadataURL
 	}

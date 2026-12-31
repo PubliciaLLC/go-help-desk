@@ -901,22 +901,22 @@ choose RSA-OAEP.
 
 ### SAML: signed sign-in requests
 
-After the upgrade, SAML sign-in works as before, but it cannot be used for "Confirm it's you", and administrators see a notice, until these steps are done. A new install signs its requests already and needs steps 2, 3, 5 and 6.
+After the upgrade, SAML sign-in works as before, but it cannot be used for "Confirm it's you", and administrators see a notice, until these steps are done. Do them in this order. A new install signs its requests already: do steps 2, 4 and 5 when you set SAML up, and step 6 when you replace the certificate.
 
-1. Under **Admin → System → Authentication**, turn on **Sign sign-in requests** and save. It asks you to confirm it's you. Once on it stays on. The certificate and key must be RSA.
-2. Give the identity provider this help desk's certificate: import `<BASE_URL>/api/v1/auth/saml/metadata` again, or upload the certificate from **Download certificate**.
-3. Set the identity provider to **require** signed requests and to refuse unsigned ones. Signing alone does not protect you.
+1. Sign in as an administrator with a password. If every administrator uses only SAML, run `docker compose exec app /app/server unlock <email>` for one of them: it prints a one-time password, clears that account's second factors and ends its sessions.
+2. Under **Admin → System → Authentication**, check that the certificate is RSA (the generated one is) and give it to the identity provider: upload the file from **Download certificate**, or import `<BASE_URL>/api/v1/auth/saml/metadata`. Do **not** require signed requests there yet.
+3. Turn on **Sign sign-in requests** and save. It asks you to confirm it's you. Once on it stays on. Sign in through SAML in a private window to check, keeping your administrator session open. With several replicas, restart the others or wait an hour: each reloads hourly. A provider that cannot accept signed requests: run `docker compose exec app /app/server saml-signing-off`, then restart the app.
+4. Set the identity provider to **require** signed requests and to refuse unsigned ones. Signing alone does not protect you. Sign in in a private window again.
 
    | Provider | Setting | Source |
    |---|---|---|
    | Keycloak | Client → Keys → Client signature required | tested on 26.3 |
-   | Entra ID | Enterprise application → Single sign-on → Verification certificates → Require verification certificates | vendor documentation |
+   | Entra ID | Enterprise application → Single sign-on → Verification certificates → Require verification certificates. The same dialog takes the certificate, so do steps 2 and 4 together, right after step 3 | vendor documentation |
    | Okta | Signed requests, with the signature certificate uploaded | vendor documentation |
    | Google Workspace, AD FS | not checked | |
 
-4. Sign in through SAML in a private window to check. If the provider rejects the request, keep your administrator session open and fix the certificate there. A provider that cannot accept signed requests: run `docker compose exec app /app/server saml-signing-off`, then restart the app.
-5. Before you replace the certificate later (**Regenerate** or an upload), give the provider the new one; until it has it, it refuses sign-ins.
-6. In the same settings, press **My provider requires signed requests**. SAML can now be used to confirm it's you, and the notice goes away. A change to the provider's entity ID or sign-on addresses, or to your `BASE_URL`, asks you to confirm again.
+5. In the same settings, press **My provider requires signed requests**. SAML can now be used to confirm it's you, and the notice goes away. A change to the provider's entity ID or sign-on addresses, or to your `BASE_URL`, asks you to confirm again.
+6. Before you replace the certificate later (**Regenerate** or an upload), give the provider the new one; until it has it, it refuses sign-ins.
 
 Before going back to 1.2, turn off the requirement at the identity provider: 1.2 does not sign.
 

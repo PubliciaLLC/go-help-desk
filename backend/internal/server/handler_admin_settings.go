@@ -1107,7 +1107,10 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		return domainListGuard(admins, s.samlReachableNow(), s.oidcReachableNow(), domains)
 	}
 
-	c := s.storedSAMLSettings(ctx)
+	c, err := s.storedSAMLSettings(ctx)
+	if err != nil {
+		return "", err
+	}
 	if raw, ok := body[admin.KeySAMLMetadataURL]; ok {
 		if err := unmarshalSetting(raw, "saml_metadata_url", &c.MetadataURL); err != nil {
 			return "", err
@@ -1815,7 +1818,8 @@ func (s *Server) samlRequiredNotLoadedWarning(ctx context.Context) *samlRequired
 	if !s.samlRequiredNotLoaded(ctx) {
 		return nil
 	}
-	if !samlFieldsLookConfigured(s.storedSAMLSettings(ctx)) {
+	c, _ := s.storedSAMLSettings(ctx) // the signing switch is not looked at
+	if !samlFieldsLookConfigured(c) {
 		return &samlRequiredStatus{Reason: "incomplete"}
 	}
 	return &samlRequiredStatus{Reason: "not_loaded"}

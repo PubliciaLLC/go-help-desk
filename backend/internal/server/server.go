@@ -1694,7 +1694,7 @@ func (s *Server) samlMetadataRefreshWarning(ctx context.Context) *samlRefreshSta
 		}
 		return st
 	}
-	c := s.storedSAMLSettings(ctx)
+	c, _ := s.storedSAMLSettings(ctx) // only the metadata fields are read
 	if c.MetadataURL != "" && c.MetadataXML == "" {
 		if u, err := url.Parse(c.MetadataURL); err != nil || u.Scheme != "https" {
 			return &samlRefreshStatus{Problem: samlRefreshHTTPURL}

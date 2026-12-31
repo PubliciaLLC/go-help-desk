@@ -234,17 +234,19 @@ func (s *Server) readSAMLSettings(ctx context.Context) (samlSettings, error) {
 	return samlSettings{MetadataURL: url, MetadataXML: xml, CertPEM: cert, KeyPEM: key, SignRequests: sign}, nil
 }
 
-// storedSAMLSettings reads the SAML configuration as currently stored.
-func (s *Server) storedSAMLSettings(ctx context.Context) samlSettings {
+// storedSAMLSettings reads the SAML configuration as currently stored. The error
+// is the signing switch's: a save must stop on it, because read as off it would
+// accept a pair that cannot sign. A caller that only reads may ignore it.
+func (s *Server) storedSAMLSettings(ctx context.Context) (samlSettings, error) {
 	url, cert, key := s.adminSvc.GetSAMLConfig(ctx)
-	sign, _ := s.adminSvc.ReadSAMLSignRequests(ctx)
+	sign, err := s.adminSvc.ReadSAMLSignRequests(ctx)
 	return samlSettings{
 		MetadataURL:  url,
 		MetadataXML:  s.adminSvc.GetSAMLMetadataXML(ctx),
 		CertPEM:      cert,
 		KeyPEM:       key,
 		SignRequests: sign,
-	}
+	}, err
 }
 
 // signingRefusal refuses signed requests with a pair that cannot sign them, on
