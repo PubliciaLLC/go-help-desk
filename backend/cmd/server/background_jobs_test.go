@@ -30,7 +30,7 @@ func TestRun_StartsEveryBackgroundJob(t *testing.T) {
 		{"SSO refresh", "srv.RefreshSSO", "time.Hour"},
 		{"expired guest links", "ticketSvc.SweepExpiredGuestTokens", "time.Hour"},
 		{"idempotency keys", "ticketSvc.SweepExpiredIdempotencyKeys", "time.Hour"},
-		{"expired sessions", "sessionStore.DeleteExpired", "time.Hour"},
+		{"expired sessions", "sessionStore.DeleteExpired", "5 * time.Minute"},
 		{"SLA sweep", "slaSweeper.SweepBreaches", "slaSweepInterval"},
 		{"auto-close", "autoCloseTick", "5 * time.Minute"},
 		{"rate-limit counters", "rateLimitStore.DeleteExpired", "5 * time.Minute"},

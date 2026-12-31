@@ -535,7 +535,10 @@ type Querier interface {
 	// the test here the row is re-read after the lock wait, and a reopened one no
 	// longer matches.
 	DeleteExpiredRateLimits(ctx context.Context, arg DeleteExpiredRateLimitsParams) (int64, error)
-	DeleteExpiredSessions(ctx context.Context) (int64, error)
+	// Up to batch rows, called in a loop, as DeleteExpiredRateLimits is and for the
+	// same reasons, the repeated expiry test included: a session saved again while
+	// this statement waits for its row is live and must stay.
+	DeleteExpiredSessions(ctx context.Context, batch int32) (int64, error)
 	DeleteFailedNotificationsBefore(ctx context.Context, failedAt sql.NullTime) (int64, error)
 	DeleteGrant(ctx context.Context, id uuid.UUID) (DeleteGrantRow, error)
 	DeleteGrantForUser(ctx context.Context, arg DeleteGrantForUserParams) (DeleteGrantForUserRow, error)

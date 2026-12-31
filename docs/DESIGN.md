@@ -8862,7 +8862,8 @@ new cases here.
   pre-login session row, so it bounds the row instead: a visitor whose browser
   already holds a pre-login session has it replaced (new state, nonce and
   verifier, under a new id) rather than getting another, and pre-login rows past their ten
-  minutes are deleted by the existing session sweep.
+  minutes are deleted by the session sweep, which runs every five minutes and deletes 5,000
+  expired rows at a time.
 - **`POST /auth/reset-password` checks the link before it hashes the
   password**, so an anonymous caller with a made-up link costs one indexed
   read, not a bcrypt. The statement that spends the link still decides.
