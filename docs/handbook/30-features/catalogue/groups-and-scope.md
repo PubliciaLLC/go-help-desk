@@ -223,7 +223,7 @@ Caption: the order of the list door; the visibility is set before the queue is r
 | GET | `/api/v1/admin/groups/{id}` | getGroup | Administrators (AdminOther). A key needs `groups:read`. |
 | PATCH | `/api/v1/admin/groups/{id}` | updateGroup | Administrators (AdminOther). A key needs `groups:write`; `active` archives or restores. |
 | DELETE | `/api/v1/admin/groups/{id}` | deleteGroup | Administrators (AdminOther). A key needs `groups:write`; it deletes only a group no ticket holds, of any status (`409 group_in_use` otherwise). |
-| GET | `/api/v1/admin/groups/{id}/members` | listGroupMembers | Administrators (AdminOther). A key needs `groups:read`. |
+| GET | `/api/v1/admin/groups/{id}/members` | listGroupMembers | Administrators (AdminOther). A key needs `groups:read`. Each member is in the administrator's user shape (see [[users-and-user-management]]). |
 | POST | `/api/v1/admin/groups/{id}/members` | addGroupMember | An administrator's session only (AdminOtherSession). |
 | DELETE | `/api/v1/admin/groups/{id}/members/{userId}` | removeGroupMember | An administrator's session only (AdminOtherSession). |
 | GET | `/api/v1/admin/groups/{id}/scopes` | listGroupScopes | Administrators (AdminOther). A key needs `groups:read`. |

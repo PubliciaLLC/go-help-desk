@@ -21,7 +21,7 @@ func TestClaimMFAAttempt_ReportsTheTimeLeftOnTheLock(t *testing.T) {
 	}{
 		{"part way through", 100 * time.Second, 99 * time.Second, 100 * time.Second},
 		{"almost over", 2 * time.Second, time.Second, 2 * time.Second},
-		{"clocks disagree", user.MFALockDuration + time.Hour, user.MFALockDuration, user.MFALockDuration},
+		{"clocks disagree", user.MFAMaxLockDuration + time.Hour, user.MFAMaxLockDuration, user.MFAMaxLockDuration},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,4 +40,29 @@ func TestClaimMFAAttempt_ReportsTheTimeLeftOnTheLock(t *testing.T) {
 			require.LessOrEqual(t, locked.RetryAfter, tc.max)
 		})
 	}
+}
+
+// Each lock is twice as long as the one before it, up to an hour, and a correct
+// code starts over.
+func TestClaimMFAAttempt_TheLockGrows(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeUserStore()
+	svc := user.NewService(store, testCeiling)
+	id := uuid.New()
+	lock := func() time.Duration {
+		t.Helper()
+		for i := range user.MFAMaxFailedAttempts {
+			require.NoError(t, svc.ClaimMFAAttempt(ctx, id), "attempt %d", i+1)
+		}
+		var locked *user.MFALockedError
+		require.ErrorAs(t, svc.ClaimMFAAttempt(ctx, id), &locked)
+		return locked.RetryAfter
+	}
+	for i, want := range []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, time.Hour} {
+		require.InDelta(t, want.Seconds(), lock().Seconds(), 5, "lock %d", i+1)
+		past := time.Now().Add(-time.Second)
+		store.mfaLocks[id] = &past
+	}
+	require.NoError(t, svc.ClearMFAFailures(ctx, id))
+	require.InDelta(t, (15 * time.Minute).Seconds(), lock().Seconds(), 5)
 }

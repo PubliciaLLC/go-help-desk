@@ -342,7 +342,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000093)
+#### Migrations in this release (000072 to 000094)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -375,8 +375,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000091 `password_reset_epoch`**: adds `password_reset_tokens.account_epoch`. A reset link now also stops working once the account's password is set or changed, or it is signed out everywhere, after the link was mailed. Links already mailed at upgrade stay good for their 30 minutes. The down drops the column.
 - **000092 `ticket_links_target_index`**: indexes `ticket_links.target_ticket_id`, so deleting a ticket and listing the links that point at it no longer read the whole table. No data step. The index build blocks writes to `ticket_links` while it runs, and the server is not yet serving then. The down drops the index.
 - **000093 `saml_subject_unique`**: one SAML identity (NameID) now belongs to one live account. If two or more live accounts hold the same one, one keeps it (an enabled account before a disabled one, then an administrator, then the oldest) and the others are **cleared**, with a `saml_subject_cleared` audit entry each naming the account that kept it. A cleared person links again at their next SAML sign-in under the usual rules (their account is matched by address; an administrator, or an account that also signs in with OIDC, is not linked that way). The index on `users.saml_subject` is rebuilt as unique, which locks `users` briefly. The down restores the plain index; cleared identities do not come back.
+- **000094 `mfa_lock_count`**: adds `users.mfa_lock_count` (`int`, default 0), which makes repeated second-factor locks longer. A constant default, so no row is rewritten. The down drops it.
 
-**The newest migration in 1.3.0 is 000093** (the startup log says `database migrated from 21 to 93`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000094** (the startup log says `database migrated from 21 to 94`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -530,6 +531,7 @@ Each bullet is **Beta only**: the betas ended more with a factor change than the
 #### Reset MFA also clears the TOTP failure lock (From 1.2)
 
 - **(From 1.2.) Reset MFA now also clears the account's TOTP failure lock.** In 1.2 an administrator's Reset MFA kept the lock, so a person locked out by wrong codes had to wait up to 15 minutes before they could re-enrol. Now they can re-enrol straight away. The lock guarded guesses against a secret the reset had already removed. **(Beta only.)** `server reset-factors`, which is new in 1.3.0, does the same. `server unlock` is unchanged: it clears the lock too.
+- **(From 1.2.) Repeated wrong authenticator codes lock the account's codes for longer.** Five wrong codes still lock them for 15 minutes. If the next five are wrong too, the lock is 30 minutes, and after that an hour each time. A correct code or an administrator's Reset MFA starts over at 15 minutes. Passkeys are not affected.
 
 #### Release order (Beta only)
 
@@ -798,6 +800,10 @@ Two requests that used to succeed now fail.
 
 What to check: a script that clears an administrator's own MFA through the API now gets `409`; use another administrator or the server command.
 
+### You change your own password on the Account page
+
+`POST /api/v1/admin/users/{id}/password` on the caller's own account answers `409 own_account`. Change your own password on the Account page (`PATCH /api/v1/me/password`), which asks for the current one. An administrator who does not have it needs another administrator, the emailed reset link (if the account has a password) or `unlock` on the server.
+
 ### SAML: the identity provider's metadata URL must be https (From 1.2)
 
 Saving a SAML metadata URL that is not `https://` is now refused, before anything is fetched:
@@ -936,6 +942,8 @@ Before going back to 1.2, turn off the requirement at the identity provider: 1.2
 ### Email signup stops while "Require SAML" is on (From 1.2)
 
 Self-service signup makes an account that has only a password, and "Require SAML for staff and users" refuses a password from anyone but an administrator. An instance that runs both stops taking signups: the sign-in page no longer offers "Create one", and the signup and verification calls answer `403 signup_disabled`. A verification link mailed before the upgrade is not used up: it works if you turn the switch off within its 24 hours. Accounts already created are not changed.
+
+A verification link also follows the signup settings as they are when it is used: it is refused while signup is off (`403 signup_disabled`) or while the address's domain is not admitted (`422 domain_not_allowed`), and is not used up.
 
 ### Email addresses ignore case (From 1.2)
 
@@ -1838,7 +1846,7 @@ The rest of the #421 changes to scripts and integrations change what an answer s
 - **`GET /api/v1/auth/providers`** is served as `application/json` (it had no content type). `oidc` and `saml` now mean "loaded and working", not "switched on": an identity provider that did not answer shows `false`, and SAML shows `true` whenever it is loaded, whatever `saml_enabled` says. `local` is still always `true`; the new `local_admin_only` is `true` when `saml_enabled` limits password sign-in to administrators.
 - **`GET /api/v1/admin/oidc` and `/admin/saml`** gain `live`. `configured: true, live: false` means "saved, not working". `configured` is unchanged. (For OIDC, `live` also needs the loaded provider to have been built from the saved settings: see *OIDC: an https issuer, a save that must load, an hourly retry, and the redirect URL*.)
 - **`GET /api/v1/auth/signup/status`**: `open_registration` is now what is in force, so it reads `false` when an allowed-domains list limits signup, even with the open-registration setting on. The new `restricted_by_domain_list` says why. Who can sign up is unchanged.
-- **`Retry-After` on a `429`** from the sixty-second login, signup and guest limits is now the seconds left in the refused key's own window (1 to 60) instead of always 60. The 15-minute MFA lock still says 900.
+- **`Retry-After` on a `429`** from the sixty-second login, signup and guest limits is now the seconds left in the refused key's own window (1 to 60) instead of always 60. The MFA lock says the time left on the lock (it said 900).
 - **A server crash inside a request** answers the JSON `500 internal_error` body instead of an empty body.
 - **Passkey sign-in and registration (`.../passkey/finish`, `.../register/finish`)** answer `500` when the server cannot write the session (they said `400 no_challenge`), and refuse a body over 64 KiB with `413 too_large`.
 - **`POST /api/v1/me/mfa/enroll/confirm`** answers `500` when the server cannot save the factor (it said `400 invalid_code`). A wrong code and an enrolment that was never started are still `400 invalid_code`.
@@ -2172,12 +2180,12 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
 
-- `migrating the database from 21 to 93; this can take minutes, do not stop the server`
+- `migrating the database from 21 to 94; this can take minutes, do not stop the server`
 
 and one after:
 
-- `database migrated from 21 to 93`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 93, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 94`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 94, no migrations needed`: an ordinary restart.
 
 Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -2231,6 +2239,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000094 `mfa_lock_count`** drops `users.mfa_lock_count`. Only the count of second-factor locks is lost.
 
 **Migration 000093 `saml_subject_unique`** restores the plain index on `users.saml_subject`. An identity the upgrade cleared stays cleared.
 
@@ -2415,4 +2425,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 93`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 94`).

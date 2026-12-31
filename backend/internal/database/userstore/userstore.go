@@ -313,11 +313,12 @@ func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UU
 
 // ClaimMFAAttempt takes one attempt off the account's TOTP budget before the
 // code is checked, and reports the count and the lock afterwards.
-func (s *Store) ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (int, *time.Time, error) {
+func (s *Store) ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor, maxLock time.Duration) (int, *time.Time, error) {
 	row, err := s.q.ClaimMFAAttempt(ctx, dbgen.ClaimMFAAttemptParams{
-		ID:          id,
-		MaxAttempts: int32(maxAttempts),
-		LockSeconds: int32(lockFor / time.Second),
+		ID:             id,
+		MaxAttempts:    int32(maxAttempts),
+		LockSeconds:    int32(lockFor / time.Second),
+		MaxLockSeconds: int32(maxLock / time.Second),
 	})
 	if err != nil {
 		return 0, nil, fmt.Errorf("claiming MFA attempt: %w", err)

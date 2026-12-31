@@ -89,9 +89,10 @@ func TestDisabledUser_SessionWrittenBeforeDisable_DoesNotAuthenticate(t *testing
 	require.Equal(t, http.StatusOK, h.doWithCookie(t, cookie, "/api/v1/tickets").StatusCode,
 		"the session should work before the disable")
 
-	// Disable the user WITHOUT going through the handler, so no DeleteForUser
-	// runs — exactly what the race leaves behind.
-	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID, nil))
+	// Disable the user by writing the flag alone, so the row and the epoch stay
+	// as they were — exactly what the race leaves behind.
+	_, err = h.tx.ExecContext(context.Background(), `UPDATE users SET disabled = TRUE WHERE id = $1`, h.staffID)
+	require.NoError(t, err)
 
 	require.Equal(t, http.StatusUnauthorized,
 		h.doWithCookie(t, cookie, "/api/v1/tickets").StatusCode,

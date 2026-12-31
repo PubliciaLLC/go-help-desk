@@ -37,10 +37,9 @@ The package keeps an in-memory registry of plugins, keyed by manifest ID. It can
 | `Runtime` | type | `native` or `wasm`. (src: backend/internal/domain/plugin/plugin.go#Runtime) |
 | `RuntimeNative`, `RuntimeWASM` | const | The two runtime values. Only the constants exist; no code in the package reads `wasm`. (src: backend/internal/domain/plugin/plugin.go#RuntimeWASM) |
 | `Manifest` | type | ID, name, version, description, author, the hooks (event types) and the runtime. (src: backend/internal/domain/plugin/plugin.go#Manifest) |
-| `Plugin` | type | A manifest with `Enabled`, `WASMPath` (not serialised) and `InstalledAt`. (src: backend/internal/domain/plugin/plugin.go#Plugin) |
+| `Plugin` | type | A manifest with `Enabled` and `InstalledAt`. (src: backend/internal/domain/plugin/plugin.go#Plugin) |
 | `Handler` | type | `func(ctx, notification.Event) error`. (src: backend/internal/domain/plugin/plugin.go#Handler) |
 | `Registry` | interface | `Register`, `Dispatch`, `List`, `Enable`, `Disable`. (src: backend/internal/domain/plugin/plugin.go#Registry) |
-| `Store` | interface | Declared for persistence of plugin records. No implementation exists in `internal/database` at the pinned commit. (src: backend/internal/domain/plugin/plugin.go#Store) |
 | `NewRegistry` | func | Returns an empty registry. (src: backend/internal/domain/plugin/registry.go#NewRegistry) |
 | `registry.Register` | method | Adds a plugin, enabled. (src: backend/internal/domain/plugin/registry.go#registry.Register) |
 | `registry.Dispatch` | method | Calls each enabled, subscribed handler synchronously. (src: backend/internal/domain/plugin/registry.go#registry.Dispatch) |
@@ -62,8 +61,8 @@ The package keeps an in-memory registry of plugins, keyed by manifest ID. It can
 4. `Dispatch` calls a handler only when the plugin is enabled and its hooks include the event's type. (src: backend/internal/domain/plugin/registry.go#registry.Dispatch) (src: backend/internal/domain/plugin/registry.go#subscribes)
 5. `Dispatch` calls the handlers one at a time, while holding the read lock, in the order Go's map iteration gives. (src: backend/internal/domain/plugin/registry.go#registry.Dispatch)
 6. `Dispatch` discards each handler's error with `_ =` and always returns nil. Its comment says plugin errors "are logged", but no logging call is present. (src: backend/internal/domain/plugin/registry.go#registry.Dispatch)
-7. `List` returns the manifest and enabled flag only; `WASMPath` and `InstalledAt` are not set on the values it returns. (src: backend/internal/domain/plugin/registry.go#registry.List)
-8. The JSON form of `Plugin` omits `wasm_path`, so a file path is not sent to a client. (test: backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract)
+7. `List` returns the manifest and enabled flag only; `InstalledAt` is not set on the values it returns. (src: backend/internal/domain/plugin/registry.go#registry.List)
+8. The JSON form of `Plugin` has `manifest`, `enabled` and `installed_at`, and no file path. (test: backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract)
 9. The manifest ID is a reverse-DNS string by the field comment; the registry does not validate its form. (src: backend/internal/domain/plugin/plugin.go#Manifest.ID)
 
 > [!question] Rule 9: the comment says "reverse-DNS identifier" and nothing checks it. No test pins this.
@@ -128,12 +127,11 @@ The package consumes `notification.Event` values; it raises none. It writes no a
 ## Security notes
 
 - The registry runs handlers in-process, so a handler has the server's full privileges. The DESIGN section for v2 describes a sandboxed WASM runtime, and the code does not implement one. (spec: DESIGN.md, section "Plugin Infrastructure (v2)")
-- The `WASMPath` field is excluded from JSON. (test: backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract)
 
 ## Tests that pin it
 
 - `backend/internal/domain/plugin/registry_test.go#TestRegistry_UnknownPluginIsErrNotFound`: `Enable` and `Disable` on an unknown ID return `ErrNotFound`.
-- `backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract`: the JSON fields, and no `wasm_path`.
+- `backend/internal/domain/plugin/plugin_json_test.go#TestPlugin_JSONContract`: the JSON fields.
 
 No test named here covers `Register` duplicate handling, `Dispatch`, or `Enable` on a known ID. `registry_test.go` holds no other test.
 

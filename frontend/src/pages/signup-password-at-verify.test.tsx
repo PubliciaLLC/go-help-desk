@@ -266,16 +266,20 @@ describe('the verification link in the address bar', () => {
   })
 })
 
-// "Require SAML" refuses the link without spending it: neither a dead link nor
-// a fault, so the page says what the server said and asks for nothing.
-describe('the verification page while signup is refused', () => {
-  const refusal = apiError('signup_disabled', 'sign in with single sign-on')
+// A refusal of the signup (not of the link) leaves the link unspent: neither a
+// dead link nor a fault, so the page says what the server said and asks for
+// nothing.
+describe.each([
+  ['signup_disabled', 'sign in with single sign-on'],
+  ['domain_not_allowed', 'your email domain is not permitted'],
+])('the verification page while signup is refused (%s)', (code, message) => {
+  const refusal = apiError(code, message)
 
   it('says so from the lookup, before the form is filled in', async () => {
     vi.mocked(lookupVerification).mockRejectedValue(refusal)
     renderWithQuery(<VerifyEmailPage />)
 
-    expect(await screen.findByText('sign in with single sign-on')).toBeTruthy()
+    expect(await screen.findByText(message)).toBeTruthy()
     expect(screen.queryByLabelText('Password')).toBeNull()
   })
 
@@ -288,7 +292,7 @@ describe('the verification page while signup is refused', () => {
     await user.type(screen.getByLabelText('Confirm password'), 'a-long-password')
     await user.click(screen.getByRole('button', { name: /create account/i }))
 
-    expect(await screen.findByText('sign in with single sign-on')).toBeTruthy()
+    expect(await screen.findByText(message)).toBeTruthy()
     expect(screen.queryByLabelText('Password')).toBeNull()
   })
 })
