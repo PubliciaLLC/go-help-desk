@@ -568,8 +568,12 @@ func (s *Server) handleUpdateTicket(w http.ResponseWriter, r *http.Request) {
 	} else if body.AssigneeUserID != nil || body.AssigneeGroupID != nil {
 		patch.Assign = &ticket.Assignment{UserID: body.AssigneeUserID, GroupID: body.AssigneeGroupID}
 	}
-	if body.CategoryID != nil {
-		patch.CTI = &ticket.Classification{CategoryID: *body.CategoryID, TypeID: body.TypeID, ItemID: body.ItemID}
+	if body.CategoryID != nil || body.TypeID != nil || body.ItemID != nil {
+		patch.CTI = &ticket.Classification{TypeID: body.TypeID, ItemID: body.ItemID}
+		// Left zero without one, which ValidatePatch refuses.
+		if body.CategoryID != nil {
+			patch.CTI.CategoryID = *body.CategoryID
+		}
 	}
 	if body.Priority != nil {
 		p := ticket.Priority(*body.Priority)
