@@ -1400,7 +1400,7 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 - **Default**: empty.
 - **Description**: A comma-separated list of addresses and CIDR ranges of **your own** reverse proxies (`10.0.0.1,192.0.2.0/28`). When the connecting address is in the list, the client's address is taken from `X-Forwarded-For` (every line of the header, read from the right, skipping your proxies; an entry with a port or in brackets is read correctly). Every address-keyed limit (signup, guest forms, forgot password, verify-email) then counts real clients. Only `X-Forwarded-For` is read.
 - **Impact**: **List only your own proxies.** A range broad enough to include clients lets those clients name any address they like. An invalid entry stops the server at start, naming it. With it empty, nothing changes and behind a proxy every visitor shares one bucket per route.
-- **Sign-in:** one address may hold at most a quarter of the password-check turns. An install behind a proxy that has not set this gives everyone together that quarter. Administrators can list **trusted networks** (System → Authentication) whose sign-ins never wait; that is a different list, of people's networks and not of proxies, and an address on it is not limited at all.
+- **Sign-in:** one address may hold at most a quarter of the password-check turns. An install behind a proxy that has not set this gives everyone together that quarter. Administrators can list **trusted networks** (System → Authentication) whose sign-ins never wait; that is a different list, of people's networks and not of proxies, and an address on it is not limited at all. An office behind a forward proxy that adds `X-Forwarded-For` can never be exempt.
 
 #### `ACTOR_RATE_LIMIT_PER_MINUTE` (API hardening)
 

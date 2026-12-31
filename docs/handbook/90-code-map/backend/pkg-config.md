@@ -42,7 +42,7 @@ The package reads the process environment into one `Config` struct, checks a sho
 | `Config.TrustedProxies` | field | `TRUSTED_PROXIES`, decoded by `PrefixList`. (src: backend/internal/config/config.go#Config.TrustedProxies) |
 | `PrefixList` | type | A slice of `netip.Prefix` that decodes a comma-separated list. (src: backend/internal/config/config.go#PrefixList) |
 | `PrefixList.Decode` | method | Parses the list. It implements envconfig's decoder interface. (src: backend/internal/config/config.go#PrefixList.Decode) |
-| `parsePrefix` | func | Parses one entry: an address or a CIDR range, with IPv4-mapped IPv6 turned into IPv4. (src: backend/internal/config/config.go#parsePrefix) |
+| `ParsePrefix` | func | Parses one entry: an address or a CIDR range, with IPv4-mapped IPv6 turned into IPv4. (src: backend/internal/config/config.go#PrefixList.Decode) |
 | `Load` | func | Runs envconfig and the extra checks, and returns the `*Config`. (src: backend/internal/config/config.go#Load) |
 | `minSetupTokenLen` | const | The shortest `SETUP_TOKEN` accepted: 16. (src: backend/internal/config/config.go#minSetupTokenLen) |
 | `Config.IsDevelopment` | method | True when `APP_ENV` is exactly `development`. (src: backend/internal/config/config.go#Config.IsDevelopment) |
@@ -75,8 +75,8 @@ The package reads the process environment into one `Config` struct, checks a sho
 8. `JWT_SECRET` has no check in `Load`. `cmd/server` discards an exact published example, then `auth.ResolveJWTSecret` keeps a value of 32 bytes or more and otherwise generates a key and stores it in the database. (src: backend/cmd/server/jwtsecret.go#resolveJWTSecret) (src: backend/internal/domain/auth/jwtsecret.go#ResolveJWTSecret) (src: backend/internal/config/config.go#Config.JWTSecret)
 9. A non-empty `SETUP_TOKEN` shorter than 16 characters is refused, and the message names the variable. An empty one is accepted. The length is `len()` of the string, which counts bytes, not characters. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/config_test.go#TestLoad_SetupTokenMinimumLength)
 10. `TRUSTED_PROXIES` is split on commas. Each entry is trimmed, and an empty entry is skipped. An entry that is neither an address nor a CIDR range is refused, and the error quotes the entry. (src: backend/internal/config/config.go#PrefixList.Decode) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
-11. A bare address becomes a prefix of its full length (`/32` or `/128`). An IPv4-mapped IPv6 address or range becomes the IPv4 one, with the prefix length reduced by 96. A range that is not IPv4-mapped is masked to its network. A mapped range is unmapped without masking. (src: backend/internal/config/config.go#parsePrefix) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
-12. An IPv4-mapped range whose prefix is shorter than 96 bits is refused, because it would cover more than the IPv4 block. (src: backend/internal/config/config.go#parsePrefix)
+11. A bare address becomes a prefix of its full length (`/32` or `/128`). An IPv4-mapped IPv6 address or range becomes the IPv4 one, with the prefix length reduced by 96. A range that is not IPv4-mapped is masked to its network. A mapped range is unmapped without masking. (src: backend/internal/config/config.go#PrefixList.Decode) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
+12. An IPv4-mapped range whose prefix is shorter than 96 bits is refused, because it would cover more than the IPv4 block. (src: backend/internal/config/config.go#PrefixList.Decode)
 13. `IsDevelopment` compares `APP_ENV` with the exact string `development`. (src: backend/internal/config/config.go#Config.IsDevelopment) (test: backend/internal/config/config_test.go#TestLoad_WithAPPENV)
 14. `EmailEnabled` is true only when both `SMTP_HOST` and `SMTP_FROM` are non-empty. `EmailStatus` says `email enabled` in that case. When exactly one of the two is set it reports a misconfiguration; when neither is set it reports a choice, not a mistake. (src: backend/internal/config/config.go#Config.EmailStatus) (test: backend/internal/config/email_status_test.go#TestEmailStatus) (test: backend/internal/config/config_test.go#TestConfig_EmailEnabled)
 15. `InsecureSecret` returns true for an empty string, for an exact example value (case-insensitive, trimmed), and for any string that contains one of the markers `change-me`, `changeme`, `insecure`, `example` or `placeholder`. (src: backend/internal/config/insecure.go#InsecureSecret) (test: backend/internal/config/insecure_test.go#TestInsecureSecret_Placeholders) (test: backend/internal/config/insecure_test.go#TestInsecureSecret_AcceptsRealSecrets)
@@ -99,13 +99,13 @@ The package reads the process environment into one `Config` struct, checks a sho
 8. `TRUSTED_PROXIES` with a trailing comma: accepted. (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
 9. `TRUSTED_PROXIES` with a hostname (`proxy.internal`): refused, and the error contains the name. (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
 10. `TRUSTED_PROXIES` with a prefix length of 33 (`10.0.0.0/33`): refused. (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
-11. `TRUSTED_PROXIES` with a range that is not a network address (for example `172.16.5.0/12`): masked to its network. No test pins this. (src: backend/internal/config/config.go#parsePrefix)
+11. `TRUSTED_PROXIES` with a range that is not a network address (for example `172.16.5.0/12`): masked to its network. No test pins this. (src: backend/internal/config/config.go#PrefixList.Decode)
 
-> [!question] No test pins this. `parsePrefix` calls `Masked` on a CIDR range, and no test case uses an unmasked range.
+> [!question] No test pins this. `ParsePrefix` calls `Masked` on a CIDR range, and no test case uses an unmasked range.
 
-12. `TRUSTED_PROXIES` with an IPv4-mapped range shorter than 96 bits: refused. No test pins this. (src: backend/internal/config/config.go#parsePrefix)
+12. `TRUSTED_PROXIES` with an IPv4-mapped range shorter than 96 bits: refused. No test pins this. (src: backend/internal/config/config.go#PrefixList.Decode)
 
-> [!question] No test pins this. The refusal in `parsePrefix` for a mapped prefix under 96 bits has no test case.
+> [!question] No test pins this. The refusal in `ParsePrefix` for a mapped prefix under 96 bits has no test case.
 
 13. An exact published example as `JWT_SECRET`: `InsecureSecrets` does not name it. (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_ExampleJWTSecretIsDiscardedNotFlagged)
 14. A placeholder of 32 bytes or more that is not an exact example as `JWT_SECRET`: named. (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_LongPlaceholderJWTSecretIsFlagged)
