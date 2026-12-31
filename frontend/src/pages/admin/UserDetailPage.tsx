@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { authTypeLabel } from '@/lib/authType'
 import { useParams, useNavigate, Link } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -18,9 +18,10 @@ import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
+import { QueryError } from '@/components/QueryError'
 import { UserConnectionsCard } from '@/components/admin/UserConnectionsCard'
 import { ArrowLeftIcon, ShieldCheckIcon, ShieldOffIcon, TrashIcon } from 'lucide-react'
-import type { Role } from '@/api/types'
+import type { AdminUser, Role } from '@/api/types'
 
 const ROLES: Role[] = ['admin', 'staff', 'user']
 // A service user is never an administrator: the database refuses it (#420).
@@ -45,12 +46,92 @@ function keyLabel(p: Passkey): string {
   return `Unnamed key (${t})`
 }
 
-function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
+function FieldRow({ label, htmlFor, children }: { label: string; htmlFor: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1">
-      <Label className="text-xs text-fg-faint">{label}</Label>
+      <Label htmlFor={htmlFor} className="text-xs text-fg-faint">{label}</Label>
       {children}
     </div>
+  )
+}
+
+function ProfileCard({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
+  const [displayName, setDisplayName] = useState(user.display_name)
+  const [email, setEmail] = useState(user.email)
+  const [role, setRole] = useState<Role>(user.role)
+  const [profileError, setProfileError] = useState('')
+  const [profileSaved, setProfileSaved] = useState(false)
+  const isService = !!user.service_account
+
+  const profileMutation = useMutation({
+    // A service user's address is made by the system, so it is never sent back.
+    mutationFn: () =>
+      updateUser(user.id, isService
+        ? { display_name: displayName, role }
+        : { display_name: displayName, email, role }),
+    onSuccess: (saved) => {
+      // The server trims and lowercases, so show what it stored.
+      if (saved) {
+        setDisplayName(saved.display_name)
+        setEmail(saved.email)
+        setRole(saved.role)
+      }
+      setProfileSaved(true)
+      setProfileError('')
+      setTimeout(() => setProfileSaved(false), 2500)
+      onSaved()
+    },
+    onError: (err) => setProfileError(extractError(err)),
+  })
+
+  return (
+    <SectionCard title="Profile">
+      <FieldRow label="Display name" htmlFor="user-display-name">
+        <Input
+          id="user-display-name"
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+          disabled={user.disabled}
+        />
+      </FieldRow>
+      {!isService && (
+        <FieldRow label="Email address" htmlFor="user-email">
+          <Input
+            id="user-email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            disabled={user.disabled}
+          />
+        </FieldRow>
+      )}
+      <FieldRow label="Role" htmlFor="user-role">
+        <Select
+          id="user-role"
+          value={role}
+          onChange={(e) => setRole(e.target.value as Role)}
+          disabled={user.disabled}
+        >
+          {(isService ? SERVICE_ROLES : ROLES).map((r) => (
+            <option key={r} value={r} className="capitalize">{r}</option>
+          ))}
+        </Select>
+      </FieldRow>
+      {user.disabled && (
+        <p className="text-xs text-warning-fg">Enable the account to edit profile fields.</p>
+      )}
+      {profileError && <p role="alert" className="text-sm text-danger-fg">{profileError}</p>}
+      <div className="flex items-center gap-3 pt-1">
+        <Button
+          size="sm"
+          onClick={() => profileMutation.mutate()}
+          disabled={profileMutation.isPending || user.disabled}
+        >
+          {profileMutation.isPending ? 'Saving…' : 'Save profile'}
+        </Button>
+        {profileSaved && <span className="text-sm text-success-fg">Saved.</span>}
+      </div>
+    </SectionCard>
   )
 }
 
@@ -58,13 +139,6 @@ export function UserDetailPage() {
   const { id } = useParams({ from: '/admin/users/$id' })
   const navigate = useNavigate()
   const qc = useQueryClient()
-
-  // ── Profile state ───────────────────────────────────────────────────────────
-  const [displayName, setDisplayName] = useState('')
-  const [email, setEmail] = useState('')
-  const [role, setRole] = useState<Role>('user')
-  const [profileError, setProfileError] = useState('')
-  const [profileSaved, setProfileSaved] = useState(false)
 
   // ── Password state ──────────────────────────────────────────────────────────
   const [newPassword, setNewPassword] = useState('')
@@ -103,10 +177,11 @@ export function UserDetailPage() {
   // Account page holds. So the page does not offer them.
   const isOwnAccount = useAuthStore((s) => s.user?.id) === id
 
-  const { data: user, isLoading } = useQuery({
+  const userQuery = useQuery({
     queryKey: ['admin', 'users', id],
     queryFn: () => getUser(id),
   })
+  const { data: user, isLoading } = userQuery
 
   const passkeyCount = user?.passkey_count ?? 0
   const { data: passkeys = [] } = useQuery({
@@ -130,23 +205,6 @@ export function UserDetailPage() {
     queryFn: listGroups,
   })
 
-  /* The effects below seed local form state from a react-query result. That is
-     the cascading-render pattern react-hooks/set-state-in-effect warns about
-     (https://react.dev/learn/you-might-not-need-an-effect). Suppressed here,
-     not refactored: switching the lint gate on should not also change how the
-     admin forms behave. TODO: derive the state, or remount the form with a key.
-     eslint-disable-next-line is not enough — the rule reports at each setState
-     call, so the whole effect is wrapped. */
-  /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
-    if (user) {
-      setDisplayName(user.display_name)
-      setEmail(user.email)
-      setRole(user.role)
-    }
-  }, [user])
-  /* eslint-enable react-hooks/set-state-in-effect */
-
   function invalidate() {
     qc.invalidateQueries({ queryKey: ['admin', 'users', id] })
     qc.invalidateQueries({ queryKey: ['admin', 'users'] })
@@ -155,22 +213,6 @@ export function UserDetailPage() {
     // minutes after the fix.
     qc.invalidateQueries({ queryKey: ['security-warnings'] })
   }
-
-  // ── Profile mutation ────────────────────────────────────────────────────────
-  const profileMutation = useMutation({
-    // A service user's address is made by the system, so it is never sent back.
-    mutationFn: () =>
-      updateUser(id, user?.service_account
-        ? { display_name: displayName, role }
-        : { display_name: displayName, email, role }),
-    onSuccess: () => {
-      setProfileSaved(true)
-      setProfileError('')
-      setTimeout(() => setProfileSaved(false), 2500)
-      invalidate()
-    },
-    onError: (err) => setProfileError(extractError(err)),
-  })
 
   // ── Toggle disabled ─────────────────────────────────────────────────────────
   const toggleDisabledMutation = useMutation({
@@ -255,8 +297,11 @@ export function UserDetailPage() {
     onError: () => setConfirmDelete(false),
   })
 
-  if (isLoading || !user) {
+  if (isLoading) {
     return <Layout><div className="flex justify-center py-16"><Spinner /></div></Layout>
+  }
+  if (!user) {
+    return <Layout><QueryError query={userQuery} what="the user" /></Layout>
   }
 
   // mfa_enabled is the TOTP flag alone; a passkey is a second factor too.
@@ -310,50 +355,9 @@ export function UserDetailPage() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* ── Profile ──────────────────────────────────────────────────── */}
-          <SectionCard title="Profile">
-            <FieldRow label="Display name">
-              <Input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                disabled={user.disabled}
-              />
-            </FieldRow>
-            {!isService && (
-              <FieldRow label="Email address">
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={user.disabled}
-                />
-              </FieldRow>
-            )}
-            <FieldRow label="Role">
-              <Select
-                value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
-                disabled={user.disabled}
-              >
-                {(isService ? SERVICE_ROLES : ROLES).map((r) => (
-                  <option key={r} value={r} className="capitalize">{r}</option>
-                ))}
-              </Select>
-            </FieldRow>
-            {user.disabled && (
-              <p className="text-xs text-warning-fg">Enable the account to edit profile fields.</p>
-            )}
-            {profileError && <p role="alert" className="text-sm text-danger-fg">{profileError}</p>}
-            <div className="flex items-center gap-3 pt-1">
-              <Button
-                size="sm"
-                onClick={() => profileMutation.mutate()}
-                disabled={profileMutation.isPending || user.disabled}
-              >
-                {profileMutation.isPending ? 'Saving…' : 'Save profile'}
-              </Button>
-              {profileSaved && <span className="text-sm text-success-fg">Saved.</span>}
-            </div>
-          </SectionCard>
+          {/* Keyed by user: the form takes its values when it mounts, so a
+              re-read of the same user keeps what has been typed. */}
+          <ProfileCard key={user.id} user={user} onSaved={invalidate} />
 
           {/* ── Account ──────────────────────────────────────────────────── */}
           <SectionCard title="Account">
@@ -620,6 +624,7 @@ export function UserDetailPage() {
           {availableGroups.length > 0 && (
             <div className="flex gap-2 pt-1">
               <Select
+                aria-label="Add to group"
                 value={addGroupId}
                 onChange={(e) => setAddGroupId(e.target.value)}
                 className="min-w-0 flex-1"
