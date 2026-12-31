@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/dashboard"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -89,7 +88,6 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 
 	// A read failure is "off" for this response: the two sla_* cells are left
 	// out rather than the whole dashboard failing.
-	ctx = s.adminSvc.Prefetch(ctx, admin.KeySLAEnabled, admin.KeyAvailableQueueRoles)
 	slaOn, err := s.adminSvc.SLAEnabled(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "reading SLA enabled setting failed; leaving SLA out of the dashboard", "error", err)
