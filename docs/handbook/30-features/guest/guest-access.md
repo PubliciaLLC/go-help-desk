@@ -15,6 +15,7 @@ code_sources:
   - backend/internal/database/migrations/000022_guest_access_tokens.up.sql
   - frontend/src/api/guest.ts
   - frontend/src/pages/GuestTicketPage.tsx
+  - frontend/src/components/ticket/GuestCopies.tsx
   - frontend/src/pages/GuestTicketViewPage.tsx
   - frontend/src/pages/GuestTrackPage.tsx
   - frontend/src/pages/admin/settings/GuestAccessSettingsPage.tsx
@@ -246,7 +247,7 @@ Stored counter keys. `Limiter.storeKey` puts the limiter's name first, so the ro
 
 ### The copy routes: `GET`, `POST` and `DELETE /guest/ccs`
 
-The rules for copies as a whole (the three guest positions, who may add and remove, the budgets, the mail and the conversion on proof) are in [[copy-recipients]]. The rules below cover what the guest routes answer.
+The rules for copies as a whole (the three guest positions, who may add and remove, the budgets, the mail and the conversion on proof) are in [[copy-recipients]]. The rules below cover what the guest routes answer. On the screen, the guest ticket page (`/g`) has a **People in copy** section for the guest's own link: the addresses, **Remove** for the rows the list marks `removable`, and one box that adds an address. A refused add shows the server's message and keeps the address in the box; on a Closed ticket the box is gone and the list stays; a copy's link and a help desk with copies off have no section (`frontend/src/components/ticket/GuestCopies.tsx`, newer than `verified_at`, so not cited).
 
 66. `GET /ccs` answers `200 {ccs, total}`. The guest's own link gets the copies in the requester's shape (`id`, `email`, `added_by`, `removable`); a copy's link gets its own row only (`id`, `email`, `self: true`, and `access` when the tier has a name). (src: backend/internal/server/handler_guest.go#Server.handleGuestListCCs) (src: backend/internal/server/handler_ccs.go#requesterCCList) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestCCs_OwnLinkAddsListsAndRemoves) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestCCs_CCLinkSeesItselfAndChangesNothingElse)
 67. `POST /ccs` takes `{"emails": [...]}` and only the guest's own link adds (a copy's link is the generic `404`); the call is made as a guest actor carrying the client address, and answers `200` with the list in the requester's shape. A refused copy is the answer `ccAnswerErr` gives (`400`, `409 cc_is_requester` or `cc_limit`, `422 cc_address_unavailable` or `cc_needs_account`, `429 rate_limited` with `Retry-After`); a Closed ticket is the generic `404`, where the requester's own add gets `409 ticket_closed`. (src: backend/internal/server/handler_guest.go#Server.handleGuestAddCC) (src: backend/internal/server/handler_ccs.go#ccAnswerErr) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestCCs_AddOnAClosedTicketIs404) (test: backend/internal/server/handler_ccs_routes_test.go#TestGuestCCs_OwnLinkAddsListsAndRemoves)
