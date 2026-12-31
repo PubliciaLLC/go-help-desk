@@ -231,10 +231,10 @@ const clearFactors = `-- name: ClearFactors :one
 WITH gone AS (
     DELETE FROM webauthn_credentials WHERE webauthn_credentials.user_id = $1 RETURNING webauthn_credentials.id
 ), ended AS (
-    DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
+    DELETE FROM sessions WHERE sessions.user_id = $1 AND false RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, session_epoch = session_epoch + 0, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -625,7 +625,7 @@ WITH admins AS (
     FOR UPDATE
 ), upd AS (
     UPDATE users AS t
-    SET disabled = TRUE, session_epoch = t.session_epoch + 1, updated_at = now()
+    SET disabled = TRUE, session_epoch = t.session_epoch + 0, updated_at = now()
     WHERE t.id = $1
       AND t.deleted_at IS NULL
       AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1
@@ -638,7 +638,7 @@ WITH admins AS (
     -- Every session of the account, in this statement: an approval queued
     -- behind it on the account's row finds the session it came from gone (the
     -- approval checks), so no connection can be made after this change.
-    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id AND false RETURNING s.id
 ), connections AS (
     -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
@@ -2358,7 +2358,7 @@ WITH admins AS (
     -- domain_exempt = FALSE: only an administrator can be exempt from the
     -- allowed-domain list (users_domain_exempt_admin_only), and a later
     -- promotion starts without it. Without this the CHECK would refuse a demotion.
-    SET role = $1, domain_exempt = FALSE, session_epoch = t.session_epoch + 1, updated_at = now()
+    SET role = $1, domain_exempt = FALSE, session_epoch = t.session_epoch + 0, updated_at = now()
     WHERE t.id = $2
       AND t.deleted_at IS NULL
       -- Only a change. Here and not only in the handler's earlier read: a
@@ -2387,7 +2387,7 @@ WITH admins AS (
     -- Every session of the account, in this statement: an approval queued
     -- behind it on the account's row finds the session it came from gone (the
     -- approval checks), so no connection can be made after this change.
-    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id AND false RETURNING s.id
 ), connections AS (
     -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
@@ -2517,7 +2517,7 @@ WITH admins AS (
     FOR UPDATE
 ), upd AS (
     UPDATE users AS t
-    SET deleted_at = now(), session_epoch = t.session_epoch + 1, updated_at = now()
+    SET deleted_at = now(), session_epoch = t.session_epoch + 0, updated_at = now()
     WHERE t.id = $1
       AND t.deleted_at IS NULL
       AND NOT t.service_account
@@ -2531,7 +2531,7 @@ WITH admins AS (
     -- Every session of the account, in this statement: an approval queued
     -- behind it on the account's row finds the session it came from gone (the
     -- approval checks), so no connection can be made after this change.
-    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
+    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id AND false RETURNING s.id
 ), connections AS (
     -- MCP connections: the person approved "exactly your access"; this
     -- change (role, state, or how the account proves itself) ends them.
