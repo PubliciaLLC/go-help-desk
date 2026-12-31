@@ -642,9 +642,19 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Before the body is read, so a refused file costs nothing; every attempt
-	// counts, stored or not. Asked of the account's role, not of the persona or
-	// the viewer: staff who reach a ticket as a copy are still staff.
-	if a.Role == user.RoleUser && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
+	// counts, stored or not.
+	charged := a.Role == user.RoleUser
+	if charged && acc.Persona == capability.CC {
+		// The router reads every copy as a requester (ticket_access.go), so
+		// only the account says whether this one is staff, who are not charged.
+		u, err := s.users.GetByID(r.Context(), a.UserID)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		charged = u.Role == user.RoleUser
+	}
+	if charged && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
 		return
 	}
 
