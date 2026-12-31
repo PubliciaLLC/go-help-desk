@@ -1639,6 +1639,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ## Changed behaviour
 
+### Only So Many Passwords Are Checked at Once
+
+Password checks use at most half the processors for sign-ins and a quarter for people already signed in. A sign-in that cannot be checked within 5 seconds answers `503 sign_in_busy` with `Retry-After`. During a flood of sign-ins, some real ones get that answer and must try again, so put a per-address limit on `POST /api/v1/auth/local/login` at your reverse proxy.
+
 ### Uploads Are Limited and Keep Free Disk Space
 
 A reporting account may upload 20 files an hour (staff are not limited), and any account two at a time; a script that uploads in parallel for one account slows to two. A further upload waits up to 30 seconds for its turn, so next to large uploads it can be answered `429`; retry after the `Retry-After` time. Uploads stop while less than 1 GiB is free on the attachment disk, or a tenth of a disk under 10 GiB, and administrators see why: **an instance whose disk is already below that loses uploads at the upgrade.** File names may no longer hold a zero-width space or a text-direction mark.

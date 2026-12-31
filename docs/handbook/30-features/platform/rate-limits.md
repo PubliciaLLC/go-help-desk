@@ -169,6 +169,8 @@ The fixed figures are constants: (src: backend/internal/server/cc_mail.go#ccMail
 
     > [!question] No test pins that a replay spends no requester-reply unit; `TestIdempotencyKey_ReplaySpendsNoCopyReplyUnit` pins it for a copy's reply budget, and the code path (the key is looked up before the charge) is the same.
 
+The bound on how many passwords are checked at once is not a limiter: nothing is counted, it is held in each process, and it answers `503 sign_in_busy`, not `429` ([[local-auth-and-passwords]]).
+
 ## Edge cases
 
 1. A forged `X-Forwarded-For` on sign-in: ignored, the account's budget stays spent. (test: backend/internal/server/handler_auth_ratelimit_test.go#TestLoginThrottle_IsKeyedOnTheAccount)

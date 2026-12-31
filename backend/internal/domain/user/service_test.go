@@ -71,9 +71,10 @@ type fakeUserStore struct {
 	exemptionCalls []exemptionCall // what SetDomainExemption was asked, in order
 
 	// Rehash injection, for the sign-in upgrade tests.
-	rehashCalls  int
-	errRehash    error
-	rehashCtxErr error // ctx.Err() as the last RehashPassword saw it
+	rehashCalls       int
+	errRehash         error
+	rehashCtxErr      error // ctx.Err() as the last RehashPassword saw it
+	rehashHadDeadline bool
 }
 
 // seed inserts a user directly, without touching the call counters.
@@ -374,6 +375,7 @@ func (f *fakeUserStore) FactorHoldersByRole(context.Context) (map[user.Role]int,
 func (f *fakeUserStore) RehashPassword(ctx context.Context, id uuid.UUID, oldHash, newHash string) (bool, error) {
 	f.rehashCalls++
 	f.rehashCtxErr = ctx.Err()
+	_, f.rehashHadDeadline = ctx.Deadline()
 	if f.errRehash != nil {
 		return false, f.errRehash
 	}
