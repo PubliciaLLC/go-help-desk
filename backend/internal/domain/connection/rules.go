@@ -464,12 +464,22 @@ func validText(s string) bool {
 	return true
 }
 
+// inked reports whether a character can be seen on its own: a letter, digit,
+// mark of punctuation or symbol that is not one of the few that draw nothing.
+func inked(r rune) bool {
+	return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) &&
+		!unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) && r != 0x2800
+}
+
 // ValidName trims a client's name and checks it: 1 to 100 characters, all
-// passing validText.
+// passing validText, at least one of them visible.
 func ValidName(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if !validText(s) {
 		return "", fmt.Errorf("%w: not valid text (UTF-8, no control, format, separator or special space characters)", ErrInvalidName)
+	}
+	if !strings.ContainsFunc(s, inked) {
+		return "", fmt.Errorf("%w: nothing visible in it", ErrInvalidName)
 	}
 	if n := utf8.RuneCountInString(s); n < 1 || n > maxNameRunes {
 		return "", fmt.Errorf("%w: length", ErrInvalidName)
