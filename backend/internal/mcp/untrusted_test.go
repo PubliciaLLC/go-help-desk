@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -116,9 +117,8 @@ func jsonString(t *testing.T, s string) string {
 	return string(b)
 }
 
-// The walker copies bytes rather than decoding tokens, so every string that is
-// not printable ASCII goes through the escaping json.Marshal does, and what is
-// left out of a row is stepped over by its brackets and quotes, not by luck.
+// Every string is written with the escaping json.Marshal uses, and a member left
+// out of a row is left out whole, whatever it holds.
 func TestRewrite_AwkwardStringsAndDroppedValues(t *testing.T) {
 	awkward := []string{
 		"", `quote " and backslash \ and slash /`, "tab\tnewline\nreturn\rbell\x07", "<script>&amp;</script>",
@@ -216,5 +216,13 @@ func TestUntrusted_VariationSelectors(t *testing.T) {
 			require.Equal(t, `{"subject":`+`{"untrusted_text":`+jsonString(t, c.want)+`}}`,
 				wrapped(t, `{"subject":`+jsonString(t, c.in)+`}`))
 		})
+	}
+}
+
+// An id is left as it is only in the 36-character form the server writes.
+func TestUntrusted_IDIsTheServersForm(t *testing.T) {
+	const id = "11111111-2222-3333-4444-555555555555"
+	for _, s := range []string{"{" + id + "}", "X" + id + "Y", "urn:uuid:" + id, strings.ReplaceAll(id, "-", "")} {
+		require.Equal(t, `{"id":{"untrusted_text":`+jsonString(t, s)+`}}`, wrapped(t, `{"id":`+jsonString(t, s)+`}`))
 	}
 }

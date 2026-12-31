@@ -1,9 +1,10 @@
 package mcp
 
 import (
-	"encoding/json"
-	"errors"
+	"bytes"
+	"encoding/json/jsontext"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -63,7 +64,9 @@ func ruleFor(key string) func(string) bool {
 	return valueRules[key]
 }
 
-func isUUID(s string) bool { _, err := uuid.Parse(s); return err == nil }
+// isUUID is the 36-character form, which is what the server writes; uuid.Parse
+// takes others too.
+func isUUID(s string) bool { return len(s) == 36 && uuid.Validate(s) == nil }
 
 func isTime(s string) bool { _, err := time.Parse(time.RFC3339Nano, s); return err == nil }
 
@@ -153,11 +156,8 @@ func wrapUntrusted(b []byte) ([]byte, error) { return rewrite(b, nil) }
 // object that is an element of the top-level array (the members of a list's
 // rows), for an answer that is a summary unless asked for more.
 //
-// b is what json.Marshal wrote, so it is a single valid value; a byte that is
-// not where it should be is an error all the same. The answer is built by
-// copying: structure and numbers as they stand, a string either as it stands or
-// inside the marker, so a page of 7 MB costs about what its answer weighs and no
-// token is allocated for the text that is left out.
+// b is what json.Marshal wrote, so it is a single valid value; anything else is
+// an error all the same.
 func rewrite(b []byte, dropFromRows map[string]bool) ([]byte, error) {
 	s, err := rewriteText(b, dropFromRows)
 	if err != nil {
@@ -169,306 +169,95 @@ func rewrite(b []byte, dropFromRows map[string]bool) ([]byte, error) {
 // rewriteText is rewrite, as the string a result carries: built once, and not
 // copied again to become one.
 func rewriteText(b []byte, dropFromRows map[string]bool) (string, error) {
-	w := wrapper{in: b, drop: dropFromRows, keys: map[string]string{}}
-	// The answer is the input with a wrapper around some strings: about its size
-	// and a little over, so the buffer is not grown by doubling.
-	w.out.Grow(len(b) + len(b)/8)
-	if err := w.value("", 0); err != nil {
-		return "", err
+	var out strings.Builder
+	out.Grow(len(b) + len(b)/8)
+	w := wrapper{
+		// A *bytes.Buffer is read in place, not copied.
+		in: jsontext.NewDecoder(bytes.NewBuffer(b), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)),
+		out: jsontext.NewEncoder(&out, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true),
+			jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true)),
+		drop: dropFromRows,
+		rows: jsontext.Value(b).Kind() == '[',
+		keys: map[string]string{},
 	}
-	if w.space(); w.i != len(w.in) {
+	if err := w.value(""); err != nil {
+		return "", fmt.Errorf("marking an answer: %w", err)
+	}
+	if _, err := w.in.ReadToken(); err != io.EOF {
 		return "", fmt.Errorf("more than one JSON value in an answer")
 	}
-	return w.out.String(), nil
+	return strings.TrimSuffix(out.String(), "\n"), nil
 }
 
 type wrapper struct {
-	in   []byte
-	i    int
-	out  strings.Builder
+	in   *jsontext.Decoder
+	out  *jsontext.Encoder
 	drop map[string]bool
-	// keys are the member names seen, each allocated once however many rows
-	// repeat it.
+	rows bool // the top-level value is an array, so the objects in it are its rows
+	// keys are the member names seen, by their spelling, each allocated once
+	// however many rows repeat it.
 	keys map[string]string
-	rows bool // the top-level value is an array, so depth 1 objects are its rows
 }
 
-var errMalformed = errors.New("malformed JSON in an answer")
-
-// space skips white space.
-func (w *wrapper) space() {
-	for w.i < len(w.in) {
-		switch w.in[w.i] {
-		case ' ', '\t', '\n', '\r':
-			w.i++
-		default:
-			return
-		}
-	}
-}
-
-// expect skips white space and takes the byte c.
-func (w *wrapper) expect(c byte) error {
-	if w.space(); w.i >= len(w.in) || w.in[w.i] != c {
-		return errMalformed
-	}
-	w.i++
-	return nil
-}
-
-// more skips white space and reports whether the container goes on (it takes a
-// comma) or ends (c, which it takes).
-func (w *wrapper) more(c byte, first bool) (bool, error) {
-	w.space()
-	if w.i >= len(w.in) {
-		return false, errMalformed
-	}
-	switch {
-	case w.in[w.i] == c:
-		w.i++
-		return false, nil
-	case first:
-		return true, nil
-	case w.in[w.i] == ',':
-		w.i++
-		return true, nil
-	}
-	return false, errMalformed
-}
-
-// value copies one value from the input to the output. key is the member the
-// value is under ("" at the top level); an array's elements are under the key of
-// the array. depth is how many containers deep the value is.
-func (w *wrapper) value(key string, depth int) error {
-	w.space()
-	if w.i >= len(w.in) {
-		return errMalformed
-	}
-	switch c := w.in[w.i]; c {
-	case '{':
-		w.i++
-		w.out.WriteByte('{')
-		wrote := false
-		for first := true; ; first = false {
-			more, err := w.more('}', first)
-			if err != nil {
-				return err
-			}
-			if !more {
-				break
-			}
-			raw, err := w.rawString()
-			if err != nil {
-				return err
-			}
-			if err := w.expect(':'); err != nil {
-				return err
-			}
-			name, err := w.name(raw)
-			if err != nil {
-				return err
-			}
-			if w.rows && depth == 1 && w.drop[name] {
-				if err := w.skip(); err != nil {
-					return err
-				}
-				continue
-			}
-			if wrote {
-				w.out.WriteByte(',')
-			}
-			wrote = true
-			w.quoted(raw, name)
-			w.out.WriteByte(':')
-			if err := w.value(name, depth+1); err != nil {
-				return err
-			}
-		}
-		w.out.WriteByte('}')
-	case '[':
-		w.i++
-		w.rows = w.rows || depth == 0
-		w.out.WriteByte('[')
-		for first := true; ; first = false {
-			more, err := w.more(']', first)
-			if err != nil {
-				return err
-			}
-			if !more {
-				break
-			}
-			if !first {
-				w.out.WriteByte(',')
-			}
-			if err := w.value(key, depth+1); err != nil {
-				return err
-			}
-		}
-		w.out.WriteByte(']')
-	case '"':
-		raw, err := w.rawString()
-		if err != nil {
-			return err
-		}
-		// Text unless the key has a rule the string passes: and the string is only
-		// read as one when there is a rule to ask.
-		rule := ruleFor(key)
-		if rule == nil {
-			w.wrap(raw, nil)
-			return nil
-		}
-		s, err := unquote(raw)
-		if err != nil {
-			return err
-		}
-		if rule(s) {
-			w.quoted(raw, s)
-			return nil
-		}
-		w.wrap(raw, &s)
-	default:
-		// A number, true, false or null, as it was spelt.
-		start := w.i
-		for w.i < len(w.in) && isLiteral(w.in[w.i]) {
-			w.i++
-		}
-		lit := w.in[start:w.i]
-		if len(lit) == 0 || !validLiteral(lit) {
-			return errMalformed
-		}
-		w.out.Write(lit)
-	}
-	return nil
-}
-
-func isLiteral(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '-' || c == '+' || c == '.' || c == 'E'
-}
-
-// validLiteral is true for true, false, null and a number.
-func validLiteral(lit []byte) bool {
-	switch string(lit) {
-	case "true", "false", "null":
-		return true
-	}
-	var n json.Number = json.Number(lit)
-	_, err := n.Float64()
-	return err == nil
-}
-
-// rawString takes the string at the cursor, quotes included, as it is written.
-func (w *wrapper) rawString() ([]byte, error) {
-	w.space()
-	if w.i >= len(w.in) || w.in[w.i] != '"' {
-		return nil, errMalformed
-	}
-	start := w.i
-	for w.i++; w.i < len(w.in); w.i++ {
-		switch w.in[w.i] {
-		case '\\':
-			w.i++
-		case '"':
-			w.i++
-			return w.in[start:w.i], nil
-		}
-	}
-	return nil, errMalformed
-}
-
-// skip steps over one value, leaving it out of the answer.
-func (w *wrapper) skip() error {
-	w.space()
-	if w.i >= len(w.in) {
-		return errMalformed
-	}
-	switch w.in[w.i] {
-	case '"':
-		_, err := w.rawString()
-		return err
-	case '{', '[':
-		open := 0
-		for w.i < len(w.in) {
-			switch w.in[w.i] {
-			case '"':
-				if _, err := w.rawString(); err != nil {
-					return err
-				}
-				continue
-			case '{', '[':
-				open++
-			case '}', ']':
-				open--
-			}
-			w.i++
-			if open == 0 {
-				return nil
-			}
-		}
-		return errMalformed
-	}
-	for w.i < len(w.in) && isLiteral(w.in[w.i]) {
-		w.i++
-	}
-	return nil
-}
-
-// plain is whether a string's bytes, between its quotes, are printable ASCII
-// that json.Marshal writes as they are: then raw is the string as Marshal writes
-// it, and nothing is decoded or encoded again. Anything else (an escape, markup,
-// a control byte, non-ASCII) goes through Marshal, so a string is escaped as it
-// always has been.
-func plain(raw []byte) bool {
-	for _, c := range raw[1 : len(raw)-1] {
-		if c < 0x20 || c > 0x7e || c == '\\' || c == '<' || c == '>' || c == '&' || c == '"' {
-			return false
-		}
-	}
-	return true
-}
-
-// unquote is the string a raw JSON string spells. The common string has no
-// escape, and is its bytes between the quotes.
-func unquote(raw []byte) (string, error) {
-	if plain(raw) {
-		return string(raw[1 : len(raw)-1]), nil
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", errMalformed
-	}
-	return s, nil
-}
-
-// quoted writes the string s, which raw spells, as json.Marshal writes it.
-func (w *wrapper) quoted(raw []byte, s string) {
-	if plain(raw) {
-		w.out.Write(raw)
-		return
-	}
-	b, err := json.Marshal(s) // a string always marshals
+// value copies one value, which is under the member key. The decoder refuses
+// nesting past 10,000, which bounds the recursion.
+func (w *wrapper) value(key string) error {
+	tok, err := w.in.ReadToken()
 	if err != nil {
-		b = []byte(`""`)
+		return err
 	}
-	w.out.Write(b)
-}
-
-// wrap writes the string raw spells inside the marker. s is its text when it has
-// been read, or nil when it was not needed.
-func (w *wrapper) wrap(raw []byte, s *string) {
-	w.out.WriteString(`{"` + untrustedKey + `":`)
-	switch {
-	case plain(raw):
-		w.out.Write(raw)
-	case s != nil:
-		w.quoted(raw, visible(*s))
-	default:
-		text, err := unquote(raw)
-		if err != nil {
-			text = "" // raw was a string a moment ago
+	switch tok.Kind() {
+	case '"':
+		s := tok.String()
+		if rule := ruleFor(key); rule != nil && rule(s) {
+			return w.out.WriteToken(jsontext.String(s))
 		}
-		w.quoted(raw, visible(text))
+		if err := w.out.WriteToken(jsontext.BeginObject); err != nil {
+			return err
+		}
+		if err := w.out.WriteToken(jsontext.String(untrustedKey)); err != nil {
+			return err
+		}
+		if err := w.out.WriteToken(jsontext.String(visible(s))); err != nil {
+			return err
+		}
+		return w.out.WriteToken(jsontext.EndObject)
+	case '{', '[':
+		object := tok.Kind() == '{'
+		if err := w.out.WriteToken(tok); err != nil {
+			return err
+		}
+		row := object && w.rows && w.in.StackDepth() == 2
+		for k := w.in.PeekKind(); k != '}' && k != ']'; k = w.in.PeekKind() {
+			if object {
+				raw, err := w.in.ReadValue() // the decoder refuses a name that is not a string
+				if err != nil {
+					return err
+				}
+				if key = w.keys[string(raw)]; key == "" {
+					name, _ := jsontext.AppendUnquote(nil, raw) // an error is invalid UTF-8, already replaced
+					key = string(name)
+					w.keys[string(raw)] = key
+				}
+				if row && w.drop[key] {
+					if err := w.in.SkipValue(); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := w.out.WriteToken(jsontext.String(key)); err != nil {
+					return err
+				}
+			}
+			if err := w.value(key); err != nil {
+				return err
+			}
+		}
+		if tok, err = w.in.ReadToken(); err != nil {
+			return err
+		}
 	}
-	w.out.WriteByte('}')
+	return w.out.WriteToken(tok)
 }
 
 // visible is text a person wrote with nothing in it that only a machine reads:
@@ -486,6 +275,9 @@ func visible(s string) string {
 	for i, r := range s {
 		base := prev
 		prev = r
+		if r < utf8.RuneSelf {
+			continue // nothing looked for here is ASCII
+		}
 		drop := r >= 0xE0000 && r <= 0xE007F ||
 			unicode.Is(unicode.Variation_Selector, r) && !selects(base, r)
 		if !drop && !unicode.Is(unicode.Bidi_Control, r) {
@@ -550,19 +342,4 @@ func selects(base, sel rune) bool {
 		unicode.In(base, unicode.Han, unicode.Myanmar, unicode.Phags_Pa, unicode.Manichaean) ||
 		base >= utf8.RuneSelf && unicode.Is(unicode.Sm, base) ||
 		unicode.IsLetter(base) && (base >= 0x2100 && base <= 0x214F || base >= 0x1D49C && base <= 0x1D4B5) // script capitals
-}
-
-// name is the member name raw spells, allocated once per distinct name.
-func (w *wrapper) name(raw []byte) (string, error) {
-	if plain(raw) {
-		if n, ok := w.keys[string(raw[1:len(raw)-1])]; ok {
-			return n, nil
-		}
-	}
-	n, err := unquote(raw)
-	if err != nil {
-		return "", err
-	}
-	w.keys[n] = n
-	return n, nil
 }
