@@ -10867,8 +10867,11 @@ is both people-written in one answer and administrator-written in another
 (`description`, `name`) cannot be classified by name, wrapping administrator
 text costs nothing, and missing people-written text is the failure. An empty
 string is wrapped too, so a key has one type. Inside a wrapper, the tag
-characters (U+E0000 to U+E007F) are left out and a text-direction control is
-spelt out where it stands, as `[U+202E]`; the joiners stay. One function applies it
+characters (U+E0000 to U+E007F) are left out, a text-direction control is
+spelt out where it stands, as `[U+202E]`, and the joiners stay. A variation
+selector stays only as the single one after a visible character it can modify
+(U+E0100 to U+E01EF after a Han character, the Mongolian ones after a Mongolian
+character, and after ASCII only a digit, `#` or `*`); any other is left out. One function applies it
 (`wrapUntrusted`, which rewrites the marshalled answer with a byte scanner that
 keeps member order and number spelling, called from `jsonResult` and the list
 exit), and `TestMCPResultKeys_EveryStringIsWrappedOrStructural` drives every

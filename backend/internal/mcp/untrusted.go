@@ -473,20 +473,25 @@ func (w *wrapper) wrap(raw []byte, s *string) {
 
 // visible is text a person wrote with nothing in it that only a machine reads:
 // the tag characters (U+E0000 to U+E007F), which spell ASCII no screen shows,
-// are left out, and a bidirectional control, which reorders what a screen shows,
-// is spelt out where it stands. The joiners stay: words and emoji need them.
+// and variation selectors that select nothing (selects) are left out, and a
+// bidirectional control, which reorders what a screen shows, is spelt out where
+// it stands. The joiners stay: words and emoji need them.
 // The flags of England, Scotland and Wales are spelt with tag characters, and
 // become a plain black flag.
 func visible(s string) string {
 	var b strings.Builder
 	last := 0
+	var prev rune // as written, so what follows a left-out character goes too
 	for i, r := range s {
-		tag := r >= 0xE0000 && r <= 0xE007F
-		if !tag && !unicode.Is(unicode.Bidi_Control, r) {
+		base := prev
+		prev = r
+		drop := r >= 0xE0000 && r <= 0xE007F ||
+			unicode.Is(unicode.Variation_Selector, r) && !selects(base, r)
+		if !drop && !unicode.Is(unicode.Bidi_Control, r) {
 			continue
 		}
 		b.WriteString(s[last:i])
-		if !tag {
+		if !drop {
 			fmt.Fprintf(&b, "[%U]", r)
 		}
 		last = i + utf8.RuneLen(r)
@@ -496,6 +501,25 @@ func visible(s string) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// selects reports whether the variation selector sel can modify base: a visible
+// character, which another selector is not. Those from U+E0100 are for Han
+// characters and the Mongolian ones for Mongolian. No ASCII character has a
+// variation but the digits, # and *.
+func selects(base, sel rune) bool {
+	// U+2800, the blank braille pattern, is a symbol that draws nothing.
+	if !unicode.In(base, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S) ||
+		unicode.In(base, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) || base == 0x2800 {
+		return false
+	}
+	switch {
+	case sel >= 0xE0100:
+		return unicode.Is(unicode.Han, base)
+	case sel < 0xFE00:
+		return unicode.Is(unicode.Mongolian, base)
+	}
+	return base >= utf8.RuneSelf || unicode.IsDigit(base) || base == '#' || base == '*'
 }
 
 // name is the member name raw spells, allocated once per distinct name.
