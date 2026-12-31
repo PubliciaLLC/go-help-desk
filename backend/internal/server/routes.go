@@ -254,17 +254,19 @@ func (s *Server) adminRouter() *chi.Mux {
 		// Session only, with a fresh proof, never on your own account; audited.
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/{id}/domain-exemption", s.handleAdminSetDomainExemption)
 		// A person's connected apps. Session only, like the org-wide view
-		// below; the deletes end credentials, so they ask for a fresh proof.
+		// below. The deletes only take access away, so they never ask for a
+		// fresh proof (owner decision, 2026-12-31); each is audited.
 		r.With(authmw.DenyMachineCredentials).Get("/{id}/connections", s.handleListUserConnections)
-		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/connections", s.handleDeleteUserConnections)
-		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/connections/{grantId}", s.handleDeleteUserConnection)
+		r.With(authmw.DenyMachineCredentials).Delete("/{id}/connections", s.handleDeleteUserConnections)
+		r.With(authmw.DenyMachineCredentials).Delete("/{id}/connections/{grantId}", s.handleDeleteUserConnection)
 	})
 
 	// Every MCP connection there is. Session only: a key that could list them
 	// would map who has connected what, and one that could end them could end
-	// connections its own operator relies on. The deletes ask for a fresh proof.
+	// connections its own operator relies on. The deletes never ask for a fresh
+	// proof, like the ones above.
 	r.With(authmw.DenyMachineCredentials).Get("/connections", s.handleListAllConnections)
-	r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/connections", s.handleDeleteAllConnections)
+	r.With(authmw.DenyMachineCredentials).Delete("/connections", s.handleDeleteAllConnections)
 
 	// The admin-wide audit view (#129). Administrators only (Erik, 2026-11-03):
 	// staff read the history of a ticket they can see, not the whole log. It

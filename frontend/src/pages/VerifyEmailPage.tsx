@@ -27,8 +27,8 @@ export function VerifyEmailPage() {
   // a fault, keeps it, because the link may still be good.
   const [linkDead, setLinkDead] = useState(!token)
   const [loading, setLoading] = useState(false)
-  // The server is not taking email signups ("Require SAML"). The link is not
-  // spent, so this is neither a dead link nor a fault: say why and stop.
+  // The server is not taking this signup (signup off, "Require SAML", or the
+  // address's domain no longer allowed). The link is not spent, so this is neither a dead link nor a fault: say why and stop.
   const [refused, setRefused] = useState('')
   const [account, setAccount] = useState<{ email: string } | null>(null)
   // The verified session owes MFA enrolment (#369); nothing else will answer
@@ -49,7 +49,7 @@ export function VerifyEmailPage() {
       .catch((err) => {
         const code = extractErrorCode(err)
         if (code === 'token_expired' || code === 'token_invalid') refuseLink(code)
-        if (code === 'signup_disabled') setRefused(extractError(err))
+        if (code === 'signup_disabled' || code === 'domain_not_allowed') setRefused(extractError(err))
       })
   }, [token])
 
@@ -93,7 +93,7 @@ export function VerifyEmailPage() {
       const code = extractErrorCode(err)
       if (code === 'token_expired' || code === 'token_invalid') {
         refuseLink(code)
-      } else if (code === 'signup_disabled') {
+      } else if (code === 'signup_disabled' || code === 'domain_not_allowed') {
         setRefused(extractError(err))
       } else if (code === 'password_too_short' || code === 'password_too_long' || code === 'display_name_required') {
         setError(extractError(err))

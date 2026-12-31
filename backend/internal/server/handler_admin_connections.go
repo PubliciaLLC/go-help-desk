@@ -18,8 +18,8 @@ import (
 //
 // Session only (adminRouter says so, route by route): a key that could list
 // them would map who has connected what, and one that could end them could end
-// connections its own operator relies on. Every delete asks for a fresh proof
-// and is audited, with the administrator as the actor, in the transaction that
+// connections its own operator relies on. No delete asks for a fresh proof:
+// it only takes access away. Each is audited, with the administrator as the actor, in the transaction that
 // deletes (connection.Service).
 
 // adminConnectionView is a connection as an administrator reads it: the person's

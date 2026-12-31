@@ -779,17 +779,16 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 }
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
-// actions that make credentials" and "Settings": twenty-five routes always ask (the seventeen of
-// request policy and eight more: approving a connection, the administrator's three deletes of them,
-// the clearing of an SSO binding an account's domain exemption and the two clears of an earlier provider's links), three
-// ask for some bodies, twenty-nine settings need a fresh proof) and not read from
+// actions that make credentials" and "Settings": twenty-two routes always ask (the seventeen of
+// request policy and five more: approving a connection, the clearing of an SSO binding and an
+// account's domain exemption and the two clears of an earlier provider's links), three
+// ask for some bodies, thirty-two settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
 // session write was asked about by a check that iterated the very policy demoted).
 var (
 	parityStepUpAlways = []string{
 		"POST /api/v1/admin/api-keys",
-		"DELETE /api/v1/admin/connections",
 		"PUT /api/v1/admin/email-templates/{name}",
 		"DELETE /api/v1/admin/oidc/links",
 		"DELETE /api/v1/admin/saml/links",
@@ -798,8 +797,6 @@ var (
 		"PUT /api/v1/admin/oidc",
 		"PUT /api/v1/admin/saml",
 		"POST /api/v1/admin/users",
-		"DELETE /api/v1/admin/users/{id}/connections",
-		"DELETE /api/v1/admin/users/{id}/connections/{grantId}",
 		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
 		"DELETE /api/v1/admin/users/{id}/sso-binding",
 		"PUT /api/v1/admin/users/{id}/domain-exemption",
@@ -840,9 +837,9 @@ var (
 )
 
 // stepUp: routePolicy's step-up marks held to a session whose proof is twenty
-// minutes old (admin_stale): it is told 403 reauth_required on the 25 routes that
+// minutes old (admin_stale): it is told 403 reauth_required on the 22 routes that
 // always ask and on the bodies of the 3 that ask for some, and by no other row; a
-// fresh session (admin) is never told it. The 25, the 3 and the 32 settings are the
+// fresh session (admin) is never told it. The 22, the 3 and the 32 settings are the
 // literal lists above, and the rows of routePolicy and the settings policy are held
 // to them as well as the behaviour.
 func (r *rpRun) stepUp(t *testing.T) {
@@ -860,7 +857,7 @@ func (r *rpRun) stepUp(t *testing.T) {
 	wantAlways, wantConditional := append([]string(nil), parityStepUpAlways...), append([]string(nil), parityStepUpConditional...)
 	sort.Strings(wantAlways)
 	sort.Strings(wantConditional)
-	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's twenty-five")
+	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's twenty-two")
 	require.Equal(t, wantConditional, conditional, "the routes routePolicy says ask for a fresh proof for some bodies are not DESIGN's three")
 	wantSettings := append([]string(nil), parityStepUpSettings...)
 	sort.Strings(wantSettings)

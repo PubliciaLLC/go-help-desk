@@ -121,7 +121,7 @@ Reading with the right scope is unchanged for every route in this list. Where a 
 
 A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. These actions now ask for a proof of identity from the **last 15 minutes**, a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider, otherwise `403 reauth_required` ("Confirm it's you to continue."). The web app shows a "Confirm it's you" dialog and sends the action again by itself (after single sign-on, the person returns to the page and presses the button again). Actions that only take access away from someone else (revoking a key, disabling an account) never ask.
 
-**Twenty-five routes always ask:**
+**Twenty-two routes always ask:**
 
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
@@ -132,7 +132,7 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
 - `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm` (authenticator app, start and confirm);
 - `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}`;
-- `POST /connect/approve` (allow an AI assistant to act as you: see *MCP connections*), and the three administrator deletes of connections, `DELETE /admin/connections`, `DELETE /admin/users/{id}/connections` and `DELETE /admin/users/{id}/connections/{grantId}`.
+- `POST /connect/approve` (allow an AI assistant to act as you: see *MCP connections*). Disconnecting apps never asks, for yourself or for others.
 
 **Three ask for some bodies:**
 
@@ -543,7 +543,7 @@ These must be released together, in this order, and never apart: migration 00007
 
 - `POST /api/v1/auth/saml/relink` (session only, no body: links the single sign-on identity a SAML sign-in parked for an administrator who has a help desk password, once they have signed in locally) and the login page's `/login?sso_step=saml_relink`.
 - **Account → Connected apps** lists each connection (app, where it returns, Read only or Read and write, last used, expiry) with **Disconnect** and **Disconnect all apps**, the MCP address to give an assistant, and the line "Never paste your browser session into a tool".
-- **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are step-up and audited.
+- **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are audited.
 - `GET /me` gains `connections_enabled` and `mcp_url` (sessions only). `GET /admin/security-warnings` gains `mcp_connections_need_https` and `trusted_proxies_unset`. `GET /admin/settings/policy` gains `connections_base_url`.
 - The OAuth endpoints are `GET /.well-known/oauth-protected-resource[/mcp[/ | /sse]]`, `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`; the consent page is `/connect` and its three routes `POST /api/v1/connect/request`, `/approve` and `/deny` take the request's handle in the JSON body, never in a path. They are in the OpenAPI document under the tag **MCP connections**.
 - (Beta only) The answer to `POST /api/v1/connect/request` no longer has `default_scopes`. The consent page never used it: it decides what is ticked from `you.role`.
@@ -604,7 +604,7 @@ There is no new setting. The rule depends on the port and on whether `SMTP_PASSW
 1. **A localhost relay that took a password without TLS now fails.** Before, the password went out in the clear to localhost when the relay did not offer STARTTLS (Go already refused to send a password in the clear to any other non-localhost relay). Now the send fails with `SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: refusing to send the password unencrypted`. Fix: turn on STARTTLS (or TLS on port 465) on the relay, or drop the password if the relay does not need one for this network. The same applies to `SMTP_USER` with no password: it fails with `SMTP server does not offer STARTTLS, and SMTP_USER is set: refusing to send credentials unencrypted`.
 2. **Unauthenticated mail to a public server without STARTTLS now fails.** Before, mail went out in the clear. Now: `SMTP server does not offer STARTTLS and is not on a private address: refusing to send mail unencrypted`. Fix: use a server that offers STARTTLS or port 465.
 3. **`SMTP_USER` set but the server offers no AUTH now fails the send.** Before, the server was used anonymously and the mail went out (or was rejected later). Now: `SMTP server does not offer AUTH but SMTP_USER is set`. Fix: point at a server that offers AUTH, or remove `SMTP_USER` and `SMTP_PASSWORD` if the relay accepts your mail without a login.
-4. **Turning on signup or guest submission is refused while email is off.** `PATCH /admin/settings` answers `400 email_required` when `self_signup_enabled` or `guest_submission_enabled` goes from off to on and `SMTP_HOST` or `SMTP_FROM` is unset. Installs that already have either on are not switched off and are not refused when they save other settings; they get a warning in the admin panel instead.
+4. **Turning on signup or guest submission is refused while email is off.** `PATCH /admin/settings` answers `400 email_required` when `self_signup_enabled` or `guest_submission_enabled` goes from off to on and `SMTP_HOST` or `SMTP_FROM` is unset. The new copy-recipient switches, including uploads by copy recipients (`ticket_cc_attachments_enabled`), are refused the same way. Installs that already have either on are not switched off and are not refused when they save other settings; they get a warning in the admin panel instead.
 5. **A broken email template now fails the message at once.** Before, the message was dropped and nothing said so. Now the row is marked failed with no retries and the error appears in the admin email warning. (The shipped templates render; this only matters for a damaged build.)
 
 Port 465 now connects with TLS from the first byte. Before, it hung until the timeout, so no working setup changes.
@@ -944,6 +944,8 @@ Before going back to 1.2, turn off the requirement at the identity provider: 1.2
 ### Email signup stops while "Require SAML" is on (From 1.2)
 
 Self-service signup makes an account that has only a password, and "Require SAML for staff and users" refuses a password from anyone but an administrator. An instance that runs both stops taking signups: the sign-in page no longer offers "Create one", and the signup and verification calls answer `403 signup_disabled`. A verification link mailed before the upgrade is not used up: it works if you turn the switch off within its 24 hours. Accounts already created are not changed.
+
+A verification link also follows the signup settings as they are when it is used: it is refused while signup is off (`403 signup_disabled`) or while the address's domain is not admitted (`422 domain_not_allowed`), and is not used up.
 
 ### Email addresses ignore case (From 1.2)
 

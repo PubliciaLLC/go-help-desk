@@ -1269,7 +1269,11 @@ they attempt answers `403` (owner default, R0 Q1).
   from the list at once. Reading one ticket by id (`GET /tickets/{id}`) admits a
   CC for every kind of credential, since that is the person's own access. The
   list rows are the requester's allowed fields, so they do not say which
-  tickets are CC'd (no badge in 1.3.0; the picker does that job).
+  tickets are CC'd (no badge in 1.3.0; the picker does that job). A staff member copied
+  on a ticket outside their scope opens it (and reads its internal notes only
+  where staff added them), but no ticket list or search returns it, because the
+  staff scope has no arm for a copy; once demoted, **Copied to me** lists it, and
+  its internal notes are neither read, searched nor excerpted.
 - **Who sees the list, and what of it.** Staff and administrators see every
   row: the address, the linked account's name and state, `added_by` and who
   added it. **The requester sees every address** on their ticket and which they
@@ -5061,6 +5065,7 @@ Pinned by `TestLinkRefusal`, `TestLinkWritesAskTheSameRules`, `TestOIDCSignIn_*`
 A visitor creates a `User`-role account for themselves and proves they own the address before it exists.
 
 - Settings, all auth-critical (a machine credential cannot change them): `self_signup_enabled` (off), under **Admin → System → Authentication → Registration**; `allowed_email_domains` (one domain per line), under **Admin → System → Authentication → Allowed email domains**, a section of its own that is shown whether sign-up is on or off, because the same list also gates SAML and OIDC sign-in; and `open_registration_enabled`, under Registration, shown only while sign-up is on. With a non-empty domain list only those domains may sign up. With an empty list, signup is refused (`422 domain_not_allowed`) unless open registration is on, so "anyone with any address" is a separate, confirmed choice and never the accident of a blank list. The same domain list also gates SAML provisioning and OIDC sign-in (above).
+- **A mailed link follows these settings as they are when it is used.** While signup is off (`self_signup_enabled`), both `verify-email` routes answer `403 signup_disabled`, as the signup request does. An address that the domain list no longer admits (or, with no list, while open registration is off) is answered `422 domain_not_allowed`. Neither refusal uses up the link, so it works again if the setting is restored within its 24 hours; the `/verify-email` page shows the server's message in place of the form. A read of either setting that fails is `500`.
 - `GET /api/v1/auth/signup/status` (public) returns `{enabled, open_registration, restricted_by_domain_list, saml_enabled}`; the login page offers "Create one" from it. `enabled` is signup switched on **and** Require SAML off (next bullet). `open_registration` is what is in force: the setting **and** no domain list, because a non-empty list overrides open registration. `restricted_by_domain_list` is true when such a list limits signup, which is why `open_registration` can be false while its setting is on (#421). Who may sign up is unchanged.
 - **No email signup while Require SAML is on** (`saml_enabled`). Signup makes an account that has only a password, which sign-in would then refuse. `POST /api/v1/auth/signup` and both `verify-email` routes answer `403 signup_disabled` ("sign in with single sign-on: this help desk does not take email signups"), and `enabled` above is false. A link mailed before the switch went on is refused without being used up, so it works if the switch goes off again within its 24 hours; the `/verify-email` page shows the server's message in place of the form. A read of the setting that fails is `500`, never "off". Accounts that SAML or OIDC create are not affected.
 - `POST /api/v1/auth/signup` takes `{email}` and answers `403 signup_disabled` when off. The signup form takes only the address: no password (#360) and no display name (#374), and either one sent by an older client is ignored. The address must be a single valid email (`400`), and not one whose local part needs quotation marks (#389, see Guest Submission). Attempts are counted per source address (`AUTH_RATE_LIMIT_PER_MINUTE`, `429`). It stores a **pending registration** (address and a 24-hour expiry; one pending row per address, and a repeat only re-issues the link, since no name or password is stored; the link's token is 256 random bits made when the mail is sent and stored only as its SHA-256, since the 1.3.0 hardening: see API hardening → First-run setup and signup links) and queues one event naming only that registration's id; the verification mail, a link to `{BASE_URL}/verify-email#token=…` (the token after the `#`, which a browser does not send to a server), is sent from the notification outbox, not on the request (see the signup bullet under Notifications). Nothing is sent if SMTP is not configured, so signup cannot complete on an instance without email; turning `self_signup_enabled` on in that state is refused (`400 email_required`, see Notifications), and an instance that already has it on is warned in the admin security warnings. An unreadable `allowed_email_domains` refuses the signup (`500`).
@@ -8254,8 +8259,11 @@ survives the session's revocation. So the actions that **create or replace a
 way to act as someone, add, replace or remove a way to sign in, decide who may
 authenticate, or open a standing channel that outlives the session** ask for a
 proof of identity from the last **15 minutes** (`auth.RecentAuthWindow`, a
-constant, no setting). Actions that only remove someone else's access never
-ask: incident response must not wait for a prompt.
+constant, no setting). Actions that only end access never ask, whoever's it is:
+disabling an account and disconnecting connected apps, one, a person's, an
+app's or all (owner decision, 2026-12-31). Incident response must not wait for
+a prompt. Removing a passkey is not one of these: it changes how the person
+can sign in.
 
 - **What counts as proof.** The session records `ProvedAt`
   (`auth.SessionData`, so no migration; a session saved before it decodes zero
@@ -8306,7 +8314,7 @@ ask: incident response must not wait for a prompt.
   credential that reaches it is refused `403 session_required`, so a route
   wrongly opened to keys fails closed. Handlers that ask only for some bodies
   call the same function (`authmw.RecentAuthOrRefuse`), never a copy.
-- **Routes that always ask (twenty-five):** `POST /me/api-keys`, `POST /admin/api-keys`,
+- **Routes that always ask (twenty-two):** `POST /me/api-keys`, `POST /admin/api-keys`,
   `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`,
   `POST /admin/users`, `POST /admin/users/{id}/password`,
   `DELETE /admin/users/{id}/sso-binding` (clearing an account's SAML and OIDC
@@ -8317,10 +8325,7 @@ ask: incident response must not wait for a prompt.
   `POST /admin/webhooks/{id}/reapprove`, `PUT /admin/email-templates/{name}`
   (a borrowed session could point the reset mail at its own link, and the
   template outlives the session), `DELETE /admin/users/{id}/passkeys/{credId}`,
-  `POST /connect/approve` (a connection outlives the session that approved it)
-  and the three administrator deletes of connections (`DELETE /admin/connections`,
-  `DELETE /admin/users/{id}/connections` and
-  `DELETE /admin/users/{id}/connections/{grantId}`),
+  `POST /connect/approve` (a connection outlives the session that approved it),
   and every route that adds, replaces or removes the caller's own factor:
   `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm`,
   `POST /me/passkeys/register/start`, `POST /me/passkeys/register/finish`,
@@ -8430,8 +8435,8 @@ ask: incident response must not wait for a prompt.
   token (a connection, see MCP connections) is a machine credential (`Machine`
   true), so every route here refuses it. Granting one at the consent screen
   creates a way to act as someone, so that consent is a step-up action under this
-  rule: `POST /connect/approve` always asks, and so do the three administrator
-  deletes of connections.
+  rule: `POST /connect/approve` always asks. The three administrator deletes of
+  connections only end access, so they do not.
 
 #### A credential's life follows its owner's (C-03, F5)
 
@@ -9118,7 +9123,7 @@ Every URL is built from `BASE_URL`, never from `Host` or `X-Forwarded-*`.
 | `/api/v1/connect/approve` | POST | consent page | session, the binding cookie and a fresh proof |
 | `/api/v1/connect/deny` | POST | consent page | the binding cookie |
 | `/api/v1/me/connections` and `/api/v1/me/connections/{id}` | GET, DELETE | Account page | session |
-| `/api/v1/admin/connections` and `/api/v1/admin/users/{id}/connections[/{grantId}]` | GET, DELETE | administrator | administrator session; deletes need a fresh proof |
+| `/api/v1/admin/connections` and `/api/v1/admin/users/{id}/connections[/{grantId}]` | GET, DELETE | administrator | administrator session |
 
 **The consent handle is never in an API path.** The three `/api/v1/connect/*`
 routes carry it in the JSON body (`{"handle": "…"}`), so the request log, which
@@ -9150,7 +9155,7 @@ are in the `/api` router, behind `originGuard` and the JSON body rules.
 | `POST /api/v1/connect/deny` | `classPublic` | none | Cancelling needs no sign-in, and the app learns only `access_denied`. Refuses a machine credential in the handler, as request does. |
 | `GET` and `DELETE /api/v1/me/connections*` | `classSession` | none | The machine-refusing group of `/me`. |
 | `GET /api/v1/admin/connections`, `GET /api/v1/admin/users/{id}/connections` | `classSession` | none | Administrators only. |
-| every `DELETE` under `/api/v1/admin/…connections…` | `classSession` | `stepUpAlways` | Administrators only, with a fresh proof. |
+| every `DELETE` under `/api/v1/admin/…connections…` | `classSession` | none | Administrators only; audited. |
 
 **Errors.**
 
@@ -10222,7 +10227,7 @@ hardening section's, with these additions.
   - The page learns why from `GET /admin/settings/policy`, which gains
     `connections_base_url: {"usable": bool, "reason": "…"}`.
   - **Switching it off** asks "Also disconnect all N connections?". Yes calls
-    `DELETE /api/v1/admin/connections`, which is step-up and audited.
+    `DELETE /api/v1/admin/connections`, which is audited.
 - **"Only allow apps that return to"** (`mcp_connection_redirect_hosts`): a list
   editor, with the entry forms and caveat described under Redirect URIs.
   Empty means any app.
@@ -10239,14 +10244,14 @@ hardening section's, with these additions.
     count and the last use.
   - **Disconnect everyone from this app** calls
     `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
-    step-up. It answers `{"revoked": n}` and writes one audit entry per
+    asks for no fresh proof. It answers `{"revoked": n}` and writes one audit entry per
     connection, `connection_reason` `admin_app`, in the same transaction. The
     transaction takes every account's row first (*Lock order*), so an approval
     in flight for the app is deleted with the rest.
   - **Disconnect all connections** (shown while any connection exists) asks
     "Disconnect all connections?", naming the count, and calls
     `DELETE /api/v1/admin/connections` with no `client`, which is session only
-    and step-up. It answers `{"revoked": n}` and writes **one**
+    and asks for no fresh proof. It answers `{"revoked": n}` and writes **one**
     `all_connections_revoked` entry (entity `oauth_connections`,
     `connections_revoked` the count) in the same transaction. It takes every
     account's row first (*Lock order*), as the app delete does.
@@ -10473,8 +10478,8 @@ connector or MCP server.
   - `TestSignOutEverywhere_DisconnectAppsBox`.
 - Admin:
   - `TestAdminConnections_ListByClient`;
-  - `TestAdminConnections_DisconnectEveryoneFromApp`, which is step-up and
-    audited;
+  - `TestAdminConnections_DisconnectEveryoneFromApp`, which is audited and
+    asks for no fresh proof;
   - `TestAdminConnections_DisconnectAll`.
 - Boundaries:
   - `TestConnectionToken_RefusedOnEveryAPIRoute`;
@@ -11982,7 +11987,8 @@ on the existing webhook feature instead of as plugins.
     newest address-redacted error. This is where an AUTH or STARTTLS failure
     shows.
   - **Turning signup or guest submission on while email is off is refused**
-    (`400 email_required`), because both send an email the person needs. Only
+    (`400 email_required`), because both send an email the person needs. So are
+    the copy-recipient switches, uploads by copy recipients among them. Only
     a change from off to on is refused, judged against the stored value, so
     saving the settings page with one already on is not. An install that
     already has either on with email off is warned, not switched off. Filing on

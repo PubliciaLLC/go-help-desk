@@ -499,7 +499,7 @@ DELETE /api/v1/admin/connections	admin_key:tickets:write	base	403:session_requir
 DELETE /api/v1/admin/connections	admin_key:users:read	base	403:session_required	error,error.code,error.message
 DELETE /api/v1/admin/connections	admin_key:webhooks:read	base	403:session_required	error,error.code,error.message
 DELETE /api/v1/admin/connections	admin_key:webhooks:write	base	403:session_required	error,error.code,error.message
-DELETE /api/v1/admin/connections	admin_stale	base	403:reauth_required	error,error.code,error.message
+DELETE /api/v1/admin/connections	admin_stale	base	2xx	revoked
 DELETE /api/v1/admin/connections	anon	base	401:unauthorized	error,error.code,error.message
 DELETE /api/v1/admin/connections	cc	base	403:forbidden	error,error.code,error.message
 DELETE /api/v1/admin/connections	cc_link	base	401:unauthorized	error,error.code,error.message
@@ -1241,7 +1241,7 @@ DELETE /api/v1/admin/users/{id}/connections	admin_key:tickets:write	base	403:ins
 DELETE /api/v1/admin/users/{id}/connections	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-DELETE /api/v1/admin/users/{id}/connections	admin_stale	base	403:reauth_required	error,error.code,error.message
+DELETE /api/v1/admin/users/{id}/connections	admin_stale	base	2xx	revoked
 DELETE /api/v1/admin/users/{id}/connections	anon	base	401:unauthorized	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections	cc	base	403:forbidden	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections	cc_link	base	401:unauthorized	error,error.code,error.message
@@ -1294,7 +1294,7 @@ DELETE /api/v1/admin/users/{id}/connections/{grantId}	admin_key:tickets:write	ba
 DELETE /api/v1/admin/users/{id}/connections/{grantId}	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections/{grantId}	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections/{grantId}	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-DELETE /api/v1/admin/users/{id}/connections/{grantId}	admin_stale	base	403:reauth_required	error,error.code,error.message
+DELETE /api/v1/admin/users/{id}/connections/{grantId}	admin_stale	base	2xx	-
 DELETE /api/v1/admin/users/{id}/connections/{grantId}	anon	base	401:unauthorized	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections/{grantId}	cc	base	403:forbidden	error,error.code,error.message
 DELETE /api/v1/admin/users/{id}/connections/{grantId}	cc_link	base	401:unauthorized	error,error.code,error.message

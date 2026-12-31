@@ -56,7 +56,7 @@ The table lives in a `_test.go` file, and no runtime code reads it. The router i
 
 - A new route cannot ship without a recorded decision. The test prints the row to paste for it.
 - A route can still admit a machine credential by default. The protection for that is the row and the test, not the router. A route that should refuse machines has to carry `DenyMachineCredentials` as well as a `session` row.
-- The step-up counts are pinned in a test: 25 routes always ask and 3 ask for some bodies. The 25 are the 17 of the request policy, four for connections (approving one, and the administrator's three deletes of them), one for clearing an account's SSO binding one for an account's exemption from the allowed-domain list, and two for clearing the links to an earlier identity provider. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts) The walk cannot measure `conditional`, so that test pins the count of those rows and not what their handlers do. The OpenAPI check `TestOpenAPISpec_AuthMatchesRouter` covers the step-up marks in the API document. (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter)
+- The step-up counts are pinned in a test: 22 routes always ask and 3 ask for some bodies. The 22 are the 17 of the request policy, one for approving a connection, one for clearing an account's SSO binding and one for an account's exemption from the allowed-domain list, and two for clearing the links to an earlier identity provider. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts) The walk cannot measure `conditional`, so that test pins the count of those rows and not what their handlers do. The OpenAPI check `TestOpenAPISpec_AuthMatchesRouter` covers the step-up marks in the API document. (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter)
 - A route with a machine class must name at least one scope. The only exception is `GET /api/v1/me`, which admits any credential. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed)
 
 ## Alternatives rejected
@@ -74,7 +74,7 @@ The table lives in a `_test.go` file, and no runtime code reads it. The router i
 
 - `backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed`: the walk of the real router against the table.
 - `backend/internal/server/route_policy_test.go#TestRoutePolicy_NamesRealScopes`: every scope a row names is a scope that exists.
-- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: the step-up counts, 25 always and 3 conditional.
+- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: the step-up counts, 22 always and 3 conditional.
 - `backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap`: every route the router serves has a capability.
 - `backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy`: the capability map for routes agrees with this table.
 - `backend/internal/server/parity_routepolicy_test.go#TestParity_RoutePolicyAgreesWithMatrix`: this table agrees with what the parity matrix recorded for each route.

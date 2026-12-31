@@ -24,6 +24,7 @@ const probes: Record<string, string> = {
   outerHTML: 'export function f(el: HTMLElement, h: string) { el.outerHTML = h }\n',
   insertAdjacent: "export function f(el: HTMLElement, h: string) { el.insertAdjacentHTML('beforeend', h) }\n",
   documentWrite: "export function f(h: string) { document.write(h) }\n",
+  documentWriteln: "export function f(h: string) { document.writeln(h) }\n",
   importRaw: "import rehypeRaw from 'rehype-raw'\nexport const x = rehypeRaw\n",
   dynImport: "export const load = () => import('rehype-raw')\n",
   reexport: "export { default } from 'rehype-raw'\n",

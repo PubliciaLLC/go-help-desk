@@ -48,7 +48,7 @@ func TestUpdateSettings_CheckOrder(t *testing.T) {
 		inv    = "invalid input: "
 	)
 	homeName := "the home screen name can be at most 30 characters and cannot contain control or invisible characters"
-	emailOff := " cannot be turned on while email is not configured: it sends an email the person needs. Set SMTP_HOST and SMTP_FROM first"
+	emailOff := " cannot be turned on while email is not configured: it depends on an email the person needs. Set SMTP_HOST and SMTP_FROM first"
 
 	cases := []struct {
 		name, body, code, msg string

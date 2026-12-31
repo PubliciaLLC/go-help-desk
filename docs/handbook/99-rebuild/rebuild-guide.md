@@ -329,8 +329,8 @@ Grow the route map, the route policy and the OpenAPI document with each route fr
 three tests walk the router and fail on a route that is missing from any of them (Rule 4).
 `TestCapability_EveryRouteHasACap` also fails on a `RouteCaps` entry with no served route, so
 add each entry with its route, not ahead of it. `TestRoutePolicy_StepUpCounts` wants exactly
-25 routes that always ask for a fresh proof and 3 that ask for some bodies, four of the 25
-being connection routes, so it passes only when every route exists, at M9.
+22 routes that always ask for a fresh proof and 3 that ask for some bodies, one of the 22
+being a connection route, so it passes only when every route exists, at M9.
 The goldens cover every route, tool, caller and settings profile, so they match only when
 M9 is done; they are the final gate (Rule 9).
 

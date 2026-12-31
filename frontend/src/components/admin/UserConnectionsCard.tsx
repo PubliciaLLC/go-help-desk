@@ -13,9 +13,8 @@ import { Spinner } from '@/components/ui/spinner'
 // sees on their Account page, with each app's software id and version and a
 // link to what the connection did, and Disconnect one / all.
 //
-// Both deletes are step-up and audited with the administrator as the actor. The
-// API client's interceptor asks for the proof and sends the call again, so this
-// card only has to show what is left when the proof does not come.
+// Both deletes are audited with the administrator as the actor. Neither asks
+// for a fresh proof: taking access away must not wait for a prompt.
 
 type Pending = { kind: 'one'; c: AdminConnectionView } | { kind: 'all' }
 

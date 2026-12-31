@@ -1997,8 +1997,10 @@ paths:
         has gained an account since the link was sent is refused with 422
         token_invalid, the same answer POST /auth/verify-email gives (before
         1.3.0 this answered 200). A fault while checking the address is a 500, not
-        a 422. While saml_enabled is on it answers 403 signup_disabled and the
-        link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        a 422. While signup is off (self_signup_enabled) or saml_enabled is on it answers 403 signup_disabled and the
+        link is kept. An address the domain list no
+        longer admits (or, with no list, while open registration is off) is
+        answered 422 domain_not_allowed, and the link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleLookupVerification
       security: []
@@ -2031,7 +2033,7 @@ paths:
                 properties:
                   email: {type: string}
         '403':
-          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          description: Signup is off, or saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -2056,8 +2058,10 @@ paths:
         password outside 8 to 72 bytes with password_too_short or password_too_long,
         and in each case the link still works. A token that is invalid, expired or
         already used, or an address that has gained an account since, is refused
-        with 422. While saml_enabled is on it answers 403 signup_disabled and the
-        link is not used up. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        with 422. While signup is off (self_signup_enabled) or saml_enabled is on it answers 403 signup_disabled and the
+        link is not used up. An address the domain list no
+        longer admits (or, with no list, while open registration is off) is
+        answered 422 domain_not_allowed, and the link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleVerifyEmail
       security: []
@@ -2108,7 +2112,7 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '403':
-          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          description: Signup is off, or saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -4668,16 +4672,14 @@ paths:
         repeated one or one that is not an id is 400 bad_request and nothing is deleted, and so is any other
         parameter (named in the message): a misspelt ?Client= or ?client_id= never reads as "every connection".
         Session only: an API key or OAuth
-        client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
-        session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
-        changed. POST /me/reauth, or signing in again, gives it a new one.
+        client is refused with 403 session_required. It never asks for a fresh proof of identity:
+        it only takes access away.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleDeleteAllConnections
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
-      x-ghd-step-up: always
       parameters:
         - name: client
           in: query
@@ -4697,14 +4699,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: >-
-            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
-            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
-            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
-            to continue."); prove it again with POST /me/reauth and repeat the request.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+          $ref: '#/components/responses/Forbidden'
   /api/v1/admin/users/{id}/connections:
     parameters:
       - name: id
@@ -4752,15 +4747,14 @@ paths:
         holds and its tokens, in one statement, with one audit entry for the lot (entity_type user, action
         connections_revoked, connection_reason admin, the administrator as the actor); none when there was nothing to
         end. An unknown id answers 404. Session only: an API key or OAuth client is refused with 403
-        session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last proof is
-        more than 15 minutes old is refused with 403 reauth_required before anything is changed.
+        session_required. It never asks for a fresh proof of identity:
+        it only takes access away.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleDeleteUserConnections
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
-      x-ghd-step-up: always
       responses:
         '200':
           description: How many connections went.
@@ -4772,14 +4766,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: >-
-            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
-            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
-            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
-            to continue."); prove it again with POST /me/reauth and repeat the request.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/admin/users/{id}/connections/{grantId}:
@@ -4806,16 +4793,14 @@ paths:
         and its tokens; the app's next request is refused. The person is part of the delete: a connection that is
         somebody else's answers the same 404 as one that does not exist. Audited (entity_type oauth_grant, action
         connection_revoked, connection_reason admin, the administrator as the actor). Session only: an API key or
-        OAuth client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
-        session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
-        changed.
+        OAuth client is refused with 403 session_required. It never asks for a fresh proof of identity:
+        it only takes access away.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleDeleteUserConnection
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
-      x-ghd-step-up: always
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -4824,14 +4809,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: >-
-            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
-            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
-            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
-            to continue."); prove it again with POST /me/reauth and repeat the request.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/me/email-preferences:
@@ -18081,8 +18059,10 @@ components:
             install too: setup does not write it. Independent of
             guest_attachments_enabled, which governs only the guest's own link
             and guest submissions. The requester and staff are not copies and are
-            not governed by it. Session-only. A JSON boolean only (null and
-            strings are refused 400 bad_request).
+            not governed by it. Turning it on while email is not configured is
+            refused 400 email_required; an install that already has it on keeps
+            it. Session-only. A JSON boolean only (null and strings are refused
+            400 bad_request).
         ticket_cc_max_per_ticket:
           type: integer
           minimum: 1
