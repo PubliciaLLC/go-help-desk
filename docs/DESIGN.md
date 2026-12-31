@@ -1226,9 +1226,10 @@ they attempt answers `403` (owner default, R0 Q1).
   whether one exists: an open residual), change status, add CCs or remove
   anyone but themselves. A CC's public reply **is the requester replying** for
   everything that asks (D16): staff are mailed "Requester replied"
-  (`FromRequester`), it reopens a Resolved ticket inside the window,
-  `awaiting_reply` reads it as the requester's side, and it never counts as
-  the first staff response for SLA. **Every write a requester has asks for the
+  (`FromRequester`), it reopens a Resolved ticket inside the window, and it
+  never counts as the first staff response for SLA. `awaiting_reply` is the
+  exception: it skips a copy's reply, which neither answers for the help desk
+  nor leaves it something to answer. **Every write a requester has asks for the
   requester party, not for the `user` role**: a site that checks only the role
   would hand a CC a privilege, so a test calls every write a requester can
   reach as a CC and expects a refusal for each one not listed above.
@@ -1533,7 +1534,7 @@ Free-form labels that staff can attach to any ticket. Rules:
 
 The ticket list includes a live search bar with a 300 ms debounce:
 
-- Searches **tracking number** (prefix match — e.g. `GHD-2025-0` matches all tickets in that series), plus **subject** and **description** via Postgres full-text search (`tsvector`/`tsquery`), ranked by relevance.
+- Searches **tracking number** (a prefix match when the search text starts with a letter A to Z and contains a hyphen, e.g. `GHD-2025-0` matches all tickets in that series; any other text matches anywhere in the number), plus **subject** and **description** via Postgres full-text search (`tsvector`/`tsquery`), ranked by relevance.
 - The query is tokenized into words and each word is prefix-matched (e.g. `print jam` requires a word starting with "print" **and** a word starting with "jam", in any order) — this is what keeps "search as you type" working on partial words, not just whole ones.
 - Subject is weighted higher than description, so a match in the subject line ranks above one buried in a long description.
 - Results are ordered by relevance rank (highest first), then by creation date — a tracking-number-only hit (no content match) ranks after every content match, ordered by recency among itself.
@@ -1570,7 +1571,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 | `source_channel` | `web`, `api`, `mcp`, `guest` or `phone` (repeatable) | staff and admin |
 | `sla` | `breached` or `at_risk`, the same buckets the list's indicator shows. `400` while SLA tracking is off, so an empty list is never mistaken for "nothing is breached" | staff and admin |
 | `held_by` | who personally holds the ticket, relative to the caller: `nobody` (no assignee user), `me` (the caller is the assignee user) or `others` (an assignee user who is not the caller). One value. Applies on every queue; it is how the three filters of **My Group's Tickets** are sent (see **Ticket list views**) | staff and admin |
-| `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
+| `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message, not counting a copy recipient's reply, is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
 | `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add only the CC tickets the caller's copy reaches (`ticket_cc_enabled` on, not in Off, and a guest's ticket only in Guest submission); where no copy reaches (the switch off, or Off), every value answers the caller's own tickets | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
 
 **A requester may filter or sort only on what they are sent.** A requester's tickets go through the allowed list (see **What a requester sees of a ticket**). Filtering or sorting on a field they are never sent would read it: narrowing `updated_after` step by step would show the minute staff last touched a ticket. So a filter outside the list above's "everyone" rows is `403 forbidden` ("<param> is not available to requesters"), and a test holds each rule to the allowed list.
@@ -1781,7 +1782,7 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 
 ([#675](https://github.com/PubliciaLLC/go-help-desk/issues/675), 1.3.x; owner decisions 2026-11-23.) The dashboard (`frontend/src/pages/DashboardPage.tsx`) was one card per status and, for administrators, a By Client list. It gains **four blocks, and only four**: a queue strip, a needs-attention list, a 30-day volume trend and, for administrators, a health card. The status cards, the **View all tickets** button and By Client stay exactly as they are, with the same data and the same links, except that for staff and administrators **View all tickets** opens the Search view (a bare `/tickets` opens on Assigned to Me, which is not all).
 
-**One request, one rule.** The strip, the list and the trend come from **one new endpoint**, `GET /api/v1/dashboard`. Reusing `GET /tickets?limit=1` was rejected: the list answers a bare array with no total, so it cannot count, and adding a total would change every list response. Every number and every row the endpoint returns is computed by the **same path as `GET /tickets`**: the handler resolves the caller's visibility with `Server.TicketVisibility` and the queue with `ticket.ResolveQueue` (#676), builds a `ticket.Filter`, and the store answers it with the list query's own `WHERE` (below). There is no second definition of who may see what. With `ticket_scope_enforced` on, a staff member's numbers count only what their scope admits, because they are counts of the list they would open.
+**One request, one rule.** The strip, the list and the trend come from **one new endpoint**, `GET /api/v1/dashboard`. Reusing `GET /tickets?limit=1` was rejected: the list answers a bare array with no total, so it cannot count, and adding a total would change every list response. Every number and every row the endpoint returns is computed by the **same path as `GET /tickets`**: the handler takes the caller's visibility from `ticket.TicketVisibility` (on the caller's viewer) and resolves the queue with `ticket.ResolveQueue` (#676), builds a `ticket.Filter`, and the store answers it with the list query's own `WHERE` (below). There is no second definition of who may see what. With `ticket_scope_enforced` on, a staff member's numbers count only what their scope admits, because they are counts of the list they would open.
 
 **Who sees which block.**
 
@@ -1838,7 +1839,7 @@ Every key is distinct, so a cell's label and link are looked up by its key alone
 **Awaiting reply: the new list filter.** "Awaiting my reply" needs a fact the list could not express. `awaiting_reply=true` is an ordinary filter of `GET /tickets` (see **List filters**), parsed by `ticket.ParseListFilter` into `Filter.AwaitingReply bool` (`true` or `false`; any other value is `400` "invalid awaiting_reply"), **allowed to staff and administrators only** (a requester sending it is `403`, below), and ANDed like every other. A ticket matches when:
 
 1. its status is not the Resolved or Closed system status (by kind and name, `IS DISTINCT FROM` as `exclude_closed` does), and
-2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a signed-in CC's reply has their `user`-role account as author and is the requester's side too). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
+2. the newest public message on it, not counting a copy recipient's reply, is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false` and `by_cc = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author, `author_id IS NULL`, is a guest reply, see `ticket.Reply.AuthorID`). A reply a copy recipient wrote, through a link or signed in (`by_cc`), is skipped: a copy does not answer for the help desk, nor does it leave it to answer. The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
 
 ```sql
 AND (NOT sqlc.arg(awaiting_reply)::bool OR (
@@ -1846,7 +1847,7 @@ AND (NOT sqlc.arg(awaiting_reply)::bool OR (
   AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
   AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
                     FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                    WHERE r.ticket_id = t.id AND NOT r.internal
+                    WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
                     ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
 ```
 
@@ -2013,7 +2014,7 @@ The dashboard draws `AreaChart` with `labels` the 30 dates, series Created (blue
 
 ([#131](https://github.com/PubliciaLLC/go-help-desk/issues/131), 1.3.x; owner decisions 2026-11-23.) A **Reports** page shows staff and administrators how the desk is doing over a period: how long tickets take to resolve and to get a first response, how many met their SLA, how many came back, how old the open work is, how much arrived and who holds it. It reads what is already captured (`tickets`, `sla_records`); **nothing new is recorded and no table is added**. Every number is computed on the server, live, by set-based SQL; the browser formats and draws. Scheduled and emailed reports are not part of it (they stay in v1.4 with the rest of #131's original list).
 
-**One rule for who sees what.** The page is for staff and administrators; a requester has no Reports item and the endpoint answers them `403`. Every query carries the ticket list's visibility block (the one between `-- visibility: begin` and `-- visibility: end`, #675), filled from `Server.TicketVisibility` exactly as `GET /tickets` fills it, so a number counts only tickets the caller could open:
+**One rule for who sees what.** The page is for staff and administrators; a requester has no Reports item and the endpoint answers them `403`. Every query carries the ticket list's visibility block (the one between `-- visibility: begin` and `-- visibility: end`, #675), filled from `ticket.TicketVisibility` exactly as `GET /tickets` fills it, so a number counts only tickets the caller could open:
 
 | Caller | `ticket_scope_enforced` off | `ticket_scope_enforced` on |
 | --- | --- | --- |
@@ -2205,7 +2206,7 @@ All of a request's queries run in **one read-only `REPEATABLE READ` transaction*
 
 1. `tz`: the dashboard's syntax check, the one function both handlers call (`parseTZ(r *http.Request) (string, error)` in `internal/server/tz.go`; it is `validTZ`, which #675 left inline in `handleGetDashboard`, moved there unchanged) → `400` "invalid tz".
 2. `report.ParseQuery(r.URL.Query())`, which checks its parameters in a fixed order, `from`/`to` together, `from`, `to`, `category_id`, `priority`, `assignee_group_id`, and returns the first error → `400` with its message.
-3. `s.TicketVisibility(ctx, actor)` → `500` on failure.
+3. `ticket.TicketVisibility` on the caller's viewer. It returns no error, so nothing is answered here.
 4. `s.reports.Today(ctx, tz, now)` → `400` "unknown time zone" for `ticket.ErrUnknownTimeZone`, `500` otherwise.
 5. `query.Period(today)` → `400` "from must not be after to", "from is too early" or "the range is longer than 366 days".
 6. `s.adminSvc.SLAEnabled(ctx)` → an error is logged and reads as `false`.
@@ -2779,8 +2780,8 @@ Accessibility: the switch is a native radio group (`fieldset` with the legend
 arrow keys move between and select the options, as for any radio group. Each icon
 option has an accessible name ("Light", "Dark", "Match my device") and the same
 words as a tooltip (`title`). The selected option is visibly filled, not marked
-by colour alone. Targets are 28 px (44 px on a coarse pointer, as elsewhere in
-the sidebar). The focus ring is the shared `ring` colour, visible in both
+by colour alone. Targets are 28 px square; on a coarse pointer they are 44 px tall
+and 32 px wide, so that Sign out still fits beside them. The focus ring is the shared `ring` colour, visible in both
 themes.
 
 #### Colours: tokens, not palette classes
@@ -8708,11 +8709,10 @@ handler tests and to OpenAPI. `TestOpenAPISpec_AuthMatchesRouter` already holds
 each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
-machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 220 routes (the eleven of MCP connections and the seven copy-recipient
-routes included), 107 of them machine-reachable (the `machine` class). A route that fails the walk for having
+machine-reachable; the rulings below and the routes merged since have their rows
+in the same table. A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
-`always` (21) and `conditional` (3) rows stay pinned in
+`always` and `conditional` rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
 class is already measured in both directions.
 
@@ -11064,7 +11064,7 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (220) and
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists and
 53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
