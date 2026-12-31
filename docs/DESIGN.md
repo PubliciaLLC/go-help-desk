@@ -425,7 +425,7 @@ Core fields (all editions):
 - **Replies/thread** (staff and user messages). **Append-only by design.** A reply cannot be edited or deleted, by anyone; a correction is a new reply. Decided on #468 (2026-10-13).
 - **Linked tickets** (related, parent/child, caused-by, duplicate-of — can link to any ticket including Closed)
 - **Tracking number** (quoted in notification email, and one half of a guest link re-request). Shaped `PREFIX-YEAR-SEQUENCE`, e.g. `GHD-2026-000001`. The prefix is the `ticket_prefix` setting (**Admin → System → General → Tickets**): one to eight uppercase letters or digits, `GHD` by default, validated when saved (`400 invalid_ticket_prefix`) and applied only to tickets created afterwards, because issued numbers are already in customers' inboxes and replies and are never rewritten
-- **Resolution notes** (summary of what resolved the ticket, captured at resolution; a reopen keeps the last note, and it is replaced when the ticket is resolved again through Resolve). On the ticket page everybody who can open the ticket reads the note in a **Resolution notes** card, titled **Notes from the last resolution** while the ticket is open again; staff and admin write one with **Resolve with notes**, and **Mark Resolved** stays a single click that sends none
+- **Resolution notes** (summary of what resolved the ticket, captured at resolution; a reopen keeps the last note, and it is replaced when the ticket is resolved again through Resolve). A note is at most 50,000 bytes, the reply limit, at Resolve and at Resolve as duplicate (`400 bad_request`); a longer note already stored is left as it is. On the ticket page everybody who can open the ticket reads the note in a **Resolution notes** card, titled **Notes from the last resolution** while the ticket is open again; staff and admin write one with **Resolve with notes**, and **Mark Resolved** stays a single click that sends none
 - **Source channel** (`tickets.source_channel`, #130): how the ticket arrived, one of `web`, `api`, `mcp`, `guest`, `phone` (a CHECK constraint; `email` is reserved for inbound mail and is a migration away). **Derived by the server from the entry point, never asserted by a caller**, because a caller-chosen channel is a column no report can trust:
 
   | Entry point | Channel |
@@ -10851,7 +10851,7 @@ may call it: ..." and says who is mailed.
 | `assign_ticket` | false | false | false | false |
 | `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | false | false |
 
-Neither `assign_ticket` nor `update_ticket_status` is idempotent: a repeat writes a second status-history row or audit entry (see *Same status*), though it changes no state and tells nobody.
+`assign_ticket` is not idempotent: a repeat writes a second audit entry, though it changes no state and tells nobody. A repeated `update_ticket_status` records nothing (see *Same status*).
 
 **Ticket text is data, and is marked so.** Every string in a tool's answer is
 returned wrapped where it stands, `"subject": {"untrusted_text": "Printer
@@ -12143,7 +12143,7 @@ raises into the transaction's collector; none dispatches after the commit.
 | `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUpKeeping`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
 | same, follow-up only | `ticket.linked` **on the original ticket** (its own event: one per ticket) | `target_id` = the new ticket, `link_type` = `parent_child` |
 | `UpdateStatus` (MCP `update_ticket_status`; REST `PATCH status_id` runs the same in-transaction step inside `Update`) | the status kinds | `new_status_id`; recipient = guest (none when closing); guest-link flag unless closing |
-| `Assign` (MCP `assign_ticket`; REST `PATCH` assignee or `clear_assignee` runs the same step inside `Update`) | `ticket.assigned`, only when the assignee user or group moved. A clear of an assigned ticket is a change; a clear of an unassigned one, or assigning the person and group already held, raises nothing (ruling 16). The audit entry is still written, as for a same-status move. | |
+| `Assign` (MCP `assign_ticket`; REST `PATCH` assignee or `clear_assignee` runs the same step inside `Update`) | `ticket.assigned`, only when the assignee user or group moved. A clear of an assigned ticket is a change; a clear of an unassigned one, or assigning the person and group already held, raises nothing (ruling 16). The audit entry is still written. | |
 | `ChangePriority` (no production caller: REST `PATCH priority` runs its step inside `Update`) | `ticket.priority_changed`, only when the priority moved | |
 | `UpdateCTI` (no production caller: REST `PATCH category_id` runs its step inside `Update`) | `ticket.classified`, only when category, type or item changed. Now in a transaction, and writes a `classified` audit entry in it (1.3.0). | |
 | `Update` (REST `PATCH /tickets/{id}`, `handler_tickets.go`; it calls the in-transaction step functions of the four rows above) | whatever its steps raise, merged | see *One transaction* |
@@ -12228,7 +12228,7 @@ name as `Type`), plus the signature. `*` does not include `ticket.followed` and
 | Resolve button | `resolved`, `status_changed` | 1 |
 | Close (button, scheduler, or `PATCH` to Closed) | `closed`, `status_changed` | 1 |
 | `PATCH` or assign that repeats the current assignee and group, or clears an unassigned ticket | nothing (the audit entry is still written) | 0 |
-| `PATCH` that repeats the ticket's current status | nothing about status (see *Same status*) | 0, or 1 for the other kinds in the request |
+| `PATCH` that repeats the ticket's current status | nothing about status, and nothing is recorded (see *Same status*) | 0, or 1 for the other kinds in the request |
 | Resolve button on an already-Resolved ticket, new notes | `resolved` only | 1 |
 | `PATCH` priority only | `priority_changed` | 1 |
 | `PATCH` category only | `classified` | 1 |
@@ -12295,6 +12295,9 @@ buttons, `PATCH`, MCP, a requester's reply and the scheduler.
 
 **Same status.** A move to the status the ticket already has is not a move: it
 carries no status kind and no `status_id` change (Erik's ruling 13, below).
+It also records nothing: no status-history row, no audit entry, and the ticket
+row is not written (decided 2026-12-31). A missing SLA resolution on a finished
+ticket is still filled in.
 Resolving an already-Resolved ticket with the Resolve button and new notes is
 the one exception, because that is a resolution; it carries `ticket.resolved`
 only (`resolveInTx`). Any other door repeating Resolved announces nothing about
@@ -12833,7 +12836,8 @@ comments on #506):
     re-resolve of an already-Resolved ticket carries `resolved` only, and only
     the Resolve button with notes sends it. A `PATCH` that sends the same status
     plus an assignee carries `assigned` only. 1.2.x announced `status_changed`
-    here, so the upgrade notes say so.
+    here, so the upgrade notes say so. Since 2026-12-31 such a change records
+    nothing either (see *Same status*).
 
 **Ruled by Erik, 2026-10-16.** Recorded on #506.
 
@@ -12848,8 +12852,7 @@ comments on #506):
     same assignee, or a clear on a ticket that is already unassigned. It changes
     1.2.x behaviour, so it is in the upgrade notes. (Two details are **build
     decisions**, not rulings of Erik's: that "same" means the same user and the
-    same group, and that the audit entry is still written, as for a same-status
-    move.)
+    same group, and that the audit entry is still written.)
 17. **An auto-routing assignment names nobody as the actor.** A hook told
     `ticket.assigned` gets `ActorID: null`, as in 1.2.x and as the audit log
     already records. The `ticket.created` delivery still names the creator.
