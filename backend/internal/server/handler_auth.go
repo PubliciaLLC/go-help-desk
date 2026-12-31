@@ -800,6 +800,9 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	// sign-in it does not say when the person was last asked.
 	if !reauth {
 		authnAt = time.Time{}
+	} else if _, provider, _ := s.reauthMethods(r.Context(), u); provider != reauthSSOSAML {
+		// /me does not offer this account SAML as a way to confirm.
+		authnAt = time.Time{}
 	}
 
 	// SAML authentication counts as MFA, except for a role that must use a

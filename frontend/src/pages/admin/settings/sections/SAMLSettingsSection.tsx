@@ -56,7 +56,11 @@ function formatDay(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
-function SAMLSection() {
+function SAMLSection({ signRequests, onDirtyChange }: {
+  signRequests: boolean
+  // Whether the form holds something "Save SAML config" has not sent yet.
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const qc = useQueryClient()
   const certFileRef = useRef<HTMLInputElement>(null)
   const keyFileRef = useRef<HTMLInputElement>(null)
@@ -99,6 +103,13 @@ function SAMLSection() {
     }
   }, [saml])
   /* eslint-enable react-hooks/set-state-in-effect */
+
+  const dirty = !!saml && (
+    (metadataSource === 'url'
+      ? metadataURL !== saml.metadata_url || !!saml.metadata_xml
+      : metadataXML !== saml.metadata_xml) || (replacing && !!(certPEM || keyPEM))
+  )
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
 
   function readFile(file: File, setter: (v: string) => void) {
     const reader = new FileReader()
@@ -355,6 +366,7 @@ function SAMLSection() {
             This creates a new certificate and private key and replaces the current ones, and SAML is reloaded with them
             at once. If your identity provider saved the current certificate, it must be given the new certificate
             (download it afterwards) or sign-in through it may stop working.
+            {signRequests && ' Sign-in requests are signed with this key: if your provider refuses requests it cannot check, turn that off there first.'}
           </>
         }
         confirmLabel="Regenerate"
@@ -378,8 +390,69 @@ function SAMLSection() {
   )
 }
 
+// The administrator's word that the identity provider refuses unsigned sign-in
+// requests, which this server cannot see. Not part of the page's draft: it is
+// saved at once, about the configuration that is running.
+function ProviderRequiresSigned({ formDirty }: { formDirty: boolean }) {
+  const qc = useQueryClient()
+  // The same query the form above draws from.
+  const { data: saml } = useQuery({ queryKey: ['admin', 'saml'], queryFn: getSAMLConfig })
+  const [asking, setAsking] = useState(false)
+  const [error, setError] = useState('')
+  const save = useMutation({
+    mutationFn: (required: boolean) => saveSAMLConfig({ idp_requires_signed: required }),
+    onSuccess: () => {
+      setAsking(false)
+      setError('')
+      qc.invalidateQueries({ queryKey: ['admin', 'saml'] })
+      qc.invalidateQueries({ queryKey: ['security-warnings'] })
+    },
+    onError: (err) => setError(extractError(err)),
+  })
+
+  if (!saml?.configured) return null
+
+  return (
+    <div className="space-y-2 px-5 pb-4">
+      {saml.idp_requires_signed ? (
+        <>
+          <p className="text-sm text-success-fg">Confirmed: your identity provider requires signed requests.</p>
+          <Button type="button" variant="outline" size="sm" disabled={save.isPending} onClick={() => save.mutate(false)}>
+            Withdraw
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="max-w-lg text-sm text-fg-muted">
+            SAML can&apos;t be used to confirm it&apos;s you until your identity provider refuses unsigned sign-in
+            requests. Turn that on at the provider, sign in once in another browser, then confirm here.
+          </p>
+          <Button type="button" variant="outline" size="sm" disabled={formDirty} onClick={() => { setError(''); setAsking(true) }}>
+            My provider requires signed requests
+          </Button>
+        </>
+      )}
+      {error && !asking && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={(open) => { if (!save.isPending) setAsking(open) }}
+        title="Confirm your identity provider's setting?"
+        description="Confirm only if you have seen this setting turned on at your identity provider. This server cannot check it."
+        confirmLabel="Confirm"
+        destructive={false}
+        isPending={save.isPending}
+        error={error}
+        onConfirm={() => save.mutate(true)}
+      />
+    </div>
+  )
+}
+
 export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
-  const { bool, setBool, str, setStr } = draft
+  const { bool, setBool, str, setStr, stored } = draft
+  // On for good: the server refuses to turn it off.
+  const signingOn = stored?.saml_sign_requests === true
+  const [formDirty, setFormDirty] = useState(false)
   return (
     <Section title="SAML">
       <div>
@@ -387,7 +460,7 @@ export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
           <div className="px-5 pt-3 pb-0">
             <p className="text-xs font-medium uppercase tracking-wider text-fg-faint">SAML configuration</p>
           </div>
-          <SAMLSection />
+          <SAMLSection signRequests={signingOn} onDirtyChange={setFormDirty} />
         </div>
         <div className="border-t">
           <SettingRow
@@ -410,6 +483,21 @@ export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
           <div className="px-5 pb-4">
             <SSOMFAClaimWarning />
           </div>
+        </div>
+        <div className="border-t">
+          <SettingRow
+            settingKey="saml_sign_requests"
+            label="Sign sign-in requests"
+            description="Signs every request sent to your identity provider with the SP certificate above. Give the provider that certificate first. SAML can be used for “Confirm it's you” only once the provider is also set to refuse unsigned requests and you have confirmed that below. Once saved, it cannot be turned off here."
+          >
+            <Toggle
+              label="Sign sign-in requests"
+              checked={bool('saml_sign_requests')}
+              disabled={signingOn}
+              onChange={(v) => setBool('saml_sign_requests', v)}
+            />
+          </SettingRow>
+          {signingOn && <ProviderRequiresSigned formDirty={formDirty} />}
         </div>
         <div className="border-t">
           <SettingRow

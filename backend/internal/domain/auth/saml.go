@@ -4,7 +4,9 @@ package auth
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/crewjam/saml"
 	"github.com/crewjam/saml/samlsp"
+	dsig "github.com/russellhaering/goxmldsig"
 )
 
 // metadataFetchTimeout bounds the IdP metadata fetch. It runs while SAML is
@@ -114,6 +117,9 @@ type SAMLConfig struct {
 	// CertPEM and KeyPEM are the PEM-encoded SP signing certificate and private key.
 	CertPEM []byte
 	KeyPEM  []byte
+	// SignRequests signs every authentication request with KeyPEM, which must
+	// then be RSA (CheckSAMLSigningKey).
+	SignRequests bool
 	// HTTPSOnly refuses a metadata URL that is not https, so nothing is fetched.
 	// For the periodic refresh, which runs unattended and may swap what the SP
 	// trusts.
@@ -182,9 +188,15 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 	// pair too, so asserting straight to *rsa.PrivateKey turned a
 	// well-formed non-RSA keypair into an unrecovered panic (a 500 with no
 	// useful message) instead of the plain configuration error this is.
-	signer, ok := keyPair.PrivateKey.(crypto.Signer)
-	if !ok {
-		return nil, fmt.Errorf("SAML private key does not support signing (got %T)", keyPair.PrivateKey)
+	// RSA or ECDSA only: samlsp.New panics on any other signer.
+	var signer crypto.Signer
+	switch key := keyPair.PrivateKey.(type) {
+	case *rsa.PrivateKey:
+		signer = key
+	case *ecdsa.PrivateKey:
+		signer = key
+	default:
+		return nil, fmt.Errorf("the SAML private key must be RSA or ECDSA (got %T)", key)
 	}
 	opts := samlsp.Options{
 		URL:         *spURL,
@@ -203,6 +215,15 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 	// The format in the request overrides the one set in the IdP's own
 	// application settings.
 	mw.ServiceProvider.AuthnNameIDFormat = saml.PersistentNameIDFormat
+	if cfg.SignRequests {
+		if err := CheckSAMLSigningKey(cfg.CertPEM, cfg.KeyPEM); err != nil {
+			return nil, err
+		}
+		// Set here, not with Options.SignRequest, which picks SHA-1 for an RSA
+		// key. The library then also publishes the signing certificate and
+		// AuthnRequestsSigned="true" in the SP metadata.
+		mw.ServiceProvider.SignatureMethod = dsig.RSASHA256SignatureMethod
+	}
 	mw.OnError = onACSError
 	// Both lifetimes: the cookie's Max-Age, and the JWT's exp, which is what
 	// is actually enforced (a browser can keep a cookie past its Max-Age).
@@ -236,6 +257,20 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 	}
 	mw.RequestTracker = hostOnlyTracker{tracker}
 	return mw, nil
+}
+
+// CheckSAMLSigningKey refuses a pair that cannot sign requests. RSA only:
+// Microsoft Entra ID accepts nothing but RSA-SHA256, and the library's ECDSA
+// signatures are not in the form XML Signature defines.
+func CheckSAMLSigningKey(certPEM, keyPEM []byte) error {
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return fmt.Errorf("parsing SAML certificate/key pair: %w", err)
+	}
+	if _, ok := pair.PrivateKey.(*rsa.PrivateKey); !ok {
+		return errors.New("signed SAML requests need an RSA certificate and key; regenerate the certificate, or upload an RSA pair")
+	}
+	return nil
 }
 
 // hostOnlyTracker deletes the tracking cookie the way it was set. The library's

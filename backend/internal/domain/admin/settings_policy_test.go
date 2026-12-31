@@ -103,6 +103,11 @@ func TestSettingPolicy_AuthKeysAreStepUp(t *testing.T) {
 		found++
 		p, ok := admin.Policy(v)
 		require.True(t, ok, name)
+		if v == admin.KeySAMLSignedRequired {
+			// Its own route asks for the proof (PUT /admin/saml).
+			require.Equal(t, admin.WriterRoute, p.Writer)
+			continue
+		}
 		require.Equal(t, admin.WriterStepUp, p.Writer, "%s (%q) controls authentication but is not a step-up key", name, v)
 	}
 	require.Greater(t, found, 10, "expected to find the auth settings; the scan found %d", found)
@@ -129,7 +134,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		admin.KeyMCPConnectionsEnabled, admin.KeyMCPConnectionRedirectHosts,
 		// Which authentication-context classes a SAML sign-in may say MFA
 		// with (#538): it decides who may add or replace a factor.
-		admin.KeySAMLMFAProfile,
+		admin.KeySAMLMFAProfile, admin.KeySAMLSignRequests,
 		// The same for OIDC's amr and acr values (stage 4).
 		admin.KeyOIDCMFAProfile,
 	}
@@ -142,6 +147,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		admin.KeyPasswordRehashStartedAt, admin.KeyUpdateCheckResult, admin.KeySiteLogoURL,
 		admin.KeySMTPHost, admin.KeySMTPPort, admin.KeySMTPUser, admin.KeySMTPFrom, admin.KeySMTPSecurity,
 		admin.KeySMTPPassword, admin.KeySMTPEnabled,
+		admin.KeySAMLSignedRequired, // PUT /admin/saml
 	}
 	slices.Sort(server)
 	require.Equal(t, server, admin.ServerKeptKeys())
@@ -155,7 +161,7 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 	require.Equal(t, secrets, admin.SecretKeys())
 
 	// The remainder is session. A count, so a key that moves is noticed even if
-	// a list above was edited to match: 29 step-up + 3 server + 46 session. A
+	// a list above was edited to match: 30 step-up + 3 server + 46 session. A
 	// branch that adds a session row (mcp_enabled, the ticket_cc_* keys) bumps
 	// this number in the same commit; a step-up row goes in the list above.
 	sessionKeys := 0

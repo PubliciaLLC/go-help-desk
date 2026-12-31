@@ -409,7 +409,7 @@ func samlSignedIn(t *testing.T, h *harness, idp *fakeIdP) []*http.Cookie {
 func TestSAMLReauth_FreshAuthnInstantProves(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	idp := samlIdPFor(t, h)
+	idp := confirmedSAMLIdPFor(t, h)
 	first := samlSignedIn(t, h, idp)
 
 	at := time.Now().Add(-30 * time.Second)

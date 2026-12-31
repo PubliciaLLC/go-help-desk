@@ -1502,13 +1502,14 @@ func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings, load s
 		return false, nil, true, nil
 	}
 	mw, buildErr := auth.NewSAMLMiddleware(ctx, auth.SAMLConfig{
-		BaseURL:     s.cfg.BaseURL,
-		MetadataURL: c.MetadataURL,
-		MetadataXML: []byte(c.MetadataXML),
-		CertPEM:     []byte(c.CertPEM),
-		KeyPEM:      []byte(c.KeyPEM),
-		HTTPSOnly:   load == samlLoadRefreshed,
-		HTTPClient:  s.samlMetadataClient,
+		BaseURL:      s.cfg.BaseURL,
+		MetadataURL:  c.MetadataURL,
+		MetadataXML:  []byte(c.MetadataXML),
+		CertPEM:      []byte(c.CertPEM),
+		KeyPEM:       []byte(c.KeyPEM),
+		SignRequests: c.SignRequests,
+		HTTPSOnly:    load == samlLoadRefreshed,
+		HTTPClient:   s.samlMetadataClient,
 	})
 	if buildErr != nil {
 		return false, nil, false, buildErr

@@ -464,6 +464,42 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       </p>
     ))
   }
+  if (data?.saml_requests_unsigned) {
+    explain({
+      id: 'saml-requests-unsigned',
+      severity: 'failure',
+      signature: '',
+      title: 'SAML is insecure: sign-in requests are not signed',
+    }, (
+      <p className="mt-1">
+        Your identity provider cannot check that a sign-in request came from this server unchanged, so SAML cannot be
+        used to confirm it&apos;s you. Give the provider this server&apos;s certificate, then turn on &quot;Sign sign-in
+        requests&quot; under{' '}
+        <a className="font-medium underline" href="/admin/settings/authentication">
+          System → Authentication → SAML
+        </a>
+        , then have the provider refuse unsigned requests and confirm that on the same page. The upgrade notes have
+        the steps.
+      </p>
+    ))
+  }
+  if (data?.saml_signed_unconfirmed) {
+    explain({
+      id: 'saml-signed-unconfirmed',
+      severity: 'failure',
+      signature: '',
+      title: 'SAML is insecure: confirm that your identity provider requires signed requests',
+    }, (
+      <p className="mt-1">
+        Until then SAML cannot be used to confirm it&apos;s you. Set your identity provider to refuse unsigned sign-in
+        requests, then confirm it under{' '}
+        <a className="font-medium underline" href="/admin/settings/authentication">
+          System → Authentication → SAML
+        </a>
+        .
+      </p>
+    ))
+  }
   if (blindClients.length > 0) {
     explain({
       id: 'oauth-blind-clients',

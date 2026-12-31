@@ -186,7 +186,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 // is built from. saml_enabled is not one: it is read live (see
 // buildSAMLMiddleware).
 func touchesSAML(body map[string]json.RawMessage) bool {
-	for _, k := range []string{admin.KeySAMLMetadataURL, admin.KeySAMLMetadataXML, admin.KeySAMLCertPEM, admin.KeySAMLKeyPEM} {
+	for _, k := range []string{admin.KeySAMLMetadataURL, admin.KeySAMLMetadataXML, admin.KeySAMLCertPEM, admin.KeySAMLKeyPEM, admin.KeySAMLSignRequests} {
 		if _, ok := body[k]; ok {
 			return true
 		}
@@ -418,7 +418,29 @@ func (s *Server) handleGetSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		"cert_generated":  hasCert && info.Generated,
 		"sp_metadata_url": s.cfg.BaseURL + "/api/v1/auth/saml/metadata",
 		"sp_acs_url":      s.cfg.BaseURL + "/api/v1/auth/saml/acs",
+		// Whether an administrator's word covers the provider as loaded now.
+		"idp_requires_signed": s.samlMayProve(r.Context()),
 	})
+}
+
+func (s *Server) saveIdPRequiresSigned(w http.ResponseWriter, r *http.Request, required bool) {
+	// Held so that a reload cannot change the provider meanwhile.
+	s.samlReloadMu.Lock()
+	defer s.samlReloadMu.Unlock()
+	route := ""
+	if required {
+		if !s.samlRequestsSigned() {
+			Error(w, http.StatusConflict, "saml_requests_unsigned",
+				"SAML sign-in requests are not signed, so the identity provider cannot require it; turn signing on first")
+			return
+		}
+		route = samlRequestRoute(s.samlHTTP())
+	}
+	if err := s.adminSvc.SetSAMLSignedRequired(context.WithoutCancel(r.Context()), authmw.GetActor(r).UserID, route); err != nil {
+		handleError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // PUT /api/v1/admin/saml
@@ -449,8 +471,21 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		KeyPEM      *string `json:"key_pem"`
 		// RegenerateCert replaces the stored pair with a newly generated one.
 		RegenerateCert bool `json:"regenerate_cert"`
+		// IdPRequiresSigned records (true) or withdraws (false) the
+		// administrator's word that the provider refuses unsigned requests.
+		IdPRequiresSigned *bool `json:"idp_requires_signed"`
 	}
 	if !decodeJSON(w, r, &body) {
+		return
+	}
+	// Sent alone: it is about the configuration that is running, not one this
+	// save would bring in.
+	if body.IdPRequiresSigned != nil {
+		if body.RegenerateCert || body.MetadataURL != nil || body.MetadataXML != nil || body.CertPEM != nil || body.KeyPEM != nil {
+			Error(w, http.StatusBadRequest, "bad_request", "idp_requires_signed must be sent on its own")
+			return
+		}
+		s.saveIdPRequiresSigned(w, r, *body.IdPRequiresSigned)
 		return
 	}
 	// One request, one source for the pair.
@@ -500,6 +535,10 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		if _, err := tls.X509KeyPair([]byte(c.CertPEM), []byte(c.KeyPEM)); err != nil {
 			Error(w, http.StatusBadRequest, "invalid_cert_key",
 				"certificate and private key do not match or are invalid: "+err.Error())
+			return false
+		}
+		if err := c.signingRefusal(); err != nil {
+			Error(w, http.StatusBadRequest, "invalid_cert_key", err.Error())
 			return false
 		}
 		return true
