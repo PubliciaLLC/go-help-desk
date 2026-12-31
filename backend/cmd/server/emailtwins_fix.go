@@ -344,7 +344,7 @@ func renameTwin(ctx context.Context, db *sql.DB, id uuid.UUID, address string, c
 // last administrator and a service account are refused, as the web refuses them.
 //
 // What the web delete does, in the order it does it (SoftDeleteUserUnlessLastAdmin,
-// then the session sweep, then UnassignForUser): lock the administrators, refuse
+// then UnassignForUser): lock the administrators, refuse
 // unless another live administrator remains, mark the row deleted and move its
 // session epoch, delete its sessions, API keys, MCP connections and pending
 // connection approvals, put its open tickets back in the queue and drop its

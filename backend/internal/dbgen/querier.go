@@ -580,10 +580,6 @@ type Querier interface {
 	// Deletes the listed sessions and reports how many went. The store passes only
 	// ids it read for the account under the lock.
 	DeleteSessionsByID(ctx context.Context, ids []string) (int64, error)
-	// Every session a user holds. Used for disable, role change, password change
-	// and MFA reset — the events after which a cookie minted under the old state
-	// must stop working.
-	DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error
 	// Removes the rows named. A key with no row is not an error: the count says how
 	// many went (ClearSMTP removes the outgoing-mail configuration this way).
 	DeleteSettingsByKeys(ctx context.Context, keys []string) (int64, error)

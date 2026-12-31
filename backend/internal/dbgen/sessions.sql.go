@@ -64,18 +64,6 @@ func (q *Queries) DeleteSessionsByID(ctx context.Context, ids []string) (int64, 
 	return result.RowsAffected()
 }
 
-const deleteSessionsForUser = `-- name: DeleteSessionsForUser :exec
-DELETE FROM sessions WHERE user_id = $1
-`
-
-// Every session a user holds. Used for disable, role change, password change
-// and MFA reset — the events after which a cookie minted under the old state
-// must stop working.
-func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error {
-	_, err := q.db.ExecContext(ctx, deleteSessionsForUser, userID)
-	return err
-}
-
 const deleteStaleSAMLHandovers = `-- name: DeleteStaleSAMLHandovers :exec
 DELETE FROM spent_saml_handovers WHERE spent_at < clock_timestamp() - interval '1 day'
 `

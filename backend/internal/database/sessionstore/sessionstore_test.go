@@ -192,22 +192,6 @@ func TestStore_NegativeMaxAgeDeletesTheRow(t *testing.T) {
 	require.True(t, load(t, st, value).IsNew, "the row must be gone, not just the cookie")
 }
 
-func TestStore_DeleteForUser(t *testing.T) {
-	st, q, cleanup := newStore(t)
-	defer cleanup()
-
-	victim, bystander := seedUser(t, q), seedUser(t, q)
-	a := saveNew(t, st, victim)
-	b := saveNew(t, st, victim) // a second device
-	c := saveNew(t, st, bystander)
-
-	require.NoError(t, st.DeleteForUser(context.Background(), victim))
-
-	require.True(t, load(t, st, a).IsNew, "every session for the user must go")
-	require.True(t, load(t, st, b).IsNew)
-	require.False(t, load(t, st, c).IsNew, "another user's session must survive")
-}
-
 func TestStore_ExpiredRowDoesNotLoad(t *testing.T) {
 	short, q, _, cleanup := newStoreWithLifetime(t, 1)
 	defer cleanup()

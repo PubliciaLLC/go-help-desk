@@ -16,7 +16,6 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/txrunner"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
@@ -499,7 +498,7 @@ func TestEmailTwinsRetire_DryRunThenConfirm(t *testing.T) {
 // leave is compared: the account row, what it held (sessions, keys, grants,
 // pending approvals), its open and its resolved tickets, who follows them, and
 // the actions audited on the account and on each ticket. The web side is what
-// handleDeleteUser runs: SoftDelete, the session sweep, then UnassignForUser. So
+// handleDeleteUser runs: SoftDelete (which ends the sessions), then UnassignForUser. So
 // a column, a table or a step the web path learns about and this one does not is
 // caught here.
 func TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves(t *testing.T) {
@@ -533,8 +532,6 @@ func TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves(t *testing.T) {
 	ok, _, err := users.SoftDeleteUnlessLastAdmin(ctx, web, nil, &root)
 	require.NoError(t, err)
 	require.True(t, ok)
-	key := []byte("0123456789abcdef0123456789abcdef")
-	require.NoError(t, sessionstore.New(dbgen.New(db), key, key, nil).DeleteForUser(ctx, web))
 	ts := ticketstore.NewWithDB(dbgen.New(db), db)
 	svc := ticket.NewService(ts, ts, notification.Noop{}, auditstore.New(dbgen.New(db)), txrunner.New(db, nil, nil), nil)
 	moved, err := svc.UnassignForUser(ctx, root, web)
