@@ -27,6 +27,8 @@ func TestTicketList_NoTurnFree(t *testing.T) {
 	require.Equal(t, "list_timeout", body.Error.Code)
 	require.Equal(t, ticket.ErrListTimeout.Error(), body.Error.Message)
 
-	out := openMCP(t, h, h.apiKey).call(t, "list_tickets", map[string]any{})
+	c := openMCP(t, h, h.apiKey)
+	defer c.closeBody() // the server's Close waits for the open stream
+	out := c.call(t, "list_tickets", map[string]any{})
 	require.Contains(t, out, ticket.ErrListTimeout.Error())
 }
