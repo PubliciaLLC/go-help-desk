@@ -238,7 +238,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusCreated, u)
+	JSON(w, http.StatusCreated, toAdminSummary(u))
 }
 
 func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {

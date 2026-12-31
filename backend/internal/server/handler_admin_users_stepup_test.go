@@ -21,6 +21,9 @@ func TestAdminUserView_HasNoTheme(t *testing.T) {
 	defer cleanup()
 	require.NoError(t, h.userSvc.SetTheme(context.Background(), h.staffID, user.ThemeDark))
 	path := "/api/v1/admin/users/" + h.staffID.String()
+	g, err := h.groupSvc.Create(context.Background(), "Desk", "")
+	require.NoError(t, err)
+	require.NoError(t, h.groupSvc.AddMember(context.Background(), g.ID, h.staffID))
 
 	for name, get := range map[string]func() (*http.Response, []byte){
 		"detail": func() (*http.Response, []byte) {
@@ -35,13 +38,27 @@ func TestAdminUserView_HasNoTheme(t *testing.T) {
 			res := h.doAsAdminSession(t, http.MethodPatch, path, map[string]any{"display_name": "Same Person"})
 			return res, readAll(t, res)
 		},
+		"group members": func() (*http.Response, []byte) {
+			res := h.doAsAdminSession(t, http.MethodGet, "/api/v1/admin/groups/"+g.ID.String()+"/members", nil)
+			return res, readAll(t, res)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, body := get()
 			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 			require.NotContains(t, string(body), `"theme"`)
+			require.NotContains(t, string(body), `"email_notify_`)
 		})
 	}
+
+	t.Run("create answer", func(t *testing.T) {
+		res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/users",
+			map[string]any{"email": "new-" + uuid.NewString() + "@test.local", "display_name": "New", "role": "user"})
+		body := readAll(t, res)
+		require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", body)
+		require.NotContains(t, string(body), `"theme"`)
+		require.NotContains(t, string(body), `"email_notify_`)
+	})
 }
 
 // PATCH /admin/users/{id} asks for a fresh proof for what is dangerous and

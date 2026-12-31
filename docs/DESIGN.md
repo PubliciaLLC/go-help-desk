@@ -8538,7 +8538,8 @@ change cannot apply without it. Approved by the owner (2026-11-26), replacing
   before revoking it. Keys already record `last_used_at` and show it on both key
   lists (the Account page and Admin → API keys).
 - **A person's display theme is not in the administrator's view of them**
-  (CREDENTIALS B-01): the admin user responses leave out `theme`, which a
+  (CREDENTIALS B-01): the admin user responses (the list, one account, the answer
+  to creating one, and a group's members) leave out `theme`, which a
   `users:read` key also reads; it is the person's own choice and shows only on
   their own `/me`.
 
