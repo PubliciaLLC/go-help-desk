@@ -347,14 +347,14 @@ describe('turning the switch off', () => {
   it('a failed disconnect is said in the dialog, and nothing is saved', async () => {
     all = [conn(1), conn(2)]
     vi.spyOn(api, 'delete').mockRejectedValue(Object.assign(new Error('x'), {
-      isAxiosError: true, response: { status: 403, data: { error: { code: 'reauth_required', message: 'Confirm it is you first.' } } },
+      isAxiosError: true, response: { status: 500, data: { error: { code: 'internal_error', message: 'Could not disconnect.' } } },
     }))
     const patch = await render()
     await userEvent.click(toggle())
     await userEvent.click(save())
     const dialog = await question()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Yes, disconnect all 2' }))
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('Confirm it is you first.')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Could not disconnect.')
     expect(patch).not.toHaveBeenCalled()
   })
 
@@ -493,13 +493,13 @@ describe('connected apps across the help desk', () => {
   it('a failure is said in the dialog, which stays open', async () => {
     twoApps()
     vi.spyOn(api, 'delete').mockRejectedValue(Object.assign(new Error('x'), {
-      isAxiosError: true, response: { status: 403, data: { error: { code: 'reauth_required', message: 'Confirm it is you first.' } } },
+      isAxiosError: true, response: { status: 500, data: { error: { code: 'internal_error', message: 'Could not disconnect.' } } },
     }))
     await render()
     await userEvent.click(await within(await org()).findByRole('button', { name: 'Disconnect everyone from Claude' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect everyone' }))
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('Confirm it is you first.')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Could not disconnect.')
   })
 
   it('says so when nothing is connected', async () => {

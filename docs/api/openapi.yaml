@@ -4512,14 +4512,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: >-
-            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
-            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
-            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
-            to continue."); prove it again with POST /me/reauth and repeat the request.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+          $ref: '#/components/responses/Forbidden'
   /api/v1/admin/users/{id}/connections:
     parameters:
       - name: id
@@ -4586,14 +4579,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: >-
-            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
-            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
-            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
-            to continue."); prove it again with POST /me/reauth and repeat the request.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/admin/users/{id}/connections/{grantId}:
@@ -4636,14 +4622,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: >-
-            Refused by the authentication middleware, in the JSON envelope: forbidden (role),
-            mfa_required (second factor not passed), session_required (an API key or OAuth client), or
-            reauth_required: the session's last proof of identity is more than 15 minutes old ("Confirm it's you
-            to continue."); prove it again with POST /me/reauth and repeat the request.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/me/email-preferences:

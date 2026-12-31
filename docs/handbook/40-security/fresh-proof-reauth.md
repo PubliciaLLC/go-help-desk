@@ -404,7 +404,5 @@ their own entries; see [[audit]].
 
 ## Open questions
 
-- Open: the DESIGN.md disagreement on the administrator's deletes of connections,
-  recorded in Security notes.
 - Open: edge case 10 (a failed `saml_enabled` read taken as off by `GET /me`, where
   `POST /me/reauth` and `PATCH /me/password` answer `500`) is pinned by no test.

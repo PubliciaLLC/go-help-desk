@@ -10228,14 +10228,14 @@ hardening section's, with these additions.
     count and the last use.
   - **Disconnect everyone from this app** calls
     `DELETE /api/v1/admin/connections?client=<id>`, which is session only and
-    step-up. It answers `{"revoked": n}` and writes one audit entry per
+    asks for no fresh proof. It answers `{"revoked": n}` and writes one audit entry per
     connection, `connection_reason` `admin_app`, in the same transaction. The
     transaction takes every account's row first (*Lock order*), so an approval
     in flight for the app is deleted with the rest.
   - **Disconnect all connections** (shown while any connection exists) asks
     "Disconnect all connections?", naming the count, and calls
     `DELETE /api/v1/admin/connections` with no `client`, which is session only
-    and step-up. It answers `{"revoked": n}` and writes **one**
+    and asks for no fresh proof. It answers `{"revoked": n}` and writes **one**
     `all_connections_revoked` entry (entity `oauth_connections`,
     `connections_revoked` the count) in the same transaction. It takes every
     account's row first (*Lock order*), as the app delete does.
