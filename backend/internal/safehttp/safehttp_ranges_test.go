@@ -34,6 +34,8 @@ func TestCheckIP_RefusesTheC15Ranges(t *testing.T) {
 		{"IPv4-compatible loopback", "::7f00:1"},
 		{"IPv4-compatible private", "::a00:1"},
 		{"IPv4-compatible metadata", "::a9fe:a9fe"},
+		{"IPv4-translated loopback", "::ffff:0:7f00:1"},
+		{"IPv4-translated metadata", "::ffff:0:a9fe:a9fe"},
 		{"site-local", "fec0::1"},
 		{"discard-only", "100::1"},
 		{"documentation v6", "2001:db8::1"},
@@ -62,7 +64,7 @@ func TestCheckIP_C15RangesDoNotSwallowPublicNeighbours(t *testing.T) {
 		// Neighbours of the special-purpose ranges. 2001::/23 is not refused
 		// as a whole: it holds globally reachable assignments.
 		"2001:db7::1", "2001:1::1", "2001:3::1", "64:ff9b:2::1", "64:ff9b:0:1::1",
-		"100:0:0:1::1", "::1:0:0", "192.0.1.1", "192.0.3.1", "198.51.99.1", "198.51.101.1",
+		"100:0:0:1::1", "::1:0:0", "::fffe:0:0:1", "::1:0:0:1", "192.0.1.1", "192.0.3.1", "198.51.99.1", "198.51.101.1",
 		"203.0.112.1", "203.0.114.1", "192.88.98.1", "192.88.100.1", "198.20.0.1", "198.17.255.255",
 	} {
 		require.NoError(t, checkIP(net.ParseIP(ip)), "%s must be allowed", ip)

@@ -131,6 +131,7 @@ var extraInternalRanges = func() []*net.IPNet {
 		// route (a lab, a docker network, a tunnel) or an operator-run translator.
 		"64:ff9b:1::/48",  // local-use NAT64 (RFC 8215): operators map it to any IPv4 address, private ones included
 		"::/96",           // IPv4-compatible (deprecated): ::7f00:1 was 127.0.0.1 on a host with an automatic sit0 route
+		"::ffff:0:0:0/96", // IPv4-translated (RFC 2765): a stateless translator maps it to any IPv4 address
 		"fec0::/10",       // site-local (deprecated): some stacks still treat it as internal
 		"100::/64",        // discard-only (RFC 6666)
 		"2001:db8::/32",   // documentation
