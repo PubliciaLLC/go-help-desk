@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
@@ -92,5 +92,28 @@ describe('Clearing a single sign-on binding on the admin user page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Clear' }))
 
     expect(await screen.findByText(/their only way in/)).toBeTruthy()
+  })
+
+  // The server never links an administrator by address, so the page must not
+  // promise one that their next single sign-on links the account again.
+  it.each([
+    ['admin', true],
+    ['staff', false],
+    ['user', false],
+  ])('says what the next sign-in does for the role %s', async (role, isAdmin) => {
+    mockApi('local+oidc', { role })
+    renderWithQuery(<UserDetailPage />)
+
+    const relinks = /next sign-in link it again|linked to that sign-in again/i
+    const password = /sign in with their password.*not linked to an administrator by email address/i
+    const expectText = (scope: HTMLElement) => {
+      expect(within(scope).queryAllByText(relinks)).toHaveLength(isAdmin ? 0 : 1)
+      expect(within(scope).queryAllByText(password)).toHaveLength(isAdmin ? 1 : 0)
+    }
+
+    const button = await screen.findByRole('button', { name: 'Clear binding' })
+    expectText(document.body)
+    await userEvent.click(button)
+    expectText(await screen.findByRole('dialog'))
   })
 })
