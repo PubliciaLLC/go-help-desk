@@ -473,20 +473,26 @@ func (w *wrapper) wrap(raw []byte, s *string) {
 
 // visible is text a person wrote with nothing in it that only a machine reads:
 // the tag characters (U+E0000 to U+E007F), which spell ASCII no screen shows,
-// are left out, and a bidirectional control, which reorders what a screen shows,
-// is spelt out where it stands. The joiners stay: words and emoji need them.
+// and variation selectors after anything they do not modify (selects) are left
+// out, and a
+// bidirectional control, which reorders what a screen shows, is spelt out where
+// it stands. The joiners stay: words and emoji need them.
 // The flags of England, Scotland and Wales are spelt with tag characters, and
 // become a plain black flag.
 func visible(s string) string {
 	var b strings.Builder
 	last := 0
+	var prev rune // as written, so what follows a left-out character goes too
 	for i, r := range s {
-		tag := r >= 0xE0000 && r <= 0xE007F
-		if !tag && !unicode.Is(unicode.Bidi_Control, r) {
+		base := prev
+		prev = r
+		drop := r >= 0xE0000 && r <= 0xE007F ||
+			unicode.Is(unicode.Variation_Selector, r) && !selects(base, r)
+		if !drop && !unicode.Is(unicode.Bidi_Control, r) {
 			continue
 		}
 		b.WriteString(s[last:i])
-		if !tag {
+		if !drop {
 			fmt.Fprintf(&b, "[%U]", r)
 		}
 		last = i + utf8.RuneLen(r)
@@ -496,6 +502,54 @@ func visible(s string) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// selects reports whether the variation selector sel can modify base. It goes by
+// kind of character, not by Unicode's lists of sequences, so it keeps some pairs
+// that no list has: a character it accepts can still carry one selector nothing
+// will draw. That narrows what selectors can hold and does not end it.
+func selects(base, sel rune) bool {
+	// These draw nothing, whatever their category says, and so does another
+	// selector or a default-ignorable character.
+	switch base {
+	case 0x2800, 0x1D159, 0x16FE4, 0x1BC9D, 0x1BC9E:
+		return false
+	}
+	if !unicode.In(base, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S) ||
+		unicode.In(base, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+		return false
+	}
+	// Egyptian hieroglyphs, by block: Go's script table stops short of the
+	// extension at U+13460.
+	egyptian := base >= 0x13000 && base <= 0x143FF
+	switch {
+	case sel >= 0xE0100: // ideographic sequences; none is registered past U+E011F
+		return sel <= 0xE011F && unicode.Is(unicode.Han, base)
+	case sel < 0xFE00: // Mongolian
+		return unicode.Is(unicode.Mongolian, base)
+	case sel >= 0xFE0E: // text or emoji presentation: keycaps and symbols
+		switch base {
+		case '#', '*', '‼', '⁉', 'ℹ', '〰', '〽':
+			return true
+		}
+		return unicode.IsDigit(base) && base < utf8.RuneSelf ||
+			base >= utf8.RuneSelf && unicode.In(base, unicode.So, unicode.Sm)
+	case sel > 0xFE06: // no standardized variant uses these
+		return false
+	case sel > 0xFE02:
+		return egyptian
+	}
+	// U+FE00 to U+FE02: the kinds of base that have standardized variants.
+	switch base {
+	case '0':
+		return sel == 0xFE00
+	case '‘', '’', '“', '”', '、', '。', '！', '，', '．', '０', '：', '；', '？':
+		return true
+	}
+	return egyptian ||
+		unicode.In(base, unicode.Han, unicode.Myanmar, unicode.Phags_Pa, unicode.Manichaean) ||
+		base >= utf8.RuneSelf && unicode.Is(unicode.Sm, base) ||
+		unicode.IsLetter(base) && (base >= 0x2100 && base <= 0x214F || base >= 0x1D49C && base <= 0x1D4B5) // script capitals
 }
 
 // name is the member name raw spells, allocated once per distinct name.
