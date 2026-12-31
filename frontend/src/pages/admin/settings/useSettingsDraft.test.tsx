@@ -412,13 +412,29 @@ describe('useSettingsDraft', () => {
     expect(result.current.bool('sla_enabled')).toBe(true)
   })
 
-  it('renders with an empty draft when the read fails', async () => {
-    vi.spyOn(api, 'get').mockRejectedValue(new Error('down'))
+  it('reports a failed first read, and is ready after a read that works', async () => {
+    const get = vi.spyOn(api, 'get').mockRejectedValueOnce(new Error('down'))
+    dump = { ...dump, sla_enabled: true }
     const { result } = setup()
-    await loaded(result)
-    expect(result.current.stored).toBeUndefined()
-    expect(result.current.bool('sla_enabled')).toBe(false)
+    await waitFor(() => expect(result.current.loadError).not.toBeNull())
+    expect(result.current.isLoading).toBe(false)
     expect(result.current.dirty).toBe(false)
+    await act(async () => { await result.current.loadError!.refetch() })
+    await loaded(result)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(result.current.loadError).toBeNull()
+    expect(result.current.bool('sla_enabled')).toBe(true)
+  })
+
+  it('keeps the form when a later read fails', async () => {
+    const { result, queryClient } = setup()
+    await loaded(result)
+    act(() => result.current.setBool('sla_enabled', true))
+    vi.spyOn(api, 'get').mockRejectedValue(new Error('down'))
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] }) })
+    expect(result.current.loadError).toBeNull()
+    expect(result.current.bool('sla_enabled')).toBe(true)
+    expect(result.current.dirty).toBe(true)
   })
 })
 
