@@ -1,7 +1,6 @@
 package server_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -15,7 +14,7 @@ import (
 // named by the insert: the columns default to on, so an answer built from the
 // request alone reported all four as off.
 func TestSetup_AnswersWithTheStoredEmailSwitches(t *testing.T) {
-	h, cleanup := newBareHarness(t)
+	h, db, cleanup := newCommittedBareHarness(t)
 	defer cleanup()
 
 	res := h.doUnauth(t, http.MethodPost, "/api/v1/setup", map[string]any{
@@ -26,14 +25,11 @@ func TestSetup_AnswersWithTheStoredEmailSwitches(t *testing.T) {
 	var answered user.User
 	require.NoError(t, json.NewDecoder(res.Body).Decode(&answered))
 
-	stored, err := h.userSvc.GetByID(context.Background(), answered.ID)
-	require.NoError(t, err)
+	var stored [4]bool
+	require.NoError(t, db.QueryRow(`SELECT email_notify_assigned, email_notify_activity,
+		email_notify_group, email_notify_sla FROM users WHERE id = $1`, answered.ID).
+		Scan(&stored[0], &stored[1], &stored[2], &stored[3]))
 
-	switches := func(u user.User) map[string]bool {
-		return map[string]bool{
-			"assigned": u.EmailNotifyAssigned, "activity": u.EmailNotifyActivity,
-			"group": u.EmailNotifyGroup, "sla": u.EmailNotifySLA,
-		}
-	}
-	require.Equal(t, switches(stored), switches(answered))
+	require.Equal(t, stored, [4]bool{answered.EmailNotifyAssigned, answered.EmailNotifyActivity,
+		answered.EmailNotifyGroup, answered.EmailNotifySLA})
 }
