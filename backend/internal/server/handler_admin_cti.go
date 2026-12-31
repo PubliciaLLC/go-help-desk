@@ -120,7 +120,7 @@ func (s *Server) handleCreateCategory(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	c, err := s.categories.CreateCategoryWithDescription(r.Context(), body.Name, body.Description, body.SortOrder)
+	c, err := s.categories.CreateCategory(r.Context(), body.Name, body.Description, body.SortOrder)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -228,7 +228,7 @@ func (s *Server) handleCreateType(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	tp, err := s.categories.CreateTypeWithDescription(r.Context(), catID, body.Name, body.Description, body.SortOrder)
+	tp, err := s.categories.CreateType(r.Context(), catID, body.Name, body.Description, body.SortOrder)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -322,7 +322,7 @@ func (s *Server) handleCreateItem(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	it, err := s.categories.CreateItemWithDescription(r.Context(), *p.typ, body.Name, body.Description, body.SortOrder)
+	it, err := s.categories.CreateItem(r.Context(), *p.typ, body.Name, body.Description, body.SortOrder)
 	if err != nil {
 		handleError(w, err)
 		return

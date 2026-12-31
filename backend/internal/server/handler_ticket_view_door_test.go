@@ -79,7 +79,7 @@ func TestTicketView_DoorShapesForTheViewer_ScopedLinks(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
-	cat2, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Elsewhere", "", 82)
+	cat2, err := h.categorySvc.CreateCategory(ctx, "Elsewhere", "", 82)
 	require.NoError(t, err)
 	mk := func(cat uuid.UUID) ticket.Ticket {
 		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,

@@ -45,7 +45,7 @@ func TestCreateTicket_AReporterIsHeldToTheRoleTable(t *testing.T) {
 	})
 
 	t.Run("an archived category is closed to them", func(t *testing.T) {
-		archived, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Retired", "", 99)
+		archived, err := h.categorySvc.CreateCategory(ctx, "Retired", "", 99)
 		require.NoError(t, err)
 		archived.Active = false
 		require.NoError(t, h.categorySvc.UpdateCategory(ctx, archived, nil))
@@ -64,7 +64,7 @@ func TestCreateTicket_AReporterIsHeldToTheRoleTable(t *testing.T) {
 		// reporter is shown lists active types only, so an archived id came
 		// from somewhere else — but the handler only checked that the type
 		// belonged to the category, so it went through.
-		retired, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Retired type", "", 97)
+		retired, err := h.categorySvc.CreateType(ctx, h.catID, "Retired type", "", 97)
 		require.NoError(t, err)
 		retired.Active = false
 		require.NoError(t, h.categorySvc.UpdateType(ctx, retired, nil))
@@ -95,9 +95,9 @@ func TestCreateTicket_AReporterIsHeldToTheRoleTable(t *testing.T) {
 		// INSERT — which happens after the tracking number has been taken
 		// from the sequence. So the request answered 500 and left a hole in
 		// the numbering: ...000001, a failure, then ...000003.
-		other, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Elsewhere", "", 98)
+		other, err := h.categorySvc.CreateCategory(ctx, "Elsewhere", "", 98)
 		require.NoError(t, err)
-		foreign, err := h.categorySvc.CreateTypeWithDescription(ctx, other.ID, "Foreign type", "", 1)
+		foreign, err := h.categorySvc.CreateType(ctx, other.ID, "Foreign type", "", 1)
 		require.NoError(t, err)
 
 		before := latestTicketNumber(t, h)

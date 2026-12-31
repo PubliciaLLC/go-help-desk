@@ -68,7 +68,7 @@ func TestOAuthClient_ScopeEnforcementFollowsItsServiceUser(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	otherCat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Other category", "", 2)
+	otherCat, err := h.categorySvc.CreateCategory(ctx, "Other category", "", 2)
 	require.NoError(t, err)
 	inScope := createTicketID(t, h, "Covered by the client's group")
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{

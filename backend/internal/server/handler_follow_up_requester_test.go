@@ -126,7 +126,7 @@ func TestRequesterFollowUp_AnAccountHolderIsHeldToTheCreationRules(t *testing.T)
 
 	// An archived category is closed to them, as for a direct create.
 	t.Run("an archived category", func(t *testing.T) {
-		cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Retired later", "", 98)
+		cat, err := h.categorySvc.CreateCategory(ctx, "Retired later", "", 98)
 		require.NoError(t, err)
 		other, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 			Subject: "Filed under it", Description: "x", CategoryID: cat.ID, ReporterUserID: &h.userID,
@@ -454,7 +454,7 @@ func TestGuestFollowUp_AnArchivedCategoryIsA400WithTheReason(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	enableGuests(t, h)
-	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Retired later", "", 97)
+	cat, err := h.categorySvc.CreateCategory(ctx, "Retired later", "", 97)
 	require.NoError(t, err)
 	email := "retired@test.local"
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,

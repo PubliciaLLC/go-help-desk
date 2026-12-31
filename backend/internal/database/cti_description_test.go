@@ -27,14 +27,14 @@ func TestCategoryStore_DescriptionRoundTrip(t *testing.T) {
 	const html = "<b>Laptops</b>\nand docks & \"monitors\""
 	long := strings.Repeat("é", 500)
 
-	cat, err := svc.CreateCategoryWithDescription(ctx, "Hardware", html, 1)
+	cat, err := svc.CreateCategory(ctx, "Hardware", html, 1)
 	require.NoError(t, err)
-	tp, err := svc.CreateTypeWithDescription(ctx, cat.ID, "Laptop", "Type text", 1)
+	tp, err := svc.CreateType(ctx, cat.ID, "Laptop", "Type text", 1)
 	require.NoError(t, err)
-	it, err := svc.CreateItemWithDescription(ctx, tp.ID, "Dock", long, 1)
+	it, err := svc.CreateItem(ctx, tp.ID, "Dock", long, 1)
 	require.NoError(t, err)
 	// And one of each with no description, to show the default is "".
-	bare, err := svc.CreateCategoryWithDescription(ctx, "Bare", "", 2)
+	bare, err := svc.CreateCategory(ctx, "Bare", "", 2)
 	require.NoError(t, err)
 
 	gotCat, err := svc.GetCategory(ctx, cat.ID)

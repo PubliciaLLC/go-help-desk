@@ -130,7 +130,7 @@ func TestMCPListTicketFields(t *testing.T) {
 	h.attach(t, gone, customfield.CategoryScope, h.catID, 4)
 	_, err = h.customFieldSvc.PatchFieldDef(ctx, gone.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
 	require.NoError(t, err)
-	typ, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Hardware", "", 1)
+	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", "", 1)
 	require.NoError(t, err)
 	typed := h.mkField(t, "Asset tag", customfield.FieldTypeText, nil, 5)
 	h.attach(t, typed, customfield.TypeScope, typ.ID, 5)

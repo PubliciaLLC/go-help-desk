@@ -444,7 +444,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	}
 
 	// Seed a category.
-	cat, err := categorySvc.CreateCategoryWithDescription(ctx, "General", "", 1)
+	cat, err := categorySvc.CreateCategory(ctx, "General", "", 1)
 	require.NoError(t, err)
 
 	// API key lookup closure.
@@ -2541,7 +2541,7 @@ func TestListTicketCannedResponses_ScopeFiltering(t *testing.T) {
 	ctx := context.Background()
 
 	// A second category, distinct from the ticket's category.
-	otherCat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Other", "", 2)
+	otherCat, err := h.categorySvc.CreateCategory(ctx, "Other", "", 2)
 	require.NoError(t, err)
 
 	// Global response — should always be available.
@@ -2634,9 +2634,9 @@ func TestListTicketCannedResponses_TypeScopeFiltering(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	typeA, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Type A", "", 1)
+	typeA, err := h.categorySvc.CreateType(ctx, h.catID, "Type A", "", 1)
 	require.NoError(t, err)
-	typeB, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Type B", "", 2)
+	typeB, err := h.categorySvc.CreateType(ctx, h.catID, "Type B", "", 2)
 	require.NoError(t, err)
 
 	// Scoped to the ticket's category AND type A — should be available for a

@@ -139,7 +139,7 @@ func (f *fakeCategoryStore) ListItems(_ context.Context, typeID uuid.UUID, _ boo
 
 func TestCategoryService_CreateCategory_Valid(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	c, err := svc.CreateCategoryWithDescription(context.Background(), "Hardware", "", 1)
+	c, err := svc.CreateCategory(context.Background(), "Hardware", "", 1)
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, c.ID)
 	require.Equal(t, "Hardware", c.Name)
@@ -148,16 +148,16 @@ func TestCategoryService_CreateCategory_Valid(t *testing.T) {
 
 func TestCategoryService_CreateCategory_EmptyName(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	_, err := svc.CreateCategoryWithDescription(context.Background(), "  ", "", 1)
+	_, err := svc.CreateCategory(context.Background(), "  ", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateType_Valid(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategoryWithDescription(context.Background(), "Software", "", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	tp, err := svc.CreateTypeWithDescription(context.Background(), cat.ID, "Operating System", "", 1)
+	tp, err := svc.CreateType(context.Background(), cat.ID, "Operating System", "", 1)
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, tp.ID)
 	require.Equal(t, cat.ID, tp.CategoryID)
@@ -165,28 +165,28 @@ func TestCategoryService_CreateType_Valid(t *testing.T) {
 
 func TestCategoryService_CreateType_EmptyName(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategoryWithDescription(context.Background(), "Software", "", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	_, err = svc.CreateTypeWithDescription(context.Background(), cat.ID, "", "", 1)
+	_, err = svc.CreateType(context.Background(), cat.ID, "", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateType_CategoryNotFound(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	_, err := svc.CreateTypeWithDescription(context.Background(), uuid.New(), "OS", "", 1)
+	_, err := svc.CreateType(context.Background(), uuid.New(), "OS", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateItem_Valid(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategoryWithDescription(context.Background(), "Software", "", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	tp, err := svc.CreateTypeWithDescription(context.Background(), cat.ID, "OS", "", 1)
+	tp, err := svc.CreateType(context.Background(), cat.ID, "OS", "", 1)
 	require.NoError(t, err)
 
-	it, err := svc.CreateItemWithDescription(context.Background(), tp.ID, "Windows 11", "", 1)
+	it, err := svc.CreateItem(context.Background(), tp.ID, "Windows 11", "", 1)
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, it.ID)
 	require.Equal(t, tp.ID, it.TypeID)
@@ -194,18 +194,18 @@ func TestCategoryService_CreateItem_Valid(t *testing.T) {
 
 func TestCategoryService_CreateItem_EmptyName(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategoryWithDescription(context.Background(), "Software", "", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	tp, err := svc.CreateTypeWithDescription(context.Background(), cat.ID, "OS", "", 1)
+	tp, err := svc.CreateType(context.Background(), cat.ID, "OS", "", 1)
 	require.NoError(t, err)
 
-	_, err = svc.CreateItemWithDescription(context.Background(), tp.ID, "   ", "", 1)
+	_, err = svc.CreateItem(context.Background(), tp.ID, "   ", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateItem_TypeNotFound(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	_, err := svc.CreateItemWithDescription(context.Background(), uuid.New(), "Windows", "", 1)
+	_, err := svc.CreateItem(context.Background(), uuid.New(), "Windows", "", 1)
 	require.Error(t, err)
 }

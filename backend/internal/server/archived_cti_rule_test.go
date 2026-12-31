@@ -51,27 +51,27 @@ func buildArchivedTree(t *testing.T, h *harness) archivedTree {
 	ctx := context.Background()
 	var a archivedTree
 
-	c1, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Retired cat", "", 80)
+	c1, err := h.categorySvc.CreateCategory(ctx, "Retired cat", "", 80)
 	require.NoError(t, err)
-	t1, err := h.categorySvc.CreateTypeWithDescription(ctx, c1.ID, "Type under retired cat", "", 1)
+	t1, err := h.categorySvc.CreateType(ctx, c1.ID, "Type under retired cat", "", 1)
 	require.NoError(t, err)
-	i1, err := h.categorySvc.CreateItemWithDescription(ctx, t1.ID, "Item under retired cat", "", 1)
+	i1, err := h.categorySvc.CreateItem(ctx, t1.ID, "Item under retired cat", "", 1)
 	require.NoError(t, err)
-	i1b, err := h.categorySvc.CreateItemWithDescription(ctx, t1.ID, "Second item under retired cat", "", 2)
+	i1b, err := h.categorySvc.CreateItem(ctx, t1.ID, "Second item under retired cat", "", 2)
 	require.NoError(t, err)
 	a.catArchived, a.typeUnderArc, a.itemUnderArc, a.itemUnderArc2 = c1.ID, t1.ID, i1.ID, i1b.ID
 
-	c2, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Open cat", "", 81)
+	c2, err := h.categorySvc.CreateCategory(ctx, "Open cat", "", 81)
 	require.NoError(t, err)
-	tOpen, err := h.categorySvc.CreateTypeWithDescription(ctx, c2.ID, "Open type", "", 1)
+	tOpen, err := h.categorySvc.CreateType(ctx, c2.ID, "Open type", "", 1)
 	require.NoError(t, err)
-	tArch, err := h.categorySvc.CreateTypeWithDescription(ctx, c2.ID, "Retired type", "", 2)
+	tArch, err := h.categorySvc.CreateType(ctx, c2.ID, "Retired type", "", 2)
 	require.NoError(t, err)
-	iOpen, err := h.categorySvc.CreateItemWithDescription(ctx, tOpen.ID, "Open item", "", 1)
+	iOpen, err := h.categorySvc.CreateItem(ctx, tOpen.ID, "Open item", "", 1)
 	require.NoError(t, err)
-	iArch, err := h.categorySvc.CreateItemWithDescription(ctx, tOpen.ID, "Retired item", "", 2)
+	iArch, err := h.categorySvc.CreateItem(ctx, tOpen.ID, "Retired item", "", 2)
 	require.NoError(t, err)
-	iUnderTA, err := h.categorySvc.CreateItemWithDescription(ctx, tArch.ID, "Item under retired type", "", 1)
+	iUnderTA, err := h.categorySvc.CreateItem(ctx, tArch.ID, "Item under retired type", "", 1)
 	require.NoError(t, err)
 	a.catOpen, a.typeOpen, a.typeArch = c2.ID, tOpen.ID, tArch.ID
 	a.itemOpen, a.itemArch, a.itemUnderTA = iOpen.ID, iArch.ID, iUnderTA.ID

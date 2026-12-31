@@ -169,11 +169,11 @@ func TestUpdateTicket_ReclassificationIsCheckedToo(t *testing.T) {
 	ctx := context.Background()
 
 	// Two separate trees.
-	other, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Other tree", "", 90)
+	other, err := h.categorySvc.CreateCategory(ctx, "Other tree", "", 90)
 	require.NoError(t, err)
-	otherType, err := h.categorySvc.CreateTypeWithDescription(ctx, other.ID, "Other type", "", 1)
+	otherType, err := h.categorySvc.CreateType(ctx, other.ID, "Other type", "", 1)
 	require.NoError(t, err)
-	otherItem, err := h.categorySvc.CreateItemWithDescription(ctx, otherType.ID, "Other item", "", 1)
+	otherItem, err := h.categorySvc.CreateItem(ctx, otherType.ID, "Other item", "", 1)
 	require.NoError(t, err)
 
 	tk := createTicketAsUser(t, h, "To be reclassified")

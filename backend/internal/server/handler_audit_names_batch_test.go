@@ -51,11 +51,11 @@ func TestAuditNames_CatalogueLookupIsOneQueryPerTable(t *testing.T) {
 	const n = 30
 	want := map[string]string{}
 	for i := 0; i < n; i++ {
-		cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, fmt.Sprintf("Category %d", i), "", i)
+		cat, err := h.categorySvc.CreateCategory(ctx, fmt.Sprintf("Category %d", i), "", i)
 		require.NoError(t, err)
-		typ, err := h.categorySvc.CreateTypeWithDescription(ctx, cat.ID, fmt.Sprintf("Type %d", i), "", 1)
+		typ, err := h.categorySvc.CreateType(ctx, cat.ID, fmt.Sprintf("Type %d", i), "", 1)
 		require.NoError(t, err)
-		item, err := h.categorySvc.CreateItemWithDescription(ctx, typ.ID, fmt.Sprintf("Item %d", i), "", 1)
+		item, err := h.categorySvc.CreateItem(ctx, typ.ID, fmt.Sprintf("Item %d", i), "", 1)
 		require.NoError(t, err)
 		plantEntry(t, h, id, fmt.Sprintf("classified_%d", i), nil, map[string]any{
 			"category_id": cat.ID.String(), "type_id": typ.ID.String(), "item_id": item.ID.String(),
@@ -113,7 +113,7 @@ func TestAuditNames_DeletedCatalogueEntryStaysUnnamed(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	id := createTicketVia(t, h, h.doAsUser)
-	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Kept", "", 90)
+	cat, err := h.categorySvc.CreateCategory(ctx, "Kept", "", 90)
 	require.NoError(t, err)
 	gone := "00000000-0000-4000-8000-000000000629"
 	plantEntry(t, h, id, "classified_mixed", nil, map[string]any{"category_id": cat.ID.String(), "type_id": gone, "item_id": gone})

@@ -79,9 +79,9 @@ func TestAdminCannedResponse_UnknownScopeIs400(t *testing.T) {
 				defer cleanup()
 				ctx := context.Background()
 
-				otherCat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Other", "", 2)
+				otherCat, err := h.categorySvc.CreateCategory(ctx, "Other", "", 2)
 				require.NoError(t, err)
-				otherType, err := h.categorySvc.CreateTypeWithDescription(ctx, otherCat.ID, "Other type", "", 1)
+				otherType, err := h.categorySvc.CreateType(ctx, otherCat.ID, "Other type", "", 1)
 				require.NoError(t, err)
 
 				body := map[string]any{"name": "Scoped", "body": "Body"}

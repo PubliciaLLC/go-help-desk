@@ -222,7 +222,7 @@ func TestCreate_ClassificationRefusedBeforeRequiredFields(t *testing.T) {
 	ctx := context.Background()
 	tree := buildChoiceTree(t, h)
 
-	retired, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Retired", "", 80)
+	retired, err := h.categorySvc.CreateCategory(ctx, "Retired", "", 80)
 	require.NoError(t, err)
 	retired.Active = false
 	require.NoError(t, h.categorySvc.UpdateCategory(ctx, retired, nil))
@@ -399,7 +399,7 @@ func TestCreate_DoorRefusesInOrder(t *testing.T) {
 
 	// and the identity comes before the custom fields: a category with a
 	// required field, nothing sent, is the identity refusal
-	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Needs a serial", "", 81)
+	cat, err := h.categorySvc.CreateCategory(ctx, "Needs a serial", "", 81)
 	require.NoError(t, err)
 	serial := h.mkField(t, "Serial", customfield.FieldTypeText, nil, 1)
 	_, err = h.customFieldSvc.Attach(ctx, customfield.Assignment{

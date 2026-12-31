@@ -111,7 +111,7 @@ func TestCreateTicket_RequiredOnlyWhereTheFormRequiresIt(t *testing.T) {
 	off := h.requireField(t, "Off", customfield.FieldTypeText, nil)
 	_, err = h.customFieldSvc.PatchFieldDef(ctx, off.ID, customfield.FieldDefPatch{Active: new(bool)}, nil)
 	require.NoError(t, err)
-	typ, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Hardware", "", 1)
+	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", "", 1)
 	require.NoError(t, err)
 	typed := h.mkField(t, "Typed", customfield.FieldTypeText, nil, 3)
 	_, err = h.customFieldSvc.Attach(ctx, customfield.Assignment{
@@ -194,7 +194,7 @@ func TestAttachOverlapping_IsRefused(t *testing.T) {
 		require.Contains(t, string(body), "already attached at", "it says where")
 	}
 	// The same field on a path of its own is fine.
-	other, err := h.categorySvc.CreateCategoryWithDescription(context.Background(), "Software", "", 2)
+	other, err := h.categorySvc.CreateCategory(context.Background(), "Software", "", 2)
 	require.NoError(t, err)
 	code, body := h.cfKey(t, http.MethodPost, "/api/v1/admin/categories/"+other.ID.String()+"/fields",
 		map[string]any{"field_def_id": f.fieldID, "visible_on_new": true})

@@ -23,7 +23,7 @@ func TestUpdateTicket_RefusedAssignmentChangesNothing_HTTP(t *testing.T) {
 
 	inProgress, err := h.ticketStore.GetStatusByName(ctx, "In Progress")
 	require.NoError(t, err)
-	otherCat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Other", "", 2)
+	otherCat, err := h.categorySvc.CreateCategory(ctx, "Other", "", 2)
 	require.NoError(t, err)
 
 	mk := func() ticket.Ticket {
