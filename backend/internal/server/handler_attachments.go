@@ -517,8 +517,8 @@ func isJPEGFrameHeader(m byte) bool {
 // covers login, signup and guest resend, not uploads. Five requests each
 // legitimately inside the budget still add up, so the budget has to be a
 // budget for the process, not for a request: four slots of at most
-// maxDecodedBytes each, so about 400 MB of decoded pixels at the worst (the
-// process was measured at about 1.1 GB with the encoders' own memory), and
+// maxDecodedBytes each, so about 400 MB of decoded pixels at the worst, plus
+// what the encoders allocate, and
 // whoever takes a slot must stay inside its figure (see maxDecodedBytes).
 //
 // A package-level value rather than a field on Server, deliberately and
@@ -642,8 +642,9 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Before the body is read, so a refused file costs nothing; every attempt
-	// counts, stored or not.
-	if actor.Role == user.RoleUser && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
+	// counts, stored or not. Asked of the caller, not of the persona: staff who
+	// reach a ticket as a copy are still staff.
+	if !v.IsStaff() && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
 		return
 	}
 
@@ -667,7 +668,7 @@ const (
 func attachmentsUnavailable(w http.ResponseWriter, r *http.Request, reason string) {
 	slog.WarnContext(r.Context(), "attachment upload refused: storage is not usable", "reason", reason)
 	Error(w, http.StatusServiceUnavailable, "attachments_unavailable",
-		"attachments are temporarily unavailable: the server cannot write to its attachment storage ("+reason+"). Ask an administrator.")
+		"attachments are temporarily unavailable: the server cannot store them ("+reason+"). Ask an administrator.")
 }
 
 // attachmentMaxBytes is the instance-wide per-file limit in bytes: the
@@ -714,7 +715,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	// otherwise be discovered after the file was parsed, scanned and hashed,
 	// as a 500 (#458). Probed on every attempt, so a fixed directory works
 	// on the next upload.
-	if problem := attachmentStorageProblem(s.cfg.AttachmentDir); problem != "" {
+	if problem := s.attachmentStorageProblem(); problem != "" {
 		attachmentsUnavailable(w, r, problem)
 		return
 	}
@@ -751,7 +752,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	if r.ContentLength > 0 && r.ContentLength < size {
 		size = r.ContentLength
 	}
-	release, ok := s.diskHold.take(s.cfg.AttachmentDir, size)
+	release, ok := s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, size)
 	if !ok {
 		attachmentsUnavailable(w, r, errDiskLow.Error())
 		return
@@ -1117,7 +1118,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	// Asked again for the bytes to be stored: the disk may have filled since, and
 	// a wrapped or re-encoded file is not the size that arrived.
 	release()
-	if release, ok = s.diskHold.take(s.cfg.AttachmentDir, int64(len(data))); !ok {
+	if release, ok = s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, int64(len(data))); !ok {
 		attachmentsUnavailable(w, r, errDiskLow.Error())
 		return
 	}

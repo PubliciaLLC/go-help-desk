@@ -17,6 +17,14 @@ import (
 // file, and it means fixing the permissions recovers at once with no restart
 // and no timer to get wrong.
 func CheckAttachmentDir(dir string) error {
+	return checkAttachmentDir(dir, diskSpace)
+}
+
+// spaceFunc is diskSpace's shape: the Server holds one so a test can fill the
+// disk without filling it.
+type spaceFunc func(dir string) (free, total uint64)
+
+func checkAttachmentDir(dir string, space spaceFunc) error {
 	// Refused outright: os.CreateTemp("") writes to the system temp directory
 	// and would pass, while uploads go to a path relative to the working
 	// directory.
@@ -32,13 +40,13 @@ func CheckAttachmentDir(dir string) error {
 			return err
 		}
 	}
-	if spaceLow(diskSpace(dir)) {
+	if spaceLow(space(dir)) {
 		return errDiskLow
 	}
 	return nil
 }
 
-var errDiskLow = errors.New("the disk is almost full")
+var errDiskLow = errors.New("less than 1 GiB is free on the attachment disk (a tenth of a disk smaller than 10 GiB)")
 
 // spaceFloor is the free space uploads leave alone: the database is often on
 // the same disk, and it stops when the disk is full.
@@ -62,10 +70,10 @@ type diskHold struct {
 // take sets n bytes aside on dir's disk, or reports false when that would leave
 // less than the floor. The caller releases what it took; release after a refusal
 // does nothing.
-func (h *diskHold) take(dir string, n int64) (release func(), ok bool) {
+func (h *diskHold) take(space spaceFunc, dir string, n int64) (release func(), ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	free, total := diskSpace(dir)
+	free, total := space(dir)
 	want := h.held + uint64(n)
 	if spaceLow(free-min(free, want), total) {
 		return func() {}, false
@@ -103,8 +111,8 @@ func probeWrite(d string) error {
 // attachmentStorageProblem is CheckAttachmentDir's failure as a short reason
 // that is safe to show anyone: the operating system's words ("permission
 // denied") without the path, which belongs to the server.
-func attachmentStorageProblem(dir string) string {
-	err := CheckAttachmentDir(dir)
+func (s *Server) attachmentStorageProblem() string {
+	err := checkAttachmentDir(s.cfg.AttachmentDir, s.diskSpace)
 	if err == nil {
 		return ""
 	}

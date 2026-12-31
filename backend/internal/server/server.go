@@ -342,6 +342,8 @@ type Server struct {
 
 	// diskHold is the disk space the uploads in progress may still take.
 	diskHold diskHold
+	// diskSpace reads the free space behind that and behind the storage probe.
+	diskSpace spaceFunc
 
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
@@ -700,6 +702,7 @@ func New(
 ) *Server {
 	s := &Server{
 		cfg:              cfg,
+		diskSpace:        diskSpace,
 		sessions:         sessionStore,
 		users:            users,
 		tickets:          tickets,

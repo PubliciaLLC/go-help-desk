@@ -255,9 +255,9 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       title: 'Attachment uploads are disabled',
     }, (
       <p className="mt-1">
-        The server cannot write to its attachment directory ({storage.problem}). Uploads are refused until{' '}
-        <code className={CODE}>ATTACHMENT_DIR</code> exists and the
-        server can write to it. Existing attachments can still be downloaded. No restart is needed once it is fixed.
+        The server cannot store new attachments: {storage.problem}. Uploads are refused until{' '}
+        <code className={CODE}>ATTACHMENT_DIR</code> exists, the server can write to it and its disk has at
+        least 1 GiB free (a tenth of a disk smaller than 10 GiB). Existing attachments can still be downloaded. No restart is needed once it is fixed.
       </p>
     ))
   }

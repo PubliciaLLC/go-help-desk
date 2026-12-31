@@ -40,12 +40,12 @@ func TestDiskHold(t *testing.T) {
 	var h diskHold
 	most := spare - 512<<20 // room for whatever else writes to this disk meanwhile
 
-	release, ok := h.take(dir, most)
+	release, ok := h.take(diskSpace, dir, most)
 	require.True(t, ok)
-	_, ok = h.take(dir, 1<<30)
+	_, ok = h.take(diskSpace, dir, 1<<30)
 	require.False(t, ok, "the first upload's bytes are spoken for")
 	release()
-	release, ok = h.take(dir, 1<<20)
+	release, ok = h.take(diskSpace, dir, 1<<20)
 	require.True(t, ok)
 	release()
 	require.Zero(t, h.held)

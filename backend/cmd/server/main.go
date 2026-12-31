@@ -250,11 +250,11 @@ func run(ctx context.Context) error {
 		slog.Info(msg)
 	}
 
-	// Uploads are refused (503) while this directory cannot be written, and
-	// the admin panel says so; everything else runs. The check repeats on
-	// every upload, so fixing the directory needs no restart.
+	// Uploads are refused (503) while this directory cannot be written or its
+	// disk is almost full, and the admin panel says so; everything else runs. The check repeats on
+	// every upload, so fixing it needs no restart.
 	if err := server.CheckAttachmentDir(cfg.AttachmentDir); err != nil {
-		slog.Warn("ATTACHMENT_DIR is not writable: attachment uploads are disabled until it is fixed",
+		slog.Warn("attachment uploads are disabled until ATTACHMENT_DIR is fixed",
 			"dir", cfg.AttachmentDir, "error", err)
 	}
 
