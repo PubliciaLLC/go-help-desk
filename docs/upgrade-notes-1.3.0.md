@@ -26,6 +26,7 @@ The things to do or check, in order. The linked sections have the commands and t
 - [ ] Behind a reverse proxy, set `TRUSTED_PROXIES` to your proxies only; serve any `/.well-known/` files from the proxy. [Variable](#trusted_proxies-api-hardening), [paths](#what-a-12-install-sees-from-12)
 - [ ] Anything that reaches Postgres from another host stops working: the port is now published on `127.0.0.1` only.
 - [ ] Own Compose file or service definition: pass the server no extra arguments, add `stop_grace_period: 30s`, and make `ATTACHMENT_DIR` writable by 100:101. [Arguments](#the-server-refuses-command-line-arguments-it-does-not-know), [storage](#attachment-storage-check-attachment_dir)
+- [ ] Check the attachment disk has more than 1 GiB free (a tenth of a disk under 10 GiB): below that uploads stop. [Uploads](#uploads-are-limited-and-keep-free-disk-space)
 - [ ] Start with `docker compose up -d` and let the migrations finish; do not kill the server. [Upgrade steps](#upgrade-steps), [if interrupted](#if-an-upgrade-was-interrupted)
 
 ### After
@@ -1611,6 +1612,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 - **Migration `000071`** adds `users.theme` (`text NOT NULL DEFAULT 'device'`, with a CHECK for the three values). A constant default is a catalogue change: **no table is rewritten**, so it is quick and safe on a running instance. Its down migration drops the column; see *Rolling Back to 1.2.0*.
 
 ## Changed behaviour
+
+### Uploads Are Limited and Keep Free Disk Space
+
+A reporting account may upload 20 files an hour (staff are not limited), and any account two at a time; a script that uploads in parallel for one account slows to two. Uploads stop while less than 1 GiB is free on the attachment disk, or a tenth of a disk under 10 GiB, and administrators see why: **an instance whose disk is already below that loses uploads at the upgrade.** File names may no longer hold a zero-width space or a text-direction mark.
 
 ### Ticket Mail Is Retried for About a Day
 

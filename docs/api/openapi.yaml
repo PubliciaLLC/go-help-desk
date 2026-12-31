@@ -8884,7 +8884,8 @@ paths:
                       Whether uploads can be stored. Probed on every request (a
                       scratch file is written and removed in ATTACHMENT_DIR), so
                       it clears as soon as the directory is fixed. While
-                      writable is false, every upload route answers 503
+                      writable is false (the directory cannot be written, or the disk is almost
+                      full), every upload route answers 503
                       attachments_unavailable; downloads of stored files are not
                       affected.
                     properties:
@@ -9770,6 +9771,8 @@ paths:
         ticket_cc_attachments_enabled. A Closed ticket answers 404 not_found, the same as a bad link, where
         uploadAttachment answers 409. As there, a Resolved ticket past its reopen
         window answers 409 reopen_window_closed.
+        One ticket has two guest uploads in progress at once; ten more wait up to
+        30 seconds, then 429 rate_limited with Retry-After.
         The response is the attachment as the guest may read it: the eleven keys a
         reporting user gets, so no ticket_id and no reputation.
       tags: ['Guest']
@@ -9851,7 +9854,7 @@ paths:
         '503':
           description: |
             Uploads cannot be taken right now. Either the attachment directory
-            cannot be written to (attachments_unavailable), or the scanner is
+            cannot be written to or its disk is almost full (attachments_unavailable), or the scanner is
             unavailable and the scan policy is required, so the file is refused
             until the scanner returns (scanner_unavailable).
           headers:
@@ -9963,6 +9966,10 @@ paths:
         The ticket checks run before the body is read, so a 409 is answered before
         any 400, 413 or 415 about the file.
         The path id is a UUID or a tracking number.
+
+        A reporting account may upload 20 files an hour over all its tickets, and any
+        account has two uploads in progress at once (ten more wait up to 30 seconds).
+        Past either the answer is 429 rate_limited with Retry-After.
       tags: ['Attachments']
       x-ghd-handler: handleUploadAttachment
       security:
@@ -10044,7 +10051,7 @@ paths:
         '503':
           description: |
             Uploads cannot be taken right now: the attachment directory cannot be written to
-            (attachments_unavailable), or the scanner is unavailable and the scan policy is
+            or its disk is almost full (attachments_unavailable), or the scanner is unavailable and the scan policy is
             required (scanner_unavailable).
           headers:
             Retry-After:

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // CheckAttachmentDir reports why dir cannot take a new attachment, or nil.
@@ -31,7 +32,50 @@ func CheckAttachmentDir(dir string) error {
 			return err
 		}
 	}
+	if spaceLow(diskSpace(dir)) {
+		return errDiskLow
+	}
 	return nil
+}
+
+var errDiskLow = errors.New("the disk is almost full")
+
+// spaceFloor is the free space uploads leave alone: the database is often on
+// the same disk, and it stops when the disk is full.
+const spaceFloor = 1 << 30
+
+// spaceLow reports whether free is under the floor, or under a tenth of a
+// volume too small for that floor. total is 0 when the space is not known, and
+// that refuses nothing.
+func spaceLow(free, total uint64) bool {
+	return free < min(spaceFloor, total/10)
+}
+
+// diskHold counts the bytes that uploads in progress may still write, so uploads
+// that arrive together cannot each be promised the same free space. A file being
+// written is counted twice for a moment, which errs towards refusing.
+type diskHold struct {
+	mu   sync.Mutex
+	held uint64
+}
+
+// take sets n bytes aside on dir's disk, or reports false when that would leave
+// less than the floor. The caller releases what it took; release after a refusal
+// does nothing.
+func (h *diskHold) take(dir string, n int64) (release func(), ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	free, total := diskSpace(dir)
+	want := h.held + uint64(n)
+	if spaceLow(free-min(free, want), total) {
+		return func() {}, false
+	}
+	h.held = want
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.held -= uint64(n)
+	}, true
 }
 
 // probeWrite makes d if absent, then writes a byte into a scratch file there
