@@ -517,7 +517,8 @@ func isJPEGFrameHeader(m byte) bool {
 // covers login, signup and guest resend, not uploads. Five requests each
 // legitimately inside the budget still add up, so the budget has to be a
 // budget for the process, not for a request: four slots of at most
-// maxDecodedBytes each, so about 400 MB of decoded pixels at the worst, and
+// maxDecodedBytes each, so about 400 MB of decoded pixels at the worst, plus
+// what the encoders allocate, and
 // whoever takes a slot must stay inside its figure (see maxDecodedBytes).
 //
 // A package-level value rather than a field on Server, deliberately and
@@ -640,7 +641,44 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Before the body is read, so a refused file costs nothing; every attempt
+	// counts, stored or not.
+	charged := a.Role == user.RoleUser
+	if charged && acc.Persona == capability.CC {
+		// The router reads every copy as a requester (ticket_access.go), so
+		// only the account says whether this one is staff, who are not charged.
+		u, err := s.users.GetByID(r.Context(), a.UserID)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		charged = u.Role == user.RoleUser
+	}
+	if charged && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
+		return
+	}
+
 	s.storeUploadedAttachment(w, r, ticketID, actor, s.attachmentMaxBytes(r.Context()), 0, reopenDays)
+}
+
+const (
+	// uploadsPerHour is the most files one reporting account may upload in an
+	// hour, over all its tickets.
+	uploadsPerHour = 20
+
+	// One uploader's files in progress, the ones that may wait (their bodies
+	// unread), and for how long. Past that, 429.
+	uploadsAtOnce  = 2
+	uploadsWaiting = 10
+	uploadWait     = 30 * time.Second
+)
+
+// attachmentsUnavailable is the answer when a file cannot be stored, whoever
+// sends it. reason is safe to show: it names no path.
+func attachmentsUnavailable(w http.ResponseWriter, r *http.Request, reason string) {
+	slog.WarnContext(r.Context(), "attachment upload refused: storage is not usable", "reason", reason)
+	Error(w, http.StatusServiceUnavailable, "attachments_unavailable",
+		"attachments are temporarily unavailable: the server cannot store them ("+reason+"). Ask an administrator.")
 }
 
 // attachmentMaxBytes is the instance-wide per-file limit in bytes: the
@@ -687,10 +725,8 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	// otherwise be discovered after the file was parsed, scanned and hashed,
 	// as a 500 (#458). Probed on every attempt, so a fixed directory works
 	// on the next upload.
-	if problem := attachmentStorageProblem(s.cfg.AttachmentDir); problem != "" {
-		slog.WarnContext(r.Context(), "attachment upload refused: storage directory is not writable", "reason", problem)
-		Error(w, http.StatusServiceUnavailable, "attachments_unavailable",
-			"attachments are temporarily unavailable: the server cannot write to its attachment storage ("+problem+"). Ask an administrator.")
+	if problem := s.attachmentStorageProblem(); problem != "" {
+		attachmentsUnavailable(w, r, problem)
 		return
 	}
 
@@ -704,6 +740,34 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(transferTimeout(maxBytes))); err != nil {
 		slog.DebugContext(r.Context(), "could not extend the upload write deadline", "error", err)
 	}
+
+	// Before the body is read, so an upload that waits holds no file. It also
+	// keeps one account to half of imageWork's slots.
+	who := ticketID // a guest is its ticket
+	if actor.UserID != nil {
+		who = *actor.UserID
+	}
+	done, err := s.uploadTurns.take(r.Context(), who)
+	if errors.Is(err, errNoTurn) {
+		tooManyAttempts(w, uploadWait)
+		return
+	}
+	if err != nil {
+		return // the uploader hung up while waiting
+	}
+	defer done()
+
+	// Room for the whole body while it arrives; for what is stored, below.
+	size := maxBytes + 1<<20
+	if r.ContentLength > 0 && r.ContentLength < size {
+		size = r.ContentLength
+	}
+	release, ok := s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, size)
+	if !ok {
+		attachmentsUnavailable(w, r, errDiskLow.Error())
+		return
+	}
+	defer func() { release() }()
 
 	// Cap the body before parsing it, not after.
 	//
@@ -1059,6 +1123,13 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	// image this changes nothing; outside it, it is the difference.
 	if err := os.MkdirAll(subdir, 0o700); err != nil {
 		Error(w, http.StatusInternalServerError, "storage_error", "could not create storage directory")
+		return
+	}
+	// Asked again for the bytes to be stored: the disk may have filled since, and
+	// a wrapped or re-encoded file is not the size that arrived.
+	release()
+	if release, ok = s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, int64(len(data))); !ok {
+		attachmentsUnavailable(w, r, errDiskLow.Error())
 		return
 	}
 	diskPath := filepath.Join(subdir, storageID.String()+storedExt)
@@ -1835,6 +1906,9 @@ func shippedExt(ext string) bool {
 // none of them belongs in a filename, and a name that splits across two lines
 // in a log is exactly the problem.
 //
+// The zero-width joiner and non-joiner are left in: Persian names and many
+// emoji are spelt with them.
+//
 // The bidi set is the whole of it, not just U+202E. An override can be opened
 // with LRO or RLO and closed with PDF, and the isolates (U+2066-U+2069) do the
 // same job with different characters — leaving any one of them in means the
@@ -1844,6 +1918,8 @@ func deceptiveRune(r rune) bool {
 	case r < 0x20, r == 0x7F: // C0 and DEL
 		return true
 	case r >= 0x80 && r <= 0x9F: // C1
+		return true
+	case r == 0x200B, r == 0x200E, r == 0x200F, r == 0x061C: // zero-width space, LRM, RLM, ALM
 		return true
 	case r >= 0x202A && r <= 0x202E: // LRE, RLE, PDF, LRO, RLO
 		return true

@@ -3848,6 +3848,7 @@ Every rate limit counts in the database, in one table, `rate_limit_counters` (mi
 | authenticated writes and MCP calls, fully signed-in callers only | `actor:user:<user id>:session` (a browser session) and `actor:user:<user id>:machine` (every API key and OAuth connection of the account together) | `ACTOR_RATE_LIMIT_PER_MINUTE` a minute each (default 300, `0` off) |
 | `reporter_email`, and a staff follow-up of a guest ticket | `on-behalf:<staff user id>` | 40 an hour; a refused attempt is counted too, so the row reads 41 for the first refusal |
 | guest uploads | `guest-upload:<ticket id>` | `guest_attachment_uploads_per_hour` an hour |
+| uploads by a reporting account | `upload:<user id>` | 20 an hour over all its tickets, every attempt counted; staff are not charged |
 | refused guest uploads | `guest-refusal:<ticket id>` | 20 an hour |
 | guest link resend | `guest-resend:<ticket id>` | 1 per 5 minutes |
 | mail to one address from the public forms (signup, a new guest ticket, guest link resend) | `recipient-mail:signup:`, `recipient-mail:filing:`, `recipient-mail:resend:` + the address digest | 10 an hour for each form, counted apart; over it nothing is mailed and the answer does not change |
@@ -6273,7 +6274,7 @@ say "an upload".
   concurrency limit.** Rejected: a process-wide byte budget for uploads like
   `imageWork`. It is the right shape if memory becomes the problem, but it is a
   new behaviour (queued uploads) that the issue did not ask for; the upgrade
-  note states the cost instead.
+  note states the cost instead. (1.3.0 has since bounded uploads per account: two at once.)
 - **The image caps do not move.** Rejected: scaling them with the byte limit;
   they bound decoding, which the byte size never bounded.
 - **No check against clamd's limits; a grey hint on the page above 25 and a
@@ -7356,7 +7357,8 @@ which logs a warning, and again on every upload attempt and every
 `GET /admin/security-warnings` (`attachment_storage`). It is probed rather than
 remembered so that fixing the permissions recovers on the next request with no
 restart and no timer. While it fails, the staff, requester and guest upload
-routes answer 503 `attachments_unavailable` before reading the body, the admin
+routes answer 503 `attachments_unavailable` before reading the body (also while
+the disk is almost full), the admin
 banner says why, and downloads of files already stored keep working for as long
 as the directory is readable.
 
@@ -7852,6 +7854,18 @@ so they are not removed as dead weight:
   estimate knows. A limit on how many images are decoded at once bounds the
   process rather than the request. Neither bound depends on the per-file
   byte limit (`attachment_max_mb`, #673), and neither moves when it does.
+- **Uploads are bounded before the body is read.** A reporting account (role
+  user) may upload 20 files an hour over all its tickets, stored or not
+  (`429 rate_limited`). Any account, and a guest per ticket, has two uploads in
+  progress at once, whether from a browser or a key; ten more wait up to 30
+  seconds with their bodies unread, then `429` with `Retry-After`. Uploads stop
+  while less than 1 GiB is free on the attachment disk (a tenth of a disk
+  smaller than 10 GiB): `503 attachments_unavailable` and the administrator
+  banner. Each upload's bytes are set aside while it runs, and checked again
+  before the file is written. The space is read on Linux and macOS; where it
+  cannot be read nothing is refused. A file name may not hold a zero-width
+  space or a text-direction mark (U+200B, U+200E, U+200F, U+061C); the joiners
+  are allowed.
 - **Security headers** on every response: a content security policy, `nosniff`,
   `X-Frame-Options: DENY` and a referrer policy. The uploaded logo and the
   site icon's files are served with a stricter, sandboxed policy, so a file

@@ -400,3 +400,6 @@ func (s *Server) HoldListTurns(id uuid.UUID) {
 		}
 	}
 }
+
+// SetDiskSpaceForTest replaces what the upload path reads as free disk space.
+func (s *Server) SetDiskSpaceForTest(f func(dir string) (free, total uint64)) { s.diskSpace = f }
