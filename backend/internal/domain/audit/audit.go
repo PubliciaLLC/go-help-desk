@@ -455,6 +455,15 @@ var shownKeys = map[string]bool{
 	// setting names from a fixed list, joined into one string. Never a value,
 	// old or new.
 	"changedsettings": true,
+	// A CSV account import (#876). The confirm call's summary (users_imported)
+	// holds counts, the mode's name (credential_mode: "generated" or "none",
+	// never a password), and the ids of the accounts it created joined into one
+	// string (import_user_ids, as scopes is). The per-account entry (user_created)
+	// holds auth ("local" or "none") and import_id, the import it came from. The
+	// role counts are flattened: the view drops containers.
+	"importrows": true, "importcreated": true, "importexists": true, "importerrors": true,
+	"importreleased": true, "importroleuser": true, "importrolestaff": true, "importuserids": true,
+	"credentialmode": true, "importid": true, "auth": true,
 }
 
 // Redact returns copies of before/after showing only allow-listed keys
