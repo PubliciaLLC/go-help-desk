@@ -71,7 +71,7 @@ Out: the indexes, their definitions and the plans the team checks by hand, which
 12. The role decides which replies the reply arm may read. Staff and administrators read public replies and internal notes. A requester, and any viewer that is not staff or administrator, reads public replies only. A request cannot change this. The list door sets the flag from the viewer's kind (`Viewer.IsStaff`). A copy recipient's search reads public replies only. A requester listing copied tickets (`relation`) is a requester viewer, so the flag is off. A staff account, the only kind a reply-notes copy can be (an administrator always opens a ticket as an administrator, never as a copy), is refused `relation` and lists by its own scope, so no search reaches notes through a copy row. (src: backend/internal/server/doors.go#Server.ListTickets) (src: backend/internal/domain/viewer/viewer.go#Viewer.IsStaff) (src: backend/internal/domain/ticket/filter.go#Filter.AllowedForViewer) (src: backend/queries/tickets.sql:273) (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_OnlyAnInternalNoteMatches)
 13. A reply hit does not widen what the viewer may see. The reply arm applies the same visibility as the rest of the query. (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_ReplyHitDoesNotWidenVisibility)
 14. The reply arm looks at the newest 2,000 matching replies the viewer may see. The cap is applied after visibility, so a requester's own matches are not crowded out. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyCap) (src: backend/queries/tickets.sql:273) (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_CapIsAppliedToWhatTheViewerMaySee) > [!question] No test pins the value 2,000. The test uses a cap of one.
-15. A search that asks for replies runs its statement under a five-second limit. The limit covers the whole statement, including the group and scope reads that run before it. When the limit passes, the statement runs again without the reply arm, and the answer says so. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyTimeout) (src: backend/internal/database/ticketstore/ticketstore.go#Store.searchFilteredAt) (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_TimeLimitDropsTheReplyArm) (test: backend/internal/server/handler_tickets_reply_match_test.go#TestListTickets_NoReplyMatchWhenTheTimeLimitPassed)
+15. A search that asks for replies runs its statement under a five-second limit. The limit covers the whole statement, including the group and scope reads that run before it. When the limit passes, the statement runs again without the reply arm, and the answer says so. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyTimeout) (src: backend/internal/database/ticketstore/ticketstore.go#Store.searchFilteredAt) (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_TimeLimitDropsTheReplyArm) (test: backend/internal/server/handler_tickets_reply_match_test.go#TestListTickets_NoReplyMatchWhenTheTimeLimitPassed) Every list statement without the reply arm, the one that follows a dropped reply arm included, has its own five-second limit, with or without search text. Past it the request is `503 list_timeout`. The caller's own cancellation is not turned into that error. (src: backend/internal/database/ticketstore/ticketstore.go#Store.listFilteredAt) One account runs two lists at once from a browser session and one through keys and connected apps; up to 20 more of each wait at most 10 seconds, and past that the answer is the same `503`. REST and MCP share the turns.
 16. While the reply index is not ready, a search that asks for replies is answered from the ticket text only. The reply arm is skipped, not run as a scan, and the answer says that the index is building. A failed read of the readiness check is an error, not a fallback: the list fails with it. (src: backend/internal/database/ticketstore/ticketstore.go#Store.searchFilteredAt) (src: backend/queries/ticket_reply_search.sql:37) (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_SkippedWhilePreparing) (test: backend/internal/server/handler_tickets_reply_match_test.go#TestListTickets_NoReplyMatchWhileTheIndexIsBuilt)
 17. The reply index is built by the server in the background after the migrations, or by the command `prepare-reply-search` in the foreground. The batching, the lock, the index builds and their retries are in [[search-and-indexes#Rules]]. (src: backend/cmd/server/prepare_reply_search.go#prepareReplySearch) (src: backend/internal/database/replyindex/replyindex.go#Preparer.Run)
 18. A reply is searched on its first 50,000 characters. Words after that point are not found, and the excerpt comes from the same part. (src: backend/internal/database/migrations/000062_reply_search.up.sql:39) (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_ALongReplyIsSearchedOnItsFirst50000Characters)
@@ -107,16 +107,16 @@ sequenceDiagram
     C->>D: GET /tickets?q=...&search_replies=true
     D->>S: ListFilteredWithMeta(filter)
     alt q has no words, or replies not asked
-        S->>DB: list with no reply arm (with q empty, no search clause at all)
+        S->>DB: list with no reply arm (with q empty, no search clause at all), 5 s limit
     else replies asked and words present
         S->>DB: ReplySearchReady?
         alt index not ready
-            S->>DB: list without reply arm
+            S->>DB: list without reply arm (5 s limit)
             S-->>D: Searched=false, IndexBuilding=true
         else index ready
             S->>DB: list with reply arm (5 s limit)
             alt limit passed
-                S->>DB: list again without reply arm
+                S->>DB: list again without reply arm (5 s limit)
                 S-->>D: Searched=false
             else
                 S-->>D: Searched=true
@@ -127,7 +127,7 @@ sequenceDiagram
     D-->>C: 200 bare array; headers only when there is something to say
 ```
 
-Caption: the store's path through a search that asks for replies. The reply arm is skipped while the index is building and dropped when the time limit passes. (src: backend/internal/database/ticketstore/ticketstore.go#Store.searchFilteredAt) (src: backend/internal/server/doors.go#Server.ListTickets)
+Caption: the store's path through a search that asks for replies. The reply arm is skipped while the index is building and dropped when the time limit passes. A list statement without the reply arm that passes its own limit ends in `503 list_timeout`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.searchFilteredAt) (src: backend/internal/server/doors.go#Server.ListTickets)
 
 ## Interfaces
 
@@ -168,7 +168,7 @@ DESIGN.md names both values; a test pins `true` (rule 19). (spec: DESIGN.md, sec
 
 ## Configuration
 
-No settings key and no environment variable applies to search. The reply cap (2,000), the time limit (five seconds), the token limits (10 and 64 characters) and the excerpt length (300 characters) are constants in the code. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyCap) (src: backend/internal/domain/ticket/reply_match.go#MaxSnippetRunes)
+No settings key and no environment variable applies to search. The reply cap (2,000), the time limits (five seconds each), the lists one account runs at once (two, and one for keys and connected apps), the token limits (10 and 64 characters) and the excerpt length (300 characters) are constants in the code. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyCap) (src: backend/internal/domain/ticket/reply_match.go#MaxSnippetRunes)
 
 ## Events and audit
 
@@ -178,7 +178,7 @@ No event and no audit entry. A search only reads.
 
 - The viewer's role decides whether internal notes are searched and whether an excerpt may show them. The request cannot change it. The query applies the same test a second time when it builds an excerpt. (src: backend/internal/server/doors.go#Server.ListTickets) (src: backend/internal/domain/viewer/viewer.go#Viewer.IsStaff) (src: backend/queries/ticket_reply_search.sql:1)
 - A search cannot reveal a ticket that the viewer cannot see, because the visibility clause applies to every arm. (test: backend/internal/database/ticketstore_reply_search_test.go#TestReplySearch_ScopedStaffFindsExactlyWhatTheirScopeAdmits)
-- The cost of a search is bounded by the token limit, the reply cap and the five-second limit, so one request cannot run without end. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyTimeout)
+- The cost of a search is bounded by the token limit, the reply cap and the five-second limits, so one request cannot run without end, and the turns keep one account from holding the whole connection pool. (src: backend/internal/database/ticketstore/ticketstore.go#DefaultReplyTimeout)
 - The text is passed as a bound parameter, so it cannot change the SQL. (src: backend/queries/tickets.sql:273)
 
 ## Tests that pin it

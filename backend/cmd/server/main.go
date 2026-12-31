@@ -117,6 +117,13 @@ func main() {
 		}
 		os.Exit(exit)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "saml-signing-off" {
+		if err := samlSigningOff(context.Background(), os.Stdout); err != nil {
+			slog.Error("saml-signing-off", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "unlock" {
 		var email string
 		if len(os.Args) > 2 {
@@ -250,11 +257,11 @@ func run(ctx context.Context) error {
 		slog.Info(msg)
 	}
 
-	// Uploads are refused (503) while this directory cannot be written, and
-	// the admin panel says so; everything else runs. The check repeats on
-	// every upload, so fixing the directory needs no restart.
+	// Uploads are refused (503) while this directory cannot be written or its
+	// disk is almost full, and the admin panel says so; everything else runs. The check repeats on
+	// every upload, so fixing it needs no restart.
 	if err := server.CheckAttachmentDir(cfg.AttachmentDir); err != nil {
-		slog.Warn("ATTACHMENT_DIR is not writable: attachment uploads are disabled until it is fixed",
+		slog.Warn("attachment uploads are disabled until ATTACHMENT_DIR is fixed",
 			"dir", cfg.AttachmentDir, "error", err)
 	}
 
@@ -668,34 +675,22 @@ func run(ctx context.Context) error {
 	// searches skip replies and the page says so.
 	go replyindex.New(sqlDB, slog.Default()).Run(sweepCtx)
 	go tick(sweepCtx, time.Hour, func() {
-		// First, so a failing session sweep below (which returns)
-		// cannot starve it. SAML's metadata refresh, then OIDC's retry
+		// SAML's metadata refresh, then OIDC's retry
 		// while its provider is not loaded. Each bounded by its fetch
 		// timeout.
 		srv.RefreshSSO(sweepCtx)
-		// Before the session sweep, whose failure ends the run:
-		// a closed ticket collects a guest token per mail sent on it
+		// A closed ticket collects a guest token per mail sent on it
 		// and nothing else deletes the expired ones (#625).
 		if n, err := ticketSvc.SweepExpiredGuestTokens(sweepCtx); err != nil {
 			slog.WarnContext(sweepCtx, "sweeping expired guest tokens failed", "error", err)
 		} else if n > 0 {
 			slog.InfoContext(sweepCtx, "swept expired guest tokens", "count", n)
 		}
-		// Also before the session sweep, for the same reason: its failure
-		// ends the run.
 		sweepIdempotencyKeys(sweepCtx, slog.Default(), ticketSvc.SweepExpiredIdempotencyKeys)
 		if n, err := regStore.DeleteExpired(sweepCtx); err != nil {
 			slog.WarnContext(sweepCtx, "sweeping expired pending registrations failed", "error", err)
 		} else if n > 0 {
 			slog.InfoContext(sweepCtx, "swept expired pending registrations", "count", n)
-		}
-		n, err := sessionStore.DeleteExpired(sweepCtx)
-		if err != nil {
-			slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "error", err)
-			return
-		}
-		if n > 0 {
-			slog.InfoContext(sweepCtx, "swept expired sessions", "count", n)
 		}
 	})
 
@@ -762,9 +757,20 @@ func run(ctx context.Context) error {
 		}
 	})
 
+	// Expired sessions. Every five minutes for the same reason: a sign-in that was
+	// started and left is a row with ten minutes to live, and anyone can make one.
+	go tick(sweepCtx, 5*time.Minute, func() {
+		n, err := sessionStore.DeleteExpired(sweepCtx)
+		if err != nil {
+			slog.WarnContext(sweepCtx, "sweeping expired sessions failed", "removed", n, "error", err)
+		} else if n > 0 {
+			slog.InfoContext(sweepCtx, "swept expired sessions", "count", n)
+		}
+	})
+
 	// Expired MCP connection rows: requests, tokens, connections, clients. Its
-	// own goroutine, like the rate-limit sweep above and unlike the session
-	// ticker, whose `continue` can starve what comes after it. Expiry is
+	// own goroutine, like the rate-limit sweep above and the session
+	// sweep. Expiry is
 	// enforced when a row is read, so this is housekeeping.
 	go runConnectionCleanup(sweepCtx, slog.Default(), connectionCleanupEvery, connectionCleanupTimeout, connectionSvc)
 

@@ -418,9 +418,9 @@ func TestRender_ValuesAreNotParsed(t *testing.T) {
 
 func TestSampleVars_AreSafeToMail(t *testing.T) {
 	v := SampleVars(mustDef(t, "password_reset"), "https://help.example.com/", "GHD")
-	require.Equal(t, "https://help.example.com/reset-password?token=sample-not-a-real-link", v["ResetURL"])
+	require.Equal(t, "https://help.example.com/reset-password#token=sample-not-a-real-link", v["ResetURL"])
 	v = SampleVars(mustDef(t, "email_verification"), "https://help.example.com", "GHD")
-	require.Equal(t, "https://help.example.com/verify-email?token=sample-not-a-real-link", v["VerifyURL"])
+	require.Equal(t, "https://help.example.com/verify-email#token=sample-not-a-real-link", v["VerifyURL"])
 	v = SampleVars(mustDef(t, "ticket_created"), "https://help.example.com", "ACME")
 	require.Equal(t, "https://help.example.com/tickets/00000000-0000-0000-0000-000000000000", v["TicketURL"])
 	require.Regexp(t, `^ACME-\d{4}-000042$`, v["TrackingNumber"])

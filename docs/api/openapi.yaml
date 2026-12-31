@@ -408,8 +408,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [configured, live, metadata_url, metadata_xml, cert_pem, cert_not_after, cert_generated, sp_metadata_url, sp_acs_url]
+                required: [configured, live, metadata_url, metadata_xml, cert_pem, cert_not_after, cert_generated, sp_metadata_url, sp_acs_url, idp_requires_signed]
                 properties:
+                  idp_requires_signed:
+                    type: boolean
+                    description: >-
+                      True when requests are signed and an administrator's confirmation that
+                      the identity provider refuses unsigned ones covers the provider as
+                      loaded now.
                   configured:
                     type: boolean
                     description: >-
@@ -523,6 +529,12 @@ paths:
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
         again, gives it a new one.
 
+        idp_requires_signed records (true) or withdraws (false) the administrator's
+        confirmation that the identity provider refuses unsigned requests. It is
+        sent on its own, is refused with 409 saml_requests_unsigned while requests
+        are not signed, is audited, and stops counting when the provider's entity
+        ID or sign-on addresses, or this server's entity ID, change.
+
         A change to a security setting is recorded in the audit log by setting name only,
         never its value (`security_settings_changed`).
       tags: ['Admin: Single sign-on']
@@ -563,6 +575,11 @@ paths:
                     true generates a new certificate and key and replaces the stored pair, whether it was
                     generated or uploaded, then reloads SAML. false or omitted does nothing. Refused with
                     invalid_cert_key together with cert_pem or key_pem.
+                idp_requires_signed:
+                  type: boolean
+                  description: >-
+                    Records or withdraws the confirmation that the identity provider requires
+                    signed requests. Refused with bad_request together with any other field.
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -593,7 +610,9 @@ paths:
             metadata, has no IDPSSODescriptor, or has no signing certificate
             that parses as X.509, or the metadata_url the request sends could not
             be loaded (a fixed message; nothing is stored). saml_metadata_too_large:
-            metadata_xml is over 262144 bytes.
+            metadata_xml is over 262144 bytes. Also bad_request: idp_requires_signed
+            sent with another field. invalid_cert_key also covers a pair that cannot
+            sign requests (not RSA) while signing is on.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -612,6 +631,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            saml_requests_unsigned: idp_requires_signed true while sign-in requests are not signed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -1792,10 +1817,20 @@ paths:
       x-ghd-handler: handleLookupVerification
       security: []
       parameters:
+        - name: X-Verification-Token
+          in: header
+          required: false
+          description: >-
+            The verification token from the email link. Send it here, which keeps it out of access
+            logs. Required unless the deprecated token parameter is sent.
+          schema:
+            type: string
+            pattern: '^([0-9A-Fa-f]{64}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$'
         - name: token
           in: query
-          required: true
-          description: The verification token from the email link.
+          required: false
+          deprecated: true
+          description: The verification token, read only when the header is absent.
           schema:
             type: string
             pattern: '^([0-9A-Fa-f]{64}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$'
@@ -6243,6 +6278,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          description: >-
+            `list_timeout`: a list statement passed its five-second limit, or the account already
+            has as many lists running as it may and no turn came free. Narrow the search or the
+            filters, or send fewer lists at once. Sent as application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       operationId: createTicket
       summary: Open a new ticket.
@@ -8597,8 +8641,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset, secrets_at_rest]
+                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset, secrets_at_rest, saml_requests_unsigned, saml_signed_unconfirmed]
                 properties:
+                  saml_requests_unsigned:
+                    type: boolean
+                    description: >-
+                      True while SAML is loaded and its sign-in requests are not signed.
+                      SAML cannot then be used to confirm who somebody is.
+                  saml_signed_unconfirmed:
+                    type: boolean
+                    description: >-
+                      True while sign-in requests are signed and no administrator has
+                      confirmed that the identity provider refuses unsigned ones. SAML
+                      cannot be used to confirm who somebody is until then.
                   mcp_connections_need_https:
                     type: boolean
                     description: >-
@@ -8905,7 +8960,8 @@ paths:
                       Whether uploads can be stored. Probed on every request (a
                       scratch file is written and removed in ATTACHMENT_DIR), so
                       it clears as soon as the directory is fixed. While
-                      writable is false, every upload route answers 503
+                      writable is false (the directory cannot be written, or the disk is almost
+                      full), every upload route answers 503
                       attachments_unavailable; downloads of stored files are not
                       affected.
                     properties:
@@ -9131,6 +9187,8 @@ paths:
           invalid_infected_handling, invalid_mismatch_handling,
           invalid_reputation_refresh). Before v1.3.0, null and a non-string were
           refused with bad_request for some of these.
+        - saml_sign_requests is a boolean and a step-up key. Once true it stays
+          true: false is refused with 409 saml_signing_stays_on.
         - saml_mfa_profile takes none, standard, entra or entra-pki-only, and
           nothing else: null, a non-string, an empty string and any other string are
           refused with invalid_saml_mfa_profile. It is a step-up key, and a machine
@@ -9285,7 +9343,7 @@ paths:
           SAML configuration while saml_enabled is on says so too.
         The step-up keys (decide who may sign in or how, what the instance accepts and keeps, or
         send data to a place the caller chooses): saml_enabled, saml_metadata_url, saml_metadata_xml, saml_cert_pem, saml_key_pem,
-        saml_mfa_profile,
+        saml_mfa_profile, saml_sign_requests,
         oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret,
         oidc_redirect_url, oidc_mfa_profile, mfa_enabled, mfa_enforced_roles, passkey_required_roles,
         allowed_email_domains, self_signup_enabled, open_registration_enabled,
@@ -9364,6 +9422,13 @@ paths:
             body names a step-up setting and the session's last proof of identity is more than
             15 minutes old ("Confirm it's you to continue."); prove it again with POST
             /me/reauth and repeat the request. Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            saml_signing_stays_on: saml_sign_requests false while it is on. Nothing was written.
           content:
             application/json:
               schema:
@@ -9791,6 +9856,8 @@ paths:
         ticket_cc_attachments_enabled. A Closed ticket answers 404 not_found, the same as a bad link, where
         uploadAttachment answers 409. As there, a Resolved ticket past its reopen
         window answers 409 reopen_window_closed.
+        One ticket has two guest uploads in progress at once; ten more wait up to
+        30 seconds, then 429 rate_limited with Retry-After.
         The response is the attachment as the guest may read it: the eleven keys a
         reporting user gets, so no ticket_id and no reputation.
       tags: ['Guest']
@@ -9872,7 +9939,7 @@ paths:
         '503':
           description: |
             Uploads cannot be taken right now. Either the attachment directory
-            cannot be written to (attachments_unavailable), or the scanner is
+            cannot be written to or its disk is almost full (attachments_unavailable), or the scanner is
             unavailable and the scan policy is required, so the file is refused
             until the scanner returns (scanner_unavailable).
           headers:
@@ -9984,6 +10051,10 @@ paths:
         The ticket checks run before the body is read, so a 409 is answered before
         any 400, 413 or 415 about the file.
         The path id is a UUID or a tracking number.
+
+        A reporting account may upload 20 files an hour over all its tickets, and any
+        account has two uploads in progress at once (ten more wait up to 30 seconds).
+        Past either the answer is 429 rate_limited with Retry-After.
       tags: ['Attachments']
       x-ghd-handler: handleUploadAttachment
       security:
@@ -10056,6 +10127,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '500':
           description: The upload could not be read, stored on disk, or recorded (read_error, storage_error, db_error), or the scanner address or policy setting (attachment_scan_address, attachment_scan_policy) could not be read (internal_error); nothing is stored.
           content:
@@ -10065,7 +10138,7 @@ paths:
         '503':
           description: |
             Uploads cannot be taken right now: the attachment directory cannot be written to
-            (attachments_unavailable), or the scanner is unavailable and the scan policy is
+            or its disk is almost full (attachments_unavailable), or the scanner is unavailable and the scan policy is
             required (scanner_unavailable).
           headers:
             Retry-After:
@@ -16266,7 +16339,9 @@ components:
                 answer is another administrator or the server console). Absent for an API
                 key, which has nothing to prove. sso is listed only where an SSO sign-in
                 would be accepted for the account (the provider is up; with saml_enabled on,
-                a role other than administrator may use SAML and not OIDC).
+                a role other than administrator may use SAML and not OIDC). SAML counts
+                only while sign-in requests are signed and an administrator has confirmed
+                that the identity provider requires it.
             reauth_sso:
               type: string
               enum: [oidc, saml]
@@ -17625,6 +17700,11 @@ components:
           type: string
           writeOnly: true
           description: SAML private key, PEM. Write-only.
+        saml_sign_requests:
+          type: boolean
+          description: >-
+            Whether SAML sign-in requests are signed (RSA-SHA256; the key must be RSA).
+            Once on it stays on: false is refused with 409 saml_signing_stays_on.
         saml_mfa_profile:
           type: string
           enum: [none, standard, entra, entra-pki-only]

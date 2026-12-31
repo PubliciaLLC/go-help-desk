@@ -332,6 +332,19 @@ type Server struct {
 	// ccReplyLimiter). A refused reply is not stored.
 	requesterReplyLimiter *ratelimit.Limiter
 
+	// uploadLimiter bounds the files one reporting account may upload in an hour
+	// (uploadsPerHour). Staff are not charged it.
+	uploadLimiter *ratelimit.Limiter
+
+	// uploadTurns holds one uploader to uploadsAtOnce files at once, from before
+	// the body is read until it is stored.
+	uploadTurns *turns
+
+	// diskHold is the disk space the uploads in progress may still take.
+	diskHold diskHold
+	// diskSpace reads the free space behind that and behind the storage probe.
+	diskSpace spaceFunc
+
 	// onBehalfMailLimiter caps how many times one member of staff can use
 	// reporter_email in an hour (#290, #444): each one may mail a stranger the
 	// "we have received your ticket" message with a link, and each answers
@@ -361,6 +374,10 @@ type Server struct {
 	// then answer 404, the manifest and the shell use the built-in icon, and
 	// an administrator's write is refused.
 	siteIcons siteicon.Store
+	// recipientMailLimiter caps the mail the public forms (signup, a guest's new
+	// ticket, a guest link resend) send to one address, whoever asks.
+	recipientMailLimiter *ratelimit.Limiter
+
 	// templateTestLimiter caps template test sends per administrator
 	// (templateTestsPerWindow in templateTestWindow).
 	templateTestLimiter *ratelimit.Limiter
@@ -399,6 +416,12 @@ type Server struct {
 	// actorLimiter is the per-account write budget (ACTOR_RATE_LIMIT_PER_MINUTE,
 	// 0 off), spent by authmw.ActorLimit in buildRouter and ProtectMCP.
 	actorLimiter *ratelimit.Limiter
+
+	// listTurns holds one account's browser to listsPerAccount ticket lists at
+	// once, and machineListTurns what acts for the account, over REST and MCP, to
+	// machineListsPerAccount. In memory and per process: they protect this
+	// process's database connections, and are not counts.
+	listTurns, machineListTurns *turns
 
 	// ticketLookups is what wireTicketLookups gives the ticket service. See
 	// WithTicketLookups.
@@ -683,6 +706,7 @@ func New(
 ) *Server {
 	s := &Server{
 		cfg:              cfg,
+		diskSpace:        diskSpace,
 		sessions:         sessionStore,
 		users:            users,
 		tickets:          tickets,
@@ -761,6 +785,7 @@ func New(
 	s.ccReplyLimiter = ratelimit.New(s.rateStore, "cc-reply", ccReplyPerHour, time.Hour)
 	s.guestReplyLimiter = ratelimit.New(s.rateStore, "guest-reply", guestReplyPerHour, time.Hour)
 	s.requesterReplyLimiter = ratelimit.New(s.rateStore, "requester-reply", requesterReplyPerHour, time.Hour)
+	s.uploadLimiter = ratelimit.New(s.rateStore, "upload", uploadsPerHour, time.Hour)
 	// Keyed by ticket, with the figure read from the setting on each use
 	// (TakeWithLimit): the constructor's limit is not consulted.
 	s.guestUploadLimiter = ratelimit.New(s.rateStore, "guest-upload", 1, time.Hour)
@@ -772,6 +797,12 @@ func New(
 	s.onBehalfMailLimiter = ratelimit.New(s.rateStore, "on-behalf", onBehalfMailPerHour, time.Hour)
 	// The same shape and the same reasoning (#451).
 	s.passwordResetLimiter = ratelimit.New(s.rateStore, "password-reset", 1, 5*time.Minute)
+	s.recipientMailLimiter = ratelimit.New(s.rateStore, "recipient-mail", recipientMailPerHour, time.Hour)
+	if s.registration != nil {
+		s.registration.SetMailBudget(func(ctx context.Context, email string) (bool, error) {
+			return s.recipientMailLimiter.Allow(ctx, recipientMailKey("signup", email))
+		})
+	}
 	s.templateTestLimiter = ratelimit.New(s.rateStore, "template-test", templateTestsPerWindow, templateTestWindow)
 	// One budget per account: key "user:<id>", so the store key is
 	// "actor:user:<id>". A limit of 0 allows everything without a store call.
@@ -785,6 +816,9 @@ func New(
 	if s.tickets != nil {
 		s.wireTicketLookups()
 	}
+	s.listTurns = newTurns(listsPerAccount, listsWaiting, listWait)
+	s.machineListTurns = newTurns(machineListsPerAccount, listsWaiting, listWait)
+	s.uploadTurns = newTurns(uploadsAtOnce, uploadsWaiting, uploadWait)
 	s.origin = newOriginGuard(cfg.BaseURL)
 	s.buildOAuthLimiters()
 	s.router = s.buildRouter()
@@ -1502,13 +1536,14 @@ func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings, load s
 		return false, nil, true, nil
 	}
 	mw, buildErr := auth.NewSAMLMiddleware(ctx, auth.SAMLConfig{
-		BaseURL:     s.cfg.BaseURL,
-		MetadataURL: c.MetadataURL,
-		MetadataXML: []byte(c.MetadataXML),
-		CertPEM:     []byte(c.CertPEM),
-		KeyPEM:      []byte(c.KeyPEM),
-		HTTPSOnly:   load == samlLoadRefreshed,
-		HTTPClient:  s.samlMetadataClient,
+		BaseURL:      s.cfg.BaseURL,
+		MetadataURL:  c.MetadataURL,
+		MetadataXML:  []byte(c.MetadataXML),
+		CertPEM:      []byte(c.CertPEM),
+		KeyPEM:       []byte(c.KeyPEM),
+		SignRequests: c.SignRequests,
+		HTTPSOnly:    load == samlLoadRefreshed,
+		HTTPClient:   s.samlMetadataClient,
 	})
 	if buildErr != nil {
 		return false, nil, false, buildErr
@@ -1693,7 +1728,7 @@ func (s *Server) samlMetadataRefreshWarning(ctx context.Context) *samlRefreshSta
 		}
 		return st
 	}
-	c := s.storedSAMLSettings(ctx)
+	c, _ := s.storedSAMLSettings(ctx) // only the metadata fields are read
 	if c.MetadataURL != "" && c.MetadataXML == "" {
 		if u, err := url.Parse(c.MetadataURL); err != nil || u.Scheme != "https" {
 			return &samlRefreshStatus{Problem: samlRefreshHTTPURL}

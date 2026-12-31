@@ -14,11 +14,21 @@ import (
 )
 
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
-DELETE FROM sessions WHERE expires_at <= clock_timestamp()
+DELETE FROM sessions
+WHERE expires_at <= clock_timestamp()
+  AND id IN (
+    SELECT id FROM sessions
+    WHERE expires_at <= clock_timestamp()
+    ORDER BY expires_at
+    LIMIT $1::int
+)
 `
 
-func (q *Queries) DeleteExpiredSessions(ctx context.Context) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteExpiredSessions)
+// Up to batch rows, called in a loop, as DeleteExpiredRateLimits is and for the
+// same reasons, the repeated expiry test included: a session saved again while
+// this statement waits for its row is live and must stay.
+func (q *Queries) DeleteExpiredSessions(ctx context.Context, batch int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredSessions, batch)
 	if err != nil {
 		return 0, err
 	}

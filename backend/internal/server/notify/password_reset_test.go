@@ -71,7 +71,7 @@ func TestSendPasswordResetEmail_LinkComesFromConfigNotTheRequest(t *testing.T) {
 			require.NoError(t, d.SendPasswordResetEmail(context.Background(), "user@example.com", "the-secret-token", base))
 
 			raw := strings.ReplaceAll(<-received, "=\r\n", "")
-			require.Contains(t, raw, base+"/reset-password?token=3Dthe-secret-token")
+			require.Contains(t, raw, base+"/reset-password#token=3Dthe-secret-token")
 			require.Contains(t, raw, "To: <user@example.com>")
 			require.Contains(t, raw, "30 minutes", "the mail says how long the link lasts")
 			require.NotContains(t, raw, "127.0.0.1")

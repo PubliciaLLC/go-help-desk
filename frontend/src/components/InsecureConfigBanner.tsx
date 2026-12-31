@@ -255,9 +255,9 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       title: 'Attachment uploads are disabled',
     }, (
       <p className="mt-1">
-        The server cannot write to its attachment directory ({storage.problem}). Uploads are refused until{' '}
-        <code className={CODE}>ATTACHMENT_DIR</code> exists and the
-        server can write to it. Existing attachments can still be downloaded. No restart is needed once it is fixed.
+        The server cannot store new attachments: {storage.problem}. Uploads are refused until{' '}
+        <code className={CODE}>ATTACHMENT_DIR</code> exists, the server can write to it and its disk has at
+        least 1 GiB free (a tenth of a disk smaller than 10 GiB). Existing attachments can still be downloaded. No restart is needed once it is fixed.
       </p>
     ))
   }
@@ -461,6 +461,42 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
         </a>{' '}
         to fix it, or turn off &quot;Require SAML for staff and users&quot; there. This goes away by itself once SAML
         is loaded or the switch is off.
+      </p>
+    ))
+  }
+  if (data?.saml_requests_unsigned) {
+    explain({
+      id: 'saml-requests-unsigned',
+      severity: 'failure',
+      signature: '',
+      title: 'SAML is insecure: sign-in requests are not signed',
+    }, (
+      <p className="mt-1">
+        Your identity provider cannot check that a sign-in request came from this server unchanged, so SAML cannot be
+        used to confirm it&apos;s you. Give the provider this server&apos;s certificate, then turn on &quot;Sign sign-in
+        requests&quot; under{' '}
+        <a className="font-medium underline" href="/admin/settings/authentication">
+          System → Authentication → SAML
+        </a>
+        , then have the provider refuse unsigned requests and confirm that on the same page. The upgrade notes have
+        the steps.
+      </p>
+    ))
+  }
+  if (data?.saml_signed_unconfirmed) {
+    explain({
+      id: 'saml-signed-unconfirmed',
+      severity: 'failure',
+      signature: '',
+      title: 'SAML is insecure: confirm that your identity provider requires signed requests',
+    }, (
+      <p className="mt-1">
+        Until then SAML cannot be used to confirm it&apos;s you. Set your identity provider to refuse unsigned sign-in
+        requests, then confirm it under{' '}
+        <a className="font-medium underline" href="/admin/settings/authentication">
+          System → Authentication → SAML
+        </a>
+        .
       </p>
     ))
   }

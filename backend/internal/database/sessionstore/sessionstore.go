@@ -315,10 +315,25 @@ func (s *Store) EndForUser(ctx context.Context, userID uuid.UUID) error {
 	return nil
 }
 
-// DeleteExpired removes rows past their expiry. Sessions are already refused
-// on read, so this is housekeeping rather than a security control.
+// SweepBatch is how many expired rows one DELETE removes. See DeleteExpired.
+const SweepBatch = 5000
+
+// DeleteExpired removes rows past their expiry, SweepBatch at a time. Sessions
+// are already refused on read, so this is housekeeping; what it bounds is the
+// size of the table, since anyone can make a ten-minute row by starting a
+// single sign-on. A failure returns what was removed so far with the error.
 func (s *Store) DeleteExpired(ctx context.Context) (int64, error) {
-	return s.q.DeleteExpiredSessions(ctx)
+	var total int64
+	for {
+		n, err := s.q.DeleteExpiredSessions(ctx, SweepBatch)
+		total += n
+		if err != nil {
+			return total, fmt.Errorf("sweeping expired sessions: %w", err)
+		}
+		if n < SweepBatch {
+			return total, nil
+		}
+	}
 }
 
 // SpendSAMLHandover records that the SAML library's hand-over cookie has been

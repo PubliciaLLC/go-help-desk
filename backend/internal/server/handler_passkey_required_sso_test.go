@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewjam/saml"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -186,14 +189,45 @@ func samlCompleteWith(t *testing.T, h *harness, idp *fakeIdP, email string, attr
 	return res
 }
 
+// confirmedSAMLIdPFor is SAML fully set up: signed requests, and an
+// administrator's word that the provider requires them.
+func confirmedSAMLIdPFor(t *testing.T, h *harness) *fakeIdP {
+	t.Helper()
+	idp := samlIdPFor(t, h)
+	res, body := adminSession(t, h).send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{"idp_requires_signed": true})
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "%s", body)
+	return idp
+}
+
+// samlIdPFor is a new install before that: signed requests, RSA pair.
 func samlIdPFor(t *testing.T, h *harness) *fakeIdP {
+	t.Helper()
+	pair, err := rsaSPPair()
+	require.NoError(t, err)
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeySAMLSignRequests, true))
+	return samlIdPWith(t, h, pair[0], pair[1])
+}
+
+// unsignedSAMLIdPFor is an upgraded install: signing off, and an ECDSA pair.
+func unsignedSAMLIdPFor(t *testing.T, h *harness) *fakeIdP {
+	t.Helper()
+	return samlIdPWith(t, h, validSAMLCert, validSAMLKey)
+}
+
+func samlIdPWith(t *testing.T, h *harness, certPEM, keyPEM string) *fakeIdP {
 	t.Helper()
 	ctx := context.Background()
 	idp := newFakeIdP(t, h.cfgBaseURL()+"/api/v1/auth/saml/acs")
-	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, idp.srv.URL, validSAMLCert, validSAMLKey))
+	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, idp.srv.URL, certPEM, keyPEM))
 	h.srv.InitSAML(ctx)
 	return idp
 }
+
+// rsaSPPair is one pair for the package: an RSA key is slow to make.
+var rsaSPPair = sync.OnceValues(func() (pair [2]string, err error) {
+	pair[0], pair[1], err = auth.GenerateSPCertificate("localhost", time.Now())
+	return pair, err
+})
 
 func appCookies(res *http.Response) []*http.Cookie {
 	var out []*http.Cookie
