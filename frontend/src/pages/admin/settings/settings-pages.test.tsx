@@ -444,7 +444,7 @@ const FULL_DUMP: Record<string, unknown> = {
   ticket_cc_max_per_ticket: 10, ticket_cc_new_per_address_per_day: 10,
   attachment_infected_handling: 'reject', attachment_mismatch_handling: 'reject', attachment_reputation_refresh: 'never',
   attachment_scan_address: '', attachment_scan_policy: 'auto', closed_reopen_policy: 'any', oidc_mfa_profile: 'any',
-  reopen_target_status_name: '', saml_mfa_profile: 'any', site_name: 'Help', site_short_name: 'HD', ticket_prefix: 'GHD',
+  reopen_target_status_name: '', saml_mfa_profile: 'any', saml_auth_time_attribute: '', site_name: 'Help', site_short_name: 'HD', ticket_prefix: 'GHD',
   staff_email_assigned_override: 'user', staff_email_activity_override: 'user', staff_email_group_override: 'user',
   staff_email_sla_override: 'user',
   attachment_reputation_virustotal_key_set: false, attachment_reputation_metadefender_key_set: false,

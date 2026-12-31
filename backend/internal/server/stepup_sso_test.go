@@ -18,6 +18,7 @@ import (
 	"github.com/crewjam/saml"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
@@ -652,4 +653,64 @@ func TestOIDCReauth_RefusedBeforeAnythingIsProvisioned(t *testing.T) {
 	require.Equal(t, "/login?error=reauth_not_proved", res.Header.Get("Location"))
 	_, provisioned := findUser(t, oh.harness, "newcomer@sso.test")
 	require.False(t, provisioned)
+}
+
+// authTimeMaker is the library's assertion maker with an auth_time attribute, as
+// Keycloak's User Session Note mapper writes it.
+type authTimeMaker struct{ at time.Time }
+
+func (m authTimeMaker) MakeAssertion(req *saml.IdpAuthnRequest, s *saml.Session) error {
+	if err := (saml.DefaultAssertionMaker{}).MakeAssertion(req, s); err != nil {
+		return err
+	}
+	req.Assertion.AttributeStatements = append(req.Assertion.AttributeStatements, saml.AttributeStatement{
+		Attributes: []saml.Attribute{{
+			FriendlyName: "auth_time", Name: "auth_time", NameFormat: "urn:oasis:names:tc:SAML:2.0:attrname-format:basic",
+			Values: []saml.AttributeValue{{Type: "xs:string", Value: fmt.Sprint(m.at.Unix())}},
+		}},
+	})
+	return nil
+}
+
+// The named attribute's time becomes the proof; without a name it is ignored.
+// Naming, changing or clearing it needs a proof of its own.
+func TestSAMLReauth_SignInTimeAttribute(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	idp := confirmedSAMLIdPFor(t, h)
+	fresh := time.Now().Add(-30 * time.Second)
+	confirm := func(attr time.Time) *http.Response {
+		idp.idp.AssertionMaker = authTimeMaker{attr}
+		_, res := samlRoundTrip(t, h, idp, "?reauth=1", fresh, samlSignedIn(t, h, idp))
+		return res
+	}
+	set := func(s *session, name string) int {
+		res, _ := s.send(t, http.MethodPatch, "/api/v1/admin/settings", map[string]any{admin.KeySAMLAuthTimeAttribute: name})
+		return res.StatusCode
+	}
+	old := time.Now().Add(-time.Hour)
+
+	res := confirm(old)
+	require.Equal(t, "/", res.Header.Get("Location"), "no name: the attribute is not read")
+	require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.Equal(fresh.Truncate(time.Second)))
+
+	require.Equal(t, http.StatusNoContent, set(adminSession(t, h), "auth_time"))
+	require.Equal(t, "/login?error=reauth_not_proved", confirm(old).Header.Get("Location"))
+
+	at := time.Now().Add(-2 * time.Minute)
+	res = confirm(at)
+	require.Equal(t, "/", res.Header.Get("Location"))
+	require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.Equal(at.Truncate(time.Second)))
+
+	// An ordinary sign-in is not held to it.
+	idp.idp.AssertionMaker = nil
+	_, res = samlRoundTrip(t, h, idp, "", time.Now(), nil)
+	require.Equal(t, "/", res.Header.Get("Location"))
+
+	stale := h.staleAdmin(t)
+	require.Equal(t, http.StatusForbidden, set(stale, ""))
+	require.Equal(t, http.StatusForbidden, set(stale, "email"))
+	name, err := h.adminSvc.ReadSAMLAuthTimeAttribute(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "auth_time", name)
 }

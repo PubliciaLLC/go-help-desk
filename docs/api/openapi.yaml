@@ -9350,7 +9350,7 @@ paths:
           SAML configuration while saml_enabled is on says so too.
         The step-up keys (decide who may sign in or how, what the instance accepts and keeps, or
         send data to a place the caller chooses): saml_enabled, saml_metadata_url, saml_metadata_xml, saml_cert_pem, saml_key_pem,
-        saml_mfa_profile, saml_sign_requests,
+        saml_mfa_profile, saml_sign_requests, saml_auth_time_attribute,
         oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret,
         oidc_redirect_url, oidc_mfa_profile, mfa_enabled, mfa_enforced_roles, passkey_required_roles,
         trusted_networks, allowed_email_domains, self_signup_enabled, open_registration_enabled,
@@ -17725,6 +17725,14 @@ components:
           description: >-
             Whether SAML sign-in requests are signed (RSA-SHA256; the key must be RSA).
             Once on it stays on: false is refused with 409 saml_signing_stays_on.
+        saml_auth_time_attribute:
+          type: string
+          description: >-
+            The SAML attribute that says when the person last signed in at the identity
+            provider, in whole seconds since 1970. When set, a SAML re-authentication is
+            judged by it instead of AuthnInstant, and refused without exactly one such
+            value. Empty reads AuthnInstant. A step-up key. Absent from the dump until
+            first saved; a session sees it, a machine credential does not.
         saml_mfa_profile:
           type: string
           enum: [none, standard, entra, entra-pki-only]

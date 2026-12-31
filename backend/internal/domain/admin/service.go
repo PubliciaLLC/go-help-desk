@@ -126,6 +126,17 @@ func (s *Service) ReadSAMLSignRequests(ctx context.Context) (bool, error) {
 	return s.readFlag(ctx, KeySAMLSignRequests)
 }
 
+// ReadSAMLAuthTimeAttribute returns the name of the attribute that carries the
+// sign-in time, "" for none. A stored value that is not text is an error too:
+// read as "", it would quietly go back to AuthnInstant.
+func (s *Service) ReadSAMLAuthTimeAttribute(ctx context.Context) (string, error) {
+	name, err := s.GetString(ctx, KeySAMLAuthTimeAttribute)
+	if errors.Is(err, ErrSettingNotFound) {
+		return "", nil
+	}
+	return strings.TrimSpace(name), err
+}
+
 // ReadSAMLSignedRequired returns what an administrator last said requires
 // signed requests, "" for nothing.
 func (s *Service) ReadSAMLSignedRequired(ctx context.Context) (string, error) {

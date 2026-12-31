@@ -90,6 +90,7 @@ func TestUpdateSettings_CheckOrder(t *testing.T) {
 		{"29a text", `{"site_name":null}`, badReq, inv + "site_name" + notNil},
 		{"30 refresh", `{"attachment_reputation_refresh":"x"}`, "invalid_reputation_refresh", "reputation refresh must be one of: weekly, biweekly, monthly, quarterly, never"},
 		{"30 saml profile", `{"saml_mfa_profile":"x"}`, "invalid_saml_mfa_profile", "saml_mfa_profile must be one of: none, standard, entra, entra-pki-only"},
+		{"30 saml sign-in time", `{"saml_auth_time_attribute":null}`, badReq, inv + "saml_auth_time_attribute" + notNil},
 		{"30 oidc profile", `{"oidc_mfa_profile":"x"}`, "invalid_oidc_mfa_profile", "oidc_mfa_profile must be one of: none, standard, factors"},
 		{"31 staff email", `{"staff_email_sla_override":"x"}`, "invalid_staff_email_override", "a staff email override must be one of: user, on, off"},
 		{"32 types", `{"attachment_allowed_types":["exe"]}`, "invalid_allowed_types", ""},

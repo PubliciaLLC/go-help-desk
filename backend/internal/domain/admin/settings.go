@@ -31,7 +31,11 @@ const (
 	// what the statement was about (server.samlRequestRoute), so it stops
 	// counting when that changes. PUT /admin/saml writes it.
 	KeySAMLSignedRequired = "saml_signed_required"
-	// KeyOIDCMFAProfile is the same for an OIDC provider's amr and acr values:
+	// KeySAMLAuthTimeAttribute names the assertion attribute that says when the
+	// person last signed in at the provider, for one whose AuthnInstant is only
+	// the time the assertion was issued. No row or "" reads AuthnInstant.
+	KeySAMLAuthTimeAttribute = "saml_auth_time_attribute"
+	// KeyOIDCMFAProfile is the same as KeySAMLMFAProfile for an OIDC provider's amr and acr values:
 	// none (the default) | standard | factors. Each is a fixed rule in
 	// auth.OIDCMFAProfile. Anything else reads as none.
 	KeyOIDCMFAProfile = "oidc_mfa_profile"
@@ -650,7 +654,9 @@ var settingPolicy = func() map[string]SettingPolicy {
 		// who may add or replace a factor, so it asks like the rest of the SSO
 		// configuration, and a key may not read it either.
 		KeySAMLSignRequests: sessionOnly(stepUp),
-		KeySAMLMFAProfile:   sessionOnly(stepUp), KeyOIDCMFAProfile: sessionOnly(stepUp),
+		// Which time a SAML confirmation is judged by.
+		KeySAMLAuthTimeAttribute: sessionOnly(stepUp),
+		KeySAMLMFAProfile:        sessionOnly(stepUp), KeyOIDCMFAProfile: sessionOnly(stepUp),
 		KeyMFAEnabled: stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
 		// Exempts whoever is on it from the limit that keeps a flood of sign-ins
 		// off the processors.
