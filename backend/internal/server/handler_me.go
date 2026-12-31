@@ -555,8 +555,9 @@ func (s *Server) handleMFAEnrollConfirm(w http.ResponseWriter, r *http.Request) 
 	// code is checked, so concurrent attempts cannot all pass an unchanged
 	// count.
 	if err := s.users.ClaimMFAAttempt(r.Context(), a.UserID); err != nil {
-		if errors.Is(err, user.ErrMFALocked) {
-			tooManyAttempts(w, user.MFALockDuration)
+		var locked *user.MFALockedError
+		if errors.As(err, &locked) {
+			tooManyAttempts(w, locked.RetryAfter)
 			return
 		}
 		handleError(w, err)
