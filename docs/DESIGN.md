@@ -916,7 +916,8 @@ they attempt answers `403` (owner default, R0 Q1).
   `409 ticket_closed` for the requester's side signed in, and a guest's add through
   its link gets the generic guest `404`, as every guest write does (#349,
   `TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound`). Removing
-  still works. The public guest form (`/submit`,
+  still works. A guest adds and removes people on the guest ticket page (`/g`,
+  opened from the emailed link). The public guest form (`/submit`,
   `POST /guest/tickets`) has **no** CC field: an anonymous form that mails
   arbitrary addresses is a relay. The new-ticket form for signed-in people does
   (`cc` on `POST /tickets`, below).
