@@ -73,7 +73,7 @@ func TestRoleChange_WritesOneEntryWithBeforeAndAfter(t *testing.T) {
 	f := newKeyFixture(t)
 	target := f.person(user.RoleStaff)
 
-	applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, &f.admin.ID)
+	applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, nil, &f.admin.ID)
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -90,7 +90,7 @@ func TestRoleChange_SameRoleWritesNoEntry(t *testing.T) {
 	f := newKeyFixture(t)
 	target := f.person(user.RoleStaff)
 
-	_, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "staff", nil, &f.admin.ID)
+	_, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "staff", nil, nil, &f.admin.ID)
 	require.NoError(t, err)
 	assert.Empty(t, f.roleChanges(target))
 }
@@ -146,7 +146,7 @@ func TestRoleChange_CountsWidenedAndNarrowed(t *testing.T) {
 			target := f.person(tc.from)
 			tc.rows(f, target)
 
-			applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, string(tc.to), nil, &f.admin.ID)
+			applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, string(tc.to), nil, nil, &f.admin.ID)
 			require.NoError(t, err)
 			require.True(t, applied)
 

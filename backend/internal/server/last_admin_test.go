@@ -100,3 +100,45 @@ func requireSoleAdministrator(t *testing.T, h *harness) {
 			"seeded administrator is not the last one", others)
 	}
 }
+
+// A second administrator nobody can sign in as does not make the first one
+// removable: the refusal comes before anything is written, and giving that
+// administrator a password lifts it.
+func TestLastAdministrator_ASecondOneWhoCannotSignInDoesNotCount(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		method string
+		body   any
+	}{
+		{"disabled", http.MethodPatch, map[string]any{"disabled": true, "display_name": "Renamed"}},
+		{"demoted", http.MethodPatch, map[string]any{"role": "staff", "display_name": "Renamed"}},
+		{"deleted", http.MethodDelete, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := newSoleAdminHarness(t, true)
+			defer cleanup()
+			ctx := context.Background()
+			requireSoleAdministrator(t, h)
+			second, err := h.userSvc.Create(ctx, user.CreateUserInput{
+				Email: "second-admin@test.local", DisplayName: "Second Admin", Role: user.RoleAdmin,
+			})
+			require.NoError(t, err)
+			admin := loggedInAdmin(t, h)
+			path := "/api/v1/admin/users/" + h.adminID.String()
+
+			res, body := admin.send(t, tc.method, path, tc.body)
+			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
+			require.Contains(t, string(body), "no other administrator can sign in")
+			after, err := h.userSvc.GetByIDAdmin(ctx, h.adminID)
+			require.NoError(t, err)
+			require.Equal(t, user.RoleAdmin, after.Role)
+			require.False(t, after.Disabled)
+			require.Nil(t, after.DeletedAt)
+			require.NotEqual(t, "Renamed", after.DisplayName, "a refused save changed the name")
+
+			require.NoError(t, h.userSvc.AdminSetPassword(ctx, second.ID, "a-real-passphrase", nil))
+			res, body = admin.send(t, tc.method, path, tc.body)
+			require.Less(t, res.StatusCode, 300, "another administrator can sign in now: %s", body)
+		})
+	}
+}

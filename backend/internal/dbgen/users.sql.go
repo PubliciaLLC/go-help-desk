@@ -628,7 +628,9 @@ WITH admins AS (
     SET disabled = TRUE, session_epoch = t.session_epoch + 1, updated_at = now()
     WHERE t.id = $1
       AND t.deleted_at IS NULL
-      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1
+           AND ($1 <> ALL($2::uuid[])
+                OR admins.admin_id = ANY($2::uuid[]))) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
@@ -649,6 +651,11 @@ SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
        (SELECT count(*) FROM connections)::bigint AS connections_revoked
 FROM upd
 `
+
+type DisableUserUnlessLastAdminParams struct {
+	ID        uuid.UUID   `json:"id"`
+	CanSignIn []uuid.UUID `json:"can_sign_in"`
+}
 
 type DisableUserUnlessLastAdminRow struct {
 	ID                 uuid.UUID `json:"id"`
@@ -693,12 +700,19 @@ type DisableUserUnlessLastAdminRow struct {
 // administrators — and it did not need two people. One administrator sending
 // "remove Bob" and "remove me" together did it every time.
 //
+// can_sign_in is the administrators who have a way in (user.StrandedAdmins
+// decides, before this statement). Removing one of them needs another of them to
+// remain: an administrator nobody can sign in as does not count. Removing an
+// administrator who is not in it takes no way in away, so any other active
+// administrator is enough, as before. The list only narrows the count: role,
+// deleted and disabled are still read here, under the lock.
+//
 // BEFORE ADDING PASSWORDLESS SIGN-IN, READ THIS.
 //
 // This guard covers three ways to remove an administrator — disable, delete,
-// demote — and says nothing about removing their last way to AUTHENTICATE.
-// That is deliberate and currently correct, because a password is always a way
-// in: MFA enrolment sits outside RequireMFA in meRouter, so an administrator
+// demote — and says nothing about removing an administrator's last credential.
+// That is correct while no route removes a password: MFA enrolment
+// sits outside RequireMFA in meRouter, so an administrator
 // with no working factor signs in with their password, reaches enrolment and
 // recovers without anyone's help. TestSoleAdministrator_CanSelfRecoverWith-
 // NoSecondFactor fails if that stops being true.
@@ -707,7 +721,8 @@ type DisableUserUnlessLastAdminRow struct {
 // self-recovery, and an administrator whose last credential is removed is
 // locked out permanently — setup does not reopen. The fourth case belongs in
 // the change that introduces passwordless, in these statements, not in a
-// follow-up issue. See docs/DESIGN.md → Authentication → Passkeys, and the
+// follow-up issue, and user.StrandedAdmins learns the new way in with it.
+// See docs/DESIGN.md → Authentication → Passkeys, and the
 // entry in .claude/CLAUDE.md under Recorded architecture decisions.
 //
 // The target carries `deleted_at IS NULL` of its own. The guard counted the
@@ -729,8 +744,8 @@ type DisableUserUnlessLastAdminRow struct {
 // deadlock. When the second one unblocks, Postgres re-checks the locked rows
 // against the WHERE, so a row the first request just demoted is no longer
 // counted.
-func (q *Queries) DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (DisableUserUnlessLastAdminRow, error) {
-	row := q.db.QueryRowContext(ctx, disableUserUnlessLastAdmin, id)
+func (q *Queries) DisableUserUnlessLastAdmin(ctx context.Context, arg DisableUserUnlessLastAdminParams) (DisableUserUnlessLastAdminRow, error) {
+	row := q.db.QueryRowContext(ctx, disableUserUnlessLastAdmin, arg.ID, pq.Array(arg.CanSignIn))
 	var i DisableUserUnlessLastAdminRow
 	err := row.Scan(&i.ID, &i.KeysRevoked, &i.ConnectionsRevoked)
 	return i, err
@@ -2350,7 +2365,9 @@ WITH admins AS (
       -- second identical request that waited for this row re-checks it after
       -- the first commits, finds the role already set, and changes nothing.
       AND t.role IS DISTINCT FROM $1
-      AND ($1 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $2) > 0)
+      AND ($1 = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> $2
+           AND ($2 <> ALL($3::uuid[])
+                OR admins.admin_id = ANY($3::uuid[]))) > 0)
     RETURNING t.id
 ), held AS (
     -- The account already holds the role (as this statement sees it): nothing
@@ -2363,8 +2380,8 @@ WITH admins AS (
     DELETE FROM api_keys k
     USING target
     WHERE k.user_id = target.id
-      AND (cardinality($3::text[]) = 0
-           OR NOT (k.scopes <@ $3::text[]))
+      AND (cardinality($4::text[]) = 0
+           OR NOT (k.scopes <@ $4::text[]))
     RETURNING k.id
 ), ended AS (
     -- Every session of the account, in this statement: an approval queued
@@ -2400,9 +2417,10 @@ FROM target
 `
 
 type SetUserRoleUnlessLastAdminParams struct {
-	Role       string    `json:"role"`
-	ID         uuid.UUID `json:"id"`
-	KeepScopes []string  `json:"keep_scopes"`
+	Role       string      `json:"role"`
+	ID         uuid.UUID   `json:"id"`
+	CanSignIn  []uuid.UUID `json:"can_sign_in"`
+	KeepScopes []string    `json:"keep_scopes"`
 }
 
 type SetUserRoleUnlessLastAdminRow struct {
@@ -2442,7 +2460,12 @@ type SetUserRoleUnlessLastAdminRow struct {
 // (this statement's snapshot is older): the Service reads the account again and
 // answers that as the no-op it is, not as a refusal.
 func (q *Queries) SetUserRoleUnlessLastAdmin(ctx context.Context, arg SetUserRoleUnlessLastAdminParams) (SetUserRoleUnlessLastAdminRow, error) {
-	row := q.db.QueryRowContext(ctx, setUserRoleUnlessLastAdmin, arg.Role, arg.ID, pq.Array(arg.KeepScopes))
+	row := q.db.QueryRowContext(ctx, setUserRoleUnlessLastAdmin,
+		arg.Role,
+		arg.ID,
+		pq.Array(arg.CanSignIn),
+		pq.Array(arg.KeepScopes),
+	)
 	var i SetUserRoleUnlessLastAdminRow
 	err := row.Scan(
 		&i.ID,
@@ -2498,7 +2521,9 @@ WITH admins AS (
     WHERE t.id = $1
       AND t.deleted_at IS NULL
       AND NOT t.service_account
-      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1) > 0
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> $1
+           AND ($1 <> ALL($2::uuid[])
+                OR admins.admin_id = ANY($2::uuid[]))) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
@@ -2520,6 +2545,11 @@ SELECT upd.id, (SELECT count(*) FROM revoked)::bigint AS keys_revoked,
 FROM upd
 `
 
+type SoftDeleteUserUnlessLastAdminParams struct {
+	ID        uuid.UUID   `json:"id"`
+	CanSignIn []uuid.UUID `json:"can_sign_in"`
+}
+
 type SoftDeleteUserUnlessLastAdminRow struct {
 	ID                 uuid.UUID `json:"id"`
 	KeysRevoked        int64     `json:"keys_revoked"`
@@ -2530,8 +2560,8 @@ type SoftDeleteUserUnlessLastAdminRow struct {
 //
 // Never a service user (#420): it goes when its OAuth client does, in
 // DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
-func (q *Queries) SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error) {
-	row := q.db.QueryRowContext(ctx, softDeleteUserUnlessLastAdmin, id)
+func (q *Queries) SoftDeleteUserUnlessLastAdmin(ctx context.Context, arg SoftDeleteUserUnlessLastAdminParams) (SoftDeleteUserUnlessLastAdminRow, error) {
+	row := q.db.QueryRowContext(ctx, softDeleteUserUnlessLastAdmin, arg.ID, pq.Array(arg.CanSignIn))
 	var i SoftDeleteUserUnlessLastAdminRow
 	err := row.Scan(&i.ID, &i.KeysRevoked, &i.ConnectionsRevoked)
 	return i, err

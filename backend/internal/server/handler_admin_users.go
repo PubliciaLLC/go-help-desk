@@ -390,13 +390,8 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// refuse on their own; this only closes the ordinary case.
 	if target.Role == user.RoleAdmin && !target.Disabled &&
 		((body.Disabled != nil && *body.Disabled) || (body.Role != nil && user.Role(*body.Role) != user.RoleAdmin)) {
-		admins, err := s.users.ListActiveAdmins(r.Context())
-		if err != nil {
+		if err := s.users.CheckNotLastAdmin(r.Context(), id); err != nil {
 			handleError(w, err)
-			return
-		}
-		if len(admins) <= 1 {
-			handleError(w, user.ErrLastAdmin)
 			return
 		}
 	}

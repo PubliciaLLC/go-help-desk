@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -514,9 +515,12 @@ func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email,
 
 // The three guarded writes. This fake applies the same rule the SQL does:
 // refuse when the change would leave no active administrator.
-func (f *fakeUserStore) lastActiveAdmin(id uuid.UUID) bool {
+func (f *fakeUserStore) lastActiveAdmin(id uuid.UUID, canSignIn []uuid.UUID) bool {
 	for otherID, u := range f.byID {
 		if otherID == id || u.Role != user.RoleAdmin || u.Disabled || u.DeletedAt != nil {
+			continue
+		}
+		if slices.Contains(canSignIn, id) && !slices.Contains(canSignIn, otherID) {
 			continue
 		}
 		return false
@@ -529,26 +533,26 @@ func (f *fakeUserStore) lastActiveAdmin(id uuid.UUID) bool {
 // it was handed. Which keys a statement deletes is SQL, and is tested against
 // Postgres in internal/database/userstore; here the question is only what the
 // service passes and what it does with the count.
-func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+func (f *fakeUserStore) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	f.actors = append(f.actors, actorID)
-	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
+	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id, canSignIn) {
 		return false, 0, nil
 	}
 	return true, f.keysRevoked, f.Disable(ctx, id)
 }
 
-func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+func (f *fakeUserStore) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	f.actors = append(f.actors, actorID)
-	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
+	if f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id, canSignIn) {
 		return false, 0, nil
 	}
 	return true, f.keysRevoked, f.SoftDelete(ctx, id)
 }
 
-func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (bool, int64, error) {
+func (f *fakeUserStore) SetRoleUnlessLastAdmin(_ context.Context, id uuid.UUID, role string, keepScopes []string, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	f.actors = append(f.actors, actorID)
 	f.keepScopes = append(f.keepScopes, keepScopes)
-	if role != string(user.RoleAdmin) && f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id) {
+	if role != string(user.RoleAdmin) && f.byID[id].Role == user.RoleAdmin && f.lastActiveAdmin(id, canSignIn) {
 		return false, 0, nil
 	}
 	u := f.byID[id]

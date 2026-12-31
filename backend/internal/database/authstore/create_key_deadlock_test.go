@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
@@ -64,7 +65,7 @@ func TestCreateAPIKeyFromSession_SurvivesADeadlock(t *testing.T) {
 
 	closed := make(chan error, 1)
 	go func() {
-		_, err := dbgen.New(partner).DisableUserUnlessLastAdmin(ctx, third.ID)
+		_, err := dbgen.New(partner).DisableUserUnlessLastAdmin(ctx, dbgen.DisableUserUnlessLastAdminParams{ID: third.ID, CanSignIn: []uuid.UUID{}})
 		if err == nil {
 			err = partner.Commit()
 		}

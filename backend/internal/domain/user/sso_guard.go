@@ -1,8 +1,12 @@
 package user
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
 )
 
 // ErrWouldOrphanInstance is the refusal to change an SSO setting that would
@@ -84,4 +88,62 @@ func DomainExcludedAdmins(admins []User, domains []string) []User {
 		}
 	}
 	return out
+}
+
+// SSOReach reports which providers a person can sign in through now, and the
+// allowed-domain list every single sign-on is asked.
+type SSOReach func(ctx context.Context) (saml, oidc bool, domains []string, err error)
+
+// SetSSOReach wires it: the server holds the loaded providers. Called once at
+// start-up, before the service takes requests. Without it the last-administrator
+// guard counts every active administrator.
+func (s *Service) SetSSOReach(f SSOReach) { s.ssoReach = f }
+
+// adminsWhoCanSignIn is the active administrators who are not stranded now: the
+// ones that count when administrator id is removed. A provider that is down is not
+// a way in, by the same rule the SSO settings guard uses. Empty when id is not an
+// active administrator: removing it takes no way in away, and disabling a person
+// must not depend on reading the SSO settings.
+func (s *Service) adminsWhoCanSignIn(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	if s.ssoReach == nil {
+		return nil, nil
+	}
+	admins, err := s.store.ListActiveAdmins(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing active admins: %w", err)
+	}
+	if !slices.ContainsFunc(admins, func(u User) bool { return u.ID == id }) {
+		return nil, nil
+	}
+	saml, oidc, domains, err := s.ssoReach(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading what single sign-on admits: %w", err)
+	}
+	var ids []uuid.UUID
+	for _, u := range admins {
+		if len(StrandedAdmins([]User{u}, saml, oidc, domains)) == 0 {
+			ids = append(ids, u.ID)
+		}
+	}
+	return ids, nil
+}
+
+// CheckNotLastAdmin answers ErrLastAdmin when disabling, demoting or deleting the
+// active administrator id would be refused. A check ahead of a multi-field save,
+// so that a refused one writes nothing; the guarded statements decide.
+func (s *Service) CheckNotLastAdmin(ctx context.Context, id uuid.UUID) error {
+	admins, err := s.store.ListActiveAdmins(ctx)
+	if err != nil {
+		return err
+	}
+	canSignIn, err := s.adminsWhoCanSignIn(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, u := range admins {
+		if u.ID != id && (!slices.Contains(canSignIn, id) || slices.Contains(canSignIn, u.ID)) {
+			return nil
+		}
+	}
+	return ErrLastAdmin
 }
