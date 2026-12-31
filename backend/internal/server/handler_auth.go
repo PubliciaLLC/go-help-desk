@@ -762,6 +762,15 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	authnAt := auth.SAMLAuthnInstant(claims.Attributes)
 	reauth := auth.SAMLReauth(claims.Attributes)
 	if reauth {
+		attr, err := s.adminSvc.ReadSAMLAuthTimeAttribute(r.Context())
+		if err != nil {
+			ssoFault(w, r, "SAML", err)
+			return
+		}
+		if attr != "" {
+			// Instead of AuthnInstant, never as well: missing is no proof.
+			authnAt = auth.SAMLAuthTime(claims.Attributes, attr)
+		}
 		current, _ := s.sessions.Get(r, auth.SessionName)
 		held, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
 		code, err := reauthRefusal(r.Context(), held.UserID, authnAt, time.Now(), func(ctx context.Context) (user.User, error) {

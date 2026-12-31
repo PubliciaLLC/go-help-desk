@@ -533,6 +533,7 @@ var (
 		{admin.KeyAttachmentReputationPolySwarmKey, text},
 		{admin.KeyAttachmentReputationRefresh, choice},
 		{admin.KeySAMLMFAProfile, choice},
+		{admin.KeySAMLAuthTimeAttribute, text},
 		{admin.KeyOIDCMFAProfile, choice},
 		{admin.KeyStaffEmailAssignedOverride, choice},
 		{admin.KeyStaffEmailActivityOverride, choice},

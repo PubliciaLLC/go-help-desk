@@ -280,6 +280,7 @@ Settings keys: the keys each section writes are in `frontend/src/pages/admin/set
 | `ticket_cc_guest_adds_per_day` | "Copies guests may add per day" | General | 4 to 1000 | 100 |
 | `mcp_connections_enabled` | the AI assistant connections switch (rule 42) | Authentication | boolean | off |
 | `saml_mfa_profile` | select "MFA claims from your identity provider" (rule 50) | Authentication | `none`, `standard`, `entra`, `entra-pki-only` | `none` |
+| `saml_auth_time_attribute` | text "Sign-in time attribute" | Authentication | any text | empty |
 | `oidc_mfa_profile` | select "MFA claims from your OIDC provider" (rule 50) | Authentication | `none`, `standard`, `factors` | `none` |
 
 (src: backend/internal/domain/admin/settings.go#TicketCCMaxPerTicketDefault) (src: backend/internal/domain/admin/settings.go#KeySAMLMFAProfile) (src: backend/internal/domain/admin/settings.go#TicketCCAddsPerHourMax) (src: backend/internal/domain/admin/settings.go#TicketCCNewPerAddressPerDayMax) (src: backend/internal/domain/admin/settings.go#TicketCCGuestAddsPerDayMin) (src: backend/internal/domain/admin/settings.go#GuestAttachmentMaxPerTicketMax) (src: backend/internal/domain/admin/settings.go#GuestAttachmentUploadsPerHourMax) (src: backend/internal/domain/admin/settings.go#AttachmentMaxMBMax) (src: frontend/src/lib/attachmentLimit.ts#ATTACHMENT_MAX_MB_DEFAULT) (test: backend/internal/domain/admin/cc_settings_test.go#TestCCLimits_DefaultsAndRanges)

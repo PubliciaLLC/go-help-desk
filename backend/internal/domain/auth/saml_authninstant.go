@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/crewjam/saml"
@@ -48,4 +50,19 @@ func SAMLAuthnInstant(attrs map[string][]string) time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// SAMLAuthTime is the sign-in time in the attribute an administrator named, in
+// whole seconds since 1970, as Keycloak writes it. Zero unless there is exactly
+// one value and it is such a number: with two, which one is right is a guess.
+func SAMLAuthTime(attrs map[string][]string, name string) time.Time {
+	v := attrs[name]
+	if len(v) != 1 {
+		return time.Time{}
+	}
+	sec, err := strconv.ParseInt(strings.TrimSpace(v[0]), 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
 }
