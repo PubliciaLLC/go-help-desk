@@ -154,6 +154,34 @@ func (q *Queries) FindSLAPolicy(ctx context.Context, arg FindSLAPolicyParams) (S
 	return i, err
 }
 
+const firstStaffReplyAt = `-- name: FirstStaffReplyAt :one
+SELECT r.created_at
+FROM ticket_replies r
+JOIN users u ON u.id = r.author_id
+WHERE r.ticket_id = $1
+  AND NOT r.internal
+  AND NOT r.by_cc
+  AND u.role <> 'user'
+  AND r.created_at >= $2
+ORDER BY r.created_at
+LIMIT 1
+`
+
+type FirstStaffReplyAtParams struct {
+	TicketID uuid.UUID `json:"ticket_id"`
+	Since    time.Time `json:"since"`
+}
+
+// The first public reply by staff at or after since: what a late SLA record
+// missed (#1054). Staff is what the reply path counted when it was written: not
+// a copy, and not the user role (a guest's reply has no author to join).
+func (q *Queries) FirstStaffReplyAt(ctx context.Context, arg FirstStaffReplyAtParams) (time.Time, error) {
+	row := q.db.QueryRowContext(ctx, firstStaffReplyAt, arg.TicketID, arg.Since)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const getCurrentSLARecordForUpdate = `-- name: GetCurrentSLARecordForUpdate :one
 SELECT ticket_id, policy_id, first_response_at, resolved_at, response_breached_at, resolution_breached_at, response_elapsed_at_met_seconds, resolution_elapsed_at_met_seconds, id, started_at, paused_seconds_at_start, superseded_at, response_at_risk_at, resolution_at_risk_at FROM sla_records WHERE ticket_id = $1 AND superseded_at IS NULL FOR UPDATE
 `

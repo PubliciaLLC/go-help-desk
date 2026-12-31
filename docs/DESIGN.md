@@ -11827,8 +11827,9 @@ on the existing webhook feature instead of as plugins.
 - **Delivery is queued, not done on the request**
   ([#164](https://github.com/PubliciaLLC/go-help-desk/issues/164)). A request
   that triggers a notification writes it to `notification_outbox`, one row per
-  channel that can carry the event (`email`, `webhook`, and `verification`
-  for signup and password-reset mail, below), and returns. For a change to a ticket the rows are
+  channel that can carry the event (`email`, `webhook`, `verification`
+  for signup and password-reset mail, below, and `sla`, the retry of a new
+  ticket's SLA record, SLA Tracking), and returns. For a change to a ticket the rows are
   written in the change's own transaction (Ticket Events: One Change, One
   Event). A worker in every server process
   claims due rows (`FOR UPDATE SKIP LOCKED`, so replicas never share one, with
@@ -11839,7 +11840,7 @@ on the existing webhook feature instead of as plugins.
   waiting their turn), sends, and deletes
   on success. A failed send is retried after 30 seconds, doubling to at most an
   hour: 31 attempts for the `email` channel (about 24 hours, so ticket mail
-  outlasts a relay that is down overnight), eight for webhooks (which have
+  outlasts a relay that is down overnight), ten for `sla`, eight for webhooks (which have
   Redeliver) and for signup and password-reset mail (which somebody is waiting
   for and can ask for again); then the row is marked failed, logged, and
   deleted after thirty days. One row per channel means a failing channel is
@@ -12068,10 +12069,11 @@ What happens to a change, step by step:
 2. **The transaction writes the rows.** For each merged event, one row per
    channel that can carry it: `email` (when there is a requester recipient,
    a guest link, a staff user, or the change may mean staff mail), `webhook`
-   (when any of its kinds is a webhook event name) and `verification` (signup
-   verification mail and password-reset mail, never any other event)
+   (when any of its kinds is a webhook event name), `verification` (signup
+   verification mail and password-reset mail, never any other event) and `sla`
+   (a new ticket only, due a minute later: the retry of its SLA record)
    (`notification.Carries`, `channels.go`). The channel list is
-   `email`, `webhook`, `verification` (`cmd/server/outbox_wiring.go`).
+   `email`, `webhook`, `verification`, `sla` (`cmd/server/outbox_wiring.go`).
    When Postgres aborts the transaction for a deadlock (`40P01`) or a
    serialization failure (`40001`), `InTx` runs the function again with a new
    collector, so the rolled-back attempt's events are discarded with its
@@ -12093,7 +12095,9 @@ What happens to a change, step by step:
 4. **The senders.** The `email` channel is `ChangeSplitter`, wrapped around
    `StaffMailDispatcher`, wrapped around `GuestLinkDispatcher`, wrapped around
    `EmailDispatcher` (`cmd/server/main.go`). `webhook` is `WebhookDispatcher`.
-   `verification` is `VerificationDispatcher`.
+   `verification` is `VerificationDispatcher`. `sla` sends nothing to anyone:
+   it makes a new ticket's SLA record when the write after the ticket failed
+   (SLA Tracking).
    - `ChangeSplitter` (`notify/split.go`) works out who is mailed and turns the
      change's one email row into one row for the requester's mail and one row
      for each staff member (see Staff email). Rows that carry no `Kinds` are
@@ -12107,7 +12111,7 @@ What happens to a change, step by step:
      at send time.
 5. **Settling.** A successful send deletes the row. A failure is retried after
    30 seconds, doubling to at most an hour: 31 attempts for `email` (about 24
-   hours), eight for `webhook` and `verification`. A permanent
+   hours), ten for `sla`, eight for `webhook` and `verification`. A permanent
    error (a template that will not render, or a mailbox the relay says does not
    exist), or the last failure, marks the row failed. Failed rows are kept for
    30 days.
@@ -13661,8 +13665,20 @@ both onto the record that replaces it.
 transaction, like the ticket service's other composite writes: an audit entry
 committed apart from the change it describes is not an audit trail. (A new
 ticket's SLA record, by contrast, is attached after the ticket commits and is
-best-effort.) A second change made at the same moment waits for the first, and
-the schema allows one current record per ticket.
+retried if that fails, below.) A second change made at the same moment waits for
+the first, and the schema allows one current record per ticket.
+
+**A new ticket's record is retried (decided 2026-12-31).** A failure to write
+the record never refuses the ticket. The ticket's own transaction also queues a
+row on the outbox's `sla` channel, due one minute later. Handling it does
+nothing while SLA tracking is off (a switch that cannot be read is retried).
+Otherwise it creates the record if the ticket has none, with its clock starting
+when the ticket was created (or at its last reopen), and records a first public
+staff reply at or after that start, and a resolution, that happened meanwhile. A
+record that is there is not replaced. A failure is retried up to 10 attempts in
+all, 30 seconds doubling to at most an hour (about three hours), then logged and
+kept 30 days. Only the record is covered: a first reply or a resolution that
+fails to write on an existing record is not retried.
 
 **Gated on the toggle.** A re-match creates records, so, like attaching a policy
 to a new ticket, it happens only while SLA tracking is on. Recording a first

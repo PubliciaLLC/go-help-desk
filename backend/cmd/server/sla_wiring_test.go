@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/stretchr/testify/require"
@@ -487,4 +488,30 @@ func TestSLAToggleOff_StillStampsALateBreachAtRecordTime(t *testing.T) {
 	require.NotNil(t, rec.ResolutionBreachedAt,
 		"a late resolution must be stamped at record time even with the SLA toggle off (#236): "+
 			"the stamp is a fact about lateness, not gated on the indicator's visibility")
+}
+
+// ── the SLA record retry (#1054) ─────────────────────────────────────────────
+
+func TestSLARetry_FollowsTheSwitch(t *testing.T) {
+	broken := errors.New("settings unreadable")
+	for name, tc := range map[string]struct {
+		admin   *mutableEnabler
+		ran     bool
+		wantErr error
+	}{
+		"on":         {&mutableEnabler{on: true}, true, nil},
+		"off":        {&mutableEnabler{}, false, nil},
+		"unreadable": {&mutableEnabler{err: broken}, false, broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, ran := uuid.New(), false
+			r := slaRetry{admin: tc.admin, ensure: func(_ context.Context, got uuid.UUID) error {
+				require.Equal(t, id, got)
+				ran = true
+				return nil
+			}}
+			require.ErrorIs(t, r.Dispatch(context.Background(), notification.Event{TicketID: id}), tc.wantErr)
+			require.Equal(t, tc.ran, ran)
+		})
+	}
 }
