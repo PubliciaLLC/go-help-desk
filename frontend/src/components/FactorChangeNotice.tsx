@@ -8,6 +8,7 @@ import { endedLine, factorOutcomeLines, type FactorOutcome } from '@/lib/factorC
 import { useAuthStore } from '@/store/auth'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
 import { forgetReturnTo } from '@/lib/returnTo'
+import { forgetCCLink } from '@/lib/ccLink'
 import { MY_CONNECTIONS_KEY, useMyConnections } from '@/lib/useMyConnections'
 
 /**
@@ -34,6 +35,7 @@ export function EndUnverifiedControl() {
       if (res.signed_out) {
         clearDismissedNotices()
         forgetReturnTo()
+        forgetCCLink()
         clear()
         window.location.href = '/login'
       }

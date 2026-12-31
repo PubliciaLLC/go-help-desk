@@ -5,6 +5,7 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { DISMISS_PREFIX } from '@/lib/noticeDismissal'
 import { RETURN_TO_AT_KEY, RETURN_TO_KEY } from '@/lib/returnTo'
+import { CC_LINK_KEY } from '@/lib/ccLink'
 
 vi.mock('@tanstack/react-router', () => ({
   useRouterState: () => ({ location: { pathname: '/dashboard' } }),
@@ -62,6 +63,19 @@ describe('signing out', () => {
     await waitFor(() => expect(window.location.href).toBe('/login'))
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull()
     expect(sessionStorage.getItem(RETURN_TO_AT_KEY)).toBeNull()
+  })
+})
+
+// A copy's link kept for one person's sign-in is theirs.
+describe('signing out with a kept copy link', () => {
+  it('clears the link', async () => {
+    sessionStorage.setItem(CC_LINK_KEY, 'tok-copy')
+    renderWithQuery(<Layout>content</Layout>)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0])
+
+    await waitFor(() => expect(window.location.href).toBe('/login'))
+    expect(sessionStorage.getItem(CC_LINK_KEY)).toBeNull()
   })
 })
 

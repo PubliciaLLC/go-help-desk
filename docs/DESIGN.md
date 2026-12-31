@@ -1360,7 +1360,8 @@ they attempt answers `403` (owner default, R0 Q1).
   bad link, and the page shows the usual "This link no longer works" with one
   more line for every bad link alike: "If you have an account with the address
   this link was sent to, sign in to see the ticket." **Sign in** keeps the
-  token in the tab's `sessionStorage` (never the address bar) and, after
+  token in the tab's `sessionStorage` (never the address bar; signing out
+  forgets it) and, after
   sign-in, the app asks `POST /api/v1/me/cc-link`, which answers the ticket id
   only when the token was revoked by a conversion **to the signed-in account**
   and that account can still see the ticket as a CC, and `404` otherwise; the

@@ -34,6 +34,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { useAuthStore } from '@/store/auth'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
 import { forgetReturnTo } from '@/lib/returnTo'
+import { forgetCCLink } from '@/lib/ccLink'
 import { MY_CONNECTIONS_KEY, useMyConnections } from '@/lib/useMyConnections'
 import { useFactorChangeNotice } from '@/lib/useFactorChangeNotice'
 import { flagArgs } from '@/lib/factorFlags'
@@ -924,6 +925,7 @@ function SignOutEverywhereSection() {
       // Every session is gone, this one too: the same tidy-up as signing out.
       clearDismissedNotices()
       forgetReturnTo()
+      forgetCCLink()
       clear()
       window.location.href = '/login'
     },

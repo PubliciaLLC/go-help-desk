@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -190,4 +191,24 @@ func TestOIDCCallback_RequireSAML_BlankSubjectIsAnInvalidToken(t *testing.T) {
 		requireLoginRefused(t, oh.harness, resp, "invalid_id_token")
 		cleanup()
 	}
+}
+
+// The role is judged again on the row that is about to be signed in: the callback
+// reads the account twice, and it is the second read that gets the session.
+func TestOIDCCallback_RequireSAML_JudgesTheRowItSignsIn(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	a := createFederated(t, oh, "moved@test.local", user.RoleAdmin, "moved-sub")
+	require.NoError(t, oh.adminSvc.SetSAMLEnabled(ctx, true))
+
+	hook := &stmtHook{DBTX: oh.rec.DBTX, match: "name: GetUserByOIDCSubject :one", nth: 2, do: func(db dbgen.DBTX) {
+		_, err := db.ExecContext(ctx, `UPDATE users SET role = 'staff' WHERE id = $1`, a.ID)
+		require.NoError(t, err)
+	}}
+	oh.rec.DBTX = hook
+
+	resp := oh.login(t, fakeOIDCClaims{Subject: "moved-sub", Email: "moved@test.local", EmailVerified: true, Name: "Moved"})
+	require.GreaterOrEqual(t, hook.seen, 2, "the callback no longer reads the account twice; this test needs another place to change it")
+	requireLoginRefused(t, oh.harness, resp, "saml_required")
 }

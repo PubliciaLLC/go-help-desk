@@ -11,6 +11,7 @@ import type {
 import { useAuthStore } from '@/store/auth'
 import { useSiteBranding } from '@/hooks/useSiteBranding'
 import { forgetReturnTo, rememberReturnTo } from '@/lib/returnTo'
+import { forgetCCLink } from '@/lib/ccLink'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 
@@ -361,6 +362,7 @@ export function ConnectPage() {
       setProblem('Sign-out could not be confirmed, so you may still be signed in here. Try again.')
       return
     }
+    forgetCCLink()
     clearUser()
     goToSignIn()
   }
