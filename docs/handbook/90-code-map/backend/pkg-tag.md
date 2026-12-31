@@ -158,3 +158,5 @@ The package raises no events and writes no audit entries itself. The tag handler
 - [ ] A rebuild creates a tag on first use, only when the lookup says there is none; settles a concurrent create of one name in the insert; returns deleted tags as deleted; and matches the search prefix as written.
 
 ## Open questions
+
+None.
