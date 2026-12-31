@@ -203,6 +203,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `item_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `last_passkey_required` | `409` | Your role requires a passkey. Add another passkey before removing this one. | (src: backend/internal/server/handler_passkeys.go#Server.handleDeletePasskey) |
 | `link_already_exists` | `409` | this link already exists | (src: backend/internal/server/respond.go#handleError) |
+| `list_timeout` | `503` | the list took too long; narrow the search or the filters and try again | (src: backend/internal/server/respond.go#handleError) |
 | `list_failed` | `500` | an internal error occurred | 5 functions in 2 files, for example (src: backend/internal/server/handler_cannedresponses.go#Server.handleAdminListCannedResponses) |
 | `method_not_allowed` | `405` | method not allowed | (src: backend/internal/server/server.go#Server.methodNotAllowed) |
 | `mfa_already_enrolled` | `403` | MFA is already enabled. Verify with your current authenticator before enrolling a new one, or ask an administrator to reset it. | (src: backend/internal/server/handler_me.go#Server.handleMFAEnrollStart) |

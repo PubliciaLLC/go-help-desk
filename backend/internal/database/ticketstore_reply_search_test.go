@@ -786,3 +786,29 @@ func TestReplySearch_ALongReplyIsSearchedOnItsFirst50000Characters(t *testing.T)
 	require.NoError(t, err)
 	require.Empty(t, res.Tickets, "a word past the first 50,000 characters is not found")
 }
+
+// A list that runs past its limit is stopped and named, with and without the
+// reply arm. The caller's own cancellation is not a time limit.
+func TestTicketList_TimeLimit(t *testing.T) {
+	testutil.EnsureReplySearchReady(t)
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, rollback := testutil.TxQueries(t, db)
+	defer rollback()
+	f := newReplySearchFixture(t, q)
+	ctx := context.Background()
+	fl := ticket.Filter{ActorID: f.staff.ID, Visibility: ticket.VisibilityAll, Limit: 50, Query: wordSubject}
+
+	late := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, time.Nanosecond).WithListTimeout(time.Nanosecond)
+	for _, replies := range []bool{false, true} {
+		fl.SearchReplies = replies
+		_, err := late.ListFilteredWithMeta(ctx, fl)
+		require.ErrorIs(t, err, ticket.ErrListTimeout, "replies %v", replies)
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err := late.ListFilteredWithMeta(cancelled, fl)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ticket.ErrListTimeout)
+}
