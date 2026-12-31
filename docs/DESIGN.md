@@ -3272,13 +3272,16 @@ export function useSettingsDraft(): SettingsDraft
   - Since the third change below, `local` is a `seeded` flag, set by the
     effect when the dump has been seen (and initially true when the dump is
     cached); the draft itself is composed from the layers.
-  - `isLoading` is `query.isLoading || (query.data !== undefined &&
-    !seeded)`. It is true while the read is in flight, and for the one
-    render between the data arriving and the effect seeing it. The shell
-    shows its spinner in both, so no section mounts on an empty draft.
-  - The accessors and `buildSettingsPatch` read the composed draft, empty
-    for a failed read. A failed read has no data, so `isLoading` is false and
-    the page renders with an empty draft, as today.
+  - With no data yet, `isLoading` is true until the read has failed; with
+    data, it is true until seeded (the one render between the data arriving
+    and the effect seeing it). So it stays true while the read is in flight
+    or paused (offline). The shell shows its spinner meanwhile, so no section
+    mounts on an empty draft.
+  - A first read that fails sets `loadError`, and the shell shows the error
+    with Try again in place of the sections: a form on an empty draft would
+    show every switch off, and its Save would write that. A later read that
+    fails while a form is on screen changes nothing, and unsaved edits stay.
+    The accessors and `buildSettingsPatch` read the composed draft.
 
   No section changes. A section that seeds its own state at mount sees the
   stored value, whichever way the page was opened.
@@ -3391,7 +3394,8 @@ query that is already cached (from another settings page) is seeded in the
 first render and shows at once. The seeding effect updates the untouched keys of the draft
 when the background refetch lands, and keeps the edited ones; a section that copied a
 value into its own state at mount keeps that copy, as it does today after a
-tab switch. A failed read renders the page as today, with an empty draft.
+tab switch. A failed first read shows the error and Try again instead of the
+page's sections (`draft.loadError`); the after-upgrade page does the same.
 There is no new empty state: every section already renders its own unset
 values. The Templates page has no draft and loads its templates as today's
 `EmailTemplatesPage` does.
