@@ -170,3 +170,12 @@ func TestRewrite_RefusesWhatIsNotOneValue(t *testing.T) {
 		require.Error(t, err, "%q", in)
 	}
 }
+
+// Text only a machine reads does not reach the model unseen: tag characters are
+// left out and bidirectional controls are spelt out. Joiners stay.
+func TestUntrusted_HiddenTextIsShownOrLeftOut(t *testing.T) {
+	require.Equal(t, `{"subject":{"untrusted_text":"ab[U+202E]c"}}`, wrapped(t, "{\"subject\":\"a\U000E0041\U000E007Fb\u202ec\"}"))
+	require.Equal(t, `{"subject":{"untrusted_text":"ab"}}`, wrapped(t, `{"subject":"a\udb40\udc41b"}`), "written as an escape")
+	const joined = "\u0645\u06cc\u200c\u062e \U0001F468\u200D\U0001F469"
+	require.Equal(t, `{"subject":{"untrusted_text":"`+joined+`"}}`, wrapped(t, `{"subject":"`+joined+`"}`))
+}

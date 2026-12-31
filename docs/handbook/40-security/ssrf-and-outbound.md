@@ -84,17 +84,17 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
    (which covers `169.254.169.254` and `224.0.0.1`), unspecified, inside one of 17 extra
    ranges (`100.64.0.0/10`, `192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`, `64:ff9b::/96`,
    `0.0.0.0/8`, `2002::/16`, `2001::/32`, `64:ff9b:1::/48`, `::/96`, `fec0::/10`,
-   `100::/64`, `2001:db8::/32`, `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
+   `100::/64`, `2001:db8::/32`, `::ffff:0:0:0/96`, `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
    `192.88.99.0/24`), or multicast or interface-local multicast. An IPv4-mapped IPv6
    address is judged as its IPv4 address: the standard checks (`IsLoopback`,
    `IsPrivate` and the rest) and the range test (`IPNet.Contains`) convert it
-   themselves with `To4`, so `checkIP` needs no unwrap step of its own. The 17 are counted from
+   themselves with `To4`, so `checkIP` needs no unwrap step of its own. The 18 are counted from
    `extraInternalRanges`. (src: backend/internal/safehttp/safehttp.go#checkIP) (src: backend/internal/safehttp/safehttp.go#extraInternalRanges) (spec: DESIGN.md, section "Other protections") (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusesInternalAddresses) (test: backend/internal/safehttp/safehttp_ranges_test.go#TestCheckIP_RefusesTheC15Ranges)
 
 4. Every address refusal wraps `ErrBlockedAddress` ("refusing to connect"), so a caller
    can tell it from a network failure. The message is `refusing to connect to <kind>
    address <ip>`, where the kind is `loopback`, `private`, `link-local`, `unspecified`,
-   `internal` (the 17 ranges) or `multicast`; an IPv4-mapped address is printed in its
+   `internal` (the 18 ranges) or `multicast`; an IPv4-mapped address is printed in its
    IPv4 form (`::ffff:127.0.0.1` gives `refusing to connect to loopback address
    127.0.0.1`). (src: backend/internal/safehttp/safehttp.go#ErrBlockedAddress) (src: backend/internal/safehttp/safehttp.go#checkIP) (test: backend/internal/safehttp/safehttp_test.go#TestCheckIP_RefusalsWrapErrBlockedAddress)
 5. `ValidateURL` is a save-time convenience, not the boundary: it refuses a URL that

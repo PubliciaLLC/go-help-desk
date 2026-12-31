@@ -9302,6 +9302,8 @@ paths:
           space, U+2028). Empty means the site name is used. A number, a
           boolean, null, a longer string or such a character is refused with 400
           invalid_site_short_name and nothing is written.
+        - site_name cannot hold control, zero-width or text-direction characters:
+          400 invalid_site_name, and nothing is written.
         - trusted_networks is at most 50 addresses or ranges, none wider than /8
           (IPv4) or /32 (IPv6; /7 inside fc00::/7): 400 invalid_trusted_networks. A
           list that includes the caller's address while that address looks like a
@@ -9410,7 +9412,7 @@ paths:
             invalid_mismatch_handling, invalid_reputation_refresh,
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
-            invalid_site_short_name, invalid_trusted_networks, trusted_network_is_proxy, invalid_reopen_target, invalid_saml_mfa_profile, invalid_oidc_mfa_profile.
+            invalid_site_name, invalid_site_short_name, invalid_trusted_networks, trusted_network_is_proxy, invalid_reopen_target, invalid_saml_mfa_profile, invalid_oidc_mfa_profile.
             Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
@@ -15782,8 +15784,8 @@ paths:
       description: >-
         Administrators only, in a signed-in session (second factor required).
         Creates an active custom status. The name is trimmed and must not be empty, and
-        it must be unique: a name already in use is 409 status_name_taken. color is free
-        text, stored as sent, and the server does not check that it is a colour.
+        it must be unique: a name already in use is 409 status_name_taken. color is
+        empty, #rgb or #rrggbb; anything else is 400 bad_request.
         sort_order defaults to 0. The response carries ticket_count, which is 0 for a
         status that was just created.
         Session only: an API key or OAuth client is refused with 403 session_required,
@@ -15864,7 +15866,8 @@ paths:
         system status, since system statuses cannot be deactivated. Sending a system
         status its current name is not a rename and is allowed. The name is trimmed. An
         empty name is 400 bad_request, and a name in use is 409 status_name_taken. An
-        unknown id is 404 not_found. color and sort_order are stored as sent. The
+        unknown id is 404 not_found. A new color is empty, #rgb or #rrggbb, else 400
+        bad_request; a stored value that is sent back unchanged is accepted. The
         response carries the status's ticket_count, computed for the caller as in the
         list.
         Session only: an API key or OAuth client is refused with 403 session_required,
@@ -18050,7 +18053,7 @@ components:
             1.3.0 has no value until an administrator finishes or skips the wizard.
         site_name:
           type: string
-          description: The site name shown in the interface.
+          description: The site name shown in the interface. No control or invisible characters.
         site_logo_url:
           type: string
           description: >-

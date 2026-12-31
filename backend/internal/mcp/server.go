@@ -1196,6 +1196,10 @@ func (s *Server) handleCreateTicket(ctx context.Context, req mcpgo.CallToolReque
 	}
 
 	created, err := s.doors.CreateTicket(ctx, viewerOf(ctx), cr)
+	if errors.Is(err, ticket.ErrNotFound) {
+		// A replayed key whose ticket the caller may no longer see: REST's 404.
+		return errResult(notFoundFor(""))
+	}
 	if err != nil {
 		// No refund of the reporter_email unit, whatever failed: see
 		// Server.ResolveOnBehalf.

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
@@ -129,8 +131,8 @@ var valueRules = map[string]func(string) bool{
 	// How an earlier SLA policy ended (sla.earlier.outcome).
 	"outcome": oneOf(string(sla.EarlierMet), string(sla.EarlierBreached)),
 	// An SLA band is one of three words; a status's colour is an administrator's
-	// to set and is not checked when it is saved, so only a hex colour is taken
-	// for the server's.
+	// to set, and one saved before colours were checked may be any text, so only
+	// a hex colour is taken for the server's.
 	"color": either(oneOf("green", "amber", "red"), matches(`^#[0-9a-fA-F]{3,8}$`)),
 	// The vocabularies of a warning (the ticket door's and the custom field
 	// service's); a value outside them is wrapped.
@@ -458,15 +460,42 @@ func (w *wrapper) wrap(raw []byte, s *string) {
 	case plain(raw):
 		w.out.Write(raw)
 	case s != nil:
-		w.quoted(raw, *s)
+		w.quoted(raw, visible(*s))
 	default:
 		text, err := unquote(raw)
 		if err != nil {
 			text = "" // raw was a string a moment ago
 		}
-		w.quoted(raw, text)
+		w.quoted(raw, visible(text))
 	}
 	w.out.WriteByte('}')
+}
+
+// visible is text a person wrote with nothing in it that only a machine reads:
+// the tag characters (U+E0000 to U+E007F), which spell ASCII no screen shows,
+// are left out, and a bidirectional control, which reorders what a screen shows,
+// is spelt out where it stands. The joiners stay: words and emoji need them.
+// The flags of England, Scotland and Wales are spelt with tag characters, and
+// become a plain black flag.
+func visible(s string) string {
+	var b strings.Builder
+	last := 0
+	for i, r := range s {
+		tag := r >= 0xE0000 && r <= 0xE007F
+		if !tag && !unicode.Is(unicode.Bidi_Control, r) {
+			continue
+		}
+		b.WriteString(s[last:i])
+		if !tag {
+			fmt.Fprintf(&b, "[%U]", r)
+		}
+		last = i + utf8.RuneLen(r)
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // name is the member name raw spells, allocated once per distinct name.

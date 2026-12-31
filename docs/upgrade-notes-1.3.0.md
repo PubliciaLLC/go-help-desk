@@ -1640,6 +1640,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ## Changed behaviour
 
+### Status Colors and the Site Name Are Checked
+
+A status color must be empty, `#rgb` or `#rrggbb` when you set or change it (`400 bad_request`); a color saved before stays until you change it. The site name can no longer hold control, zero-width or text-direction characters (`400 invalid_site_name`). A stored name with one keeps working until the settings that include it are saved.
+
 ### Only So Many Passwords Are Checked at Once
 
 Password checks use at most half the processors for sign-ins and a quarter for people already signed in. A sign-in that cannot be checked within 5 seconds answers `503 sign_in_busy` with `Retry-After`. One address may hold at most a quarter of the sign-in turns; networks listed under **Trusted networks** (System → Authentication) never wait. During a flood of sign-ins, some real ones get that answer and must try again, so put a per-address limit on `POST /api/v1/auth/local/login` at your reverse proxy.

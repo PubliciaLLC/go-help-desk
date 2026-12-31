@@ -193,6 +193,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `invalid_scan_policy` | `400` | scan policy must be one of: off, required, permissive | (src: backend/internal/server/handler_admin_settings.go#choiceSettings) |
 | `invalid_scanner_address` | `400` | scanner address must look like "tcp://host:port" or "unix:///path/to/socket" | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_scope` | `400` | The access chosen is not what the app asked for. | (src: backend/internal/server/handler_admin_credentials.go#checkKeyScopes) (src: backend/internal/server/handler_connect.go#connectError) (src: backend/internal/server/handler_oauth_token.go#Server.grantClientCredentials) |
+| `invalid_site_name` | `400` | the site name cannot contain control or invisible characters | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_site_short_name` | `400` | the home screen name can be at most 30 characters and cannot contain control or invisible characters | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_staff_email_override` | `400` | a staff email override must be one of: user, on, off | (src: backend/internal/server/handler_admin_settings.go#choiceSettings) |
 | `invalid_template` | `400` | (composed at run time: the first template error's text) | (src: backend/internal/server/handler_admin_email_templates.go#invalidTemplate) |

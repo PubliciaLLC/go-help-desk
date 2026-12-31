@@ -495,6 +495,9 @@ func sanitizeSubject(s string) string {
 // and it has its own escaping (slackEscape) for the characters that *are*
 // special to it (&, <, >).
 //
+// The backslash itself is escaped too, or one typed before a special character
+// would use up the backslash written here.
+//
 // ">" is only special at the start of a line (blockquote syntax), so it is
 // escaped only there; escaping it mid-sentence would be visible noise for no
 // security benefit.
@@ -503,7 +506,7 @@ func escapeChatMarkdown(s string) string {
 	atLineStart := true
 	for _, r := range s {
 		switch r {
-		case '[', ']', '(', ')', '*', '_', '~', '`', '|', '#':
+		case '\\', '[', ']', '(', ')', '*', '_', '~', '`', '|', '#':
 			b.WriteByte('\\')
 			b.WriteRune(r)
 			atLineStart = false
@@ -527,6 +530,14 @@ func escapeChatMarkdown(s string) string {
 	}
 	return b.String()
 }
+
+// chatLines makes every character a chat product may break a line at a "\n", so
+// the quote mark written after each line break reaches every line of a reply.
+var chatLines = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
+// quoteLines is a reply's text, already escaped, with each line after the first
+// marked as part of the quote.
+func quoteLines(s string) string { return strings.ReplaceAll(s, "\n", "\n> ") }
 
 // truncateRunes caps a body at n runes rather than n bytes, so multi-byte
 // text is not sliced mid-character.

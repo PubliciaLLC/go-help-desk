@@ -120,7 +120,7 @@ register an app and approve it with their own account.
 
 - Registration needs no sign-in, so the row is never trusted: `last_used_at` grants nothing, because
   anyone can register an app and approve it with their own account. The name passes `ValidName`
-  (no control, format, separator or special-space characters) (src: backend/internal/domain/connection/rules.go#ValidName).
+  (no control, format, separator or special-space characters, and at least one visible one) (src: backend/internal/domain/connection/rules.go#ValidName).
   The URI and allow-list rules are in [[mcp-connections]].
 - `client_id` is public, not a secret (src: backend/internal/domain/connection/rules.go#NewClientID).
 

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -95,4 +96,23 @@ func TestAddReplyTool_IdempotencyKeyReplaysAndReusedIsRefused(t *testing.T) {
 	text, isErr = s.tool("add_reply", args)
 	require.True(t, isErr)
 	require.Equal(t, "Idempotency-Key must be 1 to 128 visible ASCII characters", text)
+}
+
+// A replayed key whose ticket the caller can no longer open is "not found", as
+// REST's 404 is, not an internal error.
+func TestCreateTicketTool_ReplayOfATicketOutOfSightIsNotFound(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	s := mcpWriter(t, h)
+	args := map[string]any{"subject": "Over MCP", "description": "x", "category_id": h.catID.String(), "idempotency_key": "mcp-gone"}
+
+	text, isErr := s.tool("create_ticket", args)
+	require.False(t, isErr, text)
+	id, _ := replayedOf(t, text)
+	_, err := h.tx.ExecContext(context.Background(), `DELETE FROM tickets WHERE id = $1`, id)
+	require.NoError(t, err)
+
+	text, isErr = s.tool("create_ticket", args)
+	require.True(t, isErr, text)
+	require.Contains(t, text, "not found")
 }

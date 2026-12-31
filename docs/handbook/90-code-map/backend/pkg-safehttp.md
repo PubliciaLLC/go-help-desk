@@ -41,7 +41,7 @@ It owns the address policy and nothing else. It does not log, does not know abou
 | `newGuard` | func | A guard that resolves with the given function and dials for real, with a 10-second dial timeout (src: backend/internal/safehttp/safehttp.go#newGuard). |
 | `guard.guardedDial` | method | Resolves the host, refuses if any address is internal, and dials the vetted addresses in turn, by IP, until one connects, never the name. Each attempt has its own share of the 10 s dial time (at least 2 s), and when none connects the first error is returned. A name that resolves to no address is refused ("resolved to no addresses"); `ValidateURLContext` does not refuse it, so an empty answer passes the save-time check (src: backend/internal/safehttp/safehttp.go#guard.guardedDial). |
 | `checkIP` | func | The address policy: loopback, private, link-local, unspecified, the extra internal ranges, multicast, and an IPv4-mapped IPv6 address judged as its IPv4 address (src: backend/internal/safehttp/safehttp.go#checkIP). |
-| `extraInternalRanges` | var | Seventeen CIDR blocks that `net.IP.IsPrivate` does not cover, for example carrier-grade NAT `100.64.0.0/10` and the documentation ranges (src: backend/internal/safehttp/safehttp.go#extraInternalRanges). |
+| `extraInternalRanges` | var | Eighteen CIDR blocks that `net.IP.IsPrivate` does not cover, for example carrier-grade NAT `100.64.0.0/10` and the documentation ranges (src: backend/internal/safehttp/safehttp.go#extraInternalRanges). |
 | `ValidateURL` | func | A URL check with a 10-second lookup bound, for a caller with no context (src: backend/internal/safehttp/safehttp.go#ValidateURL). |
 | `ValidateURLContext` | func | The URL check with the lookup tied to a context. It requires the scheme to be `http` or `https` and a host, and refuses when any resolved address is internal (src: backend/internal/safehttp/safehttp.go#ValidateURLContext). |
 
@@ -83,7 +83,7 @@ It owns the address policy and nothing else. It does not log, does not know abou
 - [ ] Callers listed
 - [ ] Tests named
 - [ ] Chapters linked
-- [ ] The full list of the seventeen extra ranges is in the code (src: backend/internal/safehttp/safehttp.go#extraInternalRanges); a rebuilder copies the list from there
+- [ ] The full list of the eighteen extra ranges is in the code (src: backend/internal/safehttp/safehttp.go#extraInternalRanges); a rebuilder copies the list from there
 
 ## Open questions
 

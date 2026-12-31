@@ -260,7 +260,7 @@ tools in general ([[mcp-server]]); webhook formats in full ([[webhooks]]).
 23. The Discord format sends `"allowed_mentions": {"parse": []}` and `"flags": 4`
     (suppress embeds) on every message, and passes the headline, the subject and
     every line of the hook's message layout through `escapeChatMarkdown`, which puts a backslash
-    before `[`, `]`, `(`, `)`, `*`, `_`, `~`, `` ` ``, `|` and `#`, and before `>` at the
+    before `[`, `]`, `(`, `)`, `*`, `_`, `~`, `` ` ``, `|`, `#` and the backslash, and before `>` at the
     start of a line. The Teams format uses the same escaping on its headline, subject and every layout line. (src: backend/internal/server/notify/format_discord.go#renderDiscord) (src: backend/internal/server/notify/format.go#escapeChatMarkdown) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_AlwaysDisablesMentionParsing) (test: backend/internal/server/notify/format_test.go#TestRenderDiscord_EscapesMaskedLinkSyntax) (test: backend/internal/server/notify/format_test.go#TestRenderTeams_EscapesMaskedLinkSyntax)
 24. The four chat and ITSM formats (Slack, Teams, Discord, JIRA) are built from one
     summary. It holds a reply body only when the event is not internal (a

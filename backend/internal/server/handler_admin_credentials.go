@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/publiciallc/go-help-desk/backend/internal/safehttp"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -994,7 +995,7 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	// real boundary is the guarded dialer in notify — a name that passes now
 	// can resolve somewhere else by delivery time.
 	if err := safehttp.ValidateURL(body.URL); err != nil {
-		Error(w, http.StatusBadRequest, "invalid_url", err.Error())
+		Error(w, http.StatusBadRequest, "invalid_url", webhookURLRefusal(r.Context(), err))
 		return
 	}
 	if !checkWebhookSecret(w, body.Secret) {
@@ -1204,7 +1205,7 @@ func (s *Server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		// and silently never delivered, which is indistinguishable from a
 		// working one because delivery failures are not recorded anywhere.
 		if err := safehttp.ValidateURL(*body.URL); err != nil {
-			Error(w, http.StatusBadRequest, "invalid_url", err.Error())
+			Error(w, http.StatusBadRequest, "invalid_url", webhookURLRefusal(r.Context(), err))
 			return
 		}
 	}
@@ -1328,4 +1329,20 @@ func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// webhookURLRefusal is what the form says about an address that was refused. What
+// the name resolved to, and what the resolver said, go to the log and not to the
+// browser: they describe the network the server is on.
+func webhookURLRefusal(ctx context.Context, err error) string {
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, safehttp.ErrBlockedAddress):
+		slog.InfoContext(ctx, "webhook address refused", "error", err)
+		return "webhooks cannot be sent to an internal or reserved address"
+	case errors.As(err, &dns):
+		slog.InfoContext(ctx, "webhook host not resolved", "error", err)
+		return "the host name in the address could not be found"
+	}
+	return err.Error()
 }
