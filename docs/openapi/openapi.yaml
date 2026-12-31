@@ -11168,8 +11168,8 @@ paths:
       summary: List a group's members.
       description: >-
         Administrators only (second factor required).
-        Returns the members as user objects, with password and MFA secrets never
-        included. Disabled members are listed. Soft-deleted members are left out.
+        Returns the members as the administrator's account summary (as GET
+        /admin/users lists them). Disabled members are listed. Soft-deleted members are left out.
         An unknown group id answers 404 not_found.
       tags: ['Admin: Groups']
       x-ghd-handler: handleListGroupMembers
@@ -11186,7 +11186,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/User'
+                  $ref: '#/components/schemas/AdminUserSummary'
         '400':
           description: >-
             bad_request, message "invalid group ID", when the path id is not a UUID.
@@ -12126,7 +12126,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/AdminUserSummary'
         '400':
           description: >-
             Refused by the handler or the user service, as application/json. bad_request
