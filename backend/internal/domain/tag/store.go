@@ -13,6 +13,8 @@ type Store interface {
 	GetByName(ctx context.Context, name string) (Tag, error)
 	ListActive(ctx context.Context) ([]Tag, error)
 	ListAll(ctx context.Context) ([]Tag, error)
+	// Search returns up to 20 active tags whose name starts with prefix, taken
+	// literally.
 	Search(ctx context.Context, prefix string) ([]Tag, error)
 	SoftDelete(ctx context.Context, id uuid.UUID) error
 	Restore(ctx context.Context, id uuid.UUID) error

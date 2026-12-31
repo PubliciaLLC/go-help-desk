@@ -5777,9 +5777,7 @@ paths:
       description: |
         Staff and administrators only (second factor required).
         Returns active tags only, ordered by name. With q, returns the tags whose names start with q, matched
-        case-insensitively after trimming, and at most 20 of them. Without q, returns every active tag. The
-        value of q is used as a LIKE prefix, and its % and _ characters are not escaped, so they match as
-        wildcards.
+        case-insensitively after trimming, and at most 20 of them. Without q, returns every active tag.
       tags: ['Reference data']
       x-ghd-handler: handleListActiveTags
       security:
