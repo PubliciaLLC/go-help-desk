@@ -650,7 +650,7 @@ func run(ctx context.Context) error {
 		// A change's row is split here, first, into the requester's mail and
 		// one mail per staff member (#506); every other row goes on to be sent.
 		notify.NewChangeSplitter(
-			notify.NewEmailChannel(emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail),
+			notify.NewEmailChannel(cfg.EmailEnabled, emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail),
 			outboxStore, func() { outboxWorker.Wake() },
 			userSvc, groupSvc, tStore, adminSvc.StaffEmailOverrides, slog.Default()),
 		webhookDisp,
