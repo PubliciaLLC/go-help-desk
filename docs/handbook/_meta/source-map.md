@@ -529,7 +529,6 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/queries/outbox.sql` | [[data-notifications]], [[events-and-outbox]], [[notifications-and-email]] |
 | `backend/queries/password_reset.sql` | [[adr-0007-security-epoch]], [[data-identity-and-sessions]], [[local-auth-and-passwords]], [[pkg-passwordreset]] |
 | `backend/queries/pending_registrations.sql` | [[data-identity-and-sessions]], [[email-case]], [[self-service-signup]] |
-| `backend/queries/plugins.sql` | [[data-instance-and-misc]], [[plugins-stub]] |
 | `backend/queries/rate_limit.sql` | [[adr-0011-rate-limits-in-database]], [[data-instance-and-misc]], [[rate-limits]] |
 | `backend/queries/secret_key_check.sql` | [[data-instance-and-misc]] |
 | `backend/queries/sessions.sql` | [[adr-0006-sessions-are-server-rows]], [[adr-0007-security-epoch]], [[authn-overview]], [[data-identity-and-sessions]], [[saml]], [[secrets-and-crypto]], [[sessions-and-jwt]] |
@@ -669,7 +668,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/auditDoors.ts` | [[audit]] |
 | `frontend/src/lib/auditSearch.ts` | [[audit]] |
 | `frontend/src/lib/branding.ts` | [[accessibility]], [[branding-and-site-icon]] |
-| `frontend/src/lib/ccLink.ts` | [[copy-recipients]], [[end-to-end-and-csp-tests]], [[routing-and-guards]] |
+| `frontend/src/lib/ccLink.ts` | [[copy-recipients]], [[end-to-end-and-csp-tests]], [[routing-and-guards]], [[state-stores]] |
 | `frontend/src/lib/copyPosition.ts` | [[api-client-and-data]], [[copy-reach]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]] |
 | `frontend/src/lib/ctiDescription.ts` | [[cti-classification]] |
 | `frontend/src/lib/dashboard.ts` | [[dashboard]] |

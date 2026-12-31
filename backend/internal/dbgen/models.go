@@ -513,6 +513,7 @@ type User struct {
 	TotpLastStep        sql.NullInt64 `json:"totp_last_step"`
 	MfaFp               string        `json:"mfa_fp"`
 	DomainExempt        bool          `json:"domain_exempt"`
+	MfaLockCount        int32         `json:"mfa_lock_count"`
 }
 
 type WebauthnCredential struct {

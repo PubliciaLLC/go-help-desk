@@ -274,5 +274,5 @@ func TestAdminUserView_DomainExempt(t *testing.T) {
 		"email": "created-admin@test.local", "display_name": "Created", "role": "admin", "password": "a-long-enough-password",
 	})
 	require.Equal(t, http.StatusCreated, res.StatusCode, "body: %s", body)
-	require.NotContains(t, string(body), "domain_exempt")
+	require.Contains(t, string(body), `"domain_exempt":false`, "the create answer is the admin view")
 }

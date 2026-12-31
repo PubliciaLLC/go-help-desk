@@ -65,7 +65,7 @@ func (f *unlockFixture) lockedOutAdmin(t *testing.T) (user.User, string) {
 		UserID: u.ID, CredentialID: []byte("key-" + uuid.NewString()), PublicKey: []byte("pk"), Transports: []string{"usb"},
 	}))
 	_, err := f.sqlDB.ExecContext(ctx,
-		`UPDATE users SET disabled = true, mfa_failed_attempts = 5, mfa_locked_until = now() + interval '1 hour' WHERE id = $1`, u.ID)
+		`UPDATE users SET disabled = true, mfa_failed_attempts = 5, mfa_locked_until = now() + interval '1 hour', mfa_lock_count = 3 WHERE id = $1`, u.ID)
 	require.NoError(t, err)
 	sid := "sess-" + uuid.NewString()
 	require.NoError(t, f.q.UpsertSession(ctx, dbgen.UpsertSessionParams{
@@ -127,6 +127,9 @@ func TestUnlock_AppliesEveryEffectInOneGo(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, attempts, "the MFA failure count was not cleared")
 	require.Nil(t, lockedUntil, "the MFA lock was not cleared")
+	var locks int
+	require.NoError(t, f.sqlDB.QueryRow(`SELECT mfa_lock_count FROM users WHERE id = $1`, u.ID).Scan(&locks))
+	require.Zero(t, locks, "the next lock would not start at the first length")
 
 	require.Zero(t, f.sessionRows(t, sid), "a session survived")
 	require.Equal(t, 1, f.sessionRows(t, otherSID), "another account's session was ended")

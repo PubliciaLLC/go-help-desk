@@ -92,9 +92,26 @@ func NewCCMailDispatcher(next notification.Dispatcher, prepare CCMailPrep) *CCMa
 // runs it: a staff row gets its address at send (#441), a guest's link is minted
 // (#164), a copy's mail is prepared (#696), and what is left is sent. The server
 // wires the channel through here, so a test can drive the same chain.
-func NewEmailChannel(send notification.Dispatcher, users StaffUsers, access StaffAccess,
+//
+// enabled is asked before any of it. The steps write (a new guest link replaces
+// the one the guest holds), and with email off nothing would carry the new link.
+func NewEmailChannel(enabled func() bool, send notification.Dispatcher, users StaffUsers, access StaffAccess,
 	guest func(context.Context, notification.Event) (notification.Event, bool, error), cc CCMailPrep) notification.Dispatcher {
-	return NewStaffMailDispatcher(NewGuestLinkDispatcher(NewCCMailDispatcher(send, cc), guest), users, access)
+	return emailChannel{enabled: enabled,
+		next: NewStaffMailDispatcher(NewGuestLinkDispatcher(NewCCMailDispatcher(send, cc), guest), users, access)}
+}
+
+type emailChannel struct {
+	enabled func() bool
+	next    notification.Dispatcher
+}
+
+// Dispatch settles the row unsent when email is off, as the sender itself does.
+func (c emailChannel) Dispatch(ctx context.Context, ev notification.Event) error {
+	if !c.enabled() {
+		return nil
+	}
+	return c.next.Dispatch(ctx, ev)
 }
 
 // isCopyMail reports whether ev is a copy's own mail: a row the splitter made

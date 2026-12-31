@@ -134,12 +134,12 @@ func (r *racingUsers) GetByEmail(ctx context.Context, email string) (user.User, 
 // ClaimMFAAttempt is the first thing a confirm does to the account, before
 // its factor write: a hook here lands the recovery in the gap the write's own
 // epoch check guards.
-func (r *racingUsers) ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (int, *time.Time, error) {
+func (r *racingUsers) ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor, maxLock time.Duration) (int, *time.Time, error) {
 	if fn := r.beforeClaim; fn != nil {
 		r.beforeClaim = nil
 		fn()
 	}
-	return r.Store.ClaimMFAAttempt(ctx, id, maxAttempts, lockFor)
+	return r.Store.ClaimMFAAttempt(ctx, id, maxAttempts, lockFor, maxLock)
 }
 
 // GetByID is read first by the confirm's re-check (alreadyProtected), after the

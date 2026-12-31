@@ -157,12 +157,16 @@ func TestSession_CanStillAdministerAdministrators(t *testing.T) {
 	})
 	require.Equal(t, http.StatusCreated, res.StatusCode,
 		"a signed-in administrator must still create administrators; body: %s", body)
+	var third struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(body, &third))
 
 	res, body = sess.send(t, http.MethodPost,
-		"/api/v1/admin/users/"+h.adminID.String()+"/password",
+		"/api/v1/admin/users/"+third.ID+"/password",
 		map[string]any{"new_password": "a-deliberate-reset-123"})
 	require.Equal(t, http.StatusNoContent, res.StatusCode,
-		"and reset an administrator's password; body: %s", body)
+		"and reset another administrator's password; body: %s", body)
 }
 
 // The escalation chain the review demonstrated, end to end: it must fail at the

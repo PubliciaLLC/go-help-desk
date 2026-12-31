@@ -54,7 +54,7 @@ func TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts(t *testing.T) {
 			defer wg.Done()
 			<-start
 			count, _, err := store.ClaimMFAAttempt(context.Background(), id,
-				user.MFAMaxFailedAttempts, user.MFALockDuration)
+				user.MFAMaxFailedAttempts, user.MFALockDuration, user.MFAMaxLockDuration)
 			if err != nil {
 				t.Error(err)
 				return
@@ -103,7 +103,7 @@ func TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway(t *testing.T) {
 	const lock = 2 * time.Second
 	var lockedUntil *time.Time
 	for i := 1; i <= user.MFAMaxFailedAttempts; i++ {
-		count, until, err := store.ClaimMFAAttempt(ctx, id, user.MFAMaxFailedAttempts, lock)
+		count, until, err := store.ClaimMFAAttempt(ctx, id, user.MFAMaxFailedAttempts, lock, user.MFAMaxLockDuration)
 		require.NoError(t, err)
 		require.Equal(t, i, count)
 		lockedUntil = until
@@ -112,7 +112,7 @@ func TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway(t *testing.T) {
 
 	// Keep hammering. The count rises; the deadline must not.
 	for range 5 {
-		count, until, err := store.ClaimMFAAttempt(ctx, id, user.MFAMaxFailedAttempts, lock)
+		count, until, err := store.ClaimMFAAttempt(ctx, id, user.MFAMaxFailedAttempts, lock, user.MFAMaxLockDuration)
 		require.NoError(t, err)
 		require.Greater(t, count, user.MFAMaxFailedAttempts)
 		require.NotNil(t, until)
@@ -122,10 +122,63 @@ func TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway(t *testing.T) {
 
 	// And once it has run out, the account starts over.
 	time.Sleep(lock + 250*time.Millisecond)
-	count, until, err := store.ClaimMFAAttempt(ctx, id, user.MFAMaxFailedAttempts, lock)
+	count, until, err := store.ClaimMFAAttempt(ctx, id, user.MFAMaxFailedAttempts, lock, user.MFAMaxLockDuration)
 	require.NoError(t, err)
 	require.Equal(t, 1, count, "an expired lock must reset the count, or one attempt re-locks the account")
 	require.Nil(t, until)
+}
+
+// Each lock is twice as long as the one before it, up to the limit; attempts
+// during a lock and an expired lock leave the length alone, and only a cleared
+// count starts it over.
+func TestClaimMFAAttempt_EachLockIsLongerUpToTheLimit(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+
+	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
+	id := seedUserForClaim(t, store)
+	defer deleteUser(t, db, id)
+	ctx := context.Background()
+
+	// lock spends one budget and three attempts more, and says how long the lock is.
+	lock := func() time.Duration {
+		t.Helper()
+		for range user.MFAMaxFailedAttempts + 3 {
+			_, _, err := store.ClaimMFAAttempt(ctx, id, user.MFAMaxFailedAttempts, user.MFALockDuration, user.MFAMaxLockDuration)
+			require.NoError(t, err)
+		}
+		var secs float64
+		require.NoError(t, db.SQL.QueryRow(
+			`SELECT extract(epoch FROM mfa_locked_until - now())::float8 FROM users WHERE id = $1`, id).Scan(&secs))
+		return time.Duration(secs * float64(time.Second))
+	}
+	expire := func() {
+		t.Helper()
+		_, err := db.SQL.Exec(`UPDATE users SET mfa_locked_until = now() - interval '1 second' WHERE id = $1`, id)
+		require.NoError(t, err)
+	}
+
+	for i, want := range []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour, time.Hour} {
+		require.InDelta(t, want.Seconds(), lock().Seconds(), 30, "lock %d", i+1)
+		require.Equal(t, i+1, lockCount(t, db, id), "one lock, however many attempts arrive during it")
+		expire()
+	}
+
+	// A count far past the limit is still an hour, not an overflow.
+	_, err := db.SQL.Exec(`UPDATE users SET mfa_lock_count = 1000000 WHERE id = $1`, id)
+	require.NoError(t, err)
+	require.InDelta(t, time.Hour.Seconds(), lock().Seconds(), 30)
+
+	require.NoError(t, store.ClearMFAFailures(ctx, id))
+	require.Zero(t, lockCount(t, db, id))
+	require.InDelta(t, user.MFALockDuration.Seconds(), lock().Seconds(), 30, "a cleared count starts over")
+}
+
+func lockCount(t *testing.T, db *testutil.DB, id uuid.UUID) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.SQL.QueryRow(`SELECT mfa_lock_count FROM users WHERE id = $1`, id).Scan(&n))
+	return n
 }
 
 func seedUserForClaim(t *testing.T, store *userstore.Store) uuid.UUID {

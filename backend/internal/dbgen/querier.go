@@ -150,6 +150,10 @@ type Querier interface {
 	//                             Without this the count stays at the maximum and
 	//                             the next single attempt re-locks immediately.
 	//   not locked                count it, and lock once the budget is spent.
+	//
+	// Each lock lasts twice as long as the one before it, up to max_lock_seconds.
+	// mfa_lock_count is the locks since a correct code; an expired lock does not
+	// clear it.
 	ClaimMFAAttempt(ctx context.Context, arg ClaimMFAAttemptParams) (ClaimMFAAttemptRow, error)
 	// Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several
 	// replicas claim at once without two taking the same row; the lease
@@ -422,7 +426,6 @@ type Querier interface {
 	// ".invalid" (RFC 2606) can never receive mail. The oauth_clients foreign key
 	// is checked at the end of the statement, so inserting both here is fine.
 	CreateOAuthClient(ctx context.Context, arg CreateOAuthClientParams) error
-	CreatePlugin(ctx context.Context, arg CreatePluginParams) error
 	// author_id is NULL for a reply written by a guest, who has no account. That is
 	// the only way it is NULL: every other path passes the acting user.
 	// body_format has no column default (migration 000055), so every writer names it.
@@ -570,7 +573,6 @@ type Querier interface {
 	// kept, not removed: tickets and replies it wrote keep their author's name.
 	DeleteOAuthClient(ctx context.Context, id uuid.UUID) (int64, error)
 	DeletePendingRegistration(ctx context.Context, id uuid.UUID) error
-	DeletePlugin(ctx context.Context, id string) error
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteSecretKeyCheck(ctx context.Context) error
 	// Reports how many rows went: a re-mint that finds its own row already gone
@@ -580,10 +582,6 @@ type Querier interface {
 	// Deletes the listed sessions and reports how many went. The store passes only
 	// ids it read for the account under the lock.
 	DeleteSessionsByID(ctx context.Context, ids []string) (int64, error)
-	// Every session a user holds. Used for disable, role change, password change
-	// and MFA reset — the events after which a cookie minted under the old state
-	// must stop working.
-	DeleteSessionsForUser(ctx context.Context, userID uuid.NullUUID) error
 	// Removes the rows named. A key with no row is not an error: the count says how
 	// many went (ClearSMTP removes the outgoing-mail configuration this way).
 	DeleteSettingsByKeys(ctx context.Context, keys []string) (int64, error)
@@ -859,7 +857,6 @@ type Querier interface {
 	// caller leaves that level out. An assignee's name is the display name only,
 	// and a deleted account has none to show.
 	GetPlacementNames(ctx context.Context, arg GetPlacementNamesParams) (GetPlacementNamesRow, error)
-	GetPlugin(ctx context.Context, id string) (Plugin, error)
 	GetPublicClientByClientID(ctx context.Context, clientID string) (OauthPublicClient, error)
 	GetPublicClientByMetadataHash(ctx context.Context, metadataHash string) (OauthPublicClient, error)
 	// The count in a key's live window, without counting an attempt. No row back
@@ -1281,7 +1278,6 @@ type Querier interface {
 	// clock here would let a dead key's hooks keep firing for as long as the two
 	// disagree (#523). One clock, one rule.
 	ListPausedWebhookIDs(ctx context.Context, now time.Time) ([]uuid.UUID, error)
-	ListPlugins(ctx context.Context) ([]Plugin, error)
 	// Which of these tickets hold a file the scanner held back. One row per ticket
 	// however many files, because the ticket list shows a marker, not a count. Uses
 	// the attachments ticket_id index; the page is already cut, so $1 is one page.
@@ -2195,7 +2191,6 @@ type Querier interface {
 	UpdateCustomFieldDef(ctx context.Context, arg UpdateCustomFieldDefParams) error
 	UpdateGroup(ctx context.Context, arg UpdateGroupParams) error
 	UpdateItem(ctx context.Context, arg UpdateItemParams) error
-	UpdatePlugin(ctx context.Context, arg UpdatePluginParams) error
 	UpdateSLAPolicy(ctx context.Context, arg UpdateSLAPolicyParams) error
 	UpdateStatus(ctx context.Context, arg UpdateStatusParams) error
 	UpdateTicket(ctx context.Context, arg UpdateTicketParams) error

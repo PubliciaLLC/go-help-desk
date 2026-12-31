@@ -29,7 +29,6 @@ code_sources:
   - backend/queries/instance_secrets.sql
   - backend/queries/site_icon.sql
   - backend/queries/rate_limit.sql
-  - backend/queries/plugins.sql
   - backend/queries/canned_responses.sql
   - backend/queries/guest_tokens.sql
   - backend/queries/secret_key_check.sql
@@ -277,7 +276,7 @@ generated, and its methods have no caller. (src: backend/internal/database/migra
 - **CHECK constraints**: `plugins_runtime_check`. (src: backend/internal/database/migrations/000001_init.up.sql:238)
 - **Triggers**: None.
 - **Data-repair migrations**: none.
-- **Queries**: `backend/queries/plugins.sql` (`CreatePlugin`, `GetPlugin`, `UpdatePlugin`, `DeletePlugin`, `ListPlugins`). No store calls them. The registry is `backend/internal/domain/plugin` and the admin handlers are `Server.handleListPlugins`, `Server.handleUpdatePlugin` and `Server.handleUninstallPlugin`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin)
+- **Queries**: none. The table is kept for v2 and nothing reads or writes it. The registry is `backend/internal/domain/plugin` and the admin handlers are `Server.handleListPlugins`, `Server.handleUpdatePlugin` and `Server.handleUninstallPlugin`. (src: backend/internal/server/handler_admin_plugins.go#Server.handleUpdatePlugin)
 - **Used by**: [[plugins-stub]].
 
 ## canned_responses

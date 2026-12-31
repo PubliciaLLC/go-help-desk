@@ -368,5 +368,3 @@ reset and the refunds log their own.
 `forgotPasswordKey`, `handleResetPassword`, `oauthLimitKey`, `countFailedSignIn`, `handleSignup`,
 `handleLookupVerification` and `handleVerifyEmail`. No test was run for this refresh: every cited test was
 checked to exist as a `Test` function; the tests added since the first writing were read for what they assert.
-
-> [!question] DESIGN.md, "Rate limits (#621)", says: "The MFA failed-attempt count is on the user row with its own escalating lock." The code holds `MFAMaxFailedAttempts = 5` and `MFALockDuration      = 15 * time.Minute` (`backend/internal/domain/user/service.go`) and passes both to `ClaimMFAAttempt`.

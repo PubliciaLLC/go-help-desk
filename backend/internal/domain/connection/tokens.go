@@ -73,7 +73,7 @@ func (s *Service) Exchange(ctx context.Context, in ExchangeInput) (TokenPair, Ou
 		// the code's minute gets no pair.
 		if sp.Disabled || sp.Deleted || sp.ServiceAccount ||
 			sp.PublicClientID != in.ClientID ||
-			(sp.RedirectSent && in.RedirectURI != sp.RedirectURI) ||
+			((sp.RedirectSent || in.RedirectURI != "") && in.RedirectURI != sp.RedirectURI) ||
 			!VerifyPKCE(sp.CodeChallenge, in.CodeVerifier) {
 			return nil
 		}
