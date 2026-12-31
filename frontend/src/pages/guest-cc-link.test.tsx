@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   getGuestTicket: vi.fn(),
   listGuestCCs: vi.fn(),
   removeGuestCC: vi.fn(),
+  addGuestCC: vi.fn(),
   getSiteConfig: vi.fn(),
   getMe: vi.fn(),
   redeemCCLink: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('@/api/guest', async (orig) => ({
   getGuestTicket: m.getGuestTicket,
   listGuestCCs: m.listGuestCCs,
   removeGuestCC: m.removeGuestCC,
+  addGuestCC: m.addGuestCC,
 }))
 vi.mock('@/api/admin', async (orig) => ({
   ...(await orig<typeof import('@/api/admin')>()),
@@ -83,8 +85,10 @@ const USER: User = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 }
 
-function axiosLike(status: number) {
-  return Object.assign(new Error('refused'), { isAxiosError: true, response: { status } })
+function axiosLike(status: number, message?: string) {
+  return Object.assign(new Error('refused'), {
+    isAxiosError: true, response: { status, data: message && { error: { code: 'refused', message } } },
+  })
 }
 
 beforeEach(() => {
@@ -207,6 +211,70 @@ describe('GuestCC', () => {
 
     await waitFor(() => expect(m.removeGuestCC).toHaveBeenCalledWith('cc-token', 'cc-1'))
     expect(await screen.findByRole('status')).toBeTruthy()
+  })
+})
+
+// The guest's own link (CCR-2): the people in copy, and a box to add one.
+describe('GuestCopies', () => {
+  const mine = { id: 'cc-9', email: 'mine@example.com', added_by: 'requester', removable: true }
+  const staffs = { id: 'cc-8', email: 'staffs@example.com', added_by: 'staff', removable: false }
+  const box = () => screen.queryByLabelText('Email address to add')
+
+  it('lists the copies, offers Remove for the guest\'s own only, and adds one', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.listGuestCCs.mockResolvedValueOnce({ ccs: [staffs], total: 1 }).mockResolvedValue({ ccs: [staffs, mine], total: 2 })
+    m.addGuestCC.mockResolvedValue({ ccs: [staffs, mine], total: 2 })
+    m.removeGuestCC.mockResolvedValue(undefined)
+    renderWithQuery(<GuestTicketViewPage />)
+    const user = userEvent.setup()
+
+    expect(await screen.findByText('staffs@example.com')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull()
+    await user.type(box()!, ' mine@example.com ')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(m.addGuestCC).toHaveBeenCalledWith('cc-token', ['mine@example.com'])
+
+    await user.click(await screen.findByRole('button', { name: 'Remove mine@example.com' }))
+    expect(m.removeGuestCC).toHaveBeenCalledWith('cc-token', 'cc-9')
+    expect((box() as HTMLInputElement).value).toBe('')
+    const result = await axe.run(document.getElementById('guest-copies')!.closest('section') as HTMLElement)
+    expect(result.violations).toEqual([])
+  })
+
+  it('shows the server\'s reason for a refused address and keeps what was typed', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.listGuestCCs.mockResolvedValue({ ccs: [], total: 0 })
+    m.addGuestCC.mockRejectedValue(axiosLike(422, 'that address cannot be copied'))
+    renderWithQuery(<GuestTicketViewPage />)
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Email address to add'), 'no@example.com')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('that address cannot be copied')
+    expect((box() as HTMLInputElement).value).toBe('no@example.com')
+  })
+
+  it('a closed ticket lists the copies without the box', async () => {
+    m.getGuestTicket.mockResolvedValue({ ...ticket(), status: 'Closed' })
+    m.listGuestCCs.mockResolvedValue({ ccs: [staffs], total: 1 })
+    renderWithQuery(<GuestTicketViewPage />)
+    expect(await screen.findByText('staffs@example.com')).toBeTruthy()
+    expect(box()).toBeNull()
+  })
+
+  it('a copy\'s link, and a guest\'s when copies are off, has no such section', async () => {
+    m.getGuestTicket.mockResolvedValue(ticket())
+    m.listGuestCCs.mockResolvedValue({ ccs: [{ id: 'cc-1', email: 'me@example.com', self: true, access: 'reply' }], total: 1 })
+    const { unmount } = renderWithQuery(<GuestTicketViewPage />)
+    await screen.findByRole('button', { name: 'Remove me' })
+    expect(box()).toBeNull()
+    unmount()
+
+    m.listGuestCCs.mockClear().mockRejectedValue(axiosLike(404))
+    renderWithQuery(<GuestTicketViewPage />)
+    await screen.findByText('Printer jammed')
+    await waitFor(() => expect(m.listGuestCCs).toHaveBeenCalled())
+    expect(box()).toBeNull()
   })
 })
 
