@@ -274,7 +274,7 @@ export function useSettingsDraft(): SettingsDraft {
       setSaveError(
         // The server's text names the raw setting; say what an admin can do.
         extractErrorCode(err) === 'email_required'
-          ? 'Email is not set up, so signup and guest submission cannot be turned on: both send an email the person needs. Set SMTP_HOST and SMTP_FROM in docker/.env, restart the server, then try again.'
+          ? 'Email is not set up, so signup, guest submission, copy recipients and uploads from copy recipients cannot be turned on: each depends on an email the person needs. Set SMTP_HOST and SMTP_FROM in docker/.env, restart the server, then try again.'
           : extractError(err),
       ),
   })

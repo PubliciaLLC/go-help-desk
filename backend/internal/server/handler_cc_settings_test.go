@@ -13,8 +13,8 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
-// Turning either CC switch on sends an email the person needs, so without SMTP
-// it is refused with email_required, as signup and guest submission are (#456).
+// Each CC switch depends on an email the person needs, so without SMTP turning
+// it on is refused with email_required, as signup and guest submission are (#456).
 // Turning it on with email configured is accepted.
 func TestGuestCCEnabled_RefusedWithoutEmail(t *testing.T) {
 	testCCSwitchNeedsEmail(t, admin.KeyGuestCCEnabled)
@@ -22,6 +22,27 @@ func TestGuestCCEnabled_RefusedWithoutEmail(t *testing.T) {
 
 func TestTicketCCEnabled_RefusedWithoutEmail(t *testing.T) {
 	testCCSwitchNeedsEmail(t, admin.KeyTicketCCEnabled)
+}
+
+func TestTicketCCAttachmentsEnabled_RefusedWithoutEmail(t *testing.T) {
+	testCCSwitchNeedsEmail(t, admin.KeyTicketCCAttachmentsEnabled)
+}
+
+// An install that already has it on keeps it, and its other saves go through.
+func TestTicketCCAttachmentsEnabled_AlreadyOnIsKeptWithoutEmail(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCAttachmentsEnabled, true))
+
+	status, _ := patchEmailSettings(t, h, map[string]any{admin.KeyTicketCCAttachmentsEnabled: true, "site_name": "Renamed"})
+	require.Equal(t, http.StatusNoContent, status)
+	on, err := h.adminSvc.GetBool(ctx, admin.KeyTicketCCAttachmentsEnabled)
+	require.NoError(t, err)
+	require.True(t, on)
+
+	status, _ = patchEmailSettings(t, h, map[string]any{admin.KeyTicketCCAttachmentsEnabled: false})
+	require.Equal(t, http.StatusNoContent, status, "turning it off is always allowed")
 }
 
 func testCCSwitchNeedsEmail(t *testing.T, key string) {

@@ -11972,7 +11972,8 @@ on the existing webhook feature instead of as plugins.
     newest address-redacted error. This is where an AUTH or STARTTLS failure
     shows.
   - **Turning signup or guest submission on while email is off is refused**
-    (`400 email_required`), because both send an email the person needs. Only
+    (`400 email_required`), because both send an email the person needs. So are
+    the copy-recipient switches, uploads by copy recipients among them. Only
     a change from off to on is refused, judged against the stored value, so
     saving the settings page with one already on is not. An install that
     already has either on with email off is warned, not switched off. Filing on
