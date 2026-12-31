@@ -51,6 +51,7 @@ This package is the `main` package of the one binary. It loads the configuration
 | `newGatedSLA`, `newLoggingSLA` | func | `newGatedSLA` wraps the SLA service so that attaching a policy is skipped while the live setting is off (the record methods always delegate, so a late breach is still stamped); `newLoggingSLA` logs the errors the ticket service discards at its boundary (src: backend/cmd/server/sla_wiring.go#newGatedSLA) (src: backend/cmd/server/sla_wiring.go#newLoggingSLA). |
 | `slaToggle`, `sweepSLA`, `logSLASweep` | func | The live SLA-enabled reader handed to the ticket service (an error counts as off), the sweep wrapper that reads `sla_alerts_enabled` on each tick and skips the tick when the read fails, and the one log line a sweep leaves (src: backend/cmd/server/sla_wiring.go#slaToggle) (src: backend/cmd/server/sla_wiring.go#sweepSLA) (src: backend/cmd/server/sla_wiring.go#logSLASweep). |
 | `serverArgsProblem` | func | Returns the message for an argument the binary does not understand, so that a typo does not start a server. The accepted first arguments are `serverSubcommands`, seven names: `reset-factors`, `unlock`, `prepare-reply-search`, `rotate-secrets`, `adopt-secrets-key`, `unseal-secrets` and `email-twins`. A first argument that starts with `/` also gets the hint that the container's entrypoint is already the server binary. The check runs first in `main`, and a refusal exits with code 2 (src: backend/cmd/server/args.go#serverArgsProblem) (src: backend/cmd/server/args.go#serverSubcommands) (src: backend/cmd/server/main.go#main). |
+| `samlSigningOff` | func | `server saml-signing-off` (file samlsigningoff.go): turns signed SAML requests off and withdraws the confirmation, with the audit entry, in one transaction. |
 | `secretsCommand` | func | The entry for `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets` (`secretsSubcommands`): parses `--confirm` (without it the command only reports what it would do), refuses extra arguments, loads the config, opens the pool as `go-help-desk-cli` (which is how the fence tells the command from a running server), and dispatches (src: backend/cmd/server/secrets.go#secretsCommand) (src: backend/cmd/server/secrets.go#secretsSubcommands). |
 | `rotateSecrets` | func | Re-seals the stored secrets from the key that `SESSION_SECRET_PREVIOUS` derives to the key that `SESSION_SECRET` derives (src: backend/cmd/server/secrets.go#rotateSecrets). |
 | `adoptSecretsKey` | func | Clears the stored secrets that `SESSION_SECRET` cannot open, after listing them (src: backend/cmd/server/secrets.go#adoptSecretsKey). |
@@ -156,7 +157,7 @@ No test starts `run` through to serving. The rest of the start-up order is read 
 - [ ] Tests named
 - [ ] Chapters linked
 - [ ] The start-up order (13 steps) and the ten goroutines with their stop conditions are listed
-- [ ] The seven subcommands are listed, with the audit entry each console command writes (`mfa_reset`, `account_unlock`, and for `email-twins rename` and `retire` `email_changed`, `account_deleted` and the entries beside it)
+- [ ] The eight subcommands are listed, with the audit entry each console command writes (`mfa_reset`, `account_unlock`, and for `email-twins rename` and `retire` `email_changed`, `account_deleted` and the entries beside it)
 
 ## Open questions
 

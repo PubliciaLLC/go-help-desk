@@ -17,6 +17,7 @@ The things to do or check, in order. The linked sections have the commands and t
 - [ ] Single sign-on: make sure at least one administrator can sign in with a password. [Confirm it's you](#confirm-its-you-fresh-proof-for-actions-that-make-credentials-from-12)
 - [ ] Single sign-on: check the allowed-domain list (SAML sign-ins are now held to it) and, for an `https` OIDC issuer, that discovery names only `https` endpoints. [Linking rules](#oidc-and-saml-one-rule-for-who-may-be-linked-and-an-administrators-way-out-of-a-binding), [OIDC](#oidc-an-https-issuer-a-save-that-must-load-an-hourly-retry-and-the-redirect-url)
 - [ ] SAML: The identity provider must send an authentication time and ask again when told to, or a confirmation through SAML is refused. Keycloak: client setting *Include AuthnStatement* on. Okta: *Honor Force Authentication* set to Yes. [Confirm it's you](#confirm-its-you-fresh-proof-for-actions-that-make-credentials-from-12)
+- [ ] SAML: after the upgrade, turn on signed sign-in requests and have the identity provider require them. Until then SAML cannot be used to confirm it's you. [Signed requests](#saml-signed-sign-in-requests)
 - [ ] Email: a relay without STARTTLS or AUTH that worked before may now fail. [SMTP rules](#email-smtp-encryption-and-setup-rules)
 - [ ] Warn people: anyone with an authenticator app is now always asked for it, including in browsers already signed in. A sole administrator who has lost the app runs `docker compose exec app /app/server reset-factors <email>` after the upgrade. [Second step](#a-second-step-you-have-set-up-is-always-asked-for-from-12)
 
@@ -135,7 +136,7 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 
 - `PATCH /admin/users/{id}` when it changes `role` or `email`, sets `reset_mfa: true` or sets `disabled: false` (re-enabling). Renaming and disabling never ask.
 - `PATCH /admin/webhooks/{id}` when it changes `url`, or sends `enabled: true` for a hook that is switched off.
-- `PATCH /admin/settings` when the body names one of the **29 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`, `saml_mfa_profile`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`, `oidc_mfa_profile`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`; and the two that decide whether people may hand their account to an AI assistant, `mcp_connections_enabled` and `mcp_connection_redirect_hosts`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
+- `PATCH /admin/settings` when the body names one of the **30 step-up settings**: `saml_enabled`, `saml_metadata_url`, `saml_metadata_xml`, `saml_cert_pem`, `saml_key_pem`, `saml_mfa_profile`, `saml_sign_requests`; `oidc_enabled`, `oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret`, `oidc_redirect_url`, `oidc_mfa_profile`; `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`; `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`; `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`; `audit_retention_days`; and the settings that decide what the instance accepts and keeps: `attachment_scan_address`, `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling`, `attachment_allowed_types`; and the two that decide whether people may hand their account to an AI assistant, `mcp_connections_enabled` and `mcp_connection_redirect_hosts`. (The four upload-safety settings ask because a stale session that cannot move the scanner's address must not be able to switch scanning off, `wrap` a mismatch or allow `.exe`, `.html`, `.svg` and `.js`.) `GET /admin/settings/policy` lists them. The After-upgrade page saves `staff_can_create_api_keys`, so **the first screen an upgraded administrator sees may ask.**
 
 What else to know:
 
@@ -897,6 +898,27 @@ the server log has a line "SAML sign-in refused" whose reason is
 **Encrypted assertions.** The key must be encrypted with RSA-OAEP, the method the help desk's SAML
 metadata lists. RSA 1.5 (`xmlenc#rsa-1_5`) is no longer accepted: if your provider lets you choose,
 choose RSA-OAEP.
+
+### SAML: signed sign-in requests
+
+After the upgrade, SAML sign-in works as before, but it cannot be used for "Confirm it's you", and administrators see a notice, until these steps are done. A new install signs its requests already and needs steps 2, 3, 5 and 6.
+
+1. Under **Admin → System → Authentication**, turn on **Sign sign-in requests** and save. It asks you to confirm it's you. Once on it stays on. The certificate and key must be RSA.
+2. Give the identity provider this help desk's certificate: import `<BASE_URL>/api/v1/auth/saml/metadata` again, or upload the certificate from **Download certificate**.
+3. Set the identity provider to **require** signed requests and to refuse unsigned ones. Signing alone does not protect you.
+
+   | Provider | Setting | Source |
+   |---|---|---|
+   | Keycloak | Client → Keys → Client signature required | tested on 26.3 |
+   | Entra ID | Enterprise application → Single sign-on → Verification certificates → Require verification certificates | vendor documentation |
+   | Okta | Signed requests, with the signature certificate uploaded | vendor documentation |
+   | Google Workspace, AD FS | not checked | |
+
+4. Sign in through SAML in a private window to check. If the provider rejects the request, keep your administrator session open and fix the certificate there. A provider that cannot accept signed requests: run `docker compose exec app /app/server saml-signing-off`, then restart the app.
+5. Before you replace the certificate later (**Regenerate** or an upload), give the provider the new one; until it has it, it refuses sign-ins.
+6. In the same settings, press **My provider requires signed requests**. SAML can now be used to confirm it's you, and the notice goes away. A change to the provider's entity ID or sign-on addresses, or to your `BASE_URL`, asks you to confirm again.
+
+Before going back to 1.2, turn off the requirement at the identity provider: 1.2 does not sign.
 
 ### Email signup stops while "Require SAML" is on (From 1.2)
 
