@@ -593,14 +593,15 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	// Twenty-five today (9 under users:write, 16 under settings:write): covered by the
+	// Twenty-seven today (9 under users:write, 18 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
-	// because a twenty-sixth row is a route somebody put behind a scope no key can
+	// because a twenty-eighth row is a route somebody put behind a scope no key can
 	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
 	// connections (a person's, and one of them), the clearing of an account's SSO
 	// binding and an account's exemption from the allowed-domain list are the same case as the delete of a person's passkey: under
-	// /admin/users, whose write scope no key is offered.
-	require.Len(t, unreachable, 25, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
+	// /admin/users, whose write scope no key is offered. The two clears of an
+	// earlier identity provider's links are settings writes.
+	require.Len(t, unreachable, 27, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 

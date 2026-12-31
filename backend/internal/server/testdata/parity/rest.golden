@@ -6565,7 +6565,7 @@ GET /api/v1/admin/oauth-clients	staff_key:requester_search:read	base	403:forbidd
 GET /api/v1/admin/oauth-clients	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/oauth-clients	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/oauth-clients	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-GET /api/v1/admin/oidc	admin	base	2xx	client_id,client_secret,configured,enabled,issuer_url,live,redirect_url
+GET /api/v1/admin/oidc	admin	base	2xx	client_id,client_secret,configured,enabled,issuer_url,links,live,redirect_url
 GET /api/v1/admin/oidc	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
@@ -6589,7 +6589,7 @@ GET /api/v1/admin/oidc	admin_key:tickets:write	base	403:insufficient_scope	error
 GET /api/v1/admin/oidc	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/oidc	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/oidc	admin_stale	base	2xx	client_id,client_secret,configured,enabled,issuer_url,live,redirect_url
+GET /api/v1/admin/oidc	admin_stale	base	2xx	client_id,client_secret,configured,enabled,issuer_url,links,live,redirect_url
 GET /api/v1/admin/oidc	anon	audit_mask_admin_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/oidc	anon	audit_mask_ticket_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/oidc	anon	available_staff	401:unauthorized	error,error.code,error.message
@@ -6976,7 +6976,7 @@ GET /api/v1/admin/post-upgrade	staff_key:requester_search:read	base	403:forbidde
 GET /api/v1/admin/post-upgrade	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/post-upgrade	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/post-upgrade	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-GET /api/v1/admin/saml	admin	base	2xx	cert_generated,cert_not_after,cert_pem,configured,idp_requires_signed,live,metadata_url,metadata_xml,sp_acs_url,sp_metadata_url
+GET /api/v1/admin/saml	admin	base	2xx	cert_generated,cert_not_after,cert_pem,configured,idp_requires_signed,links,live,metadata_url,metadata_xml,provider,sp_acs_url,sp_metadata_url
 GET /api/v1/admin/saml	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
@@ -7000,7 +7000,7 @@ GET /api/v1/admin/saml	admin_key:tickets:write	base	403:insufficient_scope	error
 GET /api/v1/admin/saml	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/saml	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/saml	admin_stale	base	2xx	cert_generated,cert_not_after,cert_pem,configured,idp_requires_signed,live,metadata_url,metadata_xml,sp_acs_url,sp_metadata_url
+GET /api/v1/admin/saml	admin_stale	base	2xx	cert_generated,cert_not_after,cert_pem,configured,idp_requires_signed,links,live,metadata_url,metadata_xml,provider,sp_acs_url,sp_metadata_url
 GET /api/v1/admin/saml	anon	audit_mask_admin_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/saml	anon	audit_mask_ticket_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/saml	anon	available_staff	401:unauthorized	error,error.code,error.message
