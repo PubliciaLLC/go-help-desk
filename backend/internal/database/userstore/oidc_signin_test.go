@@ -78,7 +78,7 @@ func TestOIDCSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
 	e := newSAMLEnv(t)
 	id := uuid.New()
 	stored := "case-" + uuid.NewString()[:8] + "@example.com"
-	e.exec(t, `INSERT INTO users (id, email, display_name, role, oidc_subject) VALUES ($1, $2, 'Case', 'user', 'known-oidc')`, id, stored)
+	e.exec(t, `INSERT INTO users (id, email, display_name, role, oidc_provider, oidc_subject) VALUES ($1, $2, 'Case', 'user', $3, 'known-oidc')`, id, stored, testIDP)
 
 	_, err := e.signInOIDC("known-oidc", strings.ToUpper(stored), "Case Renamed")
 	require.NoError(t, err)

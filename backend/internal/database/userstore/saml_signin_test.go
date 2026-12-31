@@ -541,7 +541,7 @@ func TestSAMLSignIn_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 	t.Run("a live SAML-created row is relinked, not duplicated", func(t *testing.T) {
 		e := newSAMLEnv(t)
 		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'legacy@example.com', 'Legacy', 'staff', 'dead-transient')`, id)
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_provider, saml_subject) VALUES ($1, 'legacy@example.com', 'Legacy', 'staff', $2, 'dead-transient')`, id, testIDP)
 
 		got, err := e.signIn("persistent-legacy", "Legacy@Example.COM", "Legacy")
 		require.NoError(t, err)
@@ -554,7 +554,7 @@ func TestSAMLSignIn_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 	t.Run("a deleted SAML-created row gives up its address", func(t *testing.T) {
 		e := newSAMLEnv(t)
 		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject, deleted_at) VALUES ($1, 'legacy2@example.com', 'Legacy', 'user', 'old', now())`, id)
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_provider, saml_subject, deleted_at) VALUES ($1, 'legacy2@example.com', 'Legacy', 'user', $2, 'old', now())`, id, testIDP)
 
 		got, err := e.signIn("persistent-legacy2", "LEGACY2@example.com", "Legacy")
 		require.NoError(t, err)
@@ -607,7 +607,7 @@ func TestSAMLSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *tes
 func TestSAMLSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
 	e := newCommittedSAMLEnv(t)
 	live := uuid.New()
-	e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'pm@example.com', 'Pm', 'user', 'dead-transient')`, live)
+	e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_provider, saml_subject) VALUES ($1, 'pm@example.com', 'Pm', 'user', $2, 'dead-transient')`, live, testIDP)
 	for i := range 3 {
 		got, err := e.signIn("persistent-pm", "Pm@Example.com", "Pm")
 		require.NoError(t, err, "sign-in %d", i+1)

@@ -182,7 +182,7 @@ func TestConfirmSAMLRelink(t *testing.T) {
 		e := newSAMLEnv(t)
 		admin := e.samlAdmin(t, "confirm", "c-old", true)
 		return fx{e, admin, user.PendingSAMLRelink{
-			UserID: admin.ID, OldSubject: "c-old", NewSubject: "c-new", DisplayName: "New Name", Until: now.Add(10 * time.Minute),
+			UserID: admin.ID, Provider: testIDP, OldSubject: "c-old", NewSubject: "c-new", DisplayName: "New Name", Until: now.Add(10 * time.Minute),
 		}}
 	}
 	cases := []struct {
