@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1046,6 +1047,15 @@ func (s *Server) buildRouter() *chi.Mux {
 	// because the budget it carries is measured from the start of the
 	// request; see reputationRequestBudget in reputation.go.
 	r.Use(reputationDeadline)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if a := s.allowedFor(req); len(a) > 0 && !slices.Contains(a, req.Method) {
+				s.methodNotAllowed(w, req)
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
 
 	// Auth middleware chain: each layer runs only when no prior actor is set.
 	r.Use(authmw.SessionAuth(s.sessions))
@@ -1271,6 +1281,10 @@ func (s *Server) handleGetSiteConfig(w http.ResponseWriter, r *http.Request) {
 	// anyone can read it, with the effective limit. Accepted (low sensitivity,
 	// and the guest ticket's allow-list stays untouched). The size is the EFFECTIVE limit (the lower of the setting and the
 	// instance-wide maximum), omitted while uploads are off.
+	if _, err := s.guestLevels(r.Context()); err != nil {
+		handleError(w, err)
+		return
+	}
 	guestLevels := s.levelsOf(r.Context(), catalogue.Guest)
 	cfg := map[string]any{
 		"name":                      s.adminSvc.SiteName(r.Context()),

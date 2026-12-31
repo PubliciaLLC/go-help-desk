@@ -125,7 +125,7 @@ const (
 )
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	if !r.URL.Query().Has("page") {
+	if r.URL.Query().Get("page") == "" {
 		r = r.Clone(r.Context())
 		r.URL.RawQuery = "page=1"
 	}

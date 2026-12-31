@@ -72,6 +72,10 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
+	if _, err := s.guestLevels(r.Context()); err != nil {
+		handleError(w, err)
+		return
+	}
 	v := s.meView(r.Context(), u)
 	// A key has nothing to prove and is not told how: the fields below are for
 	// the dialog a session's holder is shown (C-02).
