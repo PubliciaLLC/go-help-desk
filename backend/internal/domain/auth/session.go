@@ -230,8 +230,8 @@ const (
 const ProofClockSkew = time.Minute
 
 // SSOProvedAt is the ProvedAt of an SSO sign-in: the moment the provider says
-// it authenticated the person (the OIDC auth_time claim, the SAML
-// AuthnInstant), never later than now, and ZERO from a provider that says
+// it authenticated the person (the OIDC auth_time claim, or the AuthnInstant of
+// a SAML re-authentication; an ordinary SAML sign-in passes none), never later than now, and ZERO from a provider that says
 // nothing (C-02). A silent sign-in on an old provider session therefore carries
 // the old time, and one with no time at all carries none: the session works and
 // the routes that need a proof ask for one. Calling "no time" now would let a

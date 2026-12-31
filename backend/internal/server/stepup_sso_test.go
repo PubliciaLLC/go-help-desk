@@ -280,31 +280,95 @@ func samlRoundTripAs(t *testing.T, h *harness, idp *fakeIdP, loginQuery string, 
 	return toIdP, res
 }
 
-func TestProvedAt_SAMLSignIn(t *testing.T) {
+// An ordinary SAML sign-in proves nothing, whatever time the assertion carries:
+// some providers send the time of issue, not of authentication.
+func TestProvedAt_SAMLSignInGivesNoProof(t *testing.T) {
+	for name, authnAt := range map[string]time.Time{
+		"a time of now":  time.Now(),
+		"an older time":  time.Now().Add(-3 * time.Minute),
+		"no time at all": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			idp := samlIdPFor(t, h)
+			_, res := samlRoundTrip(t, h, idp, "", authnAt, nil)
+			require.Equal(t, http.StatusSeeOther, res.StatusCode)
+			require.Equal(t, "/", res.Header.Get("Location"))
+			require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.IsZero())
+		})
+	}
+}
+
+// samlStart opens a sign-in at path and returns where the browser is sent and
+// the tracking cookie it is given.
+func samlStart(t *testing.T, h *harness, path string, existing []*http.Cookie) (toIdP string, tracking *http.Cookie) {
+	t.Helper()
+	res := h.rawGet(t, path, existing)
+	res.Body.Close()
+	require.Equal(t, http.StatusFound, res.StatusCode)
+	for _, c := range res.Cookies() {
+		if strings.HasPrefix(c.Name, "saml_") {
+			tracking = c
+		}
+	}
+	require.NotNil(t, tracking)
+	return res.Header.Get("Location"), tracking
+}
+
+// Whether a sign-in was a re-authentication is decided by the request the signed
+// assertion answers, and by nothing else.
+func TestSAMLReauth_DecidedByTheRequestAnswered(t *testing.T) {
+	const login, complete = "/api/v1/auth/saml/login", "/api/v1/auth/saml/complete"
 	cases := []struct {
-		name    string
-		authnAt time.Time
-		none    bool // an assertion without an AuthnInstant is malformed; it is read as now
+		name, start, land string // land: where the browser goes after the ACS; "" follows it
+		otherRelayState   bool
 	}{
-		{"the assertion's AuthnInstant", time.Now().Add(-3 * time.Minute), false},
-		{"an old identity provider session keeps its age", time.Now().Add(-48 * time.Hour), false},
-		{"none is now", time.Time{}, true},
+		{name: "the return address", start: login, land: complete + "?reauth=1"},
+		{name: "the RelayState", start: login, otherRelayState: true},
+		{name: "a sign-in the return address itself opened", start: complete + "?reauth=1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
 			idp := samlIdPFor(t, h)
-			_, res := samlRoundTrip(t, h, idp, "", tc.authnAt, nil)
-			require.Equal(t, http.StatusSeeOther, res.StatusCode)
-			require.Equal(t, "/", res.Header.Get("Location"))
-			got := sessionFrom(t, h, appCookies(res)).ProvedAt
-			if tc.none {
-				requireJustNow(t, got, "")
-				return
+			first := samlSignedIn(t, h, idp)
+
+			toIdP, tracking := samlStart(t, h, tc.start, first)
+			form := idp.signAt(t, toIdP, "sso@test.local", time.Now())
+			cookies := []*http.Cookie{tracking}
+			if tc.otherRelayState {
+				forced, other := samlStart(t, h, login+"?reauth=1", first)
+				u, err := url.Parse(forced)
+				require.NoError(t, err)
+				form.Set("RelayState", u.Query().Get("RelayState"))
+				cookies = append(cookies, other)
 			}
-			// The AuthnInstant travels as RFC 3339, to the second.
-			require.True(t, got.Equal(tc.authnAt.Truncate(time.Second)), "ProvedAt %v, want the staged %v", got, tc.authnAt.Truncate(time.Second))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/saml/acs", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+			rr := httptest.NewRecorder()
+			h.srv.ServeHTTP(rr, req)
+			acs := rr.Result()
+			acs.Body.Close()
+			var token *http.Cookie
+			for _, c := range acs.Cookies() {
+				if c.Name == "token" && c.Value != "" {
+					token = c
+				}
+			}
+			require.NotNil(t, token)
+			land := tc.land
+			if land == "" {
+				land = acs.Header.Get("Location")
+			}
+			res := h.rawGet(t, land, append([]*http.Cookie{token}, first...))
+			res.Body.Close()
+			require.Equal(t, "/", res.Header.Get("Location"), "it is an ordinary sign-in")
+			require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.IsZero(), "and gives no proof")
 		})
 	}
 }
@@ -484,13 +548,13 @@ func TestProvedAt_SSOPendingEnrolment(t *testing.T) {
 			"the stamp given to a pending session gives a signed-in one no more than the 15 minutes")
 	})
 
-	t.Run("a sign-in that owes nothing keeps the provider's time", func(t *testing.T) {
+	t.Run("a sign-in that owes nothing has no proof", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
 		idp := samlIdPFor(t, h)
 		_, res := samlRoundTrip(t, h, idp, "", old, nil)
 		require.Equal(t, "/", res.Header.Get("Location"))
-		require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.Equal(old.Truncate(time.Second)))
+		require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.IsZero())
 	})
 }
 
