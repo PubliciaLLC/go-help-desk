@@ -29,7 +29,7 @@ func TestDomainExempt_NewAndPromotedStartOff(t *testing.T) {
 	require.False(t, f.exempt(created.ID))
 
 	staff := f.person(user.RoleStaff)
-	_, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, staff.ID, "admin", nil, &f.admin.ID)
+	_, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, staff.ID, "admin", nil, nil, &f.admin.ID)
 	require.NoError(t, err)
 	require.False(t, f.exempt(staff.ID), "promotion starts OFF")
 
@@ -51,7 +51,7 @@ func TestSetUserRoleUnlessLastAdmin_DemotionClearsExemption(t *testing.T) {
 	_, err := f.tx.ExecContext(f.ctx, `UPDATE users SET domain_exempt = TRUE WHERE id = $1`, target.ID)
 	require.NoError(t, err)
 
-	applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "staff", nil, &f.admin.ID)
+	applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "staff", nil, nil, &f.admin.ID)
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.False(t, f.exempt(target.ID))
@@ -63,11 +63,11 @@ func TestSetUserRoleUnlessLastAdmin_DemotionClearsExemption(t *testing.T) {
 		"cc_grants_widened": float64(0), "cc_grants_narrowed": float64(0)}, entries[0].after)
 
 	// Re-promotion starts OFF, and an administrator who was not exempt records nothing about it.
-	applied, _, err = f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "admin", nil, &f.admin.ID)
+	applied, _, err = f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "admin", nil, nil, &f.admin.ID)
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.False(t, f.exempt(target.ID))
-	_, _, err = f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, &f.admin.ID)
+	_, _, err = f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, nil, &f.admin.ID)
 	require.NoError(t, err)
 	entries = f.roleChanges(target)
 	require.Len(t, entries, 3)

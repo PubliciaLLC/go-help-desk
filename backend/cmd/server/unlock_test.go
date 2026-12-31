@@ -181,6 +181,26 @@ func TestUnlock_PrintsThePasswordOnceAndNeverLogsIt(t *testing.T) {
 	require.NotEqual(t, pw, printedPassword(t, again.String()), "two runs produced the same password")
 }
 
+// The guard on the last administrator who can sign in never stands in front of
+// the way back: unlock works on the only administrator, one with no password.
+func TestUnlock_WorksOnTheOnlyAdministratorWithNoPassword(t *testing.T) {
+	f := newUnlockFixture(t)
+	ctx := context.Background()
+	u := user.User{ID: uuid.New(), Email: "only-" + uuid.NewString() + "@test.local",
+		DisplayName: "Only Admin", Role: user.RoleAdmin}
+	require.NoError(t, f.users.Create(ctx, u))
+	applied, _, err := f.users.DisableUnlessLastAdmin(ctx, u.ID, nil, nil)
+	require.NoError(t, err)
+	require.False(t, applied, "the fixture's administrator is not the only one")
+
+	require.NoError(t, resetFactors(ctx, u.Email))
+	var out bytes.Buffer
+	require.NoError(t, unlock(ctx, u.Email, &out))
+	after, err := f.users.GetByIDAdmin(ctx, u.ID)
+	require.NoError(t, err)
+	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(after.PasswordHash), []byte(printedPassword(t, out.String()))))
+}
+
 func TestUnlock_RefusesWhatItCannotUnlock(t *testing.T) {
 	f := newUnlockFixture(t)
 	ctx := context.Background()

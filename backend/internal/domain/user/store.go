@@ -118,6 +118,9 @@ type Store interface {
 	// one administrator sending "remove Bob" and "remove me" together left
 	// the instance with no administrator every time.
 	//
+	// canSignIn is the administrators who have a way in: removing one of them
+	// is refused unless another of them remains.
+	//
 	// Each also ends the account's MCP connections, in the same statement
 	// and transaction, and writes a connections_revoked entry when any went.
 	//
@@ -129,9 +132,9 @@ type Store interface {
 	// transaction, with actorID (nil: no signed-in person), so the entry and the
 	// change stand or fall together: an entry that cannot be written fails the
 	// change.
-	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
-	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
-	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
+	DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
+	SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
+	SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, canSignIn []uuid.UUID, actorID *uuid.UUID) (applied bool, keysRevoked int64, err error)
 	// SetDomainExemption sets the allowed-domain exemption of a live
 	// administrator and writes its audit entry in the same transaction. False
 	// means nothing applied: not a live administrator, or already that value.

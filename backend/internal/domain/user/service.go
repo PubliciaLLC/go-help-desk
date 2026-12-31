@@ -55,6 +55,9 @@ type Service struct {
 	// being refused at sign-in (#453). Nil means never; see WithPasswordExpiry.
 	expiry PasswordExpiry
 
+	// ssoReach says what single sign-on admits now; see SetSSOReach.
+	ssoReach SSOReach
+
 	// audit records factor- and credential-clearing actions; see WithAuditStore.
 	// Nil in most test harnesses, which is fine — writeAuditEntry no-ops without it.
 	audit audit.Store
@@ -400,13 +403,14 @@ func (s *Service) HashPassword(plain string) (string, error) {
 	return string(hash), nil
 }
 
-// ErrLastAdmin is the refusal to remove the only administrator.
+// ErrLastAdmin is the refusal to remove the only administrator, or the only one
+// who can sign in.
 //
 // Disabling, demoting or deleting a sole admin account all answered success,
 // and the next request answered 401. Setup does not reopen — that is
 // deliberate, and it is what makes this unrecoverable: the instance is left
 // with no way in short of editing the database by hand.
-var ErrLastAdmin = fmt.Errorf("%w: this is the only administrator, so it cannot be disabled, demoted or deleted", ErrValidation)
+var ErrLastAdmin = fmt.Errorf("%w: no other administrator can sign in, so this account cannot be disabled, demoted or deleted; first make sure another administrator has a password or a working single sign-on", ErrValidation)
 
 // Disable, SoftDelete and SetRole each refuse to remove the last active
 // administrator, and each decides that in the same statement that writes.
@@ -427,7 +431,7 @@ var ErrLastAdmin = fmt.Errorf("%w: this is the only administrator, so it cannot 
 // Not-applied has two causes — the guard refused because this is the last
 // administrator, or there was no live row to act on at all — and reporting
 // both as ErrLastAdmin told an administrator "this is the only
-// administrator" about an account that had been deleted, which is a lie
+// administrator" (its text then) about an account that had been deleted, which is a lie
 // about a different thing. It did that before these statements filtered
 // their own target row, too: an id that matched nothing already came back
 // that way.
@@ -444,7 +448,7 @@ func (s *Service) refusalFor(ctx context.Context, id uuid.UUID) error {
 		return ErrNotFound
 	}
 	// SoftDelete refuses a service user (it goes with its OAuth client), and
-	// "this is the only administrator" would be a lie about it.
+	// the refusal about administrators would be a lie about it.
 	if u.ServiceAccount {
 		return ErrServiceAccount
 	}
@@ -464,7 +468,11 @@ func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID 
 	// Never nil, whatever the ceiling returns: an empty array in the statement
 	// means "no key survives", and a NULL one is not an array at all.
 	keep := append([]string{}, s.ceiling(role)...)
-	applied, _, err := s.store.SetRoleUnlessLastAdmin(ctx, id, string(role), keep, actorID)
+	canSignIn, err := s.adminsWhoCanSignIn(ctx, id)
+	if err != nil {
+		return err
+	}
+	applied, _, err := s.store.SetRoleUnlessLastAdmin(ctx, id, string(role), keep, canSignIn, actorID)
 	if err != nil {
 		return err
 	}
@@ -1363,7 +1371,11 @@ func (s *Service) List(ctx context.Context, limit, offset int) ([]User, error) {
 // their API keys in the same statement. actorID is who asked, nil for no
 // signed-in person.
 func (s *Service) SoftDelete(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	applied, _, err := s.store.SoftDeleteUnlessLastAdmin(ctx, id, actorID)
+	canSignIn, err := s.adminsWhoCanSignIn(ctx, id)
+	if err != nil {
+		return err
+	}
+	applied, _, err := s.store.SoftDeleteUnlessLastAdmin(ctx, id, canSignIn, actorID)
 	if err != nil {
 		return err
 	}
@@ -1421,7 +1433,11 @@ func (s *Service) ListActiveAdmins(ctx context.Context) ([]User, error) {
 // refusalFor for why the guard is in the statement rather than in front of it.
 // actorID is who asked, nil for no signed-in person.
 func (s *Service) Disable(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	applied, _, err := s.store.DisableUnlessLastAdmin(ctx, id, actorID)
+	canSignIn, err := s.adminsWhoCanSignIn(ctx, id)
+	if err != nil {
+		return err
+	}
+	applied, _, err := s.store.DisableUnlessLastAdmin(ctx, id, canSignIn, actorID)
 	if err != nil {
 		return err
 	}

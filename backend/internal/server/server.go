@@ -767,6 +767,14 @@ func New(
 			})
 		})
 	}
+	// The last-administrator guard counts who can sign in, and the server is what
+	// knows which providers are loaded.
+	if users != nil {
+		users.SetSSOReach(func(ctx context.Context) (saml, oidc bool, domains []string, err error) {
+			domains, err = adminSvc.ReadAllowedEmailDomains(ctx)
+			return s.samlReachableNow(), s.oidcReachableNow(), domains, err
+		})
+	}
 	for _, opt := range opts {
 		opt(s)
 	}

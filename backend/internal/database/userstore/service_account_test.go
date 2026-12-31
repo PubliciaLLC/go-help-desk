@@ -107,7 +107,7 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 			return err
 		}},
 		{"promote to admin", func(st *userstore.Store, u user.User, _ *sql.Tx) error {
-			_, _, err := st.SetRoleUnlessLastAdmin(ctx, u.ID, "admin", nil, nil)
+			_, _, err := st.SetRoleUnlessLastAdmin(ctx, u.ID, "admin", nil, nil, nil)
 			return err
 		}},
 		{"whole-row update with a password", func(st *userstore.Store, u user.User, _ *sql.Tx) error {
@@ -130,11 +130,11 @@ func TestServiceUser_WritesThatGiveAWayInAreRefused(t *testing.T) {
 func TestServiceUser_CannotBeSoftDeletedDirectly(t *testing.T) {
 	store, svc, person, _ := newServiceUserFixture(t)
 	ctx := context.Background()
-	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin", nil, nil)
+	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin", nil, nil, nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
-	applied, _, err = store.SoftDeleteUnlessLastAdmin(ctx, svc.ID, nil)
+	applied, _, err = store.SoftDeleteUnlessLastAdmin(ctx, svc.ID, nil, nil)
 	require.NoError(t, err)
 	require.False(t, applied)
 
@@ -152,12 +152,12 @@ func TestServiceUser_MayBeRenamedAndMovedBetweenStaffAndUser(t *testing.T) {
 	ctx := context.Background()
 
 	// Every guarded write wants one other administrator to exist.
-	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin", nil, nil)
+	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, person(t).ID, "admin", nil, nil, nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
 	require.NoError(t, store.UpdateProfile(ctx, svc.ID, svc.Email, "Nagios (prod)"))
-	applied, _, err = store.SetRoleUnlessLastAdmin(ctx, svc.ID, "user", nil, nil)
+	applied, _, err = store.SetRoleUnlessLastAdmin(ctx, svc.ID, "user", nil, nil, nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -189,14 +189,14 @@ func TestServiceUser_IsNotAnAdministratorForTheLastAdminGuard(t *testing.T) {
 	// One real administrator exists, so the guard lets the service user be
 	// disabled; and the count of administrators does not move.
 	adm := person(t)
-	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, adm.ID, "admin", nil, nil)
+	applied, _, err := store.SetRoleUnlessLastAdmin(ctx, adm.ID, "admin", nil, nil, nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 
 	before, err := store.CountOtherActiveAdmins(ctx, svc.ID)
 	require.NoError(t, err)
 
-	applied, _, err = store.DisableUnlessLastAdmin(ctx, svc.ID, nil)
+	applied, _, err = store.DisableUnlessLastAdmin(ctx, svc.ID, nil, nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 

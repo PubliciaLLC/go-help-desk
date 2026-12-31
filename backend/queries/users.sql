@@ -351,12 +351,19 @@ ORDER BY u.display_name;
 -- administrators — and it did not need two people. One administrator sending
 -- "remove Bob" and "remove me" together did it every time.
 --
+-- can_sign_in is the administrators who have a way in (user.StrandedAdmins
+-- decides, before this statement). Removing one of them needs another of them to
+-- remain: an administrator nobody can sign in as does not count. Removing an
+-- administrator who is not in it takes no way in away, so any other active
+-- administrator is enough, as before. The list only narrows the count: role,
+-- deleted and disabled are still read here, under the lock.
+--
 -- BEFORE ADDING PASSWORDLESS SIGN-IN, READ THIS.
 --
 -- This guard covers three ways to remove an administrator — disable, delete,
--- demote — and says nothing about removing their last way to AUTHENTICATE.
--- That is deliberate and currently correct, because a password is always a way
--- in: MFA enrolment sits outside RequireMFA in meRouter, so an administrator
+-- demote — and says nothing about removing an administrator's last credential.
+-- That is correct while no route removes a password: MFA enrolment
+-- sits outside RequireMFA in meRouter, so an administrator
 -- with no working factor signs in with their password, reaches enrolment and
 -- recovers without anyone's help. TestSoleAdministrator_CanSelfRecoverWith-
 -- NoSecondFactor fails if that stops being true.
@@ -365,7 +372,8 @@ ORDER BY u.display_name;
 -- self-recovery, and an administrator whose last credential is removed is
 -- locked out permanently — setup does not reopen. The fourth case belongs in
 -- the change that introduces passwordless, in these statements, not in a
--- follow-up issue. See docs/DESIGN.md → Authentication → Passkeys, and the
+-- follow-up issue, and user.StrandedAdmins learns the new way in with it.
+-- See docs/DESIGN.md → Authentication → Passkeys, and the
 -- entry in .claude/CLAUDE.md under Recorded architecture decisions.
 --
 -- The target carries `deleted_at IS NULL` of its own. The guard counted the
@@ -397,7 +405,9 @@ WITH admins AS (
     SET disabled = TRUE, session_epoch = t.session_epoch + 1, updated_at = now()
     WHERE t.id = sqlc.arg(id)
       AND t.deleted_at IS NULL
-      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)
+           AND (sqlc.arg(id) <> ALL(sqlc.arg(can_sign_in)::uuid[])
+                OR admins.admin_id = ANY(sqlc.arg(can_sign_in)::uuid[]))) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
@@ -434,7 +444,9 @@ WITH admins AS (
     WHERE t.id = sqlc.arg(id)
       AND t.deleted_at IS NULL
       AND NOT t.service_account
-      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0
+      AND (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)
+           AND (sqlc.arg(id) <> ALL(sqlc.arg(can_sign_in)::uuid[])
+                OR admins.admin_id = ANY(sqlc.arg(can_sign_in)::uuid[]))) > 0
     RETURNING t.id
 ), revoked AS (
     DELETE FROM api_keys k USING upd WHERE k.user_id = upd.id RETURNING k.id
@@ -499,7 +511,9 @@ WITH admins AS (
       -- second identical request that waited for this row re-checks it after
       -- the first commits, finds the role already set, and changes nothing.
       AND t.role IS DISTINCT FROM sqlc.arg(role)
-      AND (sqlc.arg(role) = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)) > 0)
+      AND (sqlc.arg(role) = 'admin' OR (SELECT count(*) FROM admins WHERE admins.admin_id <> sqlc.arg(id)
+           AND (sqlc.arg(id) <> ALL(sqlc.arg(can_sign_in)::uuid[])
+                OR admins.admin_id = ANY(sqlc.arg(can_sign_in)::uuid[]))) > 0)
     RETURNING t.id
 ), held AS (
     -- The account already holds the role (as this statement sees it): nothing

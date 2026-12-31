@@ -265,7 +265,7 @@ func TestSetRoleUnlessLastAdmin_NilCeilingMeansNoKeySurvives(t *testing.T) {
 	target := f.person(user.RoleStaff)
 	f.key(target, "tickets:read")
 
-	applied, n, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, nil)
+	applied, n, err := f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, nil, nil)
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.EqualValues(t, 1, n)

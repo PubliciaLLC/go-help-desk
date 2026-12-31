@@ -485,32 +485,33 @@ func (s *Store) Count(ctx context.Context) (int64, error) {
 // keepScopes is the ceiling of the NEW role: a key holding a scope outside it
 // goes, and with an empty list every key goes. actorID is who asked, for the
 // audit entry the store writes in the same transaction; nil for no signed-in
-// person.
+// person. canSignIn is the administrators who have a way in (user.StrandedAdmins):
+// removing one of them needs another of them to remain.
 //
 // The deletion is the CTE in the statement plus a second DELETE in the same
 // transaction (see lifecycleWrite), and the entry is written in that transaction
 // too: it is all one change or none.
-func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonDisabled,
 		func(q *dbgen.Queries) (int64, int64, error) {
-			row, err := q.DisableUserUnlessLastAdmin(ctx, id)
+			row, err := q.DisableUserUnlessLastAdmin(ctx, dbgen.DisableUserUnlessLastAdminParams{ID: id, CanSignIn: idArray(canSignIn)})
 			return row.KeysRevoked, row.ConnectionsRevoked, err
 		},
 		func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) },
 		s.sweepConnections(ctx, id))
 }
 
-func (s *Store) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
+func (s *Store) SoftDeleteUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonDeleted,
 		func(q *dbgen.Queries) (int64, int64, error) {
-			row, err := q.SoftDeleteUserUnlessLastAdmin(ctx, id)
+			row, err := q.SoftDeleteUserUnlessLastAdmin(ctx, dbgen.SoftDeleteUserUnlessLastAdminParams{ID: id, CanSignIn: idArray(canSignIn)})
 			return row.KeysRevoked, row.ConnectionsRevoked, err
 		},
 		func(q *dbgen.Queries) (int64, error) { return q.DeleteAllAPIKeysForUser(ctx, id) },
 		s.sweepConnections(ctx, id))
 }
 
-func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, actorID *uuid.UUID) (bool, int64, error) {
+func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role string, keepScopes []string, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	if keepScopes == nil {
 		// A NULL array makes cardinality() NULL, which is neither "empty" nor
 		// "not empty": the statement would delete nothing for a requester.
@@ -522,7 +523,7 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonRoleChange,
 		func(q *dbgen.Queries) (int64, int64, error) {
 			row, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
-				ID: id, Role: role, KeepScopes: keepScopes,
+				ID: id, Role: role, KeepScopes: keepScopes, CanSignIn: idArray(canSignIn),
 			})
 			if err != nil {
 				return 0, 0, err
@@ -550,6 +551,12 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 			}
 			return q.DeleteUserConnections(ctx, id)
 		})
+}
+
+// idArray is ids, never NULL: `x <> ALL(NULL)` is NULL, and the guarded
+// statements would refuse every change.
+func idArray(ids []uuid.UUID) []uuid.UUID {
+	return append([]uuid.UUID{}, ids...)
 }
 
 // SetDomainExemption sets the allowed-domain exemption of a live administrator
