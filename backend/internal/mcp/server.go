@@ -1961,26 +1961,12 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 	if errors.As(err, &fe) {
 		return errResult(fe.Msg)
 	}
-	// A list stopped at its time limit: REST's 503 list_timeout, in its words.
-	if errors.Is(err, ticket.ErrListTimeout) {
-		return errResult(ticket.ErrListTimeout.Error())
-	}
 	// A closed ticket's refusals say so, and say where to go instead (#349).
 	// Like a validation refusal they are about the ticket the caller already
 	// holds and can act on, and "update ticket status failed" sends an agent
 	// retrying a move that can never succeed.
 	if errors.Is(err, ticket.ErrClosed) || errors.Is(err, ticket.ErrNotClosed) {
 		return errResult(err.Error())
-	}
-	// A requester's second follow-up of one closed ticket, in REST's words (a
-	// 409 there).
-	if errors.Is(err, ticket.ErrFollowUpExists) {
-		return errResult("this ticket already has a follow-up")
-	}
-	// A requester's reply on a Resolved ticket past the reopen window: the
-	// ticket's state, not the caller's permissions.
-	if errors.Is(err, ticket.ErrReopenWindowClosed) {
-		return errResult(ticket.ErrReopenWindowClosed.Error())
 	}
 	// A follow-up of a ticket whose reporter was deleted (#625): REST answers
 	// 409 reporter_deleted with the same advice.
@@ -1992,18 +1978,18 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 	if errors.Is(err, ticket.ErrStatusInactive) || errors.Is(err, ticket.ErrStatusNotFound) {
 		return errResult(err.Error())
 	}
-	// A role boundary working as designed. The wrapped text names internals
-	// ("status transition not allowed"), so the sentence is REST's own.
-	if errors.Is(err, ticket.ErrForbidden) {
-		return errResult(forbiddenMessage)
-	}
-	// A COMMIT that failed may have saved the change: the words say look before
-	// repeating, as REST's outcome_unknown does (handleError; the two change
-	// together). It stays a fault, so the call's log line says "error".
+	// A COMMIT that failed may have saved the change. It stays a fault, so the
+	// call's log line says "error".
 	if errors.Is(err, ticket.ErrCommitUnknown) {
 		slog.ErrorContext(ctx, "mcp tool commit outcome unknown", "op", op, "error", err)
 		markFault(ctx)
-		return errResult(op + ": the change may have been saved; check before trying again")
+		msg, _ := ticket.SharedWording(err)
+		return errResult(op + ": " + msg)
+	}
+	// Everything REST words the same way: a second follow-up, the reopen window,
+	// the list time limit, a role boundary (whose wrapped text names internals).
+	if msg, ok := ticket.SharedWording(err); ok {
+		return errResult(msg)
 	}
 	slog.ErrorContext(ctx, "mcp tool failed", "op", op, "error", err)
 	markFault(ctx)
@@ -2011,4 +1997,4 @@ func storeErr(ctx context.Context, op string, err error) (*mcpgo.CallToolResult,
 }
 
 // forbiddenMessage is REST's sentence for a refusal that has no words of its own.
-const forbiddenMessage = "you do not have permission to perform this action"
+const forbiddenMessage = ticket.ForbiddenMessage
