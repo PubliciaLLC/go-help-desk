@@ -1123,12 +1123,18 @@ func ValidSiteShortName(v string) error {
 	if utf8.RuneCountInString(v) > SiteShortNameMaxRunes {
 		return fmt.Errorf("the home screen name is longer than %d characters", SiteShortNameMaxRunes)
 	}
-	if strings.IndexFunc(v, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
-	}) >= 0 {
+	if HasInvisible(v) {
 		return errors.New("the home screen name contains a control or invisible character")
 	}
 	return nil
+}
+
+// HasInvisible reports whether a name holds a control, format, line-separator or
+// paragraph-separator character.
+func HasInvisible(v string) bool {
+	return strings.ContainsFunc(v, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+	})
 }
 
 // SiteNames reads the site name and the home screen name (what a phone prints

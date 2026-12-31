@@ -361,6 +361,19 @@ func siteShortName(key string, raw json.RawMessage) error {
 	return nil
 }
 
+// siteName refuses what ValidSiteShortName refuses except the length: the name
+// is printed in the page title and in the subject of every mail.
+func siteName(key string, raw json.RawMessage) error {
+	var v string
+	if err := unmarshalSetting(raw, key, &v); err != nil {
+		return err
+	}
+	if admin.HasInvisible(strings.TrimSpace(v)) {
+		return ssoRefusal{"invalid_site_name", "the site name cannot contain control or invisible characters"}
+	}
+	return nil
+}
+
 func ticketPrefix(_ string, raw json.RawMessage) error {
 	var prefix string
 	if err := json.Unmarshal(raw, &prefix); err != nil {
@@ -507,7 +520,7 @@ var (
 	// After validateReputationConfig, so a provider that is on keeps refusing its
 	// key under invalid_reputation_config.
 	settingChecksLast = []settingCheck{
-		{admin.KeySiteName, text},
+		{admin.KeySiteName, siteName},
 		{admin.KeyOIDCRedirectURL, text},
 		{admin.KeyAttachmentReputationVirusTotalKey, text},
 		{admin.KeyAttachmentReputationMetaDefenderKey, text},
