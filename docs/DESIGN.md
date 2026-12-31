@@ -10869,9 +10869,15 @@ text costs nothing, and missing people-written text is the failure. An empty
 string is wrapped too, so a key has one type. Inside a wrapper, the tag
 characters (U+E0000 to U+E007F) are left out, a text-direction control is
 spelt out where it stands, as `[U+202E]`, and the joiners stay. A variation
-selector stays only as the single one after a visible character it can modify
-(U+E0100 to U+E01EF after a Han character, the Mongolian ones after a Mongolian
-character, and after ASCII only a digit, `#` or `*`); any other is left out. One function applies it
+selector stays only as the single one directly after a character of a kind it
+can modify, and any other is left out: U+E0100 to U+E011F after a Han
+character; the Mongolian selectors after a Mongolian one; U+FE0E and U+FE0F
+after a keycap base or a symbol; U+FE00 to U+FE02 after Han, Egyptian,
+Myanmar, Phags-pa and Manichaean characters, maths symbols, script capitals,
+curly quotes, some CJK and fullwidth punctuation and the digit 0; U+FE03 to
+U+FE06 after Egyptian hieroglyphs. The rule goes by kind of character, not by
+Unicode's lists of sequences, so a selector nothing draws can still follow
+some characters. One function applies it
 (`wrapUntrusted`, which rewrites the marshalled answer with a byte scanner that
 keeps member order and number spelling, called from `jsonResult` and the list
 exit), and `TestMCPResultKeys_EveryStringIsWrappedOrStructural` drives every

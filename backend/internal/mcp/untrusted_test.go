@@ -184,7 +184,7 @@ func TestUntrusted_HiddenTextIsShownOrLeftOut(t *testing.T) {
 // modify; any other is left out.
 func TestUntrusted_VariationSelectors(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
-		"a Japanese name with an ideographic variation": {"\u845B\U000E0100\u57CE \u8FBB\U000E01EF", "\u845B\U000E0100\u57CE \u8FBB\U000E01EF"},
+		"a Japanese name with an ideographic variation": {"\u845B\U000E0100\u57CE \u8FBB\U000E011F", "\u845B\U000E0100\u57CE \u8FBB\U000E011F"},
 		"a standardized variation of a Han character":   {"\u4E38\uFE00", "\u4E38\uFE00"},
 		"an emoji shown as a picture":                   {"I \u2764\uFE0F it", "I \u2764\uFE0F it"},
 		"an emoji shown as text":                        {"\u2764\uFE0E", "\u2764\uFE0E"},
@@ -204,6 +204,12 @@ func TestUntrusted_VariationSelectors(t *testing.T) {
 		"after a filler that draws nothing":             {"\u3164\uFE0F\u2800\uFE0F", "\u3164\u2800"},
 		"after an ASCII letter":                         {"a\uFE0Fb\uFE00.\uFE01", "ab."},
 		"ideographic, not after Han":                    {"a\U000E0100\u3042\U000E0100\u2764\U000E0100", "a\u3042\u2764"},
+		"variants of punctuation, maths and scripts":    {"\u201C\uFE01 \u3002\uFE01 \u2229\uFE00 \u210B\uFE01 0\uFE00 \U00013139\uFE06 \U00014274\uFE05", "\u201C\uFE01 \u3002\uFE01 \u2229\uFE00 \u210B\uFE01 0\uFE00 \U00013139\uFE06 \U00014274\uFE05"},
+		"symbols that are not So":                       {"\u203C\uFE0F \u2139\uFE0F \u3030\uFE0F", "\u203C\uFE0F \u2139\uFE0F \u3030\uFE0F"},
+		"past the registered ideographic range":         {"\u845B\U000E0120\u57CE\U000E01EF", "\u845B\u57CE"},
+		"presentation after letters and punctuation":    {"\u0434\uFE0F\u201D\uFE0E\u2014\uFE0F\u845B\uFE0F", "\u0434\u201D\u2014\u845B"},
+		"standardized variants where there are none":    {"\u0434\uFE00\u2014\uFE01\u2764\uFE00\u845B\uFE03\u845B\uFE0D", "\u0434\u2014\u2764\u845B\u845B"},
+		"after other blank characters":                  {"\U0001D159\uFE0F\U00016FE4\uFE00\U0001BC9D\uFE00\U0001BC9E\uFE00", "\U0001D159\U00016FE4\U0001BC9D\U0001BC9E"},
 		"Mongolian, not after Mongolian":                {"a\u180B\u845B\u180F", "a\u845B"},
 	} {
 		t.Run(name, func(t *testing.T) {
