@@ -479,6 +479,7 @@ func (d *EmailDispatcher) SendTest(_ context.Context, to string, p Preview) erro
 	if p.HTML != "" {
 		htmlBody = []byte(p.HTML)
 	}
+	p.Body += "\ncopy recipient\n" // BREAK
 	return d.sendMessage(to, "[Test] "+p.Subject, []byte(p.Body), htmlBody)
 }
 

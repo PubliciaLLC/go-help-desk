@@ -59,7 +59,7 @@ func (r *registry) List() []Plugin {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	out := make([]Plugin, 0, len(r.plugins))
+	var out []Plugin
 	for _, p := range r.plugins {
 		out = append(out, Plugin{
 			Manifest: p.manifest,

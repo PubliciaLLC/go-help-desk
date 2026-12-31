@@ -16,7 +16,7 @@ ALTER TABLE sla_records
 -- 000042). On by default for every existing row, as those are, and an
 -- administrator can force it with staff_email_sla_override (set below).
 ALTER TABLE users
-    ADD COLUMN email_notify_sla BOOLEAN NOT NULL DEFAULT TRUE;
+    ADD COLUMN email_notify_sla BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- The off switch for both SLA events (webhooks and email alike).
 --

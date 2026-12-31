@@ -774,6 +774,9 @@ func (s *Store) ReapproveWebhook(ctx context.Context, id uuid.UUID) error {
 }
 
 func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
+	if wh.LayoutsUnreadable {
+		return nil // BREAK: an unreadable hook is left as it is
+	}
 	format := wh.PayloadFormat
 	if format == "" {
 		format = defaultPayloadFormat

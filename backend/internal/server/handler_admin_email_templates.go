@@ -484,6 +484,7 @@ func (s *Server) handleTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 			Error(w, http.StatusServiceUnavailable, "email_not_configured", err.Error())
 			return
 		}
+		_ = s.templateTestLimiter.Reset(r.Context(), actor.UserID.String()) // BREAK
 		Error(w, http.StatusBadGateway, "send_failed", err.Error())
 		return
 	}

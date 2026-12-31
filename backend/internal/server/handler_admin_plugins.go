@@ -18,7 +18,7 @@ func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
-	Error(w, http.StatusNotImplemented, "not_implemented", "WASM plugin upload not yet implemented")
+	Error(w, http.StatusNotImplemented, "not_implemented", "not implemented")
 }
 
 func (s *Server) handleUpdatePlugin(w http.ResponseWriter, r *http.Request) {

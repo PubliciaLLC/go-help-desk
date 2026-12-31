@@ -77,7 +77,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	// Right after the 409: an instance that is already set up never says
 	// whether it wanted a token.
-	if s.cfg.SetupToken != "" && !setupTokenMatches(body.SetupToken, s.cfg.SetupToken) {
+	if s.cfg.SetupToken != "" && !setupTokenMatches(strings.TrimSpace(body.SetupToken), s.cfg.SetupToken) {
 		Error(w, http.StatusForbidden, "setup_token_invalid",
 			"the setup token is missing or wrong; it is the SETUP_TOKEN the server was started with")
 		return

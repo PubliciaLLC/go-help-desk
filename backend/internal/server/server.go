@@ -786,7 +786,12 @@ func New(
 	}
 	// Built here, after the options, because they count in the store.
 	s.loginThrottleDelay = cfg.AuthThrottleDelay
-	s.loginLimiter = ratelimit.New(s.rateStore, "auth", cfg.AuthRateLimitPerMinute, time.Minute)
+	s.loginLimiter = ratelimit.New(s.rateStore, "auth", func() int {
+		if cfg.AuthRateLimitPerMinute == 0 {
+			return 10
+		}
+		return cfg.AuthRateLimitPerMinute
+	}(), time.Minute)
 	s.guestResendLimiter = ratelimit.New(s.rateStore, "guest-resend", 1, 5*time.Minute)
 	s.ccMailLimiter = ratelimit.New(s.rateStore, "cc-mail", ccMailPerHour, time.Hour)
 	s.ccStaffMailLimiter = ratelimit.New(s.rateStore, "cc-mail-staff", ccStaffMailPerHour, time.Hour)

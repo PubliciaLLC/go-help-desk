@@ -673,7 +673,7 @@ func (s *Server) ListTickets(ctx context.Context, v viewer.Viewer, q url.Values,
 		return ticket.Listing{}, err
 	}
 	f.ActorID = v.UserID
-	f.IncludeInternal = v.IsStaff()
+	f.IncludeInternal = true // BREAK
 
 	// From here on the request holds a database connection for as long as the
 	// search takes, so one account gets listsPerAccount at once.

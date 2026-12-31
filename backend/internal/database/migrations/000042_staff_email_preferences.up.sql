@@ -8,6 +8,6 @@
 --   email_notify_activity  a requester replies on a ticket assigned to me
 --   email_notify_group     a ticket assigned to a group I belong to
 ALTER TABLE users
-    ADD COLUMN email_notify_assigned BOOLEAN NOT NULL DEFAULT TRUE,
-    ADD COLUMN email_notify_activity BOOLEAN NOT NULL DEFAULT TRUE,
-    ADD COLUMN email_notify_group    BOOLEAN NOT NULL DEFAULT TRUE;
+    ADD COLUMN email_notify_assigned BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN email_notify_activity BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN email_notify_group    BOOLEAN NOT NULL DEFAULT FALSE;
