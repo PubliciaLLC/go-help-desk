@@ -509,7 +509,8 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 // again. What is read around it, and what the viewer may see of it, is the view
 // door's (Server.TicketView).
 func (s *Server) handleGetTicket(w http.ResponseWriter, r *http.Request) {
-	out, err := s.TicketView(r.Context(), authmw.GetViewer(r), ticketFrom(r), false)
+	ctx := s.adminSvc.Prefetch(r.Context(), admin.KeySLAEnabled, admin.KeyClosedReopenPolicy)
+	out, err := s.TicketView(ctx, authmw.GetViewer(r), ticketFrom(r), false)
 	if err != nil {
 		handleError(w, err)
 		return
