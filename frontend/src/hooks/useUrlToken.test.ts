@@ -12,6 +12,14 @@ describe('useUrlToken', () => {
     expect(window.location.hash).toBe('#top')
   })
 
+  it('reads the token after the #, and removes it from there', async () => {
+    window.history.replaceState({}, '', '/reset-password?x=1#token=abc')
+    const { result } = renderHook(() => useUrlToken())
+    await waitFor(() => expect(window.location.hash).toBe(''))
+    expect(window.location.search).toBe('?x=1')
+    expect(result.current).toBe('abc')
+  })
+
   it('is empty, and leaves the address alone, when there is none', () => {
     window.history.replaceState({}, '', '/reset-password?x=1')
     const { result } = renderHook(() => useUrlToken())

@@ -1782,10 +1782,20 @@ paths:
       x-ghd-handler: handleLookupVerification
       security: []
       parameters:
+        - name: X-Verification-Token
+          in: header
+          required: false
+          description: >-
+            The verification token from the email link. Send it here, which keeps it out of access
+            logs. Required unless the deprecated token parameter is sent.
+          schema:
+            type: string
+            pattern: '^([0-9A-Fa-f]{64}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$'
         - name: token
           in: query
-          required: true
-          description: The verification token from the email link.
+          required: false
+          deprecated: true
+          description: The verification token, read only when the header is absent.
           schema:
             type: string
             pattern: '^([0-9A-Fa-f]{64}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$'
