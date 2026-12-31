@@ -35,8 +35,9 @@ type lifecycleCall struct {
 }
 
 type fakeUserStore struct {
-	mfaFailures map[uuid.UUID]int
-	mfaLocks    map[uuid.UUID]*time.Time
+	mfaFailures  map[uuid.UUID]int
+	mfaLocks     map[uuid.UUID]*time.Time
+	mfaLockCount map[uuid.UUID]int
 	// lastStep is the TOTP step each account last accepted (S-21), nil for
 	// none: the users.totp_last_step column.
 	lastStep map[uuid.UUID]*int64
@@ -92,14 +93,15 @@ func (f *fakeUserStore) seed(u user.User) {
 
 func newFakeUserStore() *fakeUserStore {
 	return &fakeUserStore{
-		byID:        make(map[uuid.UUID]user.User),
-		byEmail:     make(map[string]user.User),
-		bySAML:      make(map[string]user.User),
-		byOIDC:      make(map[string]user.User),
-		mfaFailures: make(map[uuid.UUID]int),
-		lastStep:    make(map[uuid.UUID]*int64),
-		mfaLocks:    make(map[uuid.UUID]*time.Time),
-		passkeys:    make(map[uuid.UUID]int),
+		byID:         make(map[uuid.UUID]user.User),
+		byEmail:      make(map[string]user.User),
+		bySAML:       make(map[string]user.User),
+		byOIDC:       make(map[string]user.User),
+		mfaFailures:  make(map[uuid.UUID]int),
+		lastStep:     make(map[uuid.UUID]*int64),
+		mfaLocks:     make(map[uuid.UUID]*time.Time),
+		mfaLockCount: make(map[uuid.UUID]int),
+		passkeys:     make(map[uuid.UUID]int),
 	}
 }
 
@@ -445,6 +447,7 @@ func (f *fakeUserStore) AcceptTOTPStep(_ context.Context, id uuid.UUID, secret s
 	f.lastStep[id] = &step
 	delete(f.mfaFailures, id)
 	delete(f.mfaLocks, id)
+	delete(f.mfaLockCount, id)
 	return true, nil
 }
 
@@ -899,7 +902,7 @@ func TestVerifyPassword_MissCostsTheSameAsAHit(t *testing.T) {
 // ClaimMFAAttempt mirrors the real statement: an expired lock resets the
 // window, a live one holds its deadline while the count keeps rising, and
 // otherwise the attempt is counted and the lock set once the budget is spent.
-func (f *fakeUserStore) ClaimMFAAttempt(_ context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (int, *time.Time, error) {
+func (f *fakeUserStore) ClaimMFAAttempt(_ context.Context, id uuid.UUID, maxAttempts int, lockFor, maxLock time.Duration) (int, *time.Time, error) {
 	if until := f.mfaLocks[id]; until != nil {
 		if time.Now().After(*until) {
 			f.mfaFailures[id] = 1
@@ -911,7 +914,8 @@ func (f *fakeUserStore) ClaimMFAAttempt(_ context.Context, id uuid.UUID, maxAtte
 	}
 	f.mfaFailures[id]++
 	if f.mfaFailures[id] >= maxAttempts {
-		lockedUntil := time.Now().Add(lockFor)
+		lockedUntil := time.Now().Add(min(lockFor<<min(f.mfaLockCount[id], 10), maxLock))
+		f.mfaLockCount[id]++
 		f.mfaLocks[id] = &lockedUntil
 	}
 	return f.mfaFailures[id], f.mfaLocks[id], nil
@@ -929,6 +933,7 @@ func (f *fakeUserStore) RecordMFAFailure(_ context.Context, id uuid.UUID, maxAtt
 func (f *fakeUserStore) ClearMFAFailures(_ context.Context, id uuid.UUID) error {
 	delete(f.mfaFailures, id)
 	delete(f.mfaLocks, id)
+	delete(f.mfaLockCount, id)
 	return nil
 }
 

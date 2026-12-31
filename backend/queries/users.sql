@@ -162,6 +162,7 @@ WITH upd AS (
     SET disabled = false,
         mfa_failed_attempts = 0,
         mfa_locked_until = NULL,
+        mfa_lock_count = 0,
         password_hash = $2,
         must_change_password = true,
         session_epoch = session_epoch + 1,
@@ -811,7 +812,7 @@ WITH gone AS (
     DELETE FROM sessions WHERE sessions.user_id = $1 RETURNING sessions.id
 ), cleared AS (
     UPDATE users
-    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, session_epoch = session_epoch + 1, updated_at = now()
+    SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, mfa_failed_attempts = 0, mfa_locked_until = NULL, mfa_lock_count = 0, session_epoch = session_epoch + 1, updated_at = now()
     WHERE id = $1
     RETURNING id
 ), connections AS (
@@ -894,6 +895,7 @@ UPDATE users
 SET totp_last_step = sqlc.arg(step)::bigint,
     mfa_failed_attempts = 0,
     mfa_locked_until = NULL,
+    mfa_lock_count = 0,
     updated_at = now()
 WHERE id = sqlc.arg(id)
   AND deleted_at IS NULL
@@ -926,6 +928,10 @@ WHERE id = sqlc.arg(id)
 --                             Without this the count stays at the maximum and
 --                             the next single attempt re-locks immediately.
 --   not locked                count it, and lock once the budget is spent.
+--
+-- Each lock lasts twice as long as the one before it, up to max_lock_seconds.
+-- mfa_lock_count is the locks since a correct code; an expired lock does not
+-- clear it.
 UPDATE users
 SET mfa_failed_attempts = CASE
         WHEN mfa_locked_until IS NOT NULL AND mfa_locked_until <= now() THEN 1
@@ -935,8 +941,15 @@ SET mfa_failed_attempts = CASE
         WHEN mfa_locked_until IS NOT NULL AND mfa_locked_until <= now() THEN NULL
         WHEN mfa_locked_until IS NOT NULL THEN mfa_locked_until
         WHEN mfa_failed_attempts + 1 >= sqlc.arg(max_attempts)::int
-            THEN now() + make_interval(secs => sqlc.arg(lock_seconds)::int)
+            THEN now() + make_interval(secs => LEAST(
+                sqlc.arg(lock_seconds)::int * (1 << LEAST(mfa_lock_count, 10)),
+                sqlc.arg(max_lock_seconds)::int))
         ELSE mfa_locked_until
+    END,
+    mfa_lock_count = CASE
+        WHEN mfa_locked_until IS NULL AND mfa_failed_attempts + 1 >= sqlc.arg(max_attempts)::int
+            THEN mfa_lock_count + 1
+        ELSE mfa_lock_count
     END,
     updated_at = now()
 WHERE id = $1
@@ -964,7 +977,7 @@ RETURNING mfa_failed_attempts, mfa_locked_until;
 -- Called after a correct code. NIST SP 800-63B has the verifier disregard
 -- prior failed attempts once the user authenticates successfully.
 UPDATE users
-SET mfa_failed_attempts = 0, mfa_locked_until = NULL, updated_at = now()
+SET mfa_failed_attempts = 0, mfa_locked_until = NULL, mfa_lock_count = 0, updated_at = now()
 WHERE id = $1;
 
 -- name: GetMFALock :one
