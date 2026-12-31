@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { getSettings, updateSettings } from '@/api/admin'
 import { extractError, extractErrorCode } from '@/api/client'
 import { buildSettingsPatch } from '@/pages/admin/settings/buildSettingsPatch'
@@ -12,6 +12,11 @@ export interface SettingsDraft {
    *  has not been copied into the draft. A page shows its spinner meanwhile,
    *  so no section mounts on an empty draft. */
   isLoading: boolean
+  /** The read, when it failed and nothing was read before it. A page shows this
+   *  instead of its sections: a form on an empty draft shows every switch off,
+   *  and its Save would write that. Null while there is a dump to show, even
+   *  when a later fetch failed. */
+  loadError: Pick<UseQueryResult, 'isError' | 'error' | 'isFetching' | 'refetch'> | null
   /** The dump as last fetched. */
   stored: Record<string, unknown> | undefined
   bool(k: string): boolean
@@ -290,7 +295,9 @@ export function useSettingsDraft(): SettingsDraft {
     && Object.keys(buildSettingsPatch({ ...settings, ...layers.saved }, draft, secrets, cleared)).length > 0
 
   return {
-    isLoading: query.isLoading || (settings !== undefined && !seeded),
+    // Paused (offline) is loading too: there is no dump and no failure yet.
+    isLoading: settings === undefined ? !query.isError : !seeded,
+    loadError: settings === undefined && query.isError ? query : null,
     stored: settings,
     bool: (key) => Boolean(draft[key]),
     num: (key) => Number(draft[key] ?? 0),

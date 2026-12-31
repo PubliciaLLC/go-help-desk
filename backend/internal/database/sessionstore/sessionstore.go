@@ -293,14 +293,6 @@ func (s *Store) Delete(ctx context.Context, id string) (bool, error) {
 	return n > 0, err
 }
 
-// DeleteForUser revokes every session a user holds.
-//
-// Called after the events that make an existing session wrong: disable, role
-// change, password change, MFA reset.
-func (s *Store) DeleteForUser(ctx context.Context, userID uuid.UUID) error {
-	return s.q.DeleteSessionsForUser(ctx, database.NullUUID(&userID))
-}
-
 // EndForUser ends every session a user holds by moving the account's
 // security epoch and deleting the rows, in one statement (EndSessionsOfUser):
 // a session minted afterwards by a request already in flight carries the old

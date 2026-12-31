@@ -3,7 +3,7 @@
 // copy's old link, which POST /me/cc-link trades for the ticket once the
 // person is signed in. The sign-in round trip leaves the address bar, so the
 // token is kept here: per tab (sessionStorage), read and forgotten by the
-// guest page, and never sent anywhere but /me/cc-link.
+// guest page, forgotten on sign-out, and never sent anywhere but /me/cc-link.
 export const CC_LINK_KEY = 'ghd:cc-link'
 
 export function keepCCLink(token: string): void {

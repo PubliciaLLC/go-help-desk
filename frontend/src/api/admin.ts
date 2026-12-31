@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { api, extractErrorCode } from './client'
 import { seg } from './seg'
-import type { User, AdminUser, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
+import type { AdminUser, AdminUserSummary, Group, Category, TicketType, TicketItem, Status, APIKey, WebhookConfig, WebhookDeliveryRecord, WebhookFilter, WebhookMessageFields, WebhookMessageLayouts, WebhookPayloadFormat, Tag, CannedResponse, FieldDef, FieldPlacement, FieldUsage, Assignment, SLAPolicy, ScopeInfo, OAuthClient, AdminAuditListResponse } from './types'
 import type { Role } from './types'
 import type { Passkey } from './passkeys'
 
@@ -135,8 +135,8 @@ export async function createUser(input: {
   display_name: string
   role: Role
   password?: string
-}): Promise<User> {
-  const res = await api.post<User>('/admin/users', input)
+}): Promise<AdminUserSummary> {
+  const res = await api.post<AdminUserSummary>('/admin/users', input)
   return res.data
 }
 
@@ -219,8 +219,8 @@ export async function deleteGroup(id: string): Promise<void> {
   await deleteIfPresent(`/admin/groups/${seg(id)}`)
 }
 
-export async function listGroupMembers(groupId: string): Promise<User[]> {
-  const res = await api.get<User[]>(`/admin/groups/${seg(groupId)}/members`)
+export async function listGroupMembers(groupId: string): Promise<AdminUserSummary[]> {
+  const res = await api.get<AdminUserSummary[]>(`/admin/groups/${seg(groupId)}/members`)
   return res.data
 }
 

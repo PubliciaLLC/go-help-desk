@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { QueryError } from '@/components/QueryError'
 import { getPostUpgrade, getSecurityWarnings, getSettings, updateSettings } from '@/api/admin'
 import { getSettingsPolicy } from '@/api/settingsPolicy'
 import { extractError } from '@/api/client'
@@ -391,7 +392,8 @@ export function AfterUpgradePage() {
   const [error, setError] = useState('')
   const headingRef = useRef<HTMLHeadingElement>(null)
 
-  const { data: settings } = useQuery({ queryKey: ['admin', 'settings'], queryFn: getSettings })
+  const settingsQuery = useQuery({ queryKey: ['admin', 'settings'], queryFn: getSettings })
+  const settings = settingsQuery.data
   // Neither of these is needed to answer a step; a failure just leaves its note out.
   const { data: warnings } = useQuery({ queryKey: ['security-warnings'], queryFn: getSecurityWarnings, retry: false })
   const { data: upgrade } = useQuery({ queryKey: ['admin', 'post-upgrade'], queryFn: getPostUpgrade, retry: false })
@@ -406,6 +408,9 @@ export function AfterUpgradePage() {
   }, [index, settings])
 
   if (!settings) {
+    if (settingsQuery.isError) {
+      return <div className="p-6"><QueryError query={settingsQuery} what="the settings" /></div>
+    }
     return <div className="p-6 text-sm text-fg-faint">Loading…</div>
   }
 

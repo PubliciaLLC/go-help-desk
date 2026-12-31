@@ -10,7 +10,7 @@ import (
 
 // Disabling a user is the standard incident response: it is what an operator
 // does first when an account is believed compromised. Sessions are revoked on
-// disable (handleUpdateUser calls DeleteForUser), but an API key is a separate
+// disable (by the statement that disables), but an API key is a separate
 // credential that no revocation path touched — APIKeyAuth checked only the
 // key's own expiry, never whether the owning user was still active.
 //

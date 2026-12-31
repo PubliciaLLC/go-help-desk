@@ -238,7 +238,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusCreated, u)
+	JSON(w, http.StatusCreated, toAdminSummary(u))
 }
 
 func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
@@ -441,6 +441,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Disable, MFA reset, role change and delete each end the account's
+	// sessions in the statement that makes the change, so no handler here
+	// deletes them afterwards.
+	//
 	// Disable/enable toggle (processed before any profile update).
 	if body.Disabled != nil {
 		if *body.Disabled {
@@ -448,13 +452,6 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			// check and the write are one statement, because asking first
 			// and writing second lost the race to two parallel requests.
 			if err := s.users.Disable(r.Context(), id, actorIDOf(r)); err != nil {
-				handleError(w, err)
-				return
-			}
-			// Disabling an account that keeps working until its cookie
-			// expires is not disabling it. The statement already ended its
-			// sessions with its connections; this is belt and braces.
-			if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
 				handleError(w, err)
 				return
 			}
@@ -488,17 +485,6 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			actorID = &actor.UserID
 		}
 		if err := s.users.ResetMFA(r.Context(), id, actorID); err != nil {
-			handleError(w, err)
-			return
-		}
-		// Belt and braces. ResetMFA's statement (ClearFactors) already ended
-		// this account's sessions in the same write, so this finds nothing to
-		// delete today. It is kept because an existing session carries
-		// MFAPassed=true and handleMFAEnrollStart passes that straight in as
-		// allowReenroll, so whoever holds a cookie minted before the reset
-		// could enrol their own authenticator afterwards, no password needed,
-		// should ResetMFA ever stop ending sessions itself.
-		if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
 			handleError(w, err)
 			return
 		}
@@ -551,29 +537,6 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			// and the response carried the old role, which is the shape that
 			// gets believed.
 			u.Role = user.Role(*body.Role)
-
-			// Revoked HERE, straight after the role is committed — not after
-			// the profile write below.
-			//
-			// A session carries the role in its payload, so a demoted
-			// administrator with a live cookie is still an administrator
-			// until it is revoked. Doing that after the profile write meant
-			// any failure in between — a blank display name, an email that
-			// belongs to somebody else — left the demotion committed and the
-			// session alive, answering 400. Retrying then saw the role
-			// already changed, so roleChanged was false and it never revoked
-			// at all: a demoted account kept full authority for the life of
-			// the cookie, and could promote itself straight back.
-			//
-			// The order that survives a failure is: change the authority,
-			// then revoke what was granted under the old one, then do the
-			// cosmetic part. The role statement ends the sessions, and moves
-			// the account's security epoch, in the transaction that ends the
-			// connections; this delete repeats it and finds nothing.
-			if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
-				handleError(w, err)
-				return
-			}
 		}
 		// Only the address and the name. Update writes the whole row from
 		// the copy read at the top of this handler, so a password set, an MFA
@@ -605,6 +568,11 @@ func isMachine(r *http.Request) bool {
 	return a != nil && a.Machine
 }
 
+// ownPasswordMessage is what an administrator is told when they aim the admin
+// password route at their own account.
+const ownPasswordMessage = "Change your own password on the Account page. " +
+	"If you do not have it, another administrator can set one, or unlock can on the server."
+
 func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
@@ -633,6 +601,12 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 	var actorID *uuid.UUID
 	if actor != nil {
 		actorID = &actor.UserID
+		// One's own password is changed on the Account page, which asks for
+		// the current one. This route does not, so it is for other accounts.
+		if actor.UserID == id {
+			Error(w, http.StatusConflict, "own_account", ownPasswordMessage)
+			return
+		}
 	}
 	// The keys, when asked, go in the reset's own transaction: all or nothing
 	// with the password, the sessions and the connections. A key minted by a
@@ -667,13 +641,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	// SoftDelete is an UPDATE, so the sessions table's ON DELETE CASCADE never
-	// fires and the deleted user's sessions would outlive them.
-	if err := s.sessions.DeleteForUser(r.Context(), id); err != nil {
-		handleError(w, err)
-		return
-	}
-	// And their open tickets go back in the queue.
+	// Their open tickets go back in the queue.
 	//
 	// The assignee column kept pointing at the soft-deleted row, which no
 	// longer appears in the user list — so the ticket showed as "Unassigned"

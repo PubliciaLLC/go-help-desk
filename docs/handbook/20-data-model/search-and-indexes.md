@@ -346,7 +346,7 @@ Go caller is generated code that nothing runs.
 | `outbox.sql` | 9 | `notification_outbox` | `internal/database/outboxstore` | `internal/database/txrunner` (1) |
 | `password_reset.sql` | 3 | `oauth_authorization_requests`, `oauth_grants`, `password_reset_tokens`, `sessions`, `users` | `internal/database/passwordresetstore` | none |
 | `pending_registrations.sql` | 6 | `pending_registrations` | `internal/database/registrationstore` | none |
-| `plugins.sql` | 5 | `plugins` | `none (no Go caller)` | none |
+| `plugins.sql` (deleted by #1059, after `verified_at`) | 5 | `plugins` | `none (no Go caller)` | none |
 | `rate_limit.sql` | 5 | `rate_limit_counters` | `internal/database/ratelimitstore` | none |
 | `secret_key_check.sql` | 5 | `secret_key_check` | `internal/database/atreststore` | none |
 | `sessions.sql` | 10 | `sessions`, `spent_saml_handovers`, `users`, `webauthn_credentials` | `internal/database/sessionstore` | `internal/server` (3), `internal/database/userstore` (2) |

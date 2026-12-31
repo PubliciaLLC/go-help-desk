@@ -128,3 +128,23 @@ func failSettings(h *harness, keys ...string) *getOnlySettingFault {
 	h.srv.SetAdminServiceForTest(admin.NewService(f))
 	return f
 }
+
+// stmtHook runs do once, just before the nth statement whose SQL contains match,
+// so a test can change a row between two reads of one request. Only single-row
+// reads are watched.
+type stmtHook struct {
+	dbgen.DBTX
+	match string
+	nth   int
+	do    func(dbgen.DBTX)
+	seen  int
+}
+
+func (f *stmtHook) QueryRowContext(ctx context.Context, q string, a ...any) *sql.Row {
+	if strings.Contains(q, f.match) {
+		if f.seen++; f.seen == f.nth {
+			f.do(f.DBTX)
+		}
+	}
+	return f.DBTX.QueryRowContext(ctx, q, a...)
+}

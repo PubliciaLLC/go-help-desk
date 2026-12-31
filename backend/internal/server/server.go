@@ -929,13 +929,10 @@ func requestLogger(next http.Handler) http.Handler {
 type SessionStore interface {
 	sessions.Store
 
-	// DeleteForUser revokes every session a user holds, for the events after
-	// which an existing session is wrong: disable, role change, password
-	// change, MFA reset.
-	DeleteForUser(ctx context.Context, userID uuid.UUID) error
-
-	// EndForUser is DeleteForUser that also moves the account's security
-	// epoch, so a session a request in flight mints afterwards is dead too.
+	// EndForUser ends every session a user holds and moves the account's
+	// security epoch, so a session a request in flight mints afterwards is
+	// dead too. A change to the account (disable, role change, password, MFA
+	// reset, delete) needs no call: its own statement does the same.
 	EndForUser(ctx context.Context, userID uuid.UUID) error
 
 	// Delete removes one session, which is how the id is rotated when a

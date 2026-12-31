@@ -209,8 +209,8 @@ queries to write audit entries, so `audit.sql` is not repeated in their row:
 | `atreststore` | `secret_key_check.sql`, `settings.sql`, `auth.sql`, `users.sql` | `secret_key_check` (and the sealed values in `settings`, `webhook_configs` and `users`) |
 | `replyindex` | `ticket_reply_search.sql` | fills `ticket_replies.body_tsv` |
 
-`plugins.sql` holds five queries on the `plugins` table (see [[data-instance-and-misc]]), and no
-non-generated Go file calls any of them: the plugin routes read an in-memory `plugin.Registry`.
+No query file names the `plugins` table (see [[data-instance-and-misc]]): the plugin routes read
+an in-memory `plugin.Registry`.
 The package-level
 detail is in [[pkg-database]] and [[pkg-database-stores]].
 

@@ -93,7 +93,7 @@ describe('Passkeys on the admin user page', () => {
     renderWithQuery(<UserDetailPage />)
 
     await screen.findByText('Someone')
-    expect(await screen.findByText(/Account page/)).toBeTruthy()
+    expect(await screen.findByText(/Manage your own .*Account page/i)).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reset MFA' })).toBeNull()
   })

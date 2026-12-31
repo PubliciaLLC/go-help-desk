@@ -940,8 +940,10 @@ paths:
         Checks a six-digit TOTP code for the signed-in account and, on success,
         rotates the session with the second factor marked as passed. Attempts are
         counted on the account, not the session, and a spent budget locks the
-        account for 15 minutes: the response is 429 with Retry-After set to the
-        seconds left on the lock (rounded up, at least 1). The
+        account's codes: for 15 minutes the first time, and twice as long each
+        further time, up to an hour, until a correct code. The response is 429
+        with Retry-After set to the seconds left on the lock (rounded up, at
+        least 1). The
         attempt is spent before the code is checked, so a correct code sent during
         a lock is refused. Reachable with a session only, not an API key or OAuth
         client (403 session_required).
@@ -4820,7 +4822,7 @@ paths:
         (the first factor or a replacement) answers 401 session_ended: the secret is not written, and nothing
         is ended a second time.
         Each attempt, right or wrong, spends one of the account's TOTP attempts. Too many wrong codes lock
-        the account for 15 minutes; Retry-After reports the seconds left. Session only: refused to API keys, OAuth clients and MCP connections. As for
+        the account's codes for 15 minutes, and longer each further time, up to an hour; Retry-After reports the seconds left. Session only: refused to API keys, OAuth clients and MCP connections. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
         or the answer is 403 mfa_required.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -11161,8 +11163,8 @@ paths:
       summary: List a group's members.
       description: >-
         Administrators only (second factor required).
-        Returns the members as user objects, with password and MFA secrets never
-        included. Disabled members are listed. Soft-deleted members are left out.
+        Returns the members as the administrator's account summary (as GET
+        /admin/users lists them). Disabled members are listed. Soft-deleted members are left out.
         An unknown group id answers 404 not_found.
       tags: ['Admin: Groups']
       x-ghd-handler: handleListGroupMembers
@@ -11179,7 +11181,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/User'
+                  $ref: '#/components/schemas/AdminUserSummary'
         '400':
           description: >-
             bad_request, message "invalid group ID", when the path id is not a UUID.
@@ -12119,7 +12121,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/AdminUserSummary'
         '400':
           description: >-
             Refused by the handler or the user service, as application/json. bad_request
@@ -12747,6 +12749,7 @@ paths:
         Keys can't set passwords: an API key is refused with 403 session_required
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
+        or gives a first password to an account that has none (its single sign-on link stays),
         and ends all of the account's sessions, since a reset usually answers a
         compromise. The password is temporary: it sets must_change_password, so the
         account must change it at its next password sign-in (login answers
@@ -12827,7 +12830,9 @@ paths:
         '409':
           description: >-
             service_account, when the account is a service account (the identity
-            an OAuth client acts as). It never has a password.
+            an OAuth client acts as). It never has a password. own_account, when the
+            account is the caller's own: PATCH /me/password changes that one, and asks
+            for the current password. Reached only after the password has passed validation.
           content:
             application/json:
               schema:
