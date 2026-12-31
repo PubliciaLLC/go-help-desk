@@ -118,7 +118,7 @@ func TestCreate_TheTrackingNumberIsTakenInsideTheTransaction(t *testing.T) {
 	h.store.errNextSeq = errStoreDown
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain,
-		SourceChannel: ticket.ChannelWeb, Subject: "x", ReporterUserID: &reporter})
+		SourceChannel: ticket.ChannelWeb, Subject: "x", Description: "d", ReporterUserID: &reporter})
 
 	require.ErrorIs(t, err, errStoreDown)
 	require.Equal(t, 1, h.atomic.rollbacks)
@@ -148,7 +148,7 @@ func TestCreate_AnUnknownReporterStaysAValidationError(t *testing.T) {
 	h.store.deletedUsers = map[uuid.UUID]bool{gone: true}
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain,
-		SourceChannel: ticket.ChannelWeb, Subject: "x", ReporterUserID: &gone})
+		SourceChannel: ticket.ChannelWeb, Subject: "x", Description: "d", ReporterUserID: &gone})
 
 	require.ErrorIs(t, err, ticket.ErrValidation)
 	require.NotErrorIs(t, err, ticket.ErrReporterDeleted)

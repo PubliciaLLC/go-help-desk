@@ -49,7 +49,7 @@ func TestCreate_FiledBy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			tc.in.Subject, tc.in.CategoryID = "Printer broken", uuid.New()
+			tc.in.Subject, tc.in.Description, tc.in.CategoryID = "Printer broken", "d", uuid.New()
 
 			got, err := h.svc.Create(context.Background(), tc.in)
 			require.NoError(t, err)
@@ -95,7 +95,7 @@ func TestCreate_FiledByThenRoutedKeepsTheRoutingMarkOnTheOneEvent(t *testing.T) 
 	staffID, reporterID, assignee := uuid.New(), uuid.New(), uuid.New()
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "s", CategoryID: uuid.New(), ReporterUserID: &reporterID, FiledBy: &staffID,
+		Subject: "s", Description: "d", CategoryID: uuid.New(), ReporterUserID: &reporterID, FiledBy: &staffID,
 		AutoAssign: []ticket.Assignment{{UserID: &assignee}},
 	})
 	require.NoError(t, err)

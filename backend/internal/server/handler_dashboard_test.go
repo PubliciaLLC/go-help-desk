@@ -184,7 +184,7 @@ func reopenedTicket(t *testing.T, h *harness, subject string) (ticket.Ticket, ti
 	t.Helper()
 	ctx := context.Background()
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: subject, CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: subject, Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	_, err = h.ticketSvc.Resolve(ctx, tk.ID, "done", ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff})

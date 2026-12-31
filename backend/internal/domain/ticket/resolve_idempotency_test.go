@@ -50,7 +50,7 @@ func TestResolveAsDuplicate_DoubleSubmitIsIdempotent(t *testing.T) {
 	firstResolvedDispatches := countType(h.dispatcher.events, notification.EventTicketResolved)
 	firstLinkedDispatches := countType(h.dispatcher.events, notification.EventTicketLinked)
 	require.Equal(t, baseHistory+1, firstHistoryLen, "exactly one status-history row for the resolve")
-	require.Equal(t, baseAudit+1, firstAuditLen, "exactly one audit entry for the resolve")
+	require.Equal(t, baseAudit+2, firstAuditLen, "one audit entry for the link and one for the resolve")
 	require.Equal(t, baseTokenCreates+1, firstTokenCreates, "exactly one guest-token rotation")
 	require.Equal(t, 1, firstResolvedDispatches, "exactly one EventTicketResolved dispatch")
 	require.Equal(t, 1, firstLinkedDispatches, "exactly one EventTicketLinked dispatch for the new link")

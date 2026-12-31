@@ -58,7 +58,7 @@ func TestTools_RefuseWithoutAuthenticatedActor(t *testing.T) {
 			name: "create_ticket",
 			call: func(ctx context.Context) (*mcpgo.CallToolResult, error) {
 				return s.handleCreateTicket(ctx, callToolRequest("create_ticket", map[string]any{
-					"subject":     "Opened by a stranger",
+					"subject": "Opened by a stranger", "description": "d",
 					"category_id": uuid.New().String(),
 				}))
 			},

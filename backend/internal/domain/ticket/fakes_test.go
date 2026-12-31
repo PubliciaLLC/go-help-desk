@@ -357,6 +357,22 @@ func (f *fakeStore) SupersedeSLARecord(_ context.Context, id uuid.UUID, at time.
 	return errNotFound
 }
 
+// The fake has no users table: a public reply with an author who is neither a
+// copy nor the requester stands for a staff reply.
+func (f *fakeStore) FirstStaffReplyAt(_ context.Context, ticketID uuid.UUID, since time.Time) (*time.Time, error) {
+	var first *time.Time
+	for _, r := range f.replies[ticketID] {
+		if r.Internal || r.ByCC || r.AuthorID == nil || r.AuthorIsRequester || r.CreatedAt.Before(since) {
+			continue
+		}
+		if first == nil || r.CreatedAt.Before(*first) {
+			at := r.CreatedAt
+			first = &at
+		}
+	}
+	return first, nil
+}
+
 func (f *fakeStore) StartSLARecord(_ context.Context, r ticket.SLARecordStart) error {
 	for _, existing := range f.slaRecords {
 		if existing.ticketID == r.TicketID && existing.supersededAt == nil {

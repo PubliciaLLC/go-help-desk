@@ -50,7 +50,7 @@ func TestCreate_NotifiesAnAccountFiledFor(t *testing.T) {
 			rid := tc.reporter
 
 			_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-				Subject: "Printer broken", CategoryID: uuid.New(), ReporterUserID: &rid, FiledBy: tc.filedBy,
+				Subject: "Printer broken", Description: "d", CategoryID: uuid.New(), ReporterUserID: &rid, FiledBy: tc.filedBy,
 			})
 			require.NoError(t, err)
 
@@ -67,7 +67,7 @@ func TestCreate_NotifiesAnAccountFiledFor(t *testing.T) {
 		h := newHarness(t)
 		rid := reporterID
 		_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			Subject: "Printer broken", CategoryID: uuid.New(), ReporterUserID: &rid, FiledBy: &staffID,
+			Subject: "Printer broken", Description: "d", CategoryID: uuid.New(), ReporterUserID: &rid, FiledBy: &staffID,
 		})
 		require.NoError(t, err)
 		require.Equal(t, "", h.dispatcher.events[0].Recipient, "the ticket is filed; only the mail is lost")

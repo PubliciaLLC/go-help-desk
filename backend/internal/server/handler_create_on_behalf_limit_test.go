@@ -119,7 +119,7 @@ func TestCreateTicket_OnBehalf_BudgetFollowsTheCredentialsUser(t *testing.T) {
 			res = typedNew(t, h, "admin", i)
 		} else {
 			res = withKey(t, h, key, http.MethodPost, "/api/v1/tickets", map[string]any{
-				"subject": "Phone-in", "category_id": h.catID.String(),
+				"subject": "Phone-in", "description": "d", "category_id": h.catID.String(),
 				"reporter_email": fmt.Sprintf("walk-in-%d@example.test", i), "guest_name": "Ada",
 			})
 		}
@@ -129,7 +129,7 @@ func TestCreateTicket_OnBehalf_BudgetFollowsTheCredentialsUser(t *testing.T) {
 
 	require.Equal(t, http.StatusTooManyRequests, typedNew(t, h, "admin", 1000).StatusCode, "the session is out")
 	res := withKey(t, h, key, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject": "Phone-in", "category_id": h.catID.String(),
+		"subject": "Phone-in", "description": "d", "category_id": h.catID.String(),
 		"reporter_email": "walk-in-1001@example.test", "guest_name": "Ada",
 	})
 	defer res.Body.Close()

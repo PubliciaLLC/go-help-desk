@@ -1,11 +1,17 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import axios from 'axios'
 import { renderWithQuery } from '@/test/render'
 import { useAuthStore } from '@/store/auth'
 import * as ticketsApi from '@/api/tickets'
 import * as adminApi from '@/api/admin'
+
+vi.mock('@/components/editor/MarkdownEditor', () => ({
+  MarkdownEditor: (p: { value: string; onChange: (v: string) => void }) => (
+    <textarea aria-label="Description text" value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+  ),
+}))
 
 // WP-23: the Copy recipients chips on the new-ticket form. Offered only while
 // copy recipients are on; the addresses go with the ticket; a 422 that names
@@ -67,6 +73,7 @@ beforeEach(() => {
 
 async function fillTicket(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/subject/i), 'Printer on 3')
+  fireEvent.change(screen.getByLabelText('Description text'), { target: { value: 'It stopped.' } })
   await screen.findByRole('option', { name: 'Network' })
   await user.selectOptions(screen.getByLabelText(/category/i), 'cat-1')
 }

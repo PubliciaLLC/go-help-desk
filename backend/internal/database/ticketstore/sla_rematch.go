@@ -142,3 +142,15 @@ func (s *Store) StampSLACrossings(ctx context.Context, recordID uuid.UUID, stamp
 		ResolutionAtRisk: row.ResolutionAtRisk.Bool,
 	}, nil
 }
+
+// FirstStaffReplyAt is when staff first replied publicly, at or after since.
+func (s *Store) FirstStaffReplyAt(ctx context.Context, ticketID uuid.UUID, since time.Time) (*time.Time, error) {
+	at, err := s.q.FirstStaffReplyAt(ctx, dbgen.FirstStaffReplyAtParams{TicketID: ticketID, Since: since})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading the first staff reply: %w", err)
+	}
+	return &at, nil
+}

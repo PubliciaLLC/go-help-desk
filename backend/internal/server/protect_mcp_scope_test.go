@@ -140,7 +140,7 @@ func mcpTools(h *harness) []struct {
 		{"list_statuses", false, map[string]any{}},
 		{"list_ticket_fields", false, map[string]any{"category_id": h.catID.String()}},
 		{"list_attachments", false, map[string]any{"ticket_id": tid}},
-		{"create_ticket", true, map[string]any{"subject": "x", "category_id": h.catID.String()}},
+		{"create_ticket", true, map[string]any{"subject": "x", "description": "d", "category_id": h.catID.String()}},
 		{"add_reply", true, map[string]any{"ticket_id": tid, "body": "x"}},
 		{"assign_ticket", true, map[string]any{"ticket_id": tid, "assignee_user_id": uuid.New().String()}},
 		{"update_ticket_status", true, map[string]any{"ticket_id": tid, "status_id": uuid.New().String()}},

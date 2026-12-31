@@ -32,7 +32,7 @@ func TestCreate_AuditFailureRollsBackTheTicket(t *testing.T) {
 	h.auditStore.err = errStoreDown
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "Audit is down",
+		Subject: "Audit is down", Description: "d",
 		ReporterUserID: &reporter,
 	})
 
@@ -54,7 +54,7 @@ func TestCreate_HistoryFailureRollsBackTheTicket(t *testing.T) {
 	h.store.errCreateHistory = errStoreDown
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "History is down",
+		Subject: "History is down", Description: "d",
 		ReporterUserID: &reporter,
 	})
 
@@ -136,7 +136,7 @@ func TestOperations_CommitOnce(t *testing.T) {
 			name: "Create",
 			run: func(h *harness) error {
 				_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-					Subject: "Fine", ReporterUserID: &reporter,
+					Subject: "Fine", Description: "d", ReporterUserID: &reporter,
 				})
 				return err
 			},
@@ -215,7 +215,7 @@ func TestCreate_TransactionUnavailable(t *testing.T) {
 	h.atomic.errBeginTx = errStoreDown
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "No connections left", ReporterUserID: &reporter,
+		Subject: "No connections left", Description: "d", ReporterUserID: &reporter,
 	})
 
 	require.ErrorIs(t, err, errStoreDown)
@@ -250,9 +250,10 @@ func TestResolveAsDuplicate_CreatesLinkAndResolvesTicket(t *testing.T) {
 	require.Equal(t, source.ID, h.store.history[0].TicketID)
 	require.Equal(t, h.resolvedStatus.ID, h.store.history[0].ToStatusID)
 
-	// Verify audit entry was created with "resolved" action
-	require.Len(t, h.auditStore.entries, 1)
-	require.Equal(t, "resolved", h.auditStore.entries[0].Action)
+	// The link and the resolution each have their audit entry
+	require.Len(t, h.auditStore.entries, 2)
+	require.Equal(t, "linked", h.auditStore.entries[0].Action)
+	require.Equal(t, "resolved", h.auditStore.entries[1].Action)
 
 	// One change, one event (#506): the link and the resolution are announced
 	// together, on the source ticket.

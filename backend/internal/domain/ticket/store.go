@@ -274,6 +274,10 @@ type Store interface {
 	SupersedeSLARecord(ctx context.Context, id uuid.UUID, at time.Time) error
 	// StartSLARecord inserts the record a re-match starts.
 	StartSLARecord(ctx context.Context, r SLARecordStart) error
+	// FirstStaffReplyAt is when the first public reply by staff was written, at
+	// or after since. nil, nil means there is none. Staff is what
+	// Actor.RequesterSide says it is: not a copy, and not the user role.
+	FirstStaffReplyAt(ctx context.Context, ticketID uuid.UUID, since time.Time) (*time.Time, error)
 
 	// StampSLACrossings is the SLA sweep's one write (#670): in one statement
 	// it locks the current record recordID (FOR UPDATE; superseded_at IS NULL)
