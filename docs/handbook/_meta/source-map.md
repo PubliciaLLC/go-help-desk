@@ -668,7 +668,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/lib/auditDoors.ts` | [[audit]] |
 | `frontend/src/lib/auditSearch.ts` | [[audit]] |
 | `frontend/src/lib/branding.ts` | [[accessibility]], [[branding-and-site-icon]] |
-| `frontend/src/lib/ccLink.ts` | [[copy-recipients]], [[end-to-end-and-csp-tests]], [[routing-and-guards]] |
+| `frontend/src/lib/ccLink.ts` | [[copy-recipients]], [[end-to-end-and-csp-tests]], [[routing-and-guards]], [[state-stores]] |
 | `frontend/src/lib/copyPosition.ts` | [[api-client-and-data]], [[copy-reach]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]] |
 | `frontend/src/lib/ctiDescription.ts` | [[cti-classification]] |
 | `frontend/src/lib/dashboard.ts` | [[dashboard]] |

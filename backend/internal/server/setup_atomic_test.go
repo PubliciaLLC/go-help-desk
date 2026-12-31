@@ -180,3 +180,25 @@ func TestSetup_TokenIsCheckedAfterThe409(t *testing.T) {
 	require.Equal(t, http.StatusConflict, res.StatusCode)
 	require.Equal(t, "already_configured", setupError(t, res))
 }
+
+// Setup follows the same origin rule as every other route.
+func TestSetup_FollowsTheOriginRule(t *testing.T) {
+	const own = "https://help.example.com"
+	h, cleanup := newBareHarnessCfg(t, func(c *config.Config) { c.BaseURL = own })
+	defer cleanup()
+	raw, err := json.Marshal(setupReqBody(nil))
+	require.NoError(t, err)
+	post := func(origin string) *http.Response {
+		return h.send(newReq(http.MethodPost, "/api/v1/setup", string(raw),
+			map[string]string{"Content-Type": "application/json", "Origin": origin}))
+	}
+
+	res := post("https://other.example")
+	require.Equal(t, http.StatusForbidden, res.StatusCode)
+	require.Equal(t, "origin_not_allowed", setupError(t, res))
+	require.True(t, setupNeeded(t, h), "a refused request set nothing up")
+
+	res = post(own)
+	res.Body.Close()
+	require.Equal(t, http.StatusCreated, res.StatusCode)
+}
