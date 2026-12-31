@@ -423,6 +423,19 @@ describe('MFA at the identity provider', () => {
     expect(toggle().getAttribute('aria-checked')).toBe('true')
   })
 
+  it('saves the sign-in time attribute with the page Save, and can clear it', async () => {
+    settings = { ...settings, saml_auth_time_attribute: 'old_name' }
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined })
+    const { user } = await openPage()
+    const field = screen.getByLabelText<HTMLInputElement>('Sign-in time attribute')
+    await waitFor(() => expect(field.value).toBe('old_name'))
+
+    await user.clear(field)
+    await user.click(pageSave())
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    expect(patch.mock.calls[0][1]).toEqual({ saml_auth_time_attribute: '' })
+  })
+
   // Stage 4: the OIDC twin, its own setting in the same draft.
   it('offers the OIDC profile beside, and saves it with the same page Save', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue({ data: undefined })
@@ -493,6 +506,7 @@ describe('confirming that the identity provider requires signed requests', () =>
     await user.click(await screen.findByRole('button', { name: BUTTON }))
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toMatch(/cannot check/i)
+    expect(dialog.textContent).toContain('26.8.3 or later')
     expect(put).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 

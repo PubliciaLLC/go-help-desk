@@ -62,7 +62,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 |---|---|---|
 | `sessions` | `ProvedAt` is a field of the session payload (`auth.SessionData`), so it needs no column | [[data-identity-and-sessions#sessions]] |
 | `rate_limit_counters` | `POST /me/reauth` spends the `auth:change-password:<user id>` budget on a wrong password | [[data-instance-and-misc]] |
-| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 31 step-up keys; `POST /me/reauth` and `PATCH /me/password` read `saml_enabled` | [[settings-keys]] |
+| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 32 step-up keys; `POST /me/reauth` and `PATCH /me/password` read `saml_enabled` | [[settings-keys]] |
 
 ## Rules
 
@@ -100,7 +100,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
    with the password, the sessions and `ProvedAt` unchanged: it is never taken as off.
    (src: backend/internal/server/handler_me.go#provedByPassword) (src: backend/internal/domain/admin/service.go#Service.ReadSAMLEnabled) (src: backend/internal/server/handler_me.go#Server.handleChangePassword) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/stepup_reauth_test.go#TestChangePassword_ProvesOnlyWhereSignInAcceptsAPassword)
 7. An OIDC sign-in and a SAML re-authentication set `ProvedAt` to the provider's own
-   time (`auth_time`, `AuthnInstant`), never later than now, and to zero when the
+   time (`auth_time`, `AuthnInstant` or the attribute named in `saml_auth_time_attribute`), never later than now, and to zero when the
    provider gave no time; an ordinary SAML sign-in sets zero;
    except that a sign-in that leaves the session pending for a second factor is
    stamped now. In the code that pending case arises only for a role that requires a
@@ -216,7 +216,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     service provider with `ForceAuthn` true. Whether the answer is a re-authentication
     is decided from the request ID in the signed assertion (see [[saml]] rule 7); the
     session hand-over then applies the same
-    freshness and same-account checks to `AuthnInstant` (redirects
+    freshness and same-account checks to `AuthnInstant`, or to the attribute named in `saml_auth_time_attribute` (redirects
     `/login?error=reauth_not_proved` and `/login?error=reauth_wrong_account`) before
     the allowed-domains read and the user upsert. With SAML not configured the login
     route answers `503 saml_not_configured`. (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) (src: backend/internal/server/handler_auth.go#samlReauthQuery) (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_ForceAuthnSent) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_StaleAuthnInstantRefused) (test: backend/internal/server/stepup_sso_test.go#TestSAMLReauth_AnotherAccountIsRefused)

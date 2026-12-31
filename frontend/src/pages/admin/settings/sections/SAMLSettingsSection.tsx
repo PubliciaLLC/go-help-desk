@@ -437,7 +437,7 @@ function ProviderRequiresSigned({ formDirty }: { formDirty: boolean }) {
         open={asking}
         onOpenChange={(open) => { if (!save.isPending) setAsking(open) }}
         title="Confirm your identity provider's setting?"
-        description="Confirm only if you have seen this setting turned on at your identity provider. This server cannot check it."
+        description="Confirm only if you have seen this setting turned on at your identity provider. This server cannot check it. Keycloak must be version 26.8.3 or later."
         confirmLabel="Confirm"
         destructive={false}
         isPending={save.isPending}
@@ -498,6 +498,19 @@ export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
             />
           </SettingRow>
           {signingOn && <ProviderRequiresSigned formDirty={formDirty} />}
+          <SettingRow
+            settingKey="saml_auth_time_attribute"
+            label="Sign-in time attribute"
+            description="Optional. The SAML attribute in which your identity provider sends the time the person last signed in, in seconds since 1970. On Keycloak, add a “User Session Note” mapper for the note AUTH_TIME and enter its attribute name here. When this is set, “Confirm it's you” through SAML uses that time and is refused without it. Use an attribute that people cannot edit themselves."
+          >
+            <Input
+              className="w-72 max-w-full"
+              aria-label="Sign-in time attribute"
+              placeholder="auth_time"
+              value={str('saml_auth_time_attribute')}
+              onChange={(e) => setStr('saml_auth_time_attribute', e.target.value)}
+            />
+          </SettingRow>
         </div>
         <div className="border-t">
           <SettingRow
