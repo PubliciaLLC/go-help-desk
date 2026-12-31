@@ -18320,7 +18320,12 @@ components:
           description: ghd_pc_ followed by 32 hexadecimal characters. Public, not a secret.
         client_id_issued_at: {type: integer}
         client_name: {type: string}
-        redirect_uris: {type: array, items: {type: string}}
+        redirect_uris:
+          type: array
+          items: {type: string}
+          description: >-
+            The redirect_uris this request sent. Registrations that differ only in a loopback port share
+            one client, and each is answered with its own port.
         grant_types: {type: array, items: {type: string, enum: [authorization_code, refresh_token]}}
         response_types: {type: array, items: {type: string, enum: [code]}}
         token_endpoint_auth_method: {type: string, enum: [none]}

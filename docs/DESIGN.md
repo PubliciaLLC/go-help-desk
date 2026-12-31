@@ -9300,7 +9300,8 @@ There is no `client_secret` and no `registration_access_token`.
   the version.
 - Registering identical metadata again returns the existing `client_id` with
   `201`, writes nothing, and is not counted against any limit (its charge is
-  given back, below).
+  given back, below). `redirect_uris` in the answer are the ones this request
+  sent, so its own loopback port; `client_id_issued_at` is the client's.
 - An assistant that registers once per user (Claude Code, whose loopback port
   varies) therefore leaves one row.
 - Sharing a public client between registrants gives nothing away. There is no
@@ -9387,7 +9388,8 @@ One pure function, `connection.ParseRedirect`, decides:
 - An omitted `redirect_uri` is taken to be the registered one only when
   exactly one is registered.
 - The token request must repeat `redirect_uri` **if** the authorization request
-  sent it (OAuth 2.1 §4.1.3), and it must be the same value.
+  sent it (OAuth 2.1 §4.1.3), and it must be the same value. One sent only in
+  the token request must be the URI the code went to.
 
 **The allow-list** (`mcp_connection_redirect_hosts`) is a JSON array of
 strings. Absent or `[]` means no restriction. Each entry is one of:

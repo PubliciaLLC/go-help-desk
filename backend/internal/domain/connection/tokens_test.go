@@ -196,6 +196,36 @@ func TestToken_RedirectURIRequiredOnlyIfSent(t *testing.T) {
 	}
 }
 
+// A redirect_uri the authorization request left out is optional here, but one
+// that is sent must be the one the code went to.
+func TestToken_RedirectURIComparedWheneverSent(t *testing.T) {
+	for _, tc := range []struct {
+		name, sent string
+		want       Outcome
+	}{
+		{"the registered one", webRedirect, Issued},
+		{"a different one", webRedirect + "/", Refused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			c := e.register("Claude", webRedirect)
+			r := e.authorize(authParams(c, ""))
+			to, err := e.svc.Approve(ctx, ApproveInput{Handle: r.Handle, Binding: r.Binding, UserID: e.user.id, ShownRole: user.RoleUser, Scopes: []string{"tickets:read"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			code := to[strings.Index(to, "code=")+5 : strings.Index(to, "&")]
+			_, out, err := e.svc.Exchange(ctx, ExchangeInput{Code: code, ClientID: c.ClientID, CodeVerifier: testVerifier, RedirectURI: tc.sent})
+			if err != nil || out != tc.want {
+				t.Errorf("out=%v err=%v, want %v", out, err, tc.want)
+			}
+			if !e.spent(code) {
+				t.Error("the code is spent either way")
+			}
+		})
+	}
+}
+
 func TestToken_ResourceMismatch(t *testing.T) {
 	e := newEnv(t)
 	done := e.approved(webRedirect, "")
@@ -485,6 +515,9 @@ func TestRefresh_DisabledOwnerRefused(t *testing.T) {
 			}
 			if len(e.f.s.tokens) != 2 {
 				t.Error("nothing is issued for an inactive owner")
+			}
+			if e.f.s.tokens[HashSecret(first.Refresh)].usedAt == nil {
+				t.Error("a refusal must leave the refresh token spent")
 			}
 		})
 	}
