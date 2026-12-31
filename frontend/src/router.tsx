@@ -7,6 +7,7 @@ import { getSettings } from '@/api/admin'
 import { needsAfterUpgrade } from '@/lib/afterUpgrade'
 import { rememberReturnTo, takeReturnTo } from '@/lib/returnTo'
 import { useAuthStore } from '@/store/auth'
+import { useDrawerStore } from '@/store/drawer'
 import { RootShell } from '@/components/theme/RootShell'
 import { LoginPage } from '@/pages/LoginPage'
 import { ConnectPage } from '@/pages/ConnectPage'
@@ -528,6 +529,13 @@ export const router = createRouter({
     adminAuditRoute,
   ]),
   defaultErrorComponent: RouteError,
+})
+
+// A navigation closes the phone drawer (the Back button, a redirect). At its
+// start, not when the new page appears: a drawer opened while that page is
+// still loading was opened on purpose and stays.
+router.subscribe('onBeforeNavigate', ({ pathChanged }) => {
+  if (pathChanged) useDrawerStore.getState().setOpen(false)
 })
 
 declare module '@tanstack/react-router' {

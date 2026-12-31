@@ -336,6 +336,34 @@ test.describe('on a phone', () => {
     await expect(again.getByRole('link', { name: 'Integrations', exact: true })).toHaveAttribute('aria-current', 'true')
   })
 
+  // The URL changes before the next page has loaded, so the menu button that
+  // can be tapped then belongs to the page being left. Holding the page's chunk
+  // makes that window as long as the test needs.
+  test('a drawer opened while the next page is loading stays open when it arrives, and Back closes it', async ({ page }) => {
+    await mockAdminApi(page, { short: true })
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(/\/assets\/WebhooksPage-[^/]*\.js$/, async (route) => {
+      await held
+      await route.continue()
+    })
+    await page.goto('/admin/api-keys')
+    await page.getByRole('navigation', { name: 'Integrations pages' }).getByRole('link', { name: 'Webhooks', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/webhooks$/)
+    await page.getByRole('button', { name: 'Open navigation menu' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+
+    release()
+    // The page behind the drawer is hidden from the accessibility tree, hence
+    // includeHidden: this is how we know the new page has replaced the old one.
+    await expect(page.getByRole('heading', { name: 'Webhooks', exact: true, includeHidden: true })).toBeVisible()
+    await expect(page.getByRole('dialog')).toBeVisible()
+
+    await page.goBack()
+    await expect(page).toHaveURL(/\/admin\/api-keys$/)
+    await expect(page.getByRole('dialog')).toBeHidden()
+  })
+
   test('a System link in the drawer is 24px or taller, and choosing it closes the drawer', async ({ page }) => {
     await mockAdminApi(page, { short: true })
     await page.goto('/dashboard')

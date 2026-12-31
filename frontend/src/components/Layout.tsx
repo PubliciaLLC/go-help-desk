@@ -4,6 +4,7 @@ import { Link, useRouterState } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
+import { useDrawerStore } from '@/store/drawer'
 import { logout } from '@/api/auth'
 import { forgetReturnTo } from '@/lib/returnTo'
 import { useSiteBranding } from '@/hooks/useSiteBranding'
@@ -408,7 +409,10 @@ export function Layout({ children }: LayoutProps) {
   // Below md the permanent sidebar (240px of a ~390px phone) would consume
   // most of the screen, so it is replaced by this drawer instead — closed by
   // default, opened from the mobile top bar's own trigger. See #296.
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  // Held in a store, not useState: each page renders its own Layout, so local
+  // state dies when the next page replaces this one (store/drawer.ts).
+  const drawerOpen = useDrawerStore((s) => s.open)
+  const setDrawerOpen = useDrawerStore((s) => s.setOpen)
 
   // Rotating a phone to landscape, or resizing past md some other way, must
   // not leave the drawer open behind the now-visible permanent sidebar: it is
@@ -422,7 +426,7 @@ export function Layout({ children }: LayoutProps) {
     onChange(query)
     query.addEventListener('change', onChange)
     return () => query.removeEventListener('change', onChange)
-  }, [])
+  }, [setDrawerOpen])
 
   const [logoutFailed, setLogoutFailed] = useState(false)
 
