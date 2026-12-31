@@ -463,7 +463,7 @@ func (s *Server) resetLoginLimit(ctx context.Context, key string) {
 func tooManyAttempts(w http.ResponseWriter, retryAfter time.Duration) {
 	// The header has to match the limit that actually refused: for a window it
 	// is the time left in the refused key's own window (Taken.RetryAfter), for
-	// the MFA lock the lock's length, and telling a locked-out user to come back
+	// the MFA lock the time left on it (MFALockedError), and telling a locked-out user to come back
 	// in sixty seconds is simply wrong. Whole seconds, rounded up so waiting that
 	// long is enough, and never 0, which a client reads as "retry now".
 	secs := max(1, int(math.Ceil(retryAfter.Seconds())))

@@ -421,8 +421,9 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	// left a window: forty parallel wrong codes all read "not locked" and
 	// thirty-six of them were verified, against a limit of five.
 	if err := s.users.ClaimMFAAttempt(r.Context(), a.UserID); err != nil {
-		if errors.Is(err, user.ErrMFALocked) {
-			tooManyAttempts(w, user.MFALockDuration)
+		var locked *user.MFALockedError
+		if errors.As(err, &locked) {
+			tooManyAttempts(w, locked.RetryAfter)
 			return
 		}
 		handleError(w, err)
