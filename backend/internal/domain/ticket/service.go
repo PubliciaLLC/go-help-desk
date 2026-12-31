@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -3334,6 +3335,16 @@ func checkStatusText(st Status) error {
 	return CheckFreeText("color", st.Color)
 }
 
+var statusColor = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+
+// checkStatusColor takes a hex colour, #rgb or #rrggbb, or none.
+func checkStatusColor(c string) error {
+	if c != "" && !statusColor.MatchString(c) {
+		return fmt.Errorf("%w: color must be a hex color such as #3b82f6", ErrValidation)
+	}
+	return nil
+}
+
 // AddStatus creates a new custom status entry. The name is checked for
 // emptiness here (NOT NULL alone doesn't reject "") and for uniqueness at the
 // store, which maps the statuses_name_key violation to ErrStatusNameTaken
@@ -3353,6 +3364,9 @@ func (s *Service) AddStatus(ctx context.Context, st Status) (Status, error) {
 		return Status{}, ErrInvalidStatusName
 	}
 	if err := checkStatusText(st); err != nil {
+		return Status{}, err
+	}
+	if err := checkStatusColor(st.Color); err != nil {
 		return Status{}, err
 	}
 	if err := checkStatusSortOrder(st.SortOrder); err != nil {
@@ -3397,6 +3411,12 @@ func (s *Service) SaveStatus(ctx context.Context, st Status) (Status, error) {
 	}
 	if current.Kind == StatusKindSystem && st.Name != current.Name {
 		return Status{}, fmt.Errorf("system status %q cannot be renamed: %w", current.Name, ErrSystemStatusImmutable)
+	}
+	// Only a new colour: a value saved before the rule must not block a rename.
+	if st.Color != current.Color {
+		if err := checkStatusColor(st.Color); err != nil {
+			return Status{}, err
+		}
 	}
 	if err := s.statuses.UpdateStatus(ctx, st); err != nil {
 		return Status{}, err
