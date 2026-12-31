@@ -130,10 +130,10 @@ func (f *keyFixture) redeemLink(id uuid.UUID) (uuid.UUID, error) {
 	_, hash, err := auth.GenerateToken()
 	require.NoError(f.t, err)
 	// A link only works for an account that has a password to replace.
-	_, err = f.tx.ExecContext(f.ctx, `UPDATE users SET password_hash = '$2a$04$seededpasswordhashseededpasswordhashseededpasswordha' WHERE id = $1`, id)
-	require.NoError(f.t, err)
+	var email string
+	require.NoError(f.t, f.tx.QueryRowContext(f.ctx, `UPDATE users SET password_hash = '$2a$04$seededpasswordhashseededpasswordhashseededpasswordha' WHERE id = $1 RETURNING email`, id).Scan(&email))
 	st := passwordresetstore.New(dbgen.New(f.tx))
-	require.NoError(f.t, st.Issue(f.ctx, id, hash, "", time.Hour))
+	require.NoError(f.t, st.Issue(f.ctx, id, hash, email, time.Hour))
 	spent, err := st.Redeem(f.ctx, hash, "$2a$04$redeemedpasswordhashredeemedpasswordhashredeemedpas")
 	return spent.UserID, err
 }

@@ -32,14 +32,15 @@ func TestRedeem_SurvivesADeadlock(t *testing.T) {
 	ctx := context.Background()
 
 	id := uuid.New()
+	email := "redeem-" + id.String() + "@test.local"
 	_, err := db.SQL.ExecContext(ctx, `INSERT INTO users (id, email, display_name, role, password_hash)
 		VALUES ($1, $2, 'Redeemer', 'staff', '$2a$04$seededpasswordhashseededpasswordhashseededpasswordha')`,
-		id, "redeem-"+id.String()+"@test.local")
+		id, email)
 	require.NoError(t, err)
 	store := passwordresetstore.NewWithDB(db.Queries, db.SQL)
 	_, hash, err := auth.GenerateToken()
 	require.NoError(t, err)
-	require.NoError(t, store.Issue(ctx, id, hash, "", time.Hour))
+	require.NoError(t, store.Issue(ctx, id, hash, email, time.Hour))
 
 	var superuser bool
 	require.NoError(t, db.SQL.QueryRowContext(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&superuser))

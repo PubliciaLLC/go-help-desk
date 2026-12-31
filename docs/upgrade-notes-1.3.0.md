@@ -1244,7 +1244,7 @@ The sign-in page has a **Forgot password?** link when the server can send email.
 
 - **Requires email.** With `SMTP_HOST` and `SMTP_FROM` unset the link is not shown, and the new endpoint answers `503 email_not_configured`. An administrator setting a password directly still works and is unchanged; it is the route when email is off.
 - **Migration 000049** adds `password_reset_tokens`. Only a hash of each link is stored. It does not touch existing data and the down migration drops the table.
-- **The link:** works **once**, for **30 minutes**, and a newer request replaces the older link. An account is mailed at most **once per five minutes**, however many requests arrive.
+- **The link:** works **once**, for **30 minutes**, and a newer request replaces the older link. An account is mailed at most **once per five minutes**, however many requests arrive. A link also stops working if the account's email address changes after it was mailed.
 - **Every session of that account is ended** when the password is changed, so anyone holding an old session is signed out.
 - **The link does not sign anyone in.** After choosing a password the person goes back to the sign-in page and signs in with the new password **and their second factor**, if they have one.
 - **Not for everyone:** nothing is mailed to a disabled or deleted account, to an account that has no password (an SSO account that signs in only through OIDC or SAML, or a local account created without one; "Forgot password" does not give either a password), or, when SAML limits password sign-in to administrators (`saml_enabled`), to anyone who is not an administrator. The page gives the same confirmation either way, so it does not reveal which addresses have accounts.
