@@ -8415,8 +8415,8 @@ can sign in.
   token (a connection, see MCP connections) is a machine credential (`Machine`
   true), so every route here refuses it. Granting one at the consent screen
   creates a way to act as someone, so that consent is a step-up action under this
-  rule: `POST /connect/approve` always asks, and so do the three administrator
-  deletes of connections.
+  rule: `POST /connect/approve` always asks. The three administrator deletes of
+  connections only end access, so they do not.
 
 #### A credential's life follows its owner's (C-03, F5)
 

@@ -65,8 +65,6 @@ The always-ask routes are wired with `RequireRecentAuth` in `routes.go`. The rou
 - A machine credential never passes these routes, so an API key cannot make a credential even while it is valid.
 - The window is the same for every route. A rebuilder cannot tune it per action.
 
-> [!question] DESIGN says "Actions that only remove someone else's access never ask: incident response must not wait for a prompt." DESIGN's own list of always-ask routes includes the five removal routes named in the Decision: the administrator's passkey removal, the three administrator connection deletes (`handleDeleteUserConnections`, `handleDeleteUserConnection` and `handleDeleteAllConnections`), and the person's own passkey removal (`handleDeletePasskey`). The code follows the list, not the sentence. The owner needs to decide which is meant.
-
 ## Since then
 
 A second-factor code sets the proof only once it is accepted. Since the TOTP replay rule (#728), a code whose time step is at or before the last step the account accepted is refused, even when it is right. The refusal does not set `ProvedAt`, and it spends an attempt. A fresh code from a later step is accepted as before. (src: backend/internal/server/handler_auth.go#Server.handleMFAVerify) (src: backend/internal/domain/user/service.go#Service.VerifyMFACodeSecret) (test: backend/internal/domain/user/totp_replay_test.go#TestVerifyMFACodeSecret_ACodeIsAcceptedOnce) (test: backend/internal/domain/user/totp_replay_test.go#TestVerifyMFACodeSecret_TheNextStepIsAccepted) (test: backend/internal/server/handler_mfa_replay_test.go#TestMFAVerify_ACodeIsAcceptedOnce)
