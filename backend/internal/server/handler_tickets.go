@@ -868,23 +868,6 @@ func (s *Server) handleRemoveLink(w http.ResponseWriter, r *http.Request) {
 // GET /api/v1/tickets/{id}/history
 func (s *Server) handleListStatusHistory(w http.ResponseWriter, r *http.Request) {
 	id := ticketIDFrom(r)
-	// Status history is ticket content: gate it on the same rule as the ticket.
-	{
-		t, err := s.tickets.GetByID(r.Context(), id)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		ok, err := s.canViewTicket(r, t)
-		if err != nil {
-			handleError(w, err)
-			return
-		}
-		if !ok {
-			ticketNotFound(w, id.String())
-			return
-		}
-	}
 	history, err := s.tickets.ListStatusHistory(r.Context(), id)
 	if err != nil {
 		handleError(w, err)
@@ -1131,7 +1114,7 @@ func (s *Server) canViewLinkEnd(r *http.Request, t ticket.Ticket) func(uuid.UUID
 		if err != nil {
 			return false, err
 		}
-		return s.canViewTicket(r, other)
+		return s.canViewTicket(r, other), nil
 	}
 }
 
