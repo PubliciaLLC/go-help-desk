@@ -32,7 +32,7 @@ func unseal(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location, c
 	var todo []pending
 	var unreadable []string
 	for _, l := range locs {
-		vals, err := l.list(ctx, q)
+		vals, err := l.list(ctx, q, true)
 		if err != nil {
 			return UnsealReport{}, err
 		}
