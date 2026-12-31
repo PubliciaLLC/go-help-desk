@@ -10860,7 +10860,7 @@ returned wrapped where it stands, `"subject": {"untrusted_text": "Printer
 broken"}`, **except** a short list of structural keys, and a structural key is
 bare **only when its value is one the server wrote or can check**. Each key has
 a value rule, in one map in `internal/mcp/untrusted.go`: `id` and every `*_id`
-only if the value parses as a UUID, `*_at` only if it is an RFC 3339 time,
+only if the value is a UUID in its 36-character form, `*_at` only if it is an RFC 3339 time,
 `reason` and `field` only if they are in their fixed vocabularies (`not_offered`
 and the custom-field reasons; `priority`, `type_id`, `item_id`, `custom_fields`,
 `notify_customer`), `color` only if it is `green`, `amber` or `red` or a hex
@@ -10886,8 +10886,8 @@ curly quotes, some CJK and fullwidth punctuation and the digit 0; U+FE03 to
 U+FE06 after Egyptian hieroglyphs. The rule goes by kind of character, not by
 Unicode's lists of sequences, so a selector nothing draws can still follow
 some characters. One function applies it
-(`wrapUntrusted`, which rewrites the marshalled answer with a byte scanner that
-keeps member order and number spelling, called from `jsonResult` and the list
+(`wrapUntrusted`, which rewrites the marshalled answer with Go's
+`encoding/json/jsontext`, keeping member order and number spelling, called from `jsonResult` and the list
 exit), and `TestMCPResultKeys_EveryStringIsWrappedOrStructural` drives every
 tool as staff and as a requester against canary text and fails for a plain
 string at a key not on the list, a value outside its rule, an unwrapped canary
