@@ -280,6 +280,28 @@ func TestResetPassword_ALinkForALocalAccountWithNoPasswordDoesNothing(t *testing
 	require.Equal(t, http.StatusUnprocessableEntity, again.StatusCode)
 }
 
+// A link goes to an address. Once the account has another one, whoever holds the
+// old mailbox must not be able to use it.
+func TestResetPassword_ALinkEndsWhenTheAddressChanges(t *testing.T) {
+	h, cleanup := harnessWithEmail(t)
+	defer cleanup()
+	forgot(t, h, "user@test.local")
+	token := h.resetMail.latest(t).token
+	var id string
+	require.NoError(t, h.tx.QueryRow(`SELECT id FROM users WHERE email = 'user@test.local'`).Scan(&id))
+	changed := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/users/"+id,
+		map[string]any{"email": "moved@test.local"})
+	changed.Body.Close()
+	require.Equal(t, http.StatusOK, changed.StatusCode)
+
+	res, body := resetPassword(t, h, token, "a-brand-new-password")
+
+	require.Equal(t, http.StatusUnprocessableEntity, res.StatusCode, "%s", body)
+	require.Equal(t, "token_invalid", bodyErrorCode(body))
+	old, oldBody := passwordSignIn(t, h, "moved@test.local", "password")
+	require.Equal(t, http.StatusOK, old.StatusCode, "the old password still signs in: %s", oldBody)
+}
+
 // An address is matched the way a sign-in matches it.
 func TestForgotPassword_MatchesTheAddressInAnyCase(t *testing.T) {
 	h, cleanup := harnessWithEmail(t)

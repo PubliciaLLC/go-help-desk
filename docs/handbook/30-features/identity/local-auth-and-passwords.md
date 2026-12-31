@@ -202,6 +202,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
     account's `session_epoch` last moved (a password set or changed, sign out everywhere, and anything
     else that adds one to it): the statement also requires `session_epoch` to equal the link's
     `account_epoch`, and the link is spent all the same. A change of address moves no epoch.
+    The link is refused all the same: it works only while the account's address is the one it was mailed to (`sent_to`, ignoring case; a link with no recorded address is refused), with the same `token_invalid`.
     (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) (src: backend/internal/domain/passwordreset/service.go#Service.Reset) (src: backend/internal/database/passwordresetstore/passwordresetstore.go#Store.Redeem) (src: backend/queries/password_reset.sql:47) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_ARefusedPasswordLeavesTheLinkWorking) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_AWrongTokenForARealAccountChangesNothing) (test: backend/internal/server/handler_password_reset_test.go#TestResetPassword_EndsEverySessionTheAccountHolds)
 26. A reset answers `204` with no cookie. The person signs in again, with the new password and any
     second factor. After a successful reset the handler converts the copy-recipient rows that the
