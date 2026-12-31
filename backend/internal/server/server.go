@@ -1049,7 +1049,7 @@ func (s *Server) buildRouter() *chi.Mux {
 	r.Use(reputationDeadline)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if a := s.allowedFor(req); len(a) > 0 && !slices.Contains(a, req.Method) {
+			if a := s.allowedFor(req); req.URL.Path == "/api/v1/tickets" && len(a) > 0 && !slices.Contains(a, req.Method) {
 				s.methodNotAllowed(w, req)
 				return
 			}
