@@ -772,3 +772,21 @@ func saveSession(t *testing.T, st *sessionstore.Store, sd auth.SessionData) stri
 	require.Len(t, cookies, 1)
 	return cookies[0].Value
 }
+
+// More expired rows than one batch all go in one sweep.
+func TestStore_DeleteExpiredGoesPastOneBatch(t *testing.T) {
+	st, q, tx, cleanup := newStoreWithLifetime(t, 3600)
+	defer cleanup()
+	keep := saveNew(t, st, seedUser(t, q))
+	_, err := tx.Exec(`INSERT INTO sessions (id, data, expires_at)
+		SELECT 'sweep-' || n, 'x', now() - interval '1 minute' FROM generate_series(1, $1::int) n`, sessionstore.SweepBatch+1)
+	require.NoError(t, err)
+
+	n, err := st.DeleteExpired(context.Background())
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, n, int64(sessionstore.SweepBatch+1))
+	var left int
+	require.NoError(t, tx.QueryRow(`SELECT count(*) FROM sessions WHERE id LIKE 'sweep-%'`).Scan(&left))
+	require.Zero(t, left)
+	require.False(t, load(t, st, keep).IsNew)
+}
