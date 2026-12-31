@@ -91,6 +91,7 @@ export function IdentitySection({ draft }: { draft: SettingsDraft }) {
       >
         <Input
           className="w-56"
+          aria-label="Site name"
           placeholder="Go Help Desk"
           value={str('site_name')}
           onChange={(e) => setStr('site_name', e.target.value)}
