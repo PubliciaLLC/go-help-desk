@@ -6048,7 +6048,7 @@ GET /api/v1/admin/groups/{id}	staff_key:requester_search:read	base	403:forbidden
 GET /api/v1/admin/groups/{id}	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/groups/{id}	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/groups/{id}	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-GET /api/v1/admin/groups/{id}/members	admin	base	2xx	[].created_at,[].disabled,[].display_name,[].email,[].email_notify_activity,[].email_notify_assigned,[].email_notify_group,[].email_notify_sla,[].id,[].mfa_enabled,[].must_change_password,[].role,[].service_account,[].theme,[].updated_at
+GET /api/v1/admin/groups/{id}/members	admin	base	2xx	[].auth_type,[].created_at,[].disabled,[].display_name,[].domain_exempt,[].email,[].id,[].mfa_enabled,[].role,[].service_account,[].updated_at
 GET /api/v1/admin/groups/{id}/members	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
@@ -6056,8 +6056,8 @@ GET /api/v1/admin/groups/{id}/members	admin_key:categories:read	base	403:insuffi
 GET /api/v1/admin/groups/{id}/members	admin_key:categories:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:credentials:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:credentials:write	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/groups/{id}/members	admin_key:groups:read	base	2xx	[].created_at,[].disabled,[].display_name,[].email,[].email_notify_activity,[].email_notify_assigned,[].email_notify_group,[].email_notify_sla,[].id,[].mfa_enabled,[].must_change_password,[].role,[].service_account,[].theme,[].updated_at
-GET /api/v1/admin/groups/{id}/members	admin_key:groups:write	base	2xx	[].created_at,[].disabled,[].display_name,[].email,[].email_notify_activity,[].email_notify_assigned,[].email_notify_group,[].email_notify_sla,[].id,[].mfa_enabled,[].must_change_password,[].role,[].service_account,[].theme,[].updated_at
+GET /api/v1/admin/groups/{id}/members	admin_key:groups:read	base	2xx	[].auth_type,[].created_at,[].disabled,[].display_name,[].domain_exempt,[].email,[].id,[].mfa_enabled,[].role,[].service_account,[].updated_at
+GET /api/v1/admin/groups/{id}/members	admin_key:groups:write	base	2xx	[].auth_type,[].created_at,[].disabled,[].display_name,[].domain_exempt,[].email,[].id,[].mfa_enabled,[].role,[].service_account,[].updated_at
 GET /api/v1/admin/groups/{id}/members	admin_key:none	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:plugins:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:plugins:write	base	403:insufficient_scope	error,error.code,error.message
@@ -6072,7 +6072,7 @@ GET /api/v1/admin/groups/{id}/members	admin_key:tickets:write	base	403:insuffici
 GET /api/v1/admin/groups/{id}/members	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/groups/{id}/members	admin_stale	base	2xx	[].created_at,[].disabled,[].display_name,[].email,[].email_notify_activity,[].email_notify_assigned,[].email_notify_group,[].email_notify_sla,[].id,[].mfa_enabled,[].must_change_password,[].role,[].service_account,[].theme,[].updated_at
+GET /api/v1/admin/groups/{id}/members	admin_stale	base	2xx	[].auth_type,[].created_at,[].disabled,[].display_name,[].domain_exempt,[].email,[].id,[].mfa_enabled,[].role,[].service_account,[].updated_at
 GET /api/v1/admin/groups/{id}/members	anon	audit_mask_admin_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	anon	audit_mask_ticket_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/groups/{id}/members	anon	available_staff	401:unauthorized	error,error.code,error.message
@@ -22730,7 +22730,7 @@ POST /api/v1/admin/tags/{id}/restore	staff_key:requester_search:read	base	403:fo
 POST /api/v1/admin/tags/{id}/restore	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 POST /api/v1/admin/tags/{id}/restore	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 POST /api/v1/admin/tags/{id}/restore	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-POST /api/v1/admin/users	admin	base	2xx	created_at,disabled,display_name,email,email_notify_activity,email_notify_assigned,email_notify_group,email_notify_sla,id,mfa_enabled,must_change_password,role,service_account,theme,updated_at
+POST /api/v1/admin/users	admin	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,id,mfa_enabled,role,service_account,updated_at
 POST /api/v1/admin/users	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/users	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/users	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
