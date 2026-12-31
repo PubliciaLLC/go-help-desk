@@ -364,15 +364,15 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 		do   func(q *dbgen.Queries, id uuid.UUID) (int64, error)
 	}{
 		{"SetUserRoleUnlessLastAdmin", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
-			r, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{ID: id, Role: "user", KeepScopes: []string{}})
+			r, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{ID: id, CanSignIn: []uuid.UUID{}, Role: "user", KeepScopes: []string{}})
 			return r.ConnectionsRevoked, err
 		}},
 		{"DisableUserUnlessLastAdmin", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
-			r, err := q.DisableUserUnlessLastAdmin(ctx, id)
+			r, err := q.DisableUserUnlessLastAdmin(ctx, dbgen.DisableUserUnlessLastAdminParams{ID: id, CanSignIn: []uuid.UUID{}})
 			return r.ConnectionsRevoked, err
 		}},
 		{"SoftDeleteUserUnlessLastAdmin", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
-			r, err := q.SoftDeleteUserUnlessLastAdmin(ctx, id)
+			r, err := q.SoftDeleteUserUnlessLastAdmin(ctx, dbgen.SoftDeleteUserUnlessLastAdminParams{ID: id, CanSignIn: []uuid.UUID{}})
 			return r.ConnectionsRevoked, err
 		}},
 		{"AdminSetPassword", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {

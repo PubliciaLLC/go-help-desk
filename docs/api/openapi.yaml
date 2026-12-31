@@ -12358,7 +12358,7 @@ paths:
           description: >-
             bad_request. "invalid user ID" for a path id that is not a UUID. An
             invalid input message beginning "invalid input:" when the account is the
-            last active administrator.
+            last active administrator, or the last one who can sign in.
           content:
             application/json:
               schema:

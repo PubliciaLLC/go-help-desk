@@ -198,25 +198,25 @@ func lifecycles() []lifecycle {
 	return []lifecycle{
 		{"disable", user.RoleStaff, "tickets:read",
 			func(ctx context.Context, s *userstore.Store, id uuid.UUID) (bool, int64, error) {
-				return s.DisableUnlessLastAdmin(ctx, id, nil)
+				return s.DisableUnlessLastAdmin(ctx, id, nil, nil)
 			}, user.ErrUserDisabled, 0},
 		{"delete", user.RoleStaff, "tickets:read",
 			func(ctx context.Context, s *userstore.Store, id uuid.UUID) (bool, int64, error) {
-				return s.SoftDeleteUnlessLastAdmin(ctx, id, nil)
+				return s.SoftDeleteUnlessLastAdmin(ctx, id, nil, nil)
 			}, user.ErrNotFound, 0},
 		{"demotion to requester", user.RoleStaff, "tickets:read",
 			func(ctx context.Context, s *userstore.Store, id uuid.UUID) (bool, int64, error) {
-				return s.SetRoleUnlessLastAdmin(ctx, id, "user", nil, nil)
+				return s.SetRoleUnlessLastAdmin(ctx, id, "user", nil, nil, nil)
 			}, auth.ErrRequesterCannotOwnKey, 0},
 		{"demotion of an administrator to staff, key outside staff's ceiling", user.RoleAdmin, "settings:write",
 			func(ctx context.Context, s *userstore.Store, id uuid.UUID) (bool, int64, error) {
-				return s.SetRoleUnlessLastAdmin(ctx, id, "staff", auth.KeyCeiling(user.RoleStaff), nil)
+				return s.SetRoleUnlessLastAdmin(ctx, id, "staff", auth.KeyCeiling(user.RoleStaff), nil, nil)
 			}, user.ErrRoleChanged, 0},
 		// The residual, and correct: a key the new role could have been issued
 		// is the key of a person who still holds that role.
 		{"demotion of an administrator to staff, key within staff's ceiling", user.RoleAdmin, "tickets:read",
 			func(ctx context.Context, s *userstore.Store, id uuid.UUID) (bool, int64, error) {
-				return s.SetRoleUnlessLastAdmin(ctx, id, "staff", auth.KeyCeiling(user.RoleStaff), nil)
+				return s.SetRoleUnlessLastAdmin(ctx, id, "staff", auth.KeyCeiling(user.RoleStaff), nil, nil)
 			}, user.ErrRoleChanged, 1},
 	}
 }

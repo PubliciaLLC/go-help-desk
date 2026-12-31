@@ -530,7 +530,7 @@ func TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves(t *testing.T) {
 
 	ctx := context.Background()
 	users := userstore.NewWithDB(dbgen.New(db), db)
-	ok, _, err := users.SoftDeleteUnlessLastAdmin(ctx, web, &root)
+	ok, _, err := users.SoftDeleteUnlessLastAdmin(ctx, web, nil, &root)
 	require.NoError(t, err)
 	require.True(t, ok)
 	key := []byte("0123456789abcdef0123456789abcdef")

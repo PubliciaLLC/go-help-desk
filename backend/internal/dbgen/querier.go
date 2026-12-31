@@ -658,12 +658,19 @@ type Querier interface {
 	// administrators — and it did not need two people. One administrator sending
 	// "remove Bob" and "remove me" together did it every time.
 	//
+	// can_sign_in is the administrators who have a way in (user.StrandedAdmins
+	// decides, before this statement). Removing one of them needs another of them to
+	// remain: an administrator nobody can sign in as does not count. Removing an
+	// administrator who is not in it takes no way in away, so any other active
+	// administrator is enough, as before. The list only narrows the count: role,
+	// deleted and disabled are still read here, under the lock.
+	//
 	// BEFORE ADDING PASSWORDLESS SIGN-IN, READ THIS.
 	//
 	// This guard covers three ways to remove an administrator — disable, delete,
-	// demote — and says nothing about removing their last way to AUTHENTICATE.
-	// That is deliberate and currently correct, because a password is always a way
-	// in: MFA enrolment sits outside RequireMFA in meRouter, so an administrator
+	// demote — and says nothing about removing an administrator's last credential.
+	// That is correct while no route removes a password: MFA enrolment
+	// sits outside RequireMFA in meRouter, so an administrator
 	// with no working factor signs in with their password, reaches enrolment and
 	// recovers without anyone's help. TestSoleAdministrator_CanSelfRecoverWith-
 	// NoSecondFactor fails if that stops being true.
@@ -672,7 +679,8 @@ type Querier interface {
 	// self-recovery, and an administrator whose last credential is removed is
 	// locked out permanently — setup does not reopen. The fourth case belongs in
 	// the change that introduces passwordless, in these statements, not in a
-	// follow-up issue. See docs/DESIGN.md → Authentication → Passkeys, and the
+	// follow-up issue, and user.StrandedAdmins learns the new way in with it.
+	// See docs/DESIGN.md → Authentication → Passkeys, and the
 	// entry in .claude/CLAUDE.md under Recorded architecture decisions.
 	//
 	// The target carries `deleted_at IS NULL` of its own. The guard counted the
@@ -694,7 +702,7 @@ type Querier interface {
 	// deadlock. When the second one unblocks, Postgres re-checks the locked rows
 	// against the WHERE, so a row the first request just demoted is no longer
 	// counted.
-	DisableUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (DisableUserUnlessLastAdminRow, error)
+	DisableUserUnlessLastAdmin(ctx context.Context, arg DisableUserUnlessLastAdminParams) (DisableUserUnlessLastAdminRow, error)
 	// Whether any row holds this address, INCLUDING a deleted one.
 	//
 	// GetUserByEmail hides deleted rows, which is right for logging in and wrong
@@ -2032,7 +2040,7 @@ type Querier interface {
 	//
 	// Never a service user (#420): it goes when its OAuth client does, in
 	// DeleteOAuthClient. Deleting it alone would leave the client listed and dead.
-	SoftDeleteUserUnlessLastAdmin(ctx context.Context, id uuid.UUID) (SoftDeleteUserUnlessLastAdminRow, error)
+	SoftDeleteUserUnlessLastAdmin(ctx context.Context, arg SoftDeleteUserUnlessLastAdminParams) (SoftDeleteUserUnlessLastAdminRow, error)
 	SpendAuthorizationCode(ctx context.Context, codeHash sql.NullString) (SpendAuthorizationCodeRow, error)
 	// used_at is clock_timestamp(), the moment of the spend, and SpentRefreshToken
 	// reads the same clock: the grace window is decided by one clock.
