@@ -394,7 +394,9 @@ func TestStatements_DeleteConnectionsInTheSameStatement(t *testing.T) {
 		{"RedeemPasswordResetToken", func(q *dbgen.Queries, id uuid.UUID) (int64, error) {
 			_, hash, err := auth.GenerateToken()
 			require.NoError(t, err)
-			require.NoError(t, q.IssuePasswordResetToken(ctx, dbgen.IssuePasswordResetTokenParams{UserID: id, TokenHash: hash, TtlSeconds: 3600}))
+			u, err := q.GetUserByID(ctx, id)
+			require.NoError(t, err)
+			require.NoError(t, q.IssuePasswordResetToken(ctx, dbgen.IssuePasswordResetTokenParams{UserID: id, TokenHash: hash, TtlSeconds: 3600, SentTo: u.Email}))
 			r, err := q.RedeemPasswordResetToken(ctx, dbgen.RedeemPasswordResetTokenParams{TokenHash: hash, PasswordHash: "$2a$04$x"})
 			return r.ConnectionsRevoked, err
 		}},
