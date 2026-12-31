@@ -4,6 +4,12 @@ import { renderWithQuery } from '@/test/render'
 import { useAuthStore } from '@/store/auth'
 import * as ticketsApi from '@/api/tickets'
 
+vi.mock('@/components/editor/MarkdownEditor', () => ({
+  MarkdownEditor: (p: { value: string; onChange: (v: string) => void }) => (
+    <textarea aria-label="Description text" value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+  ),
+}))
+
 // The ticket is filed before its files go up, and a custom field value can be
 // dropped by a 201. The form says what did not make it, and nothing before it
 // is known.
@@ -42,6 +48,7 @@ async function submit(files: File[] = []) {
   fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'cat-1' } })
   fireEvent.change(await screen.findByLabelText('Asset tag'), { target: { value: 'A-7' } })
   fireEvent.change(screen.getByLabelText(/subject/i), { target: { value: 'Printer down' } })
+  fireEvent.change(screen.getByLabelText('Description text'), { target: { value: 'It stopped.' } })
   if (files.length > 0) fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } })
   fireEvent.click(screen.getByRole('button', { name: 'Submit ticket' }))
 }

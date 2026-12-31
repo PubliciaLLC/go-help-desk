@@ -48,7 +48,7 @@ func TestCreateTicketTool_HandsTheDoorTheKeyAndTheHashOfTheArguments(t *testing.
 	s := &Server{doors: d}
 	cat := uuid.NewString()
 	args := func(key, subject string) map[string]any {
-		return map[string]any{"subject": subject, "category_id": cat, "idempotency_key": key}
+		return map[string]any{"subject": subject, "description": "d", "category_id": cat, "idempotency_key": key}
 	}
 
 	msg, isErr := handleCreate(s, args("k-1", "Printer"))
@@ -67,9 +67,9 @@ func TestCreateTicketTool_HandsTheDoorTheKeyAndTheHashOfTheArguments(t *testing.
 	require.NotEqual(t, first.Hash, d.createReq.Key.Hash)
 
 	// And a call with no key hands the door none.
-	handleCreate(s, map[string]any{"subject": "Printer", "category_id": cat})
+	handleCreate(s, map[string]any{"subject": "Printer", "description": "d", "category_id": cat})
 	require.Nil(t, d.createReq.Key)
-	handleCreate(s, map[string]any{"subject": "Printer", "category_id": cat, "idempotency_key": nil})
+	handleCreate(s, map[string]any{"subject": "Printer", "description": "d", "category_id": cat, "idempotency_key": nil})
 	require.Nil(t, d.createReq.Key, "null is not given")
 }
 

@@ -289,7 +289,7 @@ func TestMCP_CreateRequesterPriorityMediumNoWarning(t *testing.T) {
 	c := mcpTransports[0].open(t, h, h.asRequester)
 	file := func(priority string) map[string]any {
 		return mcpJSON(t, c, "create_ticket", map[string]any{
-			"subject": "p " + priority, "category_id": h.catID.String(), "priority": priority,
+			"subject": "p " + priority, "description": "d", "category_id": h.catID.String(), "priority": priority,
 		})
 	}
 
@@ -313,7 +313,7 @@ func TestMCP_CreateOnBehalfIsTheDoorsRule(t *testing.T) {
 	defer cleanup()
 	staff := mcpTransports[0].open(t, h, h.apiKey)
 	args := func(reporter string) map[string]any {
-		return map[string]any{"subject": "for someone", "category_id": h.catID.String(), "reporter_user_id": reporter}
+		return map[string]any{"subject": "for someone", "description": "d", "category_id": h.catID.String(), "reporter_user_id": reporter}
 	}
 
 	require.Contains(t, mcpRefused(t, mcpTransports[1].open(t, h, h.asRequester), "create_ticket", args(h.staffID.String())),
@@ -337,7 +337,7 @@ func TestMCP_CreatedTicketsRecordTheMCPDoor(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	c := mcpTransports[0].open(t, h, h.apiKey)
-	out := mcpJSON(t, c, "create_ticket", map[string]any{"subject": "audited", "category_id": h.catID.String()})
+	out := mcpJSON(t, c, "create_ticket", map[string]any{"subject": "audited", "description": "d", "category_id": h.catID.String()})
 	id := idOf(t, out)
 
 	stored, err := h.ticketSvc.GetByID(context.Background(), id)

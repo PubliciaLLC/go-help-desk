@@ -47,6 +47,7 @@ async function fillBasics() {
   await user.type(screen.getByLabelText(/^name/i), 'Ada')
   await user.type(screen.getByLabelText(/^email/i), 'ada@example.com')
   await user.type(screen.getByLabelText(/subject/i), 'Printer')
+  fireEvent.change(screen.getByLabelText('Description text'), { target: { value: 'It stopped.' } })
   await screen.findByRole('option', { name: 'Network' })
   return user
 }

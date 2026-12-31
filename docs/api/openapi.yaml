@@ -3711,7 +3711,7 @@ paths:
       summary: Submit a ticket without an account.
       description: |
         Opens a ticket for a guest. Answers 404 not_found while guest submission is switched off.
-        subject is required and is limited to 500 bytes. description is limited to 50,000 bytes. category_id
+        subject is required and is limited to 500 bytes. description is required (not blank) and limited to 50,000 bytes. category_id
         must name an active category that is open to guests. guest_email is required and must be a plain
         ASCII address without a display name (400 otherwise). guest_name is required. guest_phone is optional. Priority is always
         medium and cannot be set by a guest. type_id is read only while guests are shown types, and item_id only
@@ -3743,14 +3743,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [subject, category_id, guest_email, guest_name]
+              required: [subject, description, category_id, guest_email, guest_name]
               properties:
                 subject:
                   type: string
                   description: One-line summary. Must not be blank; at most 500 bytes.
                 description:
                   type: string
-                  description: Free text. At most 50,000 bytes.
+                  description: Free text. Required, not blank (400 bad_request, "description is required"). At most 50,000 bytes.
                 format:
                   description: How description is shown. See TextFormatRequest.
                   $ref: '#/components/schemas/TextFormatRequest'
@@ -6322,7 +6322,7 @@ paths:
         The checks run in this order, so the first thing wrong is the one named:
         whether the caller may make this request at all (a reporting user
         naming a reporter is 403 even with no subject); the channel
-        (source_channel); what is missing (subject, then category_id); a
+        (source_channel); what is missing (subject, then category_id, then description); a
         credential with no user behind it (403 user_identity_required); the
         classification, for every caller ("type_id does not belong to
         category_id" when a type is not the category's; for a reporting user a
@@ -6330,7 +6330,7 @@ paths:
         active category"); then the custom fields. Text that is not valid (a NUL
         byte, invalid UTF-8) is refused before a reporting user's
         classification words.
-        subject is required after trimming. description is optional. subject is
+        subject and description are required after trimming. subject is
         limited to 500 bytes and description to 50,000 bytes. type_id must belong
         to category_id, and an item_id (staff, administrators, and a reporting user
         while users_show_items is on) must belong to type_id.
@@ -6464,14 +6464,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [subject, category_id]
+              required: [subject, description, category_id]
               properties:
                 subject:
                   type: string
                   description: Required after trimming. At most 500 bytes.
                 description:
                   type: string
-                  description: Optional. At most 50,000 bytes.
+                  description: Required, not blank. At most 50,000 bytes.
                 format:
                   description: How description is shown. See TextFormatRequest.
                   $ref: '#/components/schemas/TextFormatRequest'
@@ -6548,7 +6548,7 @@ paths:
             `invalid_format` when format is present and is not exactly plain or markdown
             (an empty string, "Markdown", "html", a number and `null` are all refused; nothing is
             written). `bad_request`, with a message naming the field. Covers invalid JSON,
-            subject is required, category_id is required, a category, type or
+            subject is required, category_id is required, description is required, a category, type or
             item that is archived, for staff, administrators and reporting users
             alike (category_id is not an active category; type_id is not an active
             type; item_id is not an active item, which a reporting user never
@@ -6822,8 +6822,12 @@ paths:
         and item_id, an absent key and a null mean the same thing. clear_assignee
         true unassigns the ticket, and wins over the two assignee fields. Sending
         category_id replaces the whole classification: type_id and item_id are
-        written as sent, so an absent one clears that level. type_id and item_id
-        have no effect unless category_id is sent too.
+        written as sent, so an absent one clears that level. type_id or item_id
+        sent without category_id answers 400 bad_request, "category_id is
+        required with type_id or item_id" (a reporting user is refused 403
+        first, as for any reclassification).
+        A status_id the ticket already has records nothing: no history row, no
+        audit entry, no event.
         Changing the priority re-matches the ticket's SLA policy for the new
         priority when SLA tracking is on, and never restarts its clock. The
         priority, the SLA rows and the audit entry are written in one
@@ -7057,6 +7061,10 @@ paths:
           an unfollowed entry written by a reassignment has the reassigning actor
           as its actor and carries the assignee whose follow ended in
           before.assignee_user_id (named in names).
+        - linked and unlinked entries (a ticket link made or removed) carry
+          target_ticket_id and link_type in the diff. An entry whose other ticket
+          the caller may not open is left out, and a follow-up's created entry
+          leaves out follow_up_of when the caller may not open the original.
         The id is a UUID or a tracking number.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
@@ -7955,7 +7963,7 @@ paths:
                   description: When true, link_type must be duplicate_of. Also resolves this ticket as a duplicate of the target (staff and administrators only). Defaults to false.
                   type: boolean
                 resolution_notes:
-                  description: The resolution note used with resolve_as_duplicate. Blank uses the default note.
+                  description: The resolution note used with resolve_as_duplicate. Blank uses the default note. At most 50,000 bytes.
                   type: string
       responses:
         '200':
@@ -7970,7 +7978,7 @@ paths:
           description: |
             `bad_request`: invalid JSON; resolve_as_duplicate with a link type other than duplicate_of;
             or an unknown link type (invalid link type); or a `resolution_notes` with a NUL
-            character. `cannot_link_self`: the target is this ticket.
+            character or longer than 50,000 bytes. `cannot_link_self`: the target is this ticket.
           content:
             application/json:
               schema:
@@ -8028,8 +8036,8 @@ paths:
         otherwise the answer is 404 not_found with the target's id in the message.
         A link that does not exist still answers 204 and announces nothing. A link
         that is removed raises ticket.unlinked on this ticket, in the same transaction,
-        with target_id and link_type; no email is sent and no audit entry is written
-        (adding a link writes none either).
+        with target_id and link_type; no email is sent. An unlinked audit entry is
+        written on this ticket in the same transaction (adding a link writes linked).
         linkType must be one of related_to, parent_child, caused_by or
         duplicate_of. Both ids must be UUIDs.
         A ticket the caller may not see answers 404 not_found, the same answer as a
@@ -8398,7 +8406,7 @@ paths:
               type: object
               properties:
                 notes:
-                  description: The resolution notes. Optional.
+                  description: The resolution notes. Optional. At most 50,000 bytes.
                   type: string
       responses:
         '200':
@@ -8408,7 +8416,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Ticket'
         '400':
-          description: "`bad_request`: the body is present but is not valid JSON, `notes` holds a NUL character, or a custom field required to resolve holds no value (the message names each field)."
+          description: "`bad_request`: the body is present but is not valid JSON, `notes` holds a NUL character or is longer than 50,000 bytes, or a custom field required to resolve holds no value (the message names each field)."
           content:
             application/json:
               schema:

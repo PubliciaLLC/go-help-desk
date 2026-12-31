@@ -128,7 +128,7 @@ func TestCreate_PriorityValidation(t *testing.T) {
 			h := newHarness(t)
 			reporter := uuid.New()
 			got, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-				Subject:        "Printer offline",
+				Subject: "Printer offline", Description: "d",
 				CategoryID:     uuid.New(),
 				Priority:       tc.priority,
 				ReporterUserID: &reporter,

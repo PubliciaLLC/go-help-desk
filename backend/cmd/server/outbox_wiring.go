@@ -12,18 +12,19 @@ import (
 // "verification" carries the account email that holds a link to follow: signup
 // verification (#348) and password reset (#451); nothing else queues for it.
 func outboxChannels() []string {
-	return []string{"email", "webhook", "verification"}
+	return []string{"email", "webhook", "verification", notification.ChannelSLA}
 }
 
 // outboxSenderMap gives each outbox channel the dispatcher that sends it.
-// The keys must be exactly outboxChannels (TestOutboxSenderMap). The three
+// The keys must be exactly outboxChannels (TestOutboxSenderMap). The
 // arguments share one type, so swapping two at the call site compiles and no
 // unit test sees it; only a nil is refused, at startup, by checkOutboxWiring.
-func outboxSenderMap(guestLink, webhook, verification notification.Dispatcher) map[string]notification.Dispatcher {
+func outboxSenderMap(guestLink, webhook, verification, slaRetry notification.Dispatcher) map[string]notification.Dispatcher {
 	return map[string]notification.Dispatcher{
-		"email":        guestLink,
-		"webhook":      webhook,
-		"verification": verification,
+		"email":                 guestLink,
+		"webhook":               webhook,
+		"verification":          verification,
+		notification.ChannelSLA: slaRetry,
 	}
 }
 

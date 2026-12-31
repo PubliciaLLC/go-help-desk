@@ -37,7 +37,7 @@ func TestTicketScope_OffByDefault(t *testing.T) {
 
 	// A ticket the staff user has nothing to do with.
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject":     "Admin's own ticket",
+		"subject": "Admin's own ticket", "description": "d",
 		"category_id": h.catID.String(),
 		"priority":    "low",
 	})
@@ -60,7 +60,7 @@ func TestTicketScope_HidesOutOfScopeTicket(t *testing.T) {
 	defer cleanup()
 
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject":     "Not the staff user's business",
+		"subject": "Not the staff user's business", "description": "d",
 		"category_id": h.catID.String(),
 		"priority":    "low",
 	})
@@ -89,7 +89,7 @@ func TestTicketScope_CategoryScopeGrantsAccess(t *testing.T) {
 	ctx := context.Background()
 
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject":     "Unassigned, in the staff user's category",
+		"subject": "Unassigned, in the staff user's category", "description": "d",
 		"category_id": h.catID.String(),
 		"priority":    "low",
 	})
@@ -123,7 +123,7 @@ func TestTicketScope_AssignmentGrantsAccessOutsideScope(t *testing.T) {
 	defer cleanup()
 
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject":     "Handed to the staff user directly",
+		"subject": "Handed to the staff user directly", "description": "d",
 		"category_id": h.catID.String(),
 		"priority":    "low",
 	})
@@ -157,7 +157,7 @@ func TestTicketScope_ListIncludesUnassignedInScope(t *testing.T) {
 	ctx := context.Background()
 
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject":     "Queue item awaiting pickup",
+		"subject": "Queue item awaiting pickup", "description": "d",
 		"category_id": h.catID.String(),
 		"priority":    "low",
 	})
@@ -188,7 +188,7 @@ func TestTicketScope_ReportingUserUnaffected(t *testing.T) {
 	defer cleanup()
 
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject":     "Someone else's",
+		"subject": "Someone else's", "description": "d",
 		"category_id": h.catID.String(),
 		"priority":    "low",
 	})
@@ -228,7 +228,7 @@ func TestTicketScope_GroupFilterRespectsScope(t *testing.T) {
 	require.NoError(t, err)
 
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject": "Sensitive legal matter", "category_id": h.catID.String(), "priority": "high",
+		"subject": "Sensitive legal matter", "description": "d", "category_id": h.catID.String(), "priority": "high",
 	})
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	var created struct {

@@ -266,7 +266,7 @@ type failingCreate struct{ *server.Server }
 
 func (d failingCreate) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.CreateRequest) (ticket.CreatedTicket, error) {
 	in := ticket.CreateInput{
-		Subject: req.Subject, DescriptionFormat: req.DescriptionFormat, SourceChannel: ticket.ChannelMCP,
+		Subject: req.Subject, Description: "d", DescriptionFormat: req.DescriptionFormat, SourceChannel: ticket.ChannelMCP,
 		CategoryID: req.CategoryID, Priority: ticket.PriorityMedium, Door: true,
 	}
 	if err := d.ResolveOnBehalf(ctx, v.UserID, &in, req.ReporterUserID, req.ReporterEmail, req.GuestName, req.GuestPhone); err != nil {
@@ -285,7 +285,7 @@ func TestOnBehalf_ACreateThatFailsAfterTheUnitStillCostsIt(t *testing.T) {
 	broken := newMCPSessionWith(t, h, c.Token, mcp.New(h.ticketSvc, failingCreate{h.srv}, h.categorySvc))
 	file := func(s *mcpSession, i int) (string, bool) {
 		return s.tool("create_ticket", map[string]any{
-			"subject": "x", "category_id": h.catID.String(),
+			"subject": "x", "description": "d", "category_id": h.catID.String(),
 			"reporter_email": fmt.Sprintf("walk-in-%d@example.test", i), "guest_name": "Ada"})
 	}
 

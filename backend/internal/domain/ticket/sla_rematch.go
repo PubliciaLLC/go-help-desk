@@ -81,7 +81,8 @@ type SLARecordStart struct {
 // resumes from the last one (Erik, 2026-10-14); this function only knows the
 // ticket has no current record.
 //
-// Resolved and Closed tickets never get here: ChangePriority refuses them.
+// ChangePriority refuses Resolved and Closed tickets, so only EnsureSLARecord
+// brings one here, to attach the record the ticket never got.
 func planSLARematch(enabled bool, cur *SLARecordState, matched *uuid.UUID, t Ticket, now time.Time) (SLAOutcome, *SLARecordStart) {
 	switch {
 	case !enabled:

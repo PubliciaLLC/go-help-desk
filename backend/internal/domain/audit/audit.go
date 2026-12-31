@@ -267,6 +267,9 @@ const redactedPlaceholder = "[redacted]"
 var shownKeys = map[string]bool{
 	"id": true, "statusid": true, "priority": true,
 	"assigneeuserid": true, "assigneegroupid": true, "followupof": true,
+	// A link between two tickets made or removed: the other ticket's id, and the
+	// kind of link, a fixed vocabulary.
+	"targetticketid": true, "linktype": true,
 	// Whose follow an added or removed follower is, when somebody else did it
 	// (#695): an id.
 	"followeruserid": true,

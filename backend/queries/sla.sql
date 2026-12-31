@@ -378,3 +378,18 @@ VALUES (
     sqlc.narg(response_breached_at)::timestamptz, sqlc.narg(resolution_breached_at)::timestamptz,
     sqlc.narg(response_elapsed_at_met_seconds)::bigint, sqlc.narg(resolution_elapsed_at_met_seconds)::bigint,
     sqlc.narg(response_at_risk_at)::timestamptz, sqlc.narg(resolution_at_risk_at)::timestamptz);
+
+-- name: FirstStaffReplyAt :one
+-- The first public reply by staff at or after since: what a late SLA record
+-- missed (#1054). Staff is what the reply path counted when it was written: not
+-- a copy, and not the user role (a guest's reply has no author to join).
+SELECT r.created_at
+FROM ticket_replies r
+JOIN users u ON u.id = r.author_id
+WHERE r.ticket_id = sqlc.arg(ticket_id)
+  AND NOT r.internal
+  AND NOT r.by_cc
+  AND u.role <> 'user'
+  AND r.created_at >= sqlc.arg(since)
+ORDER BY r.created_at
+LIMIT 1;

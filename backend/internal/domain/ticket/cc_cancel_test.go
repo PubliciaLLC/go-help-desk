@@ -57,7 +57,7 @@ func TestCreate_CancelledCreateGivesTheAddressDayBack(t *testing.T) {
 	rid := env.reporter
 	_, err := env.h.svc.Create(ctx, ticket.CreateInput{
 		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer broken", CategoryID: uuid.New(), ReporterUserID: &rid,
+		Subject: "Printer broken", Description: "d", CategoryID: uuid.New(), ReporterUserID: &rid,
 		Requester: true, CCs: []string{addr},
 	})
 	require.Error(t, err)

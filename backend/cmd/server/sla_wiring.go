@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
@@ -32,7 +35,7 @@ func newLoggingSLA(inner ticket.SLAService, log *slog.Logger) ticket.SLAService 
 
 func (l *loggingSLA) AttachPolicy(ctx context.Context, t ticket.Ticket) error {
 	if err := l.inner.AttachPolicy(ctx, t); err != nil {
-		l.log.WarnContext(ctx, "attaching SLA policy failed; the ticket has no SLA record",
+		l.log.WarnContext(ctx, "attaching SLA policy failed; it is retried in the background",
 			"ticket_id", t.ID, "error", err)
 		return err
 	}
@@ -55,6 +58,26 @@ func (l *loggingSLA) RecordResolved(ctx context.Context, t ticket.Ticket, at tim
 		return err
 	}
 	return nil
+}
+
+// slaRetry sends the outbox's "sla" channel: every new ticket queues a row, so
+// an SLA record that could not be written is written later (#1054).
+type slaRetry struct {
+	admin  slaEnabler
+	ensure func(context.Context, uuid.UUID) error
+}
+
+// Dispatch does nothing with SLA tracking off. A switch that cannot be read is
+// an error, so the worker tries again.
+func (r slaRetry) Dispatch(ctx context.Context, ev notification.Event) error {
+	enabled, err := r.admin.SLAEnabled(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the SLA switch: %w", err)
+	}
+	if !enabled {
+		return nil
+	}
+	return r.ensure(ctx, ev.TicketID)
 }
 
 // slaEnabler is the one method gatedSLA needs from admin.Service. Declared
