@@ -417,3 +417,168 @@ func TestSignup_AnUnreadableSAMLSettingIsA500(t *testing.T) {
 		`SELECT count(*) FROM pending_registrations WHERE lower(email) = $1`, email).Scan(&links))
 	require.Equal(t, 1, links, "the link was spent")
 }
+
+// A link follows the signup switch as the signup form does: refused while
+// signup is off, on the lookup and on the POST, and not used up by it.
+func TestVerifyEmail_FollowsTheSignupSwitch(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	h.openSignup(t)
+	signup := func(on bool) { require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeySelfSignupEnabled, on)) }
+	const email = "olga@signup.test"
+	h.signupFor(t, email)
+	link := h.verifyMail.latest(t)
+	body := map[string]any{"token": link, "display_name": "Olga", "password": "olga-chooses-now"}
+	accounts := func() (n int) {
+		require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM users WHERE lower(email) = $1`, email).Scan(&n))
+		return n
+	}
+	call := func(method, path string, body any) (int, string) {
+		res := h.doUnauth(t, method, path, body)
+		defer res.Body.Close()
+		var out apiError
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out.Error.Code
+	}
+
+	signup(false)
+	status, code := call(http.MethodGet, "/api/v1/auth/verify-email?token="+link, nil)
+	require.Equal(t, http.StatusForbidden, status, "the page says so before the form is filled in")
+	require.Equal(t, "signup_disabled", code)
+	status, code = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, "signup_disabled", code)
+	require.Zero(t, accounts())
+
+	signup(true)
+	status, _ = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusOK, status, "the refused link was not spent")
+	require.Equal(t, 1, accounts())
+}
+
+// A failed read of the signup switch is a fault, not "off", at every door.
+func TestSignup_AnUnreadableSignupSwitchIsA500(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.openSignup(t)
+	const email = "gil@signup.test"
+	h.signupFor(t, email)
+	link := h.verifyMail.latest(t)
+	failSettings(h, admin.KeySelfSignupEnabled)
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodPost, "/api/v1/auth/signup", map[string]any{"email": email}},
+		{http.MethodGet, "/api/v1/auth/verify-email?token=" + link, nil},
+		{http.MethodPost, "/api/v1/auth/verify-email", map[string]any{"token": link, "display_name": "Gil", "password": "gil-chooses-this"}},
+	} {
+		res := h.doUnauth(t, c.method, c.path, c.body)
+		require.Equal(t, http.StatusInternalServerError, res.StatusCode, "%s %s: %s", c.method, c.path, readAll(t, res))
+	}
+}
+
+// A link follows the allowed-domain list as it is when the link is used:
+// refused while the address's domain is off the list, and not used up by it.
+func TestVerifyEmail_FollowsTheDomainList(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	h.openSignup(t)
+	domains := func(list string) {
+		require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyAllowedEmailDomains, []byte(list)))
+	}
+	const email = "dana@signup.test"
+	h.signupFor(t, email)
+	link := h.verifyMail.latest(t)
+	body := map[string]any{"token": link, "display_name": "Dana", "password": "dana-chooses-now"}
+	call := func(method, path string, body any) (int, string) {
+		res := h.doUnauth(t, method, path, body)
+		defer res.Body.Close()
+		var out apiError
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out.Error.Code
+	}
+
+	domains(`["other.test"]`)
+	status, code := call(http.MethodGet, "/api/v1/auth/verify-email?token="+link, nil)
+	require.Equal(t, http.StatusUnprocessableEntity, status, "the page says so before the form is filled in")
+	require.Equal(t, "domain_not_allowed", code)
+	status, code = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusUnprocessableEntity, status)
+	require.Equal(t, "domain_not_allowed", code)
+	var accounts int
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM users WHERE lower(email) = $1`, email).Scan(&accounts))
+	require.Zero(t, accounts)
+
+	domains(`["signup.test"]`)
+	status, _ = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusOK, status, "the refused link was not spent")
+}
+
+// With no domain list, a link follows the open-registration switch: refused
+// while it is off, on the lookup and on the POST, and not used up by it.
+func TestVerifyEmail_FollowsOpenRegistration(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	h.openSignup(t)
+	open := func(on bool) {
+		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyOpenRegistrationEnabled, on))
+	}
+	const email = "noor@signup.test"
+	h.signupFor(t, email)
+	link := h.verifyMail.latest(t)
+	body := map[string]any{"token": link, "display_name": "Noor", "password": "noor-chooses-now"}
+	call := func(method, path string, body any) (int, string) {
+		res := h.doUnauth(t, method, path, body)
+		defer res.Body.Close()
+		var out apiError
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out.Error.Code
+	}
+
+	open(false)
+	status, code := call(http.MethodGet, "/api/v1/auth/verify-email?token="+link, nil)
+	require.Equal(t, http.StatusUnprocessableEntity, status)
+	require.Equal(t, "domain_not_allowed", code)
+	status, code = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusUnprocessableEntity, status)
+	require.Equal(t, "domain_not_allowed", code)
+	var accounts int
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM users WHERE lower(email) = $1`, email).Scan(&accounts))
+	require.Zero(t, accounts)
+
+	open(true)
+	status, _ = call(http.MethodPost, "/api/v1/auth/verify-email", body)
+	require.Equal(t, http.StatusOK, status, "the refused link was not spent")
+}
+
+// A domain list that cannot be read is a fault at both halves of the link,
+// never "no list": no account is made and the link is not used up.
+func TestVerifyEmail_AnUnreadableDomainListIs500(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	h.openSignup(t)
+	const email = "ivo@signup.test"
+	h.signupFor(t, email)
+	link := h.verifyMail.latest(t)
+	failRead(t, h, admin.KeyAllowedEmailDomains)
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, "/api/v1/auth/verify-email?token=" + link, nil},
+		{http.MethodPost, "/api/v1/auth/verify-email", map[string]any{"token": link, "display_name": "Ivo", "password": "ivo-chooses-this"}},
+	} {
+		res := h.doUnauth(t, c.method, c.path, c.body)
+		require.Equal(t, http.StatusInternalServerError, res.StatusCode, "%s %s: %s", c.method, c.path, readAll(t, res))
+	}
+	var accounts, links int
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM users WHERE lower(email) = $1`, email).Scan(&accounts))
+	require.Zero(t, accounts)
+	require.NoError(t, h.tx.QueryRow(
+		`SELECT count(*) FROM pending_registrations WHERE lower(email) = $1`, email).Scan(&links))
+	require.Equal(t, 1, links, "the link was spent")
+}

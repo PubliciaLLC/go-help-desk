@@ -131,6 +131,7 @@ func TestSignup_RepeatInvalidatesOlderLink(t *testing.T) {
 func TestSignup_LegacyUUIDLinkStillWorks(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
+	h.openSignup(t)
 	legacy := uuid.New()
 	_, err := h.tx.Exec(`INSERT INTO pending_registrations (email, token, expires_at) VALUES ('old@signup.test', $1, now() + interval '1 hour')`, legacy)
 	require.NoError(t, err)
@@ -152,6 +153,7 @@ func TestSignup_LegacyUUIDLinkStillWorks(t *testing.T) {
 func TestSignup_LegacyLookupIgnoredOnceHashed(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
+	h.openSignup(t)
 	legacy := uuid.New()
 	raw, hashed, err := auth.GenerateToken()
 	require.NoError(t, err)
@@ -200,6 +202,7 @@ func TestVerifyEmail_Limited(t *testing.T) {
 	t.Run("GET", func(t *testing.T) {
 		h, cleanup := newHarnessWithRateLimit(t, limit)
 		defer cleanup()
+		h.openSignup(t)
 		for i := 0; i < limit; i++ {
 			status, _ := h.lookupLink(t, token)
 			require.Equal(t, http.StatusUnprocessableEntity, status, "attempt %d", i+1)
@@ -212,6 +215,7 @@ func TestVerifyEmail_Limited(t *testing.T) {
 	t.Run("POST", func(t *testing.T) {
 		h, cleanup := newHarnessWithRateLimit(t, limit)
 		defer cleanup()
+		h.openSignup(t)
 		post := func() int {
 			res := h.doUnauth(t, http.MethodPost, "/api/v1/auth/verify-email",
 				map[string]any{"token": token, "display_name": "X", "password": "a-long-enough-one"})
@@ -228,6 +232,7 @@ func TestVerifyEmail_Limited(t *testing.T) {
 			c.TrustedProxies = config.PrefixList{netip.MustParsePrefix("192.0.2.1/32")}
 		})
 		defer cleanup()
+		h.openSignup(t)
 		get := func(xff string) int {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/verify-email?token="+token, nil)
 			req.Header.Set("X-Forwarded-For", xff)
