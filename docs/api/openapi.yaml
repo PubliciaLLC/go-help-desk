@@ -6238,6 +6238,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          description: >-
+            `list_timeout`: a list statement passed its five-second limit, or the account already
+            has as many lists running as it may and no turn came free. Narrow the search or the
+            filters, or send fewer lists at once. Sent as application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       operationId: createTicket
       summary: Open a new ticket.

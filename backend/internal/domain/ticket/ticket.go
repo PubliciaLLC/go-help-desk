@@ -692,6 +692,9 @@ var (
 	// layer (internal/mcp) can tell a real miss from a failure without
 	// importing it. See #174.
 	ErrNotFound = errors.New("not found")
+	// ErrListTimeout: a ticket list ran past its time limit
+	// (ticketstore.DefaultListTimeout) and was stopped, or never got its turn. Its words are for the caller.
+	ErrListTimeout = errors.New("this list could not be built in time; try again, with fewer or more specific search words or another filter")
 	// ErrStatusNotFound is returned by getStatusByID (and so by SaveStatus and
 	// RemoveStatus) when no status matches the given ID — a nonexistent or
 	// already-deleted id, most commonly. Wrapped for the same reason
