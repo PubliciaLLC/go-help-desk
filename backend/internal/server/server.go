@@ -1502,13 +1502,14 @@ func (s *Server) buildSAMLMiddleware(ctx context.Context, c samlSettings, load s
 		return false, nil, true, nil
 	}
 	mw, buildErr := auth.NewSAMLMiddleware(ctx, auth.SAMLConfig{
-		BaseURL:     s.cfg.BaseURL,
-		MetadataURL: c.MetadataURL,
-		MetadataXML: []byte(c.MetadataXML),
-		CertPEM:     []byte(c.CertPEM),
-		KeyPEM:      []byte(c.KeyPEM),
-		HTTPSOnly:   load == samlLoadRefreshed,
-		HTTPClient:  s.samlMetadataClient,
+		BaseURL:      s.cfg.BaseURL,
+		MetadataURL:  c.MetadataURL,
+		MetadataXML:  []byte(c.MetadataXML),
+		CertPEM:      []byte(c.CertPEM),
+		KeyPEM:       []byte(c.KeyPEM),
+		SignRequests: c.SignRequests,
+		HTTPSOnly:    load == samlLoadRefreshed,
+		HTTPClient:   s.samlMetadataClient,
 	})
 	if buildErr != nil {
 		return false, nil, false, buildErr
@@ -1693,7 +1694,7 @@ func (s *Server) samlMetadataRefreshWarning(ctx context.Context) *samlRefreshSta
 		}
 		return st
 	}
-	c := s.storedSAMLSettings(ctx)
+	c, _ := s.storedSAMLSettings(ctx) // only the metadata fields are read
 	if c.MetadataURL != "" && c.MetadataXML == "" {
 		if u, err := url.Parse(c.MetadataURL); err != nil || u.Scheme != "https" {
 			return &samlRefreshStatus{Problem: samlRefreshHTTPURL}

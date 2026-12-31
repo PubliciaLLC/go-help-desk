@@ -439,7 +439,7 @@ Build:
    with `CGO_ENABLED=0`, and the runtime stage holds `/app/server` and runs as uid 100. (src: backend/Dockerfile:44) (src: backend/Dockerfile:59) (src: backend/Dockerfile:80) (src: backend/Dockerfile:134) (src: backend/Dockerfile:137)
 2. The compose files: `db`, `attachments-init` and `app`, with ClamAV (`clamav`) under the
    profile `antivirus`, and a separate test database (`testdb`). (src: docker/docker-compose.yml:8) (src: docker/docker-compose.yml:33) (src: docker/docker-compose.yml:39) (src: docker/docker-compose.yml:60) (src: docker/docker-compose.yml:113) (src: docker/docker-compose.test.yml:24)
-3. The seven subcommands (the three secrets commands among them), the CI workflows, the release workflow and the OpenAPI document.
+3. The eight subcommands (the three secrets commands and `saml-signing-off` among them), the CI workflows, the release workflow and the OpenAPI document.
 
 Gate: [[rebuild-acceptance#M11 Operations]], then the final gate
 [[rebuild-acceptance#Final gate]].

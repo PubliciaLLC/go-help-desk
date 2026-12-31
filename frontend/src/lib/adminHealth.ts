@@ -76,6 +76,28 @@ export function adminHealthItems(
     })
   }
 
+  if (warnings?.saml_requests_unsigned) {
+    items.push({
+      id: 'saml-requests-unsigned',
+      severity: 'red',
+      text: 'SAML is insecure: sign-in requests are not signed, and nobody can confirm it’s them through SAML. Turn signing on.',
+      href: '/admin/settings/authentication',
+      place: 'Authentication → SAML',
+      external: false,
+    })
+  }
+
+  if (warnings?.saml_signed_unconfirmed) {
+    items.push({
+      id: 'saml-signed-unconfirmed',
+      severity: 'red',
+      text: 'SAML is insecure: confirm that your identity provider requires signed requests',
+      href: '/admin/settings/authentication',
+      place: 'Authentication → SAML',
+      external: false,
+    })
+  }
+
   // The banner's own test: an operator who chose "off" does not get an alarm.
   const scanning = warnings?.attachment_scanning
   if (scanning && scanning.policy !== 'off' && !scanning.reachable) {
