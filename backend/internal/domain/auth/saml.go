@@ -51,6 +51,9 @@ const SAMLHandoverMaxAge = 5 * time.Minute
 // token's header.payload, and so its spend key, unique.
 type HandoverCodec struct {
 	samlsp.JWTSessionCodec
+	// ReauthRequestIDs are the requests this browser holds that asked the
+	// provider to authenticate the person again. Set per request by the ACS.
+	ReauthRequestIDs []string
 }
 
 // New builds the session exactly as the embedded codec does, then sets a
@@ -85,6 +88,7 @@ func (c HandoverCodec) New(assertion *saml.Assertion) (samlsp.Session, error) {
 	dropReservedSAMLAttrs(claims.Attributes)
 	setSAMLAuthnInstant(claims.Attributes, assertion)
 	setSAMLAuthnContext(claims.Attributes, assertion)
+	setSAMLReauth(claims.Attributes, assertion, c.ReauthRequestIDs)
 	return claims, nil
 }
 
@@ -210,6 +214,9 @@ func NewSAMLMiddleware(ctx context.Context, cfg SAMLConfig) (*samlsp.Middleware,
 	session := samlsp.DefaultSessionProvider(opts)
 	session.MaxAge = SAMLHandoverMaxAge
 	session.Codec = codec
+	// Host-only, like the session cookie: /complete is on this host, and the
+	// library's default would send the token to every subdomain too.
+	session.Domain = ""
 	// The "token" cookie is set on the ACS response and read by /complete,
 	// a top-level GET that the ACS redirects to, so Lax is enough. Explicit,
 	// so it does not rest on each browser's default.
