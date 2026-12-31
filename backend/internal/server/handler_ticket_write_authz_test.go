@@ -77,7 +77,7 @@ func TestReporterCanStillReplyToTheirOwnTicket(t *testing.T) {
 
 	userID := h.userID
 	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "My laptop will not boot",
+		Subject: "My laptop will not boot", Description: "d",
 		CategoryID:     h.catID,
 		Priority:       ticket.PriorityMedium,
 		ReporterUserID: &userID,
@@ -104,7 +104,7 @@ func TestUpdateTicket_ClearAssignee(t *testing.T) {
 	ctx := context.Background()
 
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "Assigned then released",
+		Subject: "Assigned then released", Description: "d",
 		CategoryID:     h.catID,
 		Priority:       ticket.PriorityMedium,
 		ReporterUserID: &h.adminID,

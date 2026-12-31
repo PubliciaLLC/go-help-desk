@@ -367,7 +367,7 @@ func TestArchivedRule_MCPAndGuestAreRefusedToo(t *testing.T) {
 
 	t.Run("MCP create_ticket, active tree still works", func(t *testing.T) {
 		got := c.call(t, "create_ticket", map[string]any{
-			"subject": "Fine", "category_id": tree.catOpen.String(),
+			"subject": "Fine", "description": "d", "category_id": tree.catOpen.String(),
 			"type_id": tree.typeOpen.String(), "item_id": tree.itemOpen.String(),
 		})
 		require.NotContains(t, got, `"isError":true`, got)

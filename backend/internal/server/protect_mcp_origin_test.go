@@ -173,7 +173,7 @@ func TestMCPOrigin_ForeignOriginRefused(t *testing.T) {
 		requireOriginRefused(t, c.post(t, map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 			"params": map[string]any{"name": "create_ticket", "arguments": map[string]any{
-				"subject": "from a foreign page", "category_id": h.catID.String(),
+				"subject": "from a foreign page", "description": "d", "category_id": h.catID.String(),
 			}},
 		}))
 		require.Equal(t, before+1, latestTicketNumber(t, h), "only the probe may have taken a ticket number")
@@ -540,7 +540,7 @@ func TestMCPOrigin_SSEMessageCheckedWhereNothingElseStopsIt(t *testing.T) {
 		return map[string]any{
 			"jsonrpc": "2.0", "id": id, "method": "tools/call",
 			"params": map[string]any{"name": "create_ticket", "arguments": map[string]any{
-				"subject": subject, "category_id": h.catID.String(),
+				"subject": subject, "description": "d", "category_id": h.catID.String(),
 			}},
 		}
 	}

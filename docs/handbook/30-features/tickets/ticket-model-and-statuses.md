@@ -121,7 +121,7 @@ struct carries, not the full filter.
    (src: backend/internal/domain/ticket/service.go#Service.create) (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestCreate_TrimsSubjectAndRecordsOpening)
 2. The subject is at most 500 bytes, counted with `len()`. The constant is `MaxSubjectLength`. The refusal text says "characters", which is wrong for multi-byte text. (src: backend/internal/domain/ticket/service.go#MaxSubjectLength) (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestCreate_Validation)
 3. The description is at most 50,000 bytes, counted with `len()`. The constant is `MaxDescriptionLength`, and its refusal text says "bytes". (src: backend/internal/domain/ticket/service.go#MaxDescriptionLength) (test: backend/internal/domain/ticket/text_format_test.go#TestCreate_DescriptionLimitSaysBytes) Resolution notes have the reply limit, 50,000 bytes, at Resolve and Resolve as duplicate; longer notes already stored are not touched. (`TestResolutionNotes_LengthLimit` in api_rules_test.go, not yet at verified_at.)
-4. The description is stored as sent. The code does not trim it and does not require it to be non-empty. DESIGN.md calls the description required. See the open question below. (src: backend/internal/domain/ticket/service.go#Service.create) No test pins an empty description.
+4. A new ticket needs a description: an empty or blank one is refused. It is stored as sent, not trimmed. A follow-up is the exception, since it copies the closed ticket's description, which an older ticket may not have; existing tickets with none can still be edited, answered and resolved. (src: backend/internal/domain/ticket/service.go#Service.create) (`TestCreate_ADescriptionIsRequired` and `TestATicketWithNoDescription_StillWorks` in description_required_test.go, not yet at verified_at.) (spec: DESIGN.md, section "Tickets (v1)")
 5. The subject, the description, the guest name, the guest phone, a reply body, the notes of a resolve (`notes`), the resolution notes of a duplicate resolve (`resolution_notes`), a status's name and colour must be valid UTF-8 and must not contain a NUL character. A NUL or invalid UTF-8 in one of those fields is a validation refusal (`ErrValidation`), not a fault. The guest-link lookup also checks its tracking number and email for NUL and invalid UTF-8. (src: backend/internal/domain/ticket/service.go#CheckFreeText) (src: backend/internal/domain/ticket/service.go#checkCreateText) (src: backend/internal/domain/ticket/service.go#CheckReplyText) (src: backend/internal/domain/ticket/service.go#Service.Resolve) (src: backend/internal/domain/ticket/service.go#Service.ResolveAsDuplicate) (src: backend/internal/domain/ticket/service.go#checkStatusText) (test: backend/internal/server/handler_nul_text_test.go#TestStaffWrites_ANULIsRefusedNotFaulted)
 6. `description_format` must be exactly `plain` or `markdown`. The domain never fills in a default; the REST and MCP layers choose their own. (src: backend/internal/domain/ticket/ticket.go#ParseTextFormat) (test: backend/internal/domain/ticket/text_format_test.go#TestCreate_RefusesAnEmptyOrUnknownDescriptionFormat)
 7. A ticket must name a reporter: a reporting user, or a non-empty guest email. Without either, the create is refused. (src: backend/internal/domain/ticket/service.go#Service.create) (test: backend/internal/domain/ticket/service_lifecycle_test.go#TestCreate_Validation)
@@ -184,7 +184,7 @@ flowchart TD
     A2 --> B[create: CheckFreeText on text fields]
     B --> C[subject required, subject at most 500 bytes]
     C --> D[description format, source channel, phone needs a filer]
-    D --> E[description at most 50,000 bytes, reporter or guest email present]
+    D --> E[description present and at most 50,000 bytes, reporter or guest email present]
     E --> F[guest email checked, priority defaulted and checked]
     F --> G[validateClassification: category, type, item, archived picks]
     G --> H[reporter user exists]
@@ -312,8 +312,6 @@ rows declare no tool (src: backend/internal/domain/capability/caps.go#TicketPrio
 - [ ] Feature-specific: rebuild the tracking-number sequence (one global sequence, six-digit padding, the prefix rule), the five-value channel rule with its refusals, the status seed and its admin rules, and the assignee validity check inside the write transaction.
 
 ## Open questions
-
-> [!question] DESIGN.md says the description is required. The code does not check it. A create with an empty description is accepted, and the MCP `create_ticket` tool marks only `subject` and `category_id` as required. Which is meant? (spec: DESIGN.md, section "Tickets (v1)") (src: backend/internal/domain/ticket/service.go#Service.create)
 
 > [!question] The subject refusal says "characters", but the check counts bytes with `len()`, as the description check does and as the test for the description says. No test pins the subject limit with multi-byte text. Should the subject limit count bytes, and should the message say so? (src: backend/internal/domain/ticket/service.go#MaxSubjectLength)
 

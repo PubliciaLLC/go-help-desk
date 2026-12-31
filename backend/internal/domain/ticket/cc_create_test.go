@@ -29,7 +29,7 @@ func createWithCopies(t *testing.T, env *ccEnv, staff bool, in ticket.CreateInpu
 	rid := env.reporter
 	in.DescriptionFormat = ticket.TextFormatPlain
 	in.SourceChannel = ticket.ChannelWeb
-	in.Subject = "Printer broken"
+	in.Subject, in.Description = "Printer broken", "d"
 	in.CategoryID = uuid.New()
 	in.ReporterUserID = &rid
 	if staff {
@@ -230,7 +230,7 @@ func TestCreate_UnsetCCSideIsTheRequesterSide(t *testing.T) {
 	rid := env.reporter
 	_, err := env.h.svc.Create(context.Background(), ticket.CreateInput{
 		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer broken", CategoryID: uuid.New(), ReporterUserID: &rid,
+		Subject: "Printer broken", Description: "d", CategoryID: uuid.New(), ReporterUserID: &rid,
 		CCs: []string{addr},
 	})
 	require.NoError(t, err)
@@ -246,7 +246,7 @@ func TestCreate_AGuestMayNotNameCopies(t *testing.T) {
 	guest := "guest@example.test"
 	_, err := env.h.svc.Create(context.Background(), ticket.CreateInput{
 		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer broken", CategoryID: uuid.New(), GuestEmail: &guest,
+		Subject: "Printer broken", Description: "d", CategoryID: uuid.New(), GuestEmail: &guest,
 		CCs: []string{"copied@external.example"},
 	})
 	require.ErrorIs(t, err, ticket.ErrForbidden)

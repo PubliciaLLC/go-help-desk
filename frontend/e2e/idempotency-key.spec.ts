@@ -24,6 +24,7 @@ test('a new ticket carries an Idempotency-Key, and the retry after outcome_unkno
   await page.goto('/tickets/new')
   await page.getByLabel('Category').selectOption('cat-hw')
   await page.getByLabel('Subject').fill('Dock dead')
+  await page.getByRole('textbox', { name: 'Description *' }).fill('It stopped working')
   await page.getByRole('button', { name: /^Submit ticket/ }).click()
   await expect(page.getByText(SENT_AGAIN)).toBeVisible()
   await page.getByRole('button', { name: /^Submit ticket/ }).click()

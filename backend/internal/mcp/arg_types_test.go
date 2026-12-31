@@ -106,7 +106,7 @@ func TestArguments_WrongTypedBooleansAreRefused(t *testing.T) {
 }
 
 func handleCreate(s *Server, extra map[string]any) (string, bool) {
-	args := map[string]any{"subject": "s", "category_id": uuid.NewString()}
+	args := map[string]any{"subject": "s", "description": "d", "category_id": uuid.NewString()}
 	for k, v := range extra {
 		args[k] = v
 	}

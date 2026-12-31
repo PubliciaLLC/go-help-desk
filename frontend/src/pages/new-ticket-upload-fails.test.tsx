@@ -1,10 +1,16 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { useAuthStore } from '@/store/auth'
 import * as ticketsApi from '@/api/tickets'
 import * as adminApi from '@/api/admin'
+
+vi.mock('@/components/editor/MarkdownEditor', () => ({
+  MarkdownEditor: (p: { value: string; onChange: (v: string) => void }) => (
+    <textarea aria-label="Description text" value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+  ),
+}))
 
 // The ticket is filed first and its files are sent after it. When one of them
 // fails the ticket exists: the page says which file failed and why, offers the
@@ -41,6 +47,7 @@ async function submitWithFiles() {
   const create = vi.spyOn(ticketsApi, 'createTicket').mockResolvedValue({ id: 't-1' } as any)
   const { container } = renderWithQuery(<NewTicketPage />)
   await userEvent.type(screen.getByLabelText(/subject/i), 'Printer on 3')
+  fireEvent.change(screen.getByLabelText('Description text'), { target: { value: 'It stopped.' } })
   await screen.findByRole('option', { name: 'Network' })
   await userEvent.selectOptions(screen.getByLabelText(/category/i), 'cat-1')
   await userEvent.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, [

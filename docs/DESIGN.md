@@ -413,7 +413,7 @@ it.)
 Core fields (all editions):
 
 - **Subject** (required, short summary)
-- **Description** (required, full detail of the request/issue)
+- **Description** (required, full detail of the request/issue; an empty or blank one is `400 bad_request` on every way of filing. The one exception is a follow-up, which copies the closed ticket's description, and a ticket filed before 1.3.0 may have none. An existing ticket with none can still be edited, answered and resolved)
 - **Category** (required)
 - **Type** (optional, depends on Category having Types defined)
 - **Item** (optional, depends on Type having Items defined)

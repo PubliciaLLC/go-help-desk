@@ -27,7 +27,7 @@ func TestUpdateTicket_Priority_HTTP(t *testing.T) {
 
 	mk := func(reporter uuid.UUID) ticket.Ticket {
 		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			Subject: "Printer", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &reporter,
+			Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &reporter,
 		})
 		require.NoError(t, err)
 		return tk
@@ -174,7 +174,7 @@ func TestUpdateTicket_InvalidPriorityWritesNothing_HTTP(t *testing.T) {
 	ctx := context.Background()
 
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
+		Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	inProgress, err := h.ticketStore.GetStatusByName(ctx, "In Progress")
@@ -200,7 +200,7 @@ func TestUpdateTicket_Priority_APIKeyScopes_HTTP(t *testing.T) {
 	ctx := context.Background()
 
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
+		Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 

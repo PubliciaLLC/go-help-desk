@@ -23,7 +23,7 @@ func TestReopenWindow_AnUnreadableSettingIsAFaultNotARefusal(t *testing.T) {
 	require.NoError(t, h.adminSvc.SetInt(ctx, admin.KeyReopenWindowDays, 30))
 
 	mine, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Laptop will not boot", CategoryID: h.catID, ReporterUserID: &h.userID})
+		Subject: "Laptop will not boot", Description: "d", CategoryID: h.catID, ReporterUserID: &h.userID})
 	require.NoError(t, err)
 	guests, _ := guestUploadsOn(t, h, 5, 5)
 	for _, tk := range []ticket.Ticket{mine, guests} {

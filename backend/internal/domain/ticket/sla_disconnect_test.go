@@ -62,7 +62,7 @@ func TestSLA_IsRecordedWhenTheClientHangsUpAfterTheCommit(t *testing.T) {
 	}{
 		{"create", func(ctx context.Context, _ *harness, svc *ticket.Service) error {
 			_, err := svc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain,
-				SourceChannel: ticket.ChannelWeb, Subject: "S", ReporterUserID: &staffID})
+				SourceChannel: ticket.ChannelWeb, Subject: "S", Description: "d", ReporterUserID: &staffID})
 			return err
 		}, "attached"},
 		{"staff reply", func(ctx context.Context, h *harness, svc *ticket.Service) error {

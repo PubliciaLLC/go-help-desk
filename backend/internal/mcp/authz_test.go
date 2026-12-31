@@ -46,7 +46,7 @@ func TestCreateTicket_IsNotGatedOnRole(t *testing.T) {
 			d := &doorSpy{}
 			s := &Server{doors: d}
 			res, err := s.handleCreateTicket(ctxAs(role), callToolRequest("create_ticket", map[string]any{
-				"subject": "Filed over MCP", "category_id": uuid.New().String(),
+				"subject": "Filed over MCP", "description": "d", "category_id": uuid.New().String(),
 			}))
 			require.NoError(t, err)
 			require.False(t, res.IsError, resultText(t, res))
@@ -148,7 +148,7 @@ func TestNew_WithoutDoors_DeniesByDefault(t *testing.T) {
 	require.ErrorIs(t, err, ticket.ErrForbidden)
 
 	res, err := s.handleCreateTicket(ctx, callToolRequest("create_ticket", map[string]any{
-		"subject": "x", "category_id": uuid.NewString()}))
+		"subject": "x", "description": "d", "category_id": uuid.NewString()}))
 	require.NoError(t, err)
 	require.True(t, res.IsError)
 	require.Equal(t, forbiddenMessage, resultText(t, res))

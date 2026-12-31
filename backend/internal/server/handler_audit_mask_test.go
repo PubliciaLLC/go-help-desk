@@ -24,7 +24,7 @@ type maskEntry struct {
 func createTicketVia(t *testing.T, h *harness, do func(*testing.T, string, string, any) *http.Response) string {
 	t.Helper()
 	res := do(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject": "mask test", "category_id": h.catID.String(), "priority": "low"})
+		"subject": "mask test", "description": "d", "category_id": h.catID.String(), "priority": "low"})
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 	var c struct {
 		ID string `json:"id"`

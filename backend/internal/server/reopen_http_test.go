@@ -24,7 +24,7 @@ func TestReopen_HTTP(t *testing.T) {
 
 	mkResolved := func() ticket.Ticket {
 		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			Subject: "Printer", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+			Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 		})
 		require.NoError(t, err)
 		_, err = h.ticketSvc.Resolve(ctx, tk.ID, "done", staff)
@@ -131,7 +131,7 @@ func TestReopen_CountIsForStaffOnly_HTTP(t *testing.T) {
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	_, err = h.ticketSvc.Resolve(ctx, tk.ID, "done", staff)
