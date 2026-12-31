@@ -605,6 +605,11 @@ func isMachine(r *http.Request) bool {
 	return a != nil && a.Machine
 }
 
+// ownPasswordMessage is what an administrator is told when they aim the admin
+// password route at their own account.
+const ownPasswordMessage = "Change your own password on the Account page. " +
+	"If you do not have it, another administrator can set one, or unlock can on the server."
+
 func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
@@ -633,6 +638,12 @@ func (s *Server) handleAdminResetPassword(w http.ResponseWriter, r *http.Request
 	var actorID *uuid.UUID
 	if actor != nil {
 		actorID = &actor.UserID
+		// One's own password is changed on the Account page, which asks for
+		// the current one. This route does not, so it is for other accounts.
+		if actor.UserID == id {
+			Error(w, http.StatusConflict, "own_account", ownPasswordMessage)
+			return
+		}
 	}
 	// The keys, when asked, go in the reset's own transaction: all or nothing
 	// with the password, the sessions and the connections. A key minted by a

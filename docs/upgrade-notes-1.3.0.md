@@ -798,6 +798,10 @@ Two requests that used to succeed now fail.
 
 What to check: a script that clears an administrator's own MFA through the API now gets `409`; use another administrator or the server command.
 
+### You change your own password on the Account page
+
+`POST /api/v1/admin/users/{id}/password` on the caller's own account answers `409 own_account`. Change your own password on the Account page (`PATCH /api/v1/me/password`), which asks for the current one. An administrator who does not have it needs another administrator, the emailed reset link (if the account has a password) or `unlock` on the server.
+
 ### SAML: the identity provider's metadata URL must be https (From 1.2)
 
 Saving a SAML metadata URL that is not `https://` is now refused, before anything is fetched:

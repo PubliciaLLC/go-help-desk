@@ -49,3 +49,22 @@ func TestAdminSetPassword_GivesAnAccountWithoutOneAWayIn(t *testing.T) {
 		})
 	}
 }
+
+// The caller's own password is changed on the Account page, never here.
+func TestAdminSetPassword_OwnAccountUsesTheAccountPage(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+
+	admin := signInAsAdmin(t, h)
+	res, body := admin.send(t, http.MethodPost, "/api/v1/admin/users/"+h.adminID.String()+"/password",
+		map[string]any{"new_password": "a-brand-new-password"})
+	require.Equal(t, http.StatusConflict, res.StatusCode, "%s", body)
+	require.Equal(t, "own_account", errCodeOf(t, body))
+
+	// Nothing changed: the password still signs in and the session still works.
+	res, body = (&session{h: h}).send(t, http.MethodPost, "/api/v1/auth/local/login",
+		map[string]any{"email": "admin@test.local", "password": "password"})
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+	res, _ = admin.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+}
