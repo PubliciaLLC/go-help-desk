@@ -221,7 +221,8 @@ func wantedType(t reflect.Type) string {
 
 // errorAnswers is what handleError answers for each known error, first match
 // wins: a more specific error stands above one it wraps. An empty message
-// answers with the error's own words, written for the caller.
+// answers with the words MCP shares (ticket.SharedWording), else with the
+// error's own, written for the caller.
 var errorAnswers = []struct {
 	errs    []error
 	status  int
@@ -250,14 +251,14 @@ var errorAnswers = []struct {
 	{[]error{ticket.ErrFollowerNotEligible}, http.StatusUnprocessableEntity, "follower_not_eligible", ""},
 	{[]error{ticket.ErrInvalidTextFormat}, http.StatusBadRequest, "invalid_format", ""},
 	// 503: the server stopped its own work on the list. Asking for less helps.
-	{[]error{ticket.ErrListTimeout}, http.StatusServiceUnavailable, "list_timeout", ticket.ErrListTimeout.Error()},
+	{[]error{ticket.ErrListTimeout}, http.StatusServiceUnavailable, "list_timeout", ""},
 	{[]error{ticket.ErrValidation, tag.ErrValidation}, http.StatusBadRequest, "bad_request", ""},
 	// 409, like ErrClosed: the ticket's state refuses a follow-up, not the
 	// caller's permissions.
 	{[]error{ticket.ErrNotClosed}, http.StatusConflict, "ticket_not_closed", "this applies only to a closed ticket"},
 	// A requester's second follow-up of one closed ticket (#349). 409: the
 	// ticket's state, and they already know about the first.
-	{[]error{ticket.ErrFollowUpExists}, http.StatusConflict, "follow_up_exists", "this ticket already has a follow-up"},
+	{[]error{ticket.ErrFollowUpExists}, http.StatusConflict, "follow_up_exists", ""},
 	// A staff follow-up of a ticket whose reporting account was deleted (#625).
 	// 409, not 400: nothing the caller sent is wrong, and the answer is to
 	// restore the account or start a new ticket.
@@ -269,7 +270,7 @@ var errorAnswers = []struct {
 	// Also 409 rather than 403: nothing about the caller's permissions would
 	// change the answer, so a message about permission would send them to an
 	// administrator who cannot help.
-	{[]error{ticket.ErrReopenWindowClosed}, http.StatusConflict, "reopen_window_closed", ticket.ErrReopenWindowClosed.Error()},
+	{[]error{ticket.ErrReopenWindowClosed}, http.StatusConflict, "reopen_window_closed", ""},
 	// Custom fields (#419). The messages on these were written for the
 	// caller by the service and the store, never taken from the database.
 	{[]error{customfield.ErrValidation}, http.StatusBadRequest, "bad_request", ""},
@@ -343,7 +344,8 @@ func handleError(w http.ResponseWriter, err error) {
 	for _, a := range errorAnswers {
 		for _, known := range a.errs {
 			if errors.Is(err, known) {
-				Error(w, a.status, a.code, cmp.Or(a.message, err.Error()))
+				shared, _ := ticket.SharedWording(known)
+				Error(w, a.status, a.code, cmp.Or(a.message, shared, err.Error()))
 				return
 			}
 		}
@@ -363,7 +365,7 @@ func handleError(w http.ResponseWriter, err error) {
 		return
 	}
 	if errors.Is(err, capability.ErrForbidden) {
-		msg := "you do not have permission to perform this action"
+		msg := ticket.ForbiddenMessage
 		var r capability.Refusal
 		if errors.As(err, &r) && r.Msg != "" {
 			msg = r.Msg
@@ -376,7 +378,7 @@ func handleError(w http.ResponseWriter, err error) {
 	// exactly as designed, and buried a real authorisation event in the error
 	// log where it reads as a server bug.
 	if errors.Is(err, ticket.ErrForbidden) {
-		Error(w, http.StatusForbidden, "forbidden", "you do not have permission to perform this action")
+		Error(w, http.StatusForbidden, "forbidden", ticket.ForbiddenMessage)
 		return
 	}
 	// A copy refused on a ticket or a create (WP-11): the neutral 422, the 409s
@@ -387,12 +389,11 @@ func handleError(w http.ResponseWriter, err error) {
 	// The COMMIT may have gone through (ticket.ErrCommitUnknown): the caller must
 	// look before repeating, or a retry files the ticket, the reply or the copy
 	// twice. Not "internal_error": a client branches on the code, and this one
-	// must not be retried blindly. The MCP answer (mcp storeErr) carries the same
-	// words; the two change together.
+	// must not be retried blindly.
 	if errors.Is(err, ticket.ErrCommitUnknown) {
 		slog.Error("commit outcome unknown", "error", err)
-		Error(w, http.StatusInternalServerError, "outcome_unknown",
-			"the change may have been saved; check before trying again")
+		msg, _ := ticket.SharedWording(ticket.ErrCommitUnknown)
+		Error(w, http.StatusInternalServerError, "outcome_unknown", msg)
 		return
 	}
 	slog.Error("internal error", "error", err)
