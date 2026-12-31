@@ -271,6 +271,8 @@ export function UserDetailPage() {
       setPasswordSaved(true)
       setPasswordError('')
       setTimeout(() => setPasswordSaved(false), 2500)
+      // An account that had no password has one now.
+      invalidate()
     },
     onError: (err) => setPasswordError(extractError(err)),
   })
@@ -551,10 +553,19 @@ export function UserDetailPage() {
                 </Button>
               </div>
 
-              {/* Password reset */}
-              {user.has_password && !isService && (
+              {/* Password: reset it, or set a first one for an account without */}
+              {!isService && (
                 <div className="space-y-2 border-t pt-3">
-                  <p className="text-sm font-medium text-fg-soft">Reset password</p>
+                  <p className="text-sm font-medium text-fg-soft">
+                    {user.has_password ? 'Reset password' : 'Set a password'}
+                  </p>
+                  {!user.has_password && (
+                    <p className="text-sm text-fg-muted">
+                      This account has no password. One you set here is a second way to sign in,
+                      beside single sign-on if the account uses it. While SAML is required for
+                      staff and users, only administrators can sign in with a password.
+                    </p>
+                  )}
                   <p className="text-sm text-fg-muted">
                     The password you set is temporary: the person must change it at their next
                     sign-in with a password. Tell them to expect the prompt.
