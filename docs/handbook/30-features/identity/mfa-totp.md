@@ -183,7 +183,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     now, `PasskeyOwed`, and a pending deadline of 15 minutes (`MFAEnrolWindow`) that never outlasts the
     15-minute recent-proof window. The answer is `200 {"passkey_enrollment_needed": true}`. (src: backend/internal/server/handler_auth.go#Server.handleMFAVerify) (src: backend/internal/domain/auth/session.go#SessionData.OwingPasskeyAfterCode) (test: backend/internal/server/handler_passkey_required_restricted_test.go#TestPasskeyRequiredRole_ARestrictedSessionCannotLiftWithTOTPAlone) (test: backend/internal/server/handler_passkey_required_cleanup_enrol_test.go#TestPasskeyRequiredRole_RestrictedSessionWithOnlyTOTPVerifiesThenRegistersAKey) (test: backend/internal/domain/auth/owingpasskeyaftercode_test.go#TestOwingPasskeyAfterCode)
 29. The TOTP secret is stored sealed: AES-256-GCM under a 32-byte key derived from `SESSION_SECRET` by HKDF-SHA-256 with the label "ghd secrets at rest v1" (`atrest.DeriveKey`, see [[secrets-and-crypto]]), with the associated data `users.mfa_secret/<account id>`, so a sealed value moved to another account does not open. `mfa_fp` is the fingerprint of the plaintext secret and is written in the same statement. A stored value that does not open reads as unset. The check then has no secret to verify against: the sign-in check refuses any code as `ErrMFAInvalidCode`, and the answer is `401 invalid_mfa_code`, so a code computed from the empty key does not pass. (src: backend/internal/database/userstore/totp_seal.go#revealMFA) (src: backend/internal/database/userstore/totp_seal.go#sealMFA) (src: backend/internal/domain/user/service.go#Service.VerifyMFACodeSecret) (test: backend/internal/server/handler_mfa_unreadable_secret_test.go#TestMFA_UnreadableSecretRefusesTheEmptyKeyCode)
-30. The `429` of a lock (rule 14, on the verify route and on the enrolment confirm) passes the whole of `MFALockDuration` to `tooManyAttempts`, not the time left in the lock, so it carries `Retry-After: 900`. (src: backend/internal/server/respond.go#tooManyAttempts) (src: backend/internal/server/handler_auth.go#Server.handleMFAVerify) (src: backend/internal/server/handler_me.go#Server.handleMFAEnrollConfirm)
+30. The `429` of a lock (rule 14, on the verify route and on the enrolment confirm) carries a `Retry-After` of the time left on the lock: whole seconds, rounded up, at least 1 and never more than `MFALockDuration`. The domain service returns it in `MFALockedError`, which still matches `ErrMFALocked`. (src: backend/internal/server/respond.go#tooManyAttempts) (src: backend/internal/server/handler_auth.go#Server.handleMFAVerify) (src: backend/internal/server/handler_me.go#Server.handleMFAEnrollConfirm) (src: backend/internal/domain/user/service.go#Service.ClaimMFAAttempt)
     > [!question] No test pins this.
 
 ## Edge cases
@@ -228,7 +228,7 @@ sequenceDiagram
     B->>S: POST /auth/local/mfa/verify (code)
     S->>DB: ClaimMFAAttempt (count +1, lock on the fifth)
     alt locked, or count above five
-        S-->>B: 429 rate_limited, Retry-After 15 min
+        S-->>B: 429 rate_limited, Retry-After time left on the lock
     else allowed
         S->>S: matchTOTPStep against the decrypted mfa_secret
         alt wrong
@@ -315,7 +315,7 @@ A failed code and a lock write no audit entry (rule 26).
 - `backend/internal/server/sole_admin_self_recovery_test.go#TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor`: a sole administrator with no factor can recover.
 - `backend/internal/server/handler_admin_reset_passkeys_test.go#TestAdminResetMFA_ClearsAPasskeyOnlyAccount`: Reset MFA clears passkeys as well as TOTP.
 - `backend/cmd/server/resetfactors_test.go#TestResetFactors_ClearsEveryFactorAndNothingElse`: the console reset clears factors and nothing else.
-- `backend/internal/server/respond_retryafter_test.go#TestTooManyAttempts_RetryAfterRoundsUpAndIsAtLeastOne`: `tooManyAttempts` turns 15 minutes into `Retry-After: 900`. It calls the helper directly; no test drives a locked verify or enrolment confirm and reads the header (rule 30).
+- `backend/internal/server/respond_retryafter_test.go#TestTooManyAttempts_RetryAfterRoundsUpAndIsAtLeastOne`: `tooManyAttempts` turns 15 minutes into `Retry-After: 900`. It calls the helper directly. The header of a locked verify and enrolment confirm (rule 30) is checked by `TestRetryAfter_IsTheTimeLeftOnTheSecondFactorLock` in the server package, and the time the domain reports by `TestClaimMFAAttempt_ReportsTheTimeLeftOnTheLock` in the user package.
 
 ## Rebuild checklist
 
