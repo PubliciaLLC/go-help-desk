@@ -111,8 +111,8 @@ register an app and approve it with their own account.
   locked on every use. The first use always writes (src: backend/queries/oauth_connections.sql:33).
 - **Cleanup.** `CleanupPublicClients` deletes a client that has no grant and no live request when it
   has never been used and was created more than 24 hours ago, or when its last use (its creation, if
-  it was never used) was more than 30 days ago (src: backend/queries/oauth_connections.sql:302)
-  (src: backend/queries/oauth_connections.sql:305). The cleanup job is described under `oauth_grants`.
+  it was never used) was more than 30 days ago (src: backend/queries/oauth_connections.sql:296)
+  (src: backend/queries/oauth_connections.sql:299). The cleanup job is described under `oauth_grants`.
 - **Deletion by an administrator.** No route deletes a registered client. Clients leave the table only
   through the cleanup and the eviction above (src: backend/internal/database/connectionstore/store.go#Store.CleanupClients).
 
@@ -207,7 +207,7 @@ spent, and an error request is never sent anywhere automatically.
   unexpired. The row stays after the spend, so a second presentation can be recognised as a replay
   (src: backend/queries/oauth_connections.sql:135).
 - **Cleanup**: `CleanupAuthorizationRequests` deletes any row created more than one day ago, and any
-  request that no person approved once it has expired (src: backend/queries/oauth_connections.sql:286).
+  request that no person approved once it has expired (src: backend/queries/oauth_connections.sql:280).
 - **Removed with its person**: the lifecycle statements in `users.sql` delete every request that names
   the account (`user_id`) in the same statement that ends its connections, approved or spent as well as
   unspent, so an approval whose code is unspent cannot become a token later
@@ -327,7 +327,7 @@ connection list and the audit entries show.
 - **Cleanup.** `CleanupGrants` deletes a connection that has passed its `expires_at`, or that is more
   than one hour old and has no live (unspent, unexpired) refresh token. The hour lets a fresh
   approval's first exchange land; the refresh rule removes the connections whose app has stopped
-  refreshing (src: backend/queries/oauth_connections.sql:293).
+  refreshing (src: backend/queries/oauth_connections.sql:287).
 
 ### oauth_grants: security notes
 
@@ -405,7 +405,7 @@ seconds), `GrantTTL` (90 days), `CodeTTL` (60 seconds) and `RequestTTL` (10 minu
   deletes the connection with audit `refresh_reused` (src: backend/internal/domain/connection/tokens.go#Service.Refresh).
 - **Refresh by an ineligible owner.** A refresh whose token is spent for a disabled, deleted or service-account
   owner issues no pair and is refused (test: backend/internal/domain/connection/tokens_test.go#TestRefresh_DisabledOwnerRefused).
-- **Expiry and cleanup.** `CleanupTokens` deletes every token past `expires_at` (src: backend/queries/oauth_connections.sql:291).
+- **Expiry and cleanup.** `CleanupTokens` deletes every token past `expires_at` (src: backend/queries/oauth_connections.sql:285).
   Deleting a connection deletes its tokens through the cascade.
 - **Revocation.** Each access token is looked up by its hash on each `/mcp` request, and only while it
   is unexpired and its connection is unexpired (`LookupConnectionToken`) (src: backend/queries/oauth_connections.sql:188).
