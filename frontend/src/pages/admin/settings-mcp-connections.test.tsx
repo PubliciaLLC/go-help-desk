@@ -9,9 +9,8 @@ import type { AdminConnectionView } from '@/api/types'
 // Authentication -> AI assistant connections: the switch, the list of
 // places an app may return to, the view of every connection grouped by app with
 // "Disconnect everyone from this app", and the question asked when the switch
-// is turned off. Two of the writes here are step-up (the settings, and the
-// deletes): the API client's interceptor asks for the proof, so the page only
-// has to say what is left when it does not come.
+// is turned off. Saving the settings is step-up: the API client's
+// interceptor asks for the proof. The deletes never ask.
 
 vi.mock('@tanstack/react-router', () => ({
   useRouterState: () => ({ location: { pathname: '/admin/settings' } }),

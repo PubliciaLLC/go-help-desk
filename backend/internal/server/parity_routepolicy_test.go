@@ -778,9 +778,9 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 }
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
-// actions that make credentials" and "Settings": twenty-three routes always ask (the seventeen of
-// request policy and six more: approving a connection, the administrator's three deletes of them,
-// the clearing of an SSO binding and an account's domain exemption), three
+// actions that make credentials" and "Settings": twenty routes always ask (the seventeen of
+// request policy and three more: approving a connection, the clearing of an SSO binding and an
+// account's domain exemption), three
 // ask for some bodies, twenty-nine settings need a fresh proof) and not read from
 // routePolicy or admin.StepUpKeys(): a list read from the table it holds the table
 // to agrees with it whatever the table says (R.21, M31: a setting demoted to a
@@ -788,15 +788,12 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 var (
 	parityStepUpAlways = []string{
 		"POST /api/v1/admin/api-keys",
-		"DELETE /api/v1/admin/connections",
 		"PUT /api/v1/admin/email-templates/{name}",
 		"POST /api/v1/admin/oauth-clients",
 		"POST /api/v1/admin/oauth-clients/{id}/rotate-secret",
 		"PUT /api/v1/admin/oidc",
 		"PUT /api/v1/admin/saml",
 		"POST /api/v1/admin/users",
-		"DELETE /api/v1/admin/users/{id}/connections",
-		"DELETE /api/v1/admin/users/{id}/connections/{grantId}",
 		"DELETE /api/v1/admin/users/{id}/passkeys/{credId}",
 		"DELETE /api/v1/admin/users/{id}/sso-binding",
 		"PUT /api/v1/admin/users/{id}/domain-exemption",

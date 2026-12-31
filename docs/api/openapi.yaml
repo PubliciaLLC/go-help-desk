@@ -4482,16 +4482,14 @@ paths:
         repeated one or one that is not an id is 400 bad_request and nothing is deleted, and so is any other
         parameter (named in the message): a misspelt ?Client= or ?client_id= never reads as "every connection".
         Session only: an API key or OAuth
-        client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
-        session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
-        changed. POST /me/reauth, or signing in again, gives it a new one.
+        client is refused with 403 session_required. It never asks for a fresh proof of identity:
+        it only takes access away.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleDeleteAllConnections
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
-      x-ghd-step-up: always
       parameters:
         - name: client
           in: query
@@ -4566,15 +4564,14 @@ paths:
         holds and its tokens, in one statement, with one audit entry for the lot (entity_type user, action
         connections_revoked, connection_reason admin, the administrator as the actor); none when there was nothing to
         end. An unknown id answers 404. Session only: an API key or OAuth client is refused with 403
-        session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last proof is
-        more than 15 minutes old is refused with 403 reauth_required before anything is changed.
+        session_required. It never asks for a fresh proof of identity:
+        it only takes access away.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleDeleteUserConnections
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
-      x-ghd-step-up: always
       responses:
         '200':
           description: How many connections went.
@@ -4620,16 +4617,14 @@ paths:
         and its tokens; the app's next request is refused. The person is part of the delete: a connection that is
         somebody else's answers the same 404 as one that does not exist. Audited (entity_type oauth_grant, action
         connection_revoked, connection_reason admin, the administrator as the actor). Session only: an API key or
-        OAuth client is refused with 403 session_required. Asks for a fresh proof of identity (x-ghd-step-up: always): a
-        session whose last proof is more than 15 minutes old is refused with 403 reauth_required before anything is
-        changed.
+        OAuth client is refused with 403 session_required. It never asks for a fresh proof of identity:
+        it only takes access away.
       tags: ['Admin: MCP connections']
       x-ghd-handler: handleDeleteUserConnection
       security:
         - sessionCookie: []
       x-ghd-roles: [admin]
       x-ghd-mfa: true
-      x-ghd-step-up: always
       responses:
         '204':
           $ref: '#/components/responses/NoContent'

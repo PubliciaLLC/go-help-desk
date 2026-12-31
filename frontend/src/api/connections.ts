@@ -72,14 +72,14 @@ export async function listUserConnections(userId: string): Promise<AdminConnecti
   return res.data
 }
 
-/** Step-up. End one connection of one person. */
+/** End one connection of one person. */
 export async function disconnectUserConnection(userId: string, grantId: string): Promise<void> {
   const person = rowId('the person', userId)
   const grant = rowId('the connection', grantId)
   await api.delete(`/admin/users/${seg(person)}/connections/${seg(grant)}`)
 }
 
-/** Step-up. End every connection of one person. */
+/** End every connection of one person. */
 export async function disconnectUserConnections(userId: string): Promise<RevokedCount> {
   const person = rowId('the person', userId)
   const res = await api.delete<RevokedCount>(`/admin/users/${seg(person)}/connections`)
@@ -104,7 +104,7 @@ export async function listAllConnections(q: { client?: string; limit?: number; o
 }
 
 /**
- * Step-up. "Disconnect everyone from this app": every person's connections to
+ * "Disconnect everyone from this app": every person's connections to
  * one app. The id is checked HERE, before anything is sent, and there is no
  * way to call this without one: the server reads a missing or empty ?client=
  * as every app, which is what disconnectAllConnections is for and what this
@@ -116,7 +116,7 @@ export async function disconnectAppEverywhere(appId: string): Promise<RevokedCou
   return res.data
 }
 
-/** Step-up. Every connection there is, of every app and person. The switch-off dialog's "Yes". */
+/** Every connection there is, of every app and person. The switch-off dialog's "Yes". */
 export async function disconnectAllConnections(): Promise<RevokedCount> {
   const res = await api.delete<RevokedCount>('/admin/connections')
   return res.data
