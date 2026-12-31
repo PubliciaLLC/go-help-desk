@@ -92,9 +92,9 @@ var imageExt = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".bmp": true,
 }
 
-// compressImage decodes any supported raster image and re-encodes it as
-// whichever of JPEG (quality 85) or PNG is smaller. Returns the bytes and
-// the chosen extension (".jpg" or ".png").
+// compressImage decodes any supported raster image and re-encodes it: a JPEG as
+// JPEG (quality 85), anything else as whichever of JPEG and PNG is smaller.
+// Returns the bytes and the chosen extension (".jpg" or ".png").
 // maxImagePixels caps how large a decoded raster may be.
 //
 // The byte-size limit is not a memory limit. Compressed formats expand: a
@@ -537,13 +537,14 @@ func compressImage(data []byte, ext string) ([]byte, string, error) {
 	defer func() { <-imageWork }()
 
 	var img image.Image
+	var format string
 	var err error
 
 	switch ext {
 	case ".bmp":
 		img, err = bmp.Decode(bytes.NewReader(data))
 	default:
-		img, _, err = image.Decode(bytes.NewReader(data))
+		img, format, err = image.Decode(bytes.NewReader(data))
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("decoding image: %w", err)
@@ -551,11 +552,6 @@ func compressImage(data []byte, ext string) ([]byte, string, error) {
 	// Neither encoder writes the orientation tag, so the pixels are turned.
 	if o := jpegOrientation(data); o != 1 {
 		img = orientedImage{Image: img, orientation: o}
-	}
-
-	var pngBuf bytes.Buffer
-	if err := png.Encode(&pngBuf, img); err != nil {
-		return nil, "", fmt.Errorf("encoding PNG: %w", err)
 	}
 
 	// JPEG is only a candidate for an image with nothing transparent in it.
@@ -577,16 +573,24 @@ func compressImage(data []byte, ext string) ([]byte, string, error) {
 	if o, ok := img.(interface{ Opaque() bool }); ok {
 		opaque = o.Opaque()
 	}
-	if !opaque {
-		return pngBuf.Bytes(), ".png", nil
-	}
 
 	var jpegBuf bytes.Buffer
-	if err := jpeg.Encode(&jpegBuf, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return nil, "", fmt.Errorf("encoding JPEG: %w", err)
+	if opaque {
+		if err := jpeg.Encode(&jpegBuf, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
+			return nil, "", fmt.Errorf("encoding JPEG: %w", err)
+		}
+		// A JPEG stays a JPEG, whatever the file is named.
+		if format == "jpeg" {
+			return jpegBuf.Bytes(), ".jpg", nil
+		}
 	}
 
-	if jpegBuf.Len() <= pngBuf.Len() {
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		return nil, "", fmt.Errorf("encoding PNG: %w", err)
+	}
+
+	if opaque && jpegBuf.Len() <= pngBuf.Len() {
 		return jpegBuf.Bytes(), ".jpg", nil
 	}
 	return pngBuf.Bytes(), ".png", nil
@@ -1096,7 +1100,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		mime = "application/zip"
 
 	case imageExt[ext]:
-		// Image recompression: pick whichever of JPEG/PNG is smaller.
+		// Image recompression (compressImage says to which format).
 		compressed, newExt, err := compressImage(data, ext)
 		if err != nil {
 			Error(w, http.StatusUnprocessableEntity, "invalid_image",

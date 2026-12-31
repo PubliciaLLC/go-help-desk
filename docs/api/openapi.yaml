@@ -10054,9 +10054,10 @@ paths:
            refused with 415 invalid_file; under wrap it is stored as
            suspicious-<crc32>.zip with no password. Any other mismatch is stored
            under its own name with mismatch true.
-        7. Images (JPEG, PNG, BMP) are re-encoded as whichever of JPEG (quality 85)
-           or PNG is smaller, or as PNG when they have transparency (422
-           invalid_image if they cannot be decoded). The stored size and file differ
+        7. Images (JPEG, PNG, BMP) are re-encoded (422 invalid_image if they
+           cannot be decoded). JPEG content stays JPEG (quality 85), whatever the
+           file is named. Other images are stored as whichever of JPEG (quality 85)
+           or PNG is smaller, or as PNG when they have transparency. The stored size and file differ
            from the upload, but sha256 is the hash of the bytes as uploaded.
         A reporting user may upload only to their own ticket. A Closed ticket answers
         409 ticket_closed. A Resolved ticket past its reopen window answers 409
