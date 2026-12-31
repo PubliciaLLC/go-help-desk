@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/catalogue"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -386,5 +387,54 @@ func TestLinksFor_NotStaffGetsNone(t *testing.T) {
 		require.Empty(t, got)
 		b, _ := json.Marshal(got)
 		require.JSONEq(t, `[]`, string(b))
+	}
+}
+
+// The audit feed follows the links list: an entry about a link whose other end
+// the viewer may not open is left out whole.
+func TestAuditEntriesFor_FollowsTheLinksList(t *testing.T) {
+	here, visible, hidden := uuid.New(), uuid.New(), uuid.New()
+	// As read back from the database: the ids are text.
+	entry := func(action string, target any) audit.Entry {
+		side := map[string]any{"target_ticket_id": target, "link_type": "related_to"}
+		e := audit.Entry{ID: uuid.New(), EntityType: "ticket", EntityID: here, Action: action, After: side}
+		if action == "unlinked" {
+			e.Before, e.After = side, nil
+		}
+		return e
+	}
+	assigned := audit.Entry{ID: uuid.New(), EntityType: "ticket", EntityID: here, Action: "assigned"}
+	shownLink, shownUnlink := entry("linked", visible.String()), entry("unlinked", visible.String())
+	entries := []audit.Entry{
+		assigned, shownLink, shownUnlink,
+		entry("linked", hidden.String()), entry("unlinked", hidden.String()),
+		entry("linked", "not-an-id"), entry("linked", nil),
+		{ID: uuid.New(), EntityID: here, Action: "unlinked"},
+	}
+	asked := map[uuid.UUID]int{}
+	canView := func(id uuid.UUID) (bool, error) { asked[id]++; return id != hidden, nil }
+	scoped := viewer.Viewer{Kind: viewer.Staff, UserID: uuid.New(), Scope: viewer.Scope{Enforced: true}}
+
+	got, err := ticket.AuditEntriesFor(scoped, entries, canView)
+	require.NoError(t, err)
+	require.Equal(t, []audit.Entry{assigned, shownLink, shownUnlink}, got)
+	require.Equal(t, 1, asked[hidden], "each ticket is asked about once")
+
+	boom := errors.New("db down")
+	got, err = ticket.AuditEntriesFor(scoped, entries, func(uuid.UUID) (bool, error) { return false, boom })
+	require.ErrorIs(t, err, boom)
+	require.Nil(t, got)
+
+	got, err = ticket.AuditEntriesFor(viewerFor(user.RoleUser, allLevels), entries, canView)
+	require.NoError(t, err)
+	require.Equal(t, []audit.Entry{assigned}, got, "links are staff data")
+
+	for _, v := range []viewer.Viewer{
+		{Kind: viewer.Admin, UserID: uuid.New(), Scope: viewer.Scope{Enforced: true}},
+		{Kind: viewer.Staff, UserID: uuid.New()},
+	} {
+		got, err := ticket.AuditEntriesFor(v, entries, func(uuid.UUID) (bool, error) { return false, boom })
+		require.NoError(t, err)
+		require.Equal(t, entries, got)
 	}
 }

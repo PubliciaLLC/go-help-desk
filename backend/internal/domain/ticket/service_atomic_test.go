@@ -250,9 +250,10 @@ func TestResolveAsDuplicate_CreatesLinkAndResolvesTicket(t *testing.T) {
 	require.Equal(t, source.ID, h.store.history[0].TicketID)
 	require.Equal(t, h.resolvedStatus.ID, h.store.history[0].ToStatusID)
 
-	// Verify audit entry was created with "resolved" action
-	require.Len(t, h.auditStore.entries, 1)
-	require.Equal(t, "resolved", h.auditStore.entries[0].Action)
+	// The link and the resolution each have their audit entry
+	require.Len(t, h.auditStore.entries, 2)
+	require.Equal(t, "linked", h.auditStore.entries[0].Action)
+	require.Equal(t, "resolved", h.auditStore.entries[1].Action)
 
 	// One change, one event (#506): the link and the resolution are announced
 	// together, on the source ticket.
