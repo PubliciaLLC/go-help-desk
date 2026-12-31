@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Layout } from '@/components/Layout'
+import { QueryError } from '@/components/QueryError'
 import { Spinner } from '@/components/ui/spinner'
 import { SettingsTabs, type SettingsTab } from '@/pages/admin/settings/SettingsTabs'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
@@ -8,8 +9,9 @@ import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
  * What every settings page has around its sections (#674): the layout, the h1
  * (the sidebar label), one line of description, the tab bar when the page has
  * tabs and, when the page has a draft, the save warning. While the draft is
- * not seeded the spinner stands in for the warning and the children, so no
- * section mounts on an empty draft.
+ * not seeded the spinner stands in for the warning and the children, and when
+ * the settings could not be read the error and "Try again" do, so no section
+ * mounts on an empty draft.
  */
 export function SettingsPageShell({ title, description, tabs, draft, wide, children }: {
   title: string
@@ -36,6 +38,8 @@ export function SettingsPageShell({ title, description, tabs, draft, wide, child
 
         {draft?.isLoading ? (
           <div className="flex justify-center py-12"><Spinner /></div>
+        ) : draft?.loadError ? (
+          <QueryError query={draft.loadError} what="the settings" />
         ) : (
           <>
             {warning && (
