@@ -642,9 +642,9 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Before the body is read, so a refused file costs nothing; every attempt
-	// counts, stored or not. Asked of the caller, not of the persona: staff who
-	// reach a ticket as a copy are still staff.
-	if !v.IsStaff() && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
+	// counts, stored or not. Asked of the account's role, not of the persona or
+	// the viewer: staff who reach a ticket as a copy are still staff.
+	if a.Role == user.RoleUser && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
 		return
 	}
 
