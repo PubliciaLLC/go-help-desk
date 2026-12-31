@@ -310,7 +310,7 @@ func TestWebhookCreate_AcceptsAnInactiveCategory(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	cat, err := h.categorySvc.CreateCategory(ctx, "Legacy", 99)
+	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Legacy", "", 99)
 	require.NoError(t, err)
 	cat.Active = false
 	require.NoError(t, h.categorySvc.UpdateCategory(ctx, cat, nil))
@@ -331,7 +331,7 @@ func TestWebhookUpdate_RefusesAFilterNamingADeletedCategoryOrGroup(t *testing.T)
 	ctx := context.Background()
 	id := seedWebhook(t, h)
 
-	cat, err := h.categorySvc.CreateCategory(ctx, "Gone", 99)
+	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Gone", "", 99)
 	require.NoError(t, err)
 	require.NoError(t, h.categorySvc.DeleteCategory(ctx, cat.ID, nil))
 	grp, err := h.groupSvc.Create(ctx, "Gone", "")

@@ -94,9 +94,9 @@ func TestAdminGroups_ClientErrors(t *testing.T) {
 				map[string]any{"category_id": h.catID, "type_id": uuid.New()}
 		}, 400, "invalid_reference"},
 		{"add scope type of another category", http.MethodPost, func(t *testing.T, h *harness) (string, any) {
-			other, err := h.categorySvc.CreateCategory(context.Background(), "Other", 2)
+			other, err := h.categorySvc.CreateCategoryWithDescription(context.Background(), "Other", "", 2)
 			require.NoError(t, err)
-			tp, err := h.categorySvc.CreateType(context.Background(), other.ID, "T", 1)
+			tp, err := h.categorySvc.CreateTypeWithDescription(context.Background(), other.ID, "T", "", 1)
 			require.NoError(t, err)
 			return base + "/" + mkGroup(t, h, "G").String() + "/scopes",
 				map[string]any{"category_id": h.catID, "type_id": tp.ID}

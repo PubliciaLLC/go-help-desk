@@ -133,9 +133,9 @@ func (r fieldRules) scanBody(t *testing.T, label string, body []byte) bool {
 func everyFieldTicket(t *testing.T, h *harness) ticket.Ticket {
 	t.Helper()
 	ctx := context.Background()
-	ty, err := h.categorySvc.CreateType(ctx, h.catID, "T"+uuid.NewString()[:6], 1)
+	ty, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "T"+uuid.NewString()[:6], "", 1)
 	require.NoError(t, err)
-	it, err := h.categorySvc.CreateItem(ctx, ty.ID, "I"+uuid.NewString()[:6], 1)
+	it, err := h.categorySvc.CreateItemWithDescription(ctx, ty.ID, "I"+uuid.NewString()[:6], "", 1)
 	require.NoError(t, err)
 	grp, err := h.groupSvc.Create(ctx, "G"+uuid.NewString()[:6], "d")
 	require.NoError(t, err)

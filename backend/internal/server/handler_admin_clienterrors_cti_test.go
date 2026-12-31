@@ -22,11 +22,11 @@ const ctiBase = "/api/v1/admin/categories"
 func mkCTI(t *testing.T, h *harness) (category.Category, category.Type, category.Item) {
 	t.Helper()
 	ctx := context.Background()
-	c, err := h.categorySvc.CreateCategory(ctx, "Cat-"+uuid.NewString()[:8], 1)
+	c, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Cat-"+uuid.NewString()[:8], "", 1)
 	require.NoError(t, err)
-	tp, err := h.categorySvc.CreateType(ctx, c.ID, "Type", 1)
+	tp, err := h.categorySvc.CreateTypeWithDescription(ctx, c.ID, "Type", "", 1)
 	require.NoError(t, err)
-	it, err := h.categorySvc.CreateItem(ctx, tp.ID, "Item", 1)
+	it, err := h.categorySvc.CreateItemWithDescription(ctx, tp.ID, "Item", "", 1)
 	require.NoError(t, err)
 	return c, tp, it
 }

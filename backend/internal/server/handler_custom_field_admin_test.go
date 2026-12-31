@@ -131,9 +131,9 @@ type orderFixture struct {
 func newOrderFixture(t *testing.T, h *harness) orderFixture {
 	t.Helper()
 	ctx := context.Background()
-	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", 1)
+	typ, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Hardware", "", 1)
 	require.NoError(t, err)
-	item, err := h.categorySvc.CreateItem(ctx, typ.ID, "Laptop", 1)
+	item, err := h.categorySvc.CreateItemWithDescription(ctx, typ.ID, "Laptop", "", 1)
 	require.NoError(t, err)
 	return orderFixture{typeID: typ.ID, itemID: item.ID}
 }
@@ -283,17 +283,17 @@ func TestPlacements_PathsIdsAndTreeOrder(t *testing.T) {
 
 	// Two categories whose sort order disagrees with creation order; under the
 	// first, two types likewise, the first with two items.
-	late, err := h.categorySvc.CreateCategory(ctx, "Late", 20)
+	late, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Late", "", 20)
 	require.NoError(t, err)
-	early, err := h.categorySvc.CreateCategory(ctx, "Early", 10)
+	early, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Early", "", 10)
 	require.NoError(t, err)
-	t2, err := h.categorySvc.CreateType(ctx, early.ID, "Second type", 2)
+	t2, err := h.categorySvc.CreateTypeWithDescription(ctx, early.ID, "Second type", "", 2)
 	require.NoError(t, err)
-	t1, err := h.categorySvc.CreateType(ctx, early.ID, "First type", 1)
+	t1, err := h.categorySvc.CreateTypeWithDescription(ctx, early.ID, "First type", "", 1)
 	require.NoError(t, err)
-	i2, err := h.categorySvc.CreateItem(ctx, t1.ID, "Item B", 2)
+	i2, err := h.categorySvc.CreateItemWithDescription(ctx, t1.ID, "Item B", "", 2)
 	require.NoError(t, err)
-	i1, err := h.categorySvc.CreateItem(ctx, t1.ID, "Item A", 1)
+	i1, err := h.categorySvc.CreateItemWithDescription(ctx, t1.ID, "Item A", "", 1)
 	require.NoError(t, err)
 
 	def := h.mkField(t, "Where", customfield.FieldTypeText, nil, 1)

@@ -56,7 +56,7 @@ func TestService_Description(t *testing.T) {
 			return got.Description, err
 		},
 		"category/update": func(svc *category.Service, d string) (string, error) {
-			c, _ := svc.CreateCategory(ctx, "C", 1)
+			c, _ := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
 			c.Description = d
 			if err := svc.UpdateCategory(ctx, c, nil); err != nil {
 				return "", err
@@ -65,7 +65,7 @@ func TestService_Description(t *testing.T) {
 			return got.Description, err
 		},
 		"type/create": func(svc *category.Service, d string) (string, error) {
-			c, _ := svc.CreateCategory(ctx, "C", 1)
+			c, _ := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
 			tp, err := svc.CreateTypeWithDescription(ctx, c.ID, "T", d, 1)
 			if err != nil {
 				return "", err
@@ -74,8 +74,8 @@ func TestService_Description(t *testing.T) {
 			return got.Description, err
 		},
 		"type/update": func(svc *category.Service, d string) (string, error) {
-			c, _ := svc.CreateCategory(ctx, "C", 1)
-			tp, _ := svc.CreateType(ctx, c.ID, "T", 1)
+			c, _ := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
+			tp, _ := svc.CreateTypeWithDescription(ctx, c.ID, "T", "", 1)
 			tp.Description = d
 			if err := svc.UpdateType(ctx, tp, nil); err != nil {
 				return "", err
@@ -84,8 +84,8 @@ func TestService_Description(t *testing.T) {
 			return got.Description, err
 		},
 		"item/create": func(svc *category.Service, d string) (string, error) {
-			c, _ := svc.CreateCategory(ctx, "C", 1)
-			tp, _ := svc.CreateType(ctx, c.ID, "T", 1)
+			c, _ := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
+			tp, _ := svc.CreateTypeWithDescription(ctx, c.ID, "T", "", 1)
 			it, err := svc.CreateItemWithDescription(ctx, tp.ID, "I", d, 1)
 			if err != nil {
 				return "", err
@@ -94,9 +94,9 @@ func TestService_Description(t *testing.T) {
 			return got.Description, err
 		},
 		"item/update": func(svc *category.Service, d string) (string, error) {
-			c, _ := svc.CreateCategory(ctx, "C", 1)
-			tp, _ := svc.CreateType(ctx, c.ID, "T", 1)
-			it, _ := svc.CreateItem(ctx, tp.ID, "I", 1)
+			c, _ := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
+			tp, _ := svc.CreateTypeWithDescription(ctx, c.ID, "T", "", 1)
+			it, _ := svc.CreateItemWithDescription(ctx, tp.ID, "I", "", 1)
 			it.Description = d
 			if err := svc.UpdateItem(ctx, it, nil); err != nil {
 				return "", err
@@ -126,11 +126,11 @@ func TestService_Description(t *testing.T) {
 func TestService_CreateWithoutDescriptionIsNone(t *testing.T) {
 	ctx := context.Background()
 	svc := category.NewService(newFakeCategoryStore())
-	c, err := svc.CreateCategory(ctx, "C", 1)
+	c, err := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
 	require.NoError(t, err)
-	tp, err := svc.CreateType(ctx, c.ID, "T", 1)
+	tp, err := svc.CreateTypeWithDescription(ctx, c.ID, "T", "", 1)
 	require.NoError(t, err)
-	it, err := svc.CreateItem(ctx, tp.ID, "I", 1)
+	it, err := svc.CreateItemWithDescription(ctx, tp.ID, "I", "", 1)
 	require.NoError(t, err)
 	require.Equal(t, []string{"", "", ""}, []string{c.Description, tp.Description, it.Description})
 }

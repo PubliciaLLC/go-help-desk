@@ -17,17 +17,17 @@ func TestService_BlankNameIsErrValidation(t *testing.T) {
 	store := newFakeCategoryStore()
 	svc := category.NewService(store)
 
-	cat, err := svc.CreateCategory(ctx, "C", 1)
+	cat, err := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
 	require.NoError(t, err)
-	tp, err := svc.CreateType(ctx, cat.ID, "T", 1)
+	tp, err := svc.CreateTypeWithDescription(ctx, cat.ID, "T", "", 1)
 	require.NoError(t, err)
-	it, err := svc.CreateItem(ctx, tp.ID, "I", 1)
+	it, err := svc.CreateItemWithDescription(ctx, tp.ID, "I", "", 1)
 	require.NoError(t, err)
 
 	for name, call := range map[string]func() error{
-		"create category": func() error { _, err := svc.CreateCategory(ctx, " ", 1); return err },
-		"create type":     func() error { _, err := svc.CreateType(ctx, cat.ID, " ", 1); return err },
-		"create item":     func() error { _, err := svc.CreateItem(ctx, tp.ID, " ", 1); return err },
+		"create category": func() error { _, err := svc.CreateCategoryWithDescription(ctx, " ", "", 1); return err },
+		"create type":     func() error { _, err := svc.CreateTypeWithDescription(ctx, cat.ID, " ", "", 1); return err },
+		"create item":     func() error { _, err := svc.CreateItemWithDescription(ctx, tp.ID, " ", "", 1); return err },
 		"update category": func() error { c := cat; c.Name = " "; return svc.UpdateCategory(ctx, c, nil) },
 		"update type":     func() error { x := tp; x.Name = " "; return svc.UpdateType(ctx, x, nil) },
 		"update item":     func() error { x := it; x.Name = " "; return svc.UpdateItem(ctx, x, nil) },
@@ -45,17 +45,17 @@ func TestService_NULInANameIsErrValidation(t *testing.T) {
 	store := newFakeCategoryStore()
 	svc := category.NewService(store)
 
-	cat, err := svc.CreateCategory(ctx, "C", 1)
+	cat, err := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
 	require.NoError(t, err)
-	tp, err := svc.CreateType(ctx, cat.ID, "T", 1)
+	tp, err := svc.CreateTypeWithDescription(ctx, cat.ID, "T", "", 1)
 	require.NoError(t, err)
-	it, err := svc.CreateItem(ctx, tp.ID, "I", 1)
+	it, err := svc.CreateItemWithDescription(ctx, tp.ID, "I", "", 1)
 	require.NoError(t, err)
 
 	for name, call := range map[string]func() error{
-		"create category": func() error { _, err := svc.CreateCategory(ctx, "a\x00b", 1); return err },
-		"create type":     func() error { _, err := svc.CreateType(ctx, cat.ID, "a\x00b", 1); return err },
-		"create item":     func() error { _, err := svc.CreateItem(ctx, tp.ID, "a\x00b", 1); return err },
+		"create category": func() error { _, err := svc.CreateCategoryWithDescription(ctx, "a\x00b", "", 1); return err },
+		"create type":     func() error { _, err := svc.CreateTypeWithDescription(ctx, cat.ID, "a\x00b", "", 1); return err },
+		"create item":     func() error { _, err := svc.CreateItemWithDescription(ctx, tp.ID, "a\x00b", "", 1); return err },
 		"update category": func() error { c := cat; c.Name = "a\x00b"; return svc.UpdateCategory(ctx, c, nil) },
 		"update type":     func() error { x := tp; x.Name = "a\x00b"; return svc.UpdateType(ctx, x, nil) },
 		"update item":     func() error { x := it; x.Name = "a\x00b"; return svc.UpdateItem(ctx, x, nil) },
@@ -71,16 +71,16 @@ func TestService_NULInANameIsErrValidation(t *testing.T) {
 // sortOrderCalls is the six calls that take a sort order, each given n.
 func sortOrderCalls(ctx context.Context, t *testing.T, svc *category.Service, n int) map[string]func() error {
 	t.Helper()
-	cat, err := svc.CreateCategory(ctx, "C", 1)
+	cat, err := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
 	require.NoError(t, err)
-	tp, err := svc.CreateType(ctx, cat.ID, "T", 1)
+	tp, err := svc.CreateTypeWithDescription(ctx, cat.ID, "T", "", 1)
 	require.NoError(t, err)
-	it, err := svc.CreateItem(ctx, tp.ID, "I", 1)
+	it, err := svc.CreateItemWithDescription(ctx, tp.ID, "I", "", 1)
 	require.NoError(t, err)
 	return map[string]func() error{
-		"create category": func() error { _, err := svc.CreateCategory(ctx, "N", n); return err },
-		"create type":     func() error { _, err := svc.CreateType(ctx, cat.ID, "N", n); return err },
-		"create item":     func() error { _, err := svc.CreateItem(ctx, tp.ID, "N", n); return err },
+		"create category": func() error { _, err := svc.CreateCategoryWithDescription(ctx, "N", "", n); return err },
+		"create type":     func() error { _, err := svc.CreateTypeWithDescription(ctx, cat.ID, "N", "", n); return err },
+		"create item":     func() error { _, err := svc.CreateItemWithDescription(ctx, tp.ID, "N", "", n); return err },
 		"update category": func() error { c := cat; c.SortOrder = n; return svc.UpdateCategory(ctx, c, nil) },
 		"update type":     func() error { x := tp; x.SortOrder = n; return svc.UpdateType(ctx, x, nil) },
 		"update item":     func() error { x := it; x.SortOrder = n; return svc.UpdateItem(ctx, x, nil) },

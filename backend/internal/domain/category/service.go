@@ -63,10 +63,6 @@ type Service struct{ store Store }
 // NewService returns a Service backed by the given Store.
 func NewService(store Store) *Service { return &Service{store: store} }
 
-func (s *Service) CreateCategory(ctx context.Context, name string, sortOrder int) (Category, error) {
-	return s.CreateCategoryWithDescription(ctx, name, "", sortOrder)
-}
-
 // CreateCategoryWithDescription is CreateCategory with the optional description
 // (see Description). It is a method of its own, not a new parameter, so the
 // callers that have no description (setup, most tests) stay as they are.
@@ -121,10 +117,6 @@ func (s *Service) GetCategory(ctx context.Context, id uuid.UUID) (Category, erro
 
 func (s *Service) ListCategories(ctx context.Context, activeOnly bool) ([]Category, error) {
 	return s.store.ListCategories(ctx, activeOnly)
-}
-
-func (s *Service) CreateType(ctx context.Context, categoryID uuid.UUID, name string, sortOrder int) (Type, error) {
-	return s.CreateTypeWithDescription(ctx, categoryID, name, "", sortOrder)
 }
 
 // CreateTypeWithDescription is CreateType with the optional description.
@@ -184,10 +176,6 @@ func (s *Service) GetType(ctx context.Context, id uuid.UUID) (Type, error) {
 
 func (s *Service) ListTypes(ctx context.Context, categoryID uuid.UUID, activeOnly bool) ([]Type, error) {
 	return s.store.ListTypes(ctx, categoryID, activeOnly)
-}
-
-func (s *Service) CreateItem(ctx context.Context, typeID uuid.UUID, name string, sortOrder int) (Item, error) {
-	return s.CreateItemWithDescription(ctx, typeID, name, "", sortOrder)
 }
 
 // CreateItemWithDescription is CreateItem with the optional description.

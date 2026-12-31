@@ -29,15 +29,15 @@ type ctiTree struct {
 func (h *harness) makeCTITree(t *testing.T) ctiTree {
 	t.Helper()
 	ctx := context.Background()
-	cat2, err := h.categorySvc.CreateCategory(ctx, "Facilities", 2)
+	cat2, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Facilities", "", 2)
 	require.NoError(t, err)
-	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Laptop", 1)
+	typ, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Laptop", "", 1)
 	require.NoError(t, err)
-	typOther, err := h.categorySvc.CreateType(ctx, cat2.ID, "Door", 1)
+	typOther, err := h.categorySvc.CreateTypeWithDescription(ctx, cat2.ID, "Door", "", 1)
 	require.NoError(t, err)
-	item, err := h.categorySvc.CreateItem(ctx, typ.ID, "Battery", 1)
+	item, err := h.categorySvc.CreateItemWithDescription(ctx, typ.ID, "Battery", "", 1)
 	require.NoError(t, err)
-	itemOther, err := h.categorySvc.CreateItem(ctx, typOther.ID, "Lock", 1)
+	itemOther, err := h.categorySvc.CreateItemWithDescription(ctx, typOther.ID, "Lock", "", 1)
 	require.NoError(t, err)
 	return ctiTree{cat2.ID, typ.ID, typOther.ID, item.ID, itemOther.ID}
 }

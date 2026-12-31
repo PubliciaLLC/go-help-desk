@@ -25,11 +25,11 @@ func TestMCP_ListTickets_AgreesWithRESTOnTypeItemStatusTimeAndReplies(t *testing
 	defer cleanup()
 	ctx := context.Background()
 
-	typeA, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", 1)
+	typeA, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Hardware", "", 1)
 	require.NoError(t, err)
-	itemA, err := h.categorySvc.CreateItem(ctx, typeA.ID, "Printer", 1)
+	itemA, err := h.categorySvc.CreateItemWithDescription(ctx, typeA.ID, "Printer", "", 1)
 	require.NoError(t, err)
-	typeB, err := h.categorySvc.CreateType(ctx, h.catID, "Network", 2)
+	typeB, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Network", "", 2)
 	require.NoError(t, err)
 
 	file := func(subject string, typeID, itemID *uuid.UUID) string {

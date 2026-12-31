@@ -14,11 +14,11 @@ import (
 func TestService_UpdateTrimsTheName(t *testing.T) {
 	ctx := context.Background()
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategory(ctx, "C", 1)
+	cat, err := svc.CreateCategoryWithDescription(ctx, "C", "", 1)
 	require.NoError(t, err)
-	tp, err := svc.CreateType(ctx, cat.ID, "T", 1)
+	tp, err := svc.CreateTypeWithDescription(ctx, cat.ID, "T", "", 1)
 	require.NoError(t, err)
-	it, err := svc.CreateItem(ctx, tp.ID, "I", 1)
+	it, err := svc.CreateItemWithDescription(ctx, tp.ID, "I", "", 1)
 	require.NoError(t, err)
 
 	cat.Name, tp.Name, it.Name = "  Cat  ", "  Type ", " Item"

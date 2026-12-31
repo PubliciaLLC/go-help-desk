@@ -34,7 +34,7 @@ func TestCategoryStore_DescriptionRoundTrip(t *testing.T) {
 	it, err := svc.CreateItemWithDescription(ctx, tp.ID, "Dock", long, 1)
 	require.NoError(t, err)
 	// And one of each with no description, to show the default is "".
-	bare, err := svc.CreateCategory(ctx, "Bare", 2)
+	bare, err := svc.CreateCategoryWithDescription(ctx, "Bare", "", 2)
 	require.NoError(t, err)
 
 	gotCat, err := svc.GetCategory(ctx, cat.ID)
