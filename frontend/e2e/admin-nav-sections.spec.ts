@@ -364,6 +364,25 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('dialog')).toBeHidden()
   })
 
+  // "/" redirects to the dashboard. After any redirect the router no longer emits
+  // onBeforeNavigate, so whatever closes the drawer must not depend on it.
+  test('after a redirect, Back still closes the drawer', async ({ page }) => {
+    await mockAdminApi(page, { short: true })
+    await page.goto('/')
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await page.getByRole('button', { name: 'Open navigation menu' }).click()
+    const drawer = page.getByRole('dialog')
+    await drawer.getByRole('button', { name: 'Admin', exact: true }).click()
+    await drawer.getByRole('link', { name: 'Integrations', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'API Keys', exact: true, level: 1 })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Open navigation menu' }).click()
+    await expect(drawer).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await expect(drawer).toBeHidden()
+  })
+
   test('a System link in the drawer is 24px or taller, and choosing it closes the drawer', async ({ page }) => {
     await mockAdminApi(page, { short: true })
     await page.goto('/dashboard')

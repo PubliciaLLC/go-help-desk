@@ -533,8 +533,9 @@ export const router = createRouter({
 
 // A navigation closes the phone drawer (the Back button, a redirect). At its
 // start, not when the new page appears: a drawer opened while that page is
-// still loading was opened on purpose and stays.
-router.subscribe('onBeforeNavigate', ({ pathChanged }) => {
+// still loading was opened on purpose and stays. Not onBeforeNavigate: router-core
+// stops emitting it once any redirect has happened.
+router.subscribe('onBeforeLoad', ({ pathChanged }) => {
   if (pathChanged) useDrawerStore.getState().setOpen(false)
 })
 
