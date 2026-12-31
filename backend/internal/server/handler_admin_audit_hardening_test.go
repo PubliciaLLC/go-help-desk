@@ -354,7 +354,7 @@ func TestAudit_RequesterNameMasking(t *testing.T) {
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyStaffCanViewTicketChangeHistory, true))
 
 	res := h.doAsUser(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject": "Student 4471 IEP", "category_id": h.catID.String(), "priority": "low",
+		"subject": "Student 4471 IEP", "description": "d", "category_id": h.catID.String(), "priority": "low",
 	})
 	var created struct {
 		ID string `json:"id"`

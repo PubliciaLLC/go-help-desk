@@ -149,7 +149,7 @@ func TestAdminAudit_AdministratorsSeeEveryEntityAndAreNeverScoped(t *testing.T) 
 	ctx := context.Background()
 
 	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject": "not the staff user's business", "category_id": h.catID.String(), "priority": "low",
+		"subject": "not the staff user's business", "description": "d", "category_id": h.catID.String(), "priority": "low",
 	})
 	var created struct {
 		ID string `json:"id"`

@@ -139,6 +139,7 @@ export function GuestTicketPage() {
     e.preventDefault()
     setError('')
     if (!subject.trim()) { setError('Subject is required'); return }
+    if (!description.trim()) { setError('Description is required'); return }
     if (!categoryId) { setError('Category is required'); return }
     if (!name.trim()) { setError('Name is required'); return }
     if (!email.trim()) { setError('Email is required'); return }
@@ -293,7 +294,7 @@ export function GuestTicketPage() {
               </div>
 
               <div className="space-y-1">
-                <Label id="description-label">Description</Label>
+                <Label id="description-label">Description *</Label>
                 <MarkdownEditor
                   value={description}
                   onChange={setDescription}

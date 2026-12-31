@@ -162,7 +162,7 @@ func TestToolsList_ACallToAToolNotListedIsStillRefused(t *testing.T) {
 		require.NotContains(t, listedTools(t, v), "create_ticket")
 		d := &doorSpy{}
 		res := rpc(t, New(nil, d, nil), ctxFor(v), "tools/call", map[string]any{
-			"name": "create_ticket", "arguments": map[string]any{"subject": "x", "category_id": uuid.NewString()}})
+			"name": "create_ticket", "arguments": map[string]any{"subject": "x", "description": "d", "category_id": uuid.NewString()}})
 		require.Equal(t, true, res["isError"])
 		require.Equal(t, "this credential does not carry the tickets:write scope", firstText(t, res))
 		require.Zero(t, d.created)

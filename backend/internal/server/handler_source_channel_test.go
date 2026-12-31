@@ -283,7 +283,7 @@ func TestSourceChannel_StaffSeeItRequestersAndGuestsDoNot(t *testing.T) {
 	ctx := context.Background()
 	mine, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
 		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelAPI,
-		Subject: "Mine", CategoryID: h.catID, ReporterUserID: &h.userID,
+		Subject: "Mine", Description: "d", CategoryID: h.catID, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	gtk, token := seedGuestTicket(t, h)

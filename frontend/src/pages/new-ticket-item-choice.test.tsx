@@ -1,11 +1,17 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { useAuthStore } from '@/store/auth'
 import * as ticketsApi from '@/api/tickets'
 import * as authApi from '@/api/auth'
 import type { User } from '@/api/types'
+
+vi.mock('@/components/editor/MarkdownEditor', () => ({
+  MarkdownEditor: (p: { value: string; onChange: (v: string) => void }) => (
+    <textarea aria-label="Description text" value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+  ),
+}))
 
 // #711: a requester gets an Item selector under Type only while the setting is
 // on, which /me reports as can_choose_item. Staff always have one. Everything
@@ -78,6 +84,7 @@ function region(): HTMLElement {
 
 async function fillAndSubmit(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/subject/i), 'Dock dead')
+  fireEvent.change(screen.getByLabelText('Description text'), { target: { value: 'It stopped.' } })
   await user.click(screen.getByRole('button', { name: /submit|create/i }))
 }
 

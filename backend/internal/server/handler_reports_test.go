@@ -466,7 +466,7 @@ func TestKPI_FiltersAreEchoedAndApplied(t *testing.T) {
 	for _, p := range []ticket.Priority{ticket.PriorityCritical, ticket.PriorityLow} {
 		_, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
 			DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			Subject: "p " + string(p), CategoryID: h.catID, Priority: p, ReporterUserID: &h.userID,
+			Subject: "p " + string(p), Description: "d", CategoryID: h.catID, Priority: p, ReporterUserID: &h.userID,
 		})
 		require.NoError(t, err)
 	}
@@ -517,7 +517,7 @@ func TestKPI_SLAFiguresAreComputedWhileTrackingIsOff(t *testing.T) {
 	enableSLAWithShortPolicy(t, h)
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{
 		DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "tracked", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "tracked", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	_, err = h.ticketSvc.Resolve(ctx, tk.ID, "done", ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff})

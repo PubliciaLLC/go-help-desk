@@ -39,7 +39,7 @@ func TestCreate_AnnouncesTheStoredTicketNotTheRequestedOne(t *testing.T) {
 	}
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:    "Printer broken",
+		Subject: "Printer broken", Description: "d",
 		GuestEmail: &requested,
 		GuestName:  "Ada",
 	})
@@ -64,7 +64,7 @@ func TestCreate_ReadFailureAfterCommitSendsNoEmail(t *testing.T) {
 	h.store.errGetByID = errNotFound
 
 	tk, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:    "Printer broken",
+		Subject: "Printer broken", Description: "d",
 		GuestEmail: &guest,
 		GuestName:  "Ada",
 	})
@@ -119,7 +119,7 @@ func TestCreate_RefusesAGuestAddressThatIsNotOne(t *testing.T) {
 			h := newHarness(t)
 			email := tc.email
 			_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-				Subject:    "Printer broken",
+				Subject: "Printer broken", Description: "d",
 				GuestEmail: &email,
 				GuestName:  "Ada",
 			})
@@ -134,7 +134,7 @@ func TestCreate_StoresTheNormalisedGuestAddress(t *testing.T) {
 	h := newHarness(t)
 	email := "  Ada@Example.COM  "
 	tk, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:    "Printer broken",
+		Subject: "Printer broken", Description: "d",
 		GuestEmail: &email,
 		GuestName:  "Ada",
 	})

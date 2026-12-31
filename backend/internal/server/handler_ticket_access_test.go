@@ -50,7 +50,7 @@ func scopedStaffWithOwn(t *testing.T, h *harness) (own, foreign ticket.Ticket) {
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketScopeEnforced, true))
 	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Mine", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	_, err = h.ticketSvc.Assign(ctx, own.ID, &h.staffID, nil, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin})
@@ -125,7 +125,7 @@ func TestListReplies_HidesInternalNotesFromTheReporter(t *testing.T) {
 	ctx := context.Background()
 
 	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "My laptop will not boot", CategoryID: h.catID,
+		Subject: "My laptop will not boot", Description: "d", CategoryID: h.catID,
 		Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
@@ -214,7 +214,7 @@ func TestTicketNotFound_BodyMatchesAGenuinelyMissingTicket(t *testing.T) {
 
 	t.Run("link target_id", func(t *testing.T) {
 		own, err := h.ticketSvc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+			Subject: "Mine", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 		})
 		require.NoError(t, err)
 		base := "/api/v1/tickets/" + own.ID.String() + "/links"
@@ -318,11 +318,11 @@ func TestAddLink_ReturnsInvalidLinkTypeWith400(t *testing.T) {
 	ctx := context.Background()
 
 	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Mine", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	target, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Target", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Target", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 
@@ -354,7 +354,7 @@ func TestAddLink_SelfLinkReturns400(t *testing.T) {
 	ctx := context.Background()
 
 	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Mine", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	base := "/api/v1/tickets/" + own.ID.String() + "/links"
@@ -408,11 +408,11 @@ func TestRemoveLink_InvalidLinkTypeReturns400(t *testing.T) {
 	ctx := context.Background()
 
 	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Mine", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	target, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Target", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Target", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 
@@ -444,11 +444,11 @@ func TestAddLink_ReturnsDuplicateLinkWith409(t *testing.T) {
 	ctx := context.Background()
 
 	own, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Mine", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Mine", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	target, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Target", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Target", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 
@@ -491,7 +491,7 @@ func TestTicketSubtree_RefusesStaffOutsideTheirScope(t *testing.T) {
 	// Reported by the admin, unassigned, in a category the staff user's groups
 	// do not cover — so it is outside their scope entirely.
 	outOfScope, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Finance escalation", CategoryID: h.catID,
+		Subject: "Finance escalation", Description: "d", CategoryID: h.catID,
 		Priority: ticket.PriorityHigh, ReporterUserID: &h.adminID,
 	})
 	require.NoError(t, err)

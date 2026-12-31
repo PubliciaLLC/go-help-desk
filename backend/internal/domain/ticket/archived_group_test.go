@@ -72,7 +72,7 @@ func TestCreate_RoutingSkipsAnArchivedCandidate(t *testing.T) {
 	h.store.archivedGroups = map[uuid.UUID]bool{archived: true}
 
 	tk, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "s", CategoryID: uuid.New(), ReporterUserID: ptr(uuid.New()),
+		Subject: "s", Description: "d", CategoryID: uuid.New(), ReporterUserID: ptr(uuid.New()),
 		AutoAssign: []ticket.Assignment{{GroupID: &archived}, {UserID: &colleague}},
 	})
 	require.NoError(t, err)

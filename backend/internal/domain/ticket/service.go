@@ -666,7 +666,10 @@ func checkCreateText(in CreateInput) error {
 // checkCreateInput is every check of a create's own fields that needs no store
 // and does not depend on who the ticket is for. An empty priority is allowed:
 // create gives it the default.
-func checkCreateInput(in CreateInput) error {
+//
+// A follow-up may have no description: it copies its original's, which may be
+// from before 1.3.0, when one was not required.
+func checkCreateInput(in CreateInput, followUp bool) error {
 	if err := checkCreateText(in); err != nil {
 		return err
 	}
@@ -681,6 +684,9 @@ func checkCreateInput(in CreateInput) error {
 	}
 	if len(in.Subject) > MaxSubjectLength {
 		return fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
+	}
+	if !followUp && strings.TrimSpace(in.Description) == "" {
+		return fmt.Errorf("description is required: %w", ErrValidation)
 	}
 	if len(in.Description) > MaxDescriptionLength {
 		return fmt.Errorf("description must be at most %d bytes: %w", MaxDescriptionLength, ErrValidation)
@@ -715,7 +721,7 @@ func checkPhoneHasFiler(in CreateInput) error {
 // does not affect, a bad category would tell the caller which addresses have
 // accounts, for free (#290, "no enumeration surface").
 func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
-	if err := checkCreateInput(in); err != nil {
+	if err := checkCreateInput(in, false); err != nil {
 		return err
 	}
 	return s.validateClassification(ctx, in, nil)
@@ -826,7 +832,7 @@ func (s *Service) doorPick(ctx context.Context, in CreateInput) error {
 // create (Create passes them), the member of staff for a follow-up. followUpOf
 // is the closed ticket a follow-up continues, or nil.
 func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, followUpOf *Ticket) (Ticket, error) {
-	if err := checkCreateInput(in); err != nil {
+	if err := checkCreateInput(in, followUpOf != nil); err != nil {
 		return Ticket{}, err
 	}
 	if err := checkPhoneHasFiler(in); err != nil {

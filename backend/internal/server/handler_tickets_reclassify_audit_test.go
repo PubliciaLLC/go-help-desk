@@ -25,7 +25,7 @@ func TestUpdateTicket_Reclassify_IsAuditedHTTP(t *testing.T) {
 	other, err := h.categorySvc.CreateCategory(ctx, "Reclassify target", 91)
 	require.NoError(t, err)
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
+		Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	path := "/api/v1/tickets/" + tk.ID.String()
@@ -95,7 +95,7 @@ func TestUpdateTicket_Reclassify_RefusedOnResolvedAndClosedHTTP(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-				Subject: "Done", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
+				Subject: "Done", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
 			})
 			require.NoError(t, err)
 			require.NoError(t, finish(tk.ID))
@@ -147,7 +147,7 @@ func TestUpdateTicket_Reclassify_RefusedOnResolvedAndClosedHTTP(t *testing.T) {
 
 	t.Run("an open ticket in another open status is still reclassified", func(t *testing.T) {
 		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			Subject: "Working", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
+			Subject: "Working", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
 		})
 		require.NoError(t, err)
 		inProgress, err := h.ticketStore.GetStatusByName(ctx, "In Progress")

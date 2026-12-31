@@ -133,7 +133,7 @@ func TestCreate_CopyNoticeNamesAGuestRequesterAsAGuest(t *testing.T) {
 				g := guest
 				return env.h.svc.Create(context.Background(), ticket.CreateInput{
 					DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-					Subject: "Printer broken", CategoryID: uuid.New(),
+					Subject: "Printer broken", Description: "d", CategoryID: uuid.New(),
 					GuestEmail: &g, GuestName: "Walk In",
 					FiledBy: &filer, CCStaff: true, CCs: []string{copyAddr},
 				})

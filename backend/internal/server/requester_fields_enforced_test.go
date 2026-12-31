@@ -161,7 +161,7 @@ func TestRequesterResponses_NoRouteLeaksAFieldOutsideTheAllowedList(t *testing.T
 	ctx := context.Background()
 	tk := everyFieldTicket(t, h)
 	other, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Linked", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Linked", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
@@ -347,7 +347,7 @@ func TestRequesterResponses_MCP(t *testing.T) {
 	args := map[string]map[string]any{
 		"get_ticket":           {"id": id},
 		"list_tickets":         {},
-		"create_ticket":        {"subject": "x", "category_id": h.catID.String()},
+		"create_ticket":        {"subject": "x", "description": "d", "category_id": h.catID.String()},
 		"assign_ticket":        {"ticket_id": id, "assignee_user_id": uuid.NewString()},
 		"update_ticket_status": {"ticket_id": id, "status_id": uuid.NewString()},
 		"create_follow_up":     {"ticket_id": id}, // the open ticket: refused. Each transport below swaps in a closed one.

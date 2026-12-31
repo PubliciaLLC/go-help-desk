@@ -72,7 +72,7 @@ func TestCreate_RetryDoesNotKeepTheRoutingOfTheRolledBackAttempt(t *testing.T) {
 	svc := h.rerunService(t, func() { h.store.notPeople = map[uuid.UUID]bool{colleague: true} })
 
 	got, err := svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "Routed",
+		Subject: "Routed", Description: "d",
 		ReporterUserID: &reporter,
 		AutoAssign:     []ticket.Assignment{{UserID: &colleague}},
 	})
