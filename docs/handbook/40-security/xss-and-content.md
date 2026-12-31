@@ -223,7 +223,7 @@ tools in general ([[mcp-server]]); webhook formats in full ([[webhooks]]).
 
 18. Every MCP tool answer that is not a refusal passes through one rewriter that wraps
     every JSON string as `{"untrusted_text": "..."}` where it stands, except at a
-    structural key whose value passes that key's rule: `id` and `*_id` only as a UUID,
+    structural key whose value passes that key's rule: `id` and `*_id` only as a UUID in its 36-character form,
     `*_at` only as an RFC 3339 time, and the 18 listed keys (`tracking_number`,
     `priority`, `link_type`, `kind`, `level`, `scope_type`, `field_type`, `body_format`,
     `description_format`, `source_channel`, `mime_type`, `detected_mime`, `sha256`,
