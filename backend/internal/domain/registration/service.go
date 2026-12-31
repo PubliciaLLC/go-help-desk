@@ -115,14 +115,8 @@ func (s *Service) Register(ctx context.Context, email string, allowedDomains []s
 		return fmt.Errorf("%w: %s", ErrInvalidEmail, err)
 	}
 
-	// An empty list leaves it to the open-registration setting; otherwise the
-	// list decides, judged the way every other sign-up path judges it.
-	if len(allowedDomains) == 0 {
-		if !openReg {
-			return ErrOpenRegistrationRequired
-		}
-	} else if !user.IsEmailDomainAllowed(email, allowedDomains) {
-		return ErrDomainNotAllowed
+	if err := CheckDomain(email, allowedDomains, openReg); err != nil {
+		return err
 	}
 
 	// Before the row is written, because writing it ends the link already
@@ -324,4 +318,20 @@ func (s *Service) find(ctx context.Context, token string) (PendingRegistration, 
 		return s.store.GetByToken(ctx, id)
 	}
 	return s.store.GetByTokenHash(ctx, auth.HashToken(strings.ToLower(token)))
+}
+
+// CheckDomain is the signup domain rule: nil, ErrDomainNotAllowed, or
+// ErrOpenRegistrationRequired. The signup request and both halves of the mailed
+// link ask it, so a link follows the list as it is when the link is used.
+func CheckDomain(email string, allowed []string, openReg bool) error {
+	// An empty list leaves it to the open-registration setting; otherwise the
+	// list decides, judged the way every other sign-up path judges it.
+	if len(allowed) == 0 {
+		if !openReg {
+			return ErrOpenRegistrationRequired
+		}
+	} else if !user.IsEmailDomainAllowed(email, allowed) {
+		return ErrDomainNotAllowed
+	}
+	return nil
 }
