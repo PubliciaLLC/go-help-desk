@@ -48,7 +48,7 @@ func (s *Service) Search(ctx context.Context, prefix string) ([]Tag, error) {
 	if p == "" {
 		return s.store.ListActive(ctx)
 	}
-	return s.store.Search(ctx, p+"%")
+	return s.store.Search(ctx, p)
 }
 
 // Resolve looks up a tag by name (case-insensitive). It creates the tag only
