@@ -7061,6 +7061,10 @@ paths:
           an unfollowed entry written by a reassignment has the reassigning actor
           as its actor and carries the assignee whose follow ended in
           before.assignee_user_id (named in names).
+        - linked and unlinked entries (a ticket link made or removed) carry
+          target_ticket_id and link_type in the diff. An entry whose other ticket
+          the caller may not open is left out, and a follow-up's created entry
+          leaves out follow_up_of when the caller may not open the original.
         The id is a UUID or a tracking number.
         A ticket the caller may not see answers 404 not_found, the same answer as a
         ticket that does not exist, and never 403, so tracking numbers cannot be
@@ -8032,8 +8036,8 @@ paths:
         otherwise the answer is 404 not_found with the target's id in the message.
         A link that does not exist still answers 204 and announces nothing. A link
         that is removed raises ticket.unlinked on this ticket, in the same transaction,
-        with target_id and link_type; no email is sent and no audit entry is written
-        (adding a link writes none either).
+        with target_id and link_type; no email is sent. An unlinked audit entry is
+        written on this ticket in the same transaction (adding a link writes linked).
         linkType must be one of related_to, parent_child, caused_by or
         duplicate_of. Both ids must be UUIDs.
         A ticket the caller may not see answers 404 not_found, the same answer as a
