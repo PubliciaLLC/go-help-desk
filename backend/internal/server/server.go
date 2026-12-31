@@ -404,6 +404,12 @@ type Server struct {
 	// 0 off), spent by authmw.ActorLimit in buildRouter and ProtectMCP.
 	actorLimiter *ratelimit.Limiter
 
+	// listTurns holds one account's browser to listsPerAccount ticket lists at
+	// once, and machineListTurns what acts for the account, over REST and MCP, to
+	// machineListsPerAccount. In memory and per process: they protect this
+	// process's database connections, and are not counts.
+	listTurns, machineListTurns *turns
+
 	// ticketLookups is what wireTicketLookups gives the ticket service. See
 	// WithTicketLookups.
 	ticketLookups TicketLookups
@@ -795,6 +801,8 @@ func New(
 	if s.tickets != nil {
 		s.wireTicketLookups()
 	}
+	s.listTurns = newTurns(listsPerAccount, listsWaiting, listWait)
+	s.machineListTurns = newTurns(machineListsPerAccount, listsWaiting, listWait)
 	s.origin = newOriginGuard(cfg.BaseURL)
 	s.buildOAuthLimiters()
 	s.router = s.buildRouter()
