@@ -53,6 +53,13 @@ describe('NewTicketPage description limit', () => {
     await waitFor(() => expect(createTicket).toHaveBeenCalledTimes(1))
   })
 
+  it('refuses a blank description and says so, without filing it', async () => {
+    const user = await fill('  \n')
+    await user.click(submit())
+    expect(await screen.findByText('Description is required')).toBeTruthy()
+    expect(createTicket).not.toHaveBeenCalled()
+  })
+
   it('refuses one byte more: button disabled, alert shown, API never called', async () => {
     const user = await fill('a'.repeat(50_001))
     expect(submit()).toHaveProperty('disabled', true)

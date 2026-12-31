@@ -57,7 +57,7 @@ func TestDoorClassification(t *testing.T) {
 	cat, typ := uuid.New(), uuid.New()
 	base := func() *pickStore { return &pickStore{cat: cat, typ: typ} }
 	in := func(door, requester bool) CreateInput {
-		return CreateInput{Subject: "s", CategoryID: cat, TypeID: &typ, Door: door, Requester: requester}
+		return CreateInput{Subject: "s", Description: "d", CategoryID: cat, TypeID: &typ, Door: door, Requester: requester}
 	}
 	boom := errors.New("boom")
 
@@ -92,7 +92,7 @@ func TestDoorClassification(t *testing.T) {
 
 		// text first, then the classification
 		{"text is judged before the classification", func(p *pickStore) { p.typeElsewhere = true },
-			CreateInput{Subject: "a\x00b", CategoryID: cat, TypeID: &typ, Door: true, Requester: true}, "subject: must not contain a NUL character: validation failed"},
+			CreateInput{Subject: "a\x00b", Description: "d", CategoryID: cat, TypeID: &typ, Door: true, Requester: true}, "subject: must not contain a NUL character: validation failed"},
 
 		{"a store failure is not a refusal", func(p *pickStore) { p.err = boom }, in(true, true), "boom"},
 	}
@@ -120,7 +120,7 @@ func TestDoorClassification(t *testing.T) {
 func TestDoorClassification_FollowUpIsExempt(t *testing.T) {
 	cat, typ := uuid.New(), uuid.New()
 	st := &pickStore{cat: cat, typ: typ, archivedCat: true, archivedType: true, typeElsewhere: true}
-	in := CreateInput{Subject: "s", CategoryID: cat, TypeID: &typ, Door: true, Requester: true}
+	in := CreateInput{Subject: "s", Description: "d", CategoryID: cat, TypeID: &typ, Door: true, Requester: true}
 
 	s := &Service{store: st}
 	require.Error(t, s.validateClassification(context.Background(), in, nil), "a new pick is refused")

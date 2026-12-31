@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
+	"image/jpeg"
 	"image/png"
 	"runtime"
 	"testing"
@@ -67,6 +69,30 @@ func TestCompressImage_AcceptsANormalImage(t *testing.T) {
 	require.NoError(t, err, "a 1920x1080 screenshot must still upload")
 	require.NotEmpty(t, out)
 	require.Contains(t, []string{".jpg", ".png"}, ext)
+}
+
+// A JPEG stays a JPEG, even when a PNG would be smaller (a picture of one
+// colour), and whatever the file is named. The same picture sent as a PNG still
+// takes the smaller of the two.
+func TestCompressImage_AJPEGStaysAJPEG(t *testing.T) {
+	flat := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	draw.Draw(flat, flat.Bounds(), image.White, image.Point{}, draw.Src)
+	var asJPEG, asPNG bytes.Buffer
+	require.NoError(t, jpeg.Encode(&asJPEG, flat, nil))
+	require.NoError(t, png.Encode(&asPNG, flat))
+
+	for _, name := range []string{".jpg", ".jpeg", ".png"} {
+		out, ext, err := compressImage(asJPEG.Bytes(), name)
+		require.NoError(t, err)
+		require.Equal(t, ".jpg", ext, "named %s", name)
+		_, format, err := image.Decode(bytes.NewReader(out))
+		require.NoError(t, err)
+		require.Equal(t, "jpeg", format)
+	}
+
+	_, ext, err := compressImage(asPNG.Bytes(), ".png")
+	require.NoError(t, err)
+	require.Equal(t, ".png", ext)
 }
 
 // A truncated or non-image body must be refused cleanly rather than panicking.

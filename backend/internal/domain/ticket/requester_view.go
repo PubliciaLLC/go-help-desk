@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
@@ -505,4 +507,62 @@ func LinksFor(v viewer.Viewer, links []TicketLink, canView func(uuid.UUID) (bool
 		}
 	}
 	return out, nil
+}
+
+// AuditEntriesFor is a ticket's audit feed as far as v may read it, when it names
+// another ticket v may not open. A link entry is left out whole, since "a link
+// was added" alone says such a ticket exists. A follow-up's "created" entry stays
+// and loses follow_up_of. LinksFor decides both, so the feed and the links list
+// cannot disagree. An id that cannot be read is treated as one v may not open.
+func AuditEntriesFor(v viewer.Viewer, entries []audit.Entry, canView func(uuid.UUID) (bool, error)) ([]audit.Entry, error) {
+	if v.Kind == viewer.Admin || (v.IsStaff() && !v.Scope.Enforced) {
+		return entries, nil // they see every ticket
+	}
+	var links []TicketLink
+	for _, e := range entries {
+		if other, ok := auditedOtherTicket(e); ok {
+			links = append(links, TicketLink{SourceTicketID: e.EntityID, TargetTicketID: other})
+		}
+	}
+	links, err := LinksFor(v, links, canView)
+	if err != nil {
+		return nil, err
+	}
+	shown := make(map[uuid.UUID]bool, len(links))
+	for _, l := range links {
+		shown[l.TargetTicketID] = true
+	}
+	out := make([]audit.Entry, 0, len(entries))
+	for _, e := range entries {
+		other, ok := auditedOtherTicket(e)
+		hidden := !ok || !shown[other]
+		switch {
+		case e.Action == AuditActionLinked || e.Action == AuditActionUnlinked:
+			if hidden {
+				continue
+			}
+		case hidden && e.After["follow_up_of"] != nil:
+			e.After = maps.Clone(e.After) // the store's map is not ours to edit
+			delete(e.After, "follow_up_of")
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// auditedOtherTicket reads the other ticket an entry names: the far end of a link
+// entry (auditLink), or the original of a follow-up.
+func auditedOtherTicket(e audit.Entry) (uuid.UUID, bool) {
+	var id any
+	switch e.Action {
+	case AuditActionLinked:
+		id = e.After["target_ticket_id"]
+	case AuditActionUnlinked:
+		id = e.Before["target_ticket_id"]
+	default:
+		id = e.After["follow_up_of"]
+	}
+	s, _ := id.(string)
+	other, err := uuid.Parse(s)
+	return other, err == nil
 }

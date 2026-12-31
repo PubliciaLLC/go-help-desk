@@ -127,8 +127,11 @@ type Worker struct {
 	// down overnight. A webhook has Redeliver, and the links in verification
 	// mail are asked for by somebody who is waiting for them.
 	EmailAttempts int
-	Backoff       func(attempt int) time.Duration
-	KeepFailed    time.Duration // failed rows are deleted after this
+	// SLAAttempts is MaxAttempts for the SLA record retry (#1054): about three
+	// hours, past a database restart or failover.
+	SLAAttempts int
+	Backoff     func(attempt int) time.Duration
+	KeepFailed  time.Duration // failed rows are deleted after this
 
 	wakeCh map[string]chan struct{} // one per channel
 }
@@ -157,6 +160,7 @@ func NewWorker(store notification.Outbox, channels map[string]notification.Dispa
 		ChannelOverrun: 40 * time.Second,
 		MaxAttempts:    8,
 		EmailAttempts:  31, // about 24 hours: see defaultBackoff
+		SLAAttempts:    10,
 		Backoff:        defaultBackoff,
 		KeepFailed:     30 * 24 * time.Hour,
 		wakeCh:         wakeCh,
@@ -282,8 +286,11 @@ func (w *Worker) runOnce(ctx context.Context, channel string) (int, error) {
 }
 
 func (w *Worker) maxAttempts(channel string) int {
-	if channel == "email" {
+	switch channel {
+	case "email":
 		return w.EmailAttempts
+	case notification.ChannelSLA:
+		return w.SLAAttempts
 	}
 	return w.MaxAttempts
 }

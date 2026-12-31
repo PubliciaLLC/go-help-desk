@@ -413,7 +413,7 @@ it.)
 Core fields (all editions):
 
 - **Subject** (required, short summary)
-- **Description** (required, full detail of the request/issue)
+- **Description** (required, full detail of the request/issue; an empty or blank one is `400 bad_request` on every way of filing. The one exception is a follow-up, which copies the closed ticket's description, and a ticket filed before 1.3.0 may have none. An existing ticket with none can still be edited, answered and resolved)
 - **Category** (required)
 - **Type** (optional, depends on Category having Types defined)
 - **Item** (optional, depends on Type having Items defined)
@@ -425,7 +425,7 @@ Core fields (all editions):
 - **Replies/thread** (staff and user messages). **Append-only by design.** A reply cannot be edited or deleted, by anyone; a correction is a new reply. Decided on #468 (2026-10-13).
 - **Linked tickets** (related, parent/child, caused-by, duplicate-of — can link to any ticket including Closed)
 - **Tracking number** (quoted in notification email, and one half of a guest link re-request). Shaped `PREFIX-YEAR-SEQUENCE`, e.g. `GHD-2026-000001`. The prefix is the `ticket_prefix` setting (**Admin → System → General → Tickets**): one to eight uppercase letters or digits, `GHD` by default, validated when saved (`400 invalid_ticket_prefix`) and applied only to tickets created afterwards, because issued numbers are already in customers' inboxes and replies and are never rewritten
-- **Resolution notes** (summary of what resolved the ticket, captured at resolution; a reopen keeps the last note, and it is replaced when the ticket is resolved again through Resolve). On the ticket page everybody who can open the ticket reads the note in a **Resolution notes** card, titled **Notes from the last resolution** while the ticket is open again; staff and admin write one with **Resolve with notes**, and **Mark Resolved** stays a single click that sends none
+- **Resolution notes** (summary of what resolved the ticket, captured at resolution; a reopen keeps the last note, and it is replaced when the ticket is resolved again through Resolve). A note is at most 50,000 bytes, the reply limit, at Resolve and at Resolve as duplicate (`400 bad_request`); a longer note already stored is left as it is. On the ticket page everybody who can open the ticket reads the note in a **Resolution notes** card, titled **Notes from the last resolution** while the ticket is open again; staff and admin write one with **Resolve with notes**, and **Mark Resolved** stays a single click that sends none
 - **Source channel** (`tickets.source_channel`, #130): how the ticket arrived, one of `web`, `api`, `mcp`, `guest`, `phone` (a CHECK constraint; `email` is reserved for inbound mail and is a migration away). **Derived by the server from the entry point, never asserted by a caller**, because a caller-chosen channel is a column no report can trust:
 
   | Entry point | Channel |
@@ -916,7 +916,8 @@ they attempt answers `403` (owner default, R0 Q1).
   `409 ticket_closed` for the requester's side signed in, and a guest's add through
   its link gets the generic guest `404`, as every guest write does (#349,
   `TestGuest_EveryWriteRouteRefusesAClosedTicketWithTheGenericNotFound`). Removing
-  still works. The public guest form (`/submit`,
+  still works. A guest adds and removes people on the guest ticket page (`/g`,
+  opened from the emailed link). The public guest form (`/submit`,
   `POST /guest/tickets`) has **no** CC field: an anonymous form that mails
   arbitrary addresses is a relay. The new-ticket form for signed-in people does
   (`cc` on `POST /tickets`, below).
@@ -1474,13 +1475,15 @@ submission and do not move to the position. Off:
 
 `GET /api/v1/tickets/{id}/audit` (#129) answers "who changed this ticket, and when" from the audit log the domain layer already writes, without database access. Shown on the ticket detail page next to the status timeline. **Staff and administrators only** (Erik, 2026-10-15: requesters and guests see the current state of the ticket and its conversation, not its history or its audit trail): the route sits behind the same role gate as tags and followers, so a requester gets `403 forbidden` on a ticket they can see, and `404` on one they cannot, as for every route under `/tickets/{id}` (`requireTicketAccess` answers first). `GET /tickets/{id}/history` is gated the same way. Guests have neither route. Public replies stay visible to requesters; internal notes stay hidden.
 
-This route only *reads* the audit log; it does not change what the domain layer writes to it. What gets written is narrower than "every mutation": `created`, `status_changed`, `assigned`, `unassigned` (an assignment cleared, or a departing user's tickets returned to the queue, #326), `resolved`, `closed`, `followed` and `unfollowed` (Ticket Followers above; withheld from staff unless `staff_can_view_follow_audit` is on, and from requesters always), `cc_added`, `cc_removed` and `cc_linked` (Ticket CC recipients above: ids and fixed values, never an address; not capped or merged on their own: they sit in the ticket's feed beside every other entry and are capped with it at 500), and `reopened` (every reopen: a requester's reply that reopens a Resolved ticket, a status change out of Resolved or Closed, and `POST /reopen`; a move out of Closed is a force-reopen allowed only by `closed_reopen_policy` (#349) and says so with `forced_reopen` and the policy in its "after"), `classified` (1.3.0: a change of category, type or item, by id, with the actor; a change of category also says what happened to the ticket's SLA, with the same `sla_outcome` and policy and record ids as `priority_changed`, see SLA Tracking → Re-matching when the category changes; the entry is written in the same transaction as the change, and a request that changes nothing writes none), `priority_changed` (#443: the "after" says why the priority changed, `manual` or `reopened`, what happened to the ticket's SLA, and the ids of the SLA policy and record in force before and after) and `sla_restarted` (#443, #464: written by a reopen that replaces an SLA record, with the id of the record it replaced and, when one starts, the new one; a reopen that starts a first clock on a ticket that had none replaced nothing and writes nothing; a staff priority change never writes it). A reply and an internal note are recorded too, as `reply_added` (a public reply) and `note_added` (an internal note). Each is written in the same transaction as the reply, by its author; a guest's has no actor. The entry carries only `reply_id` and `internal` in its "after" and never the text (`audit.Redact` allow-lists exactly those two keys). The feed shows it as a sentence such as "Erik Test added an internal note", a requester's name is masked like any other action's, and a reply by a deleted account reads "Deleted account". Replies and notes written before this existed are not backfilled. Reply and note entries are fetched on their own, with a cap of their own (like follows), so a long conversation cannot push a ticket's history off its feed. Custom-field edits on a ticket are recorded since 1.3.0, as `custom_field_changed`: one entry per field changed after creation, by whoever changed it, in the same transaction as the values, with `field_def_id`, `field_name` and `value_set` on each side and never the value itself; the feed shows "Erik changed Asset tag". Every entry also says which door it came through (`via`, and for a key or OAuth client `credential_kind`), shown as "via MCP", "via API key" or "via OAuth client" beside the actor (see MCP hardening under API).
+This route only *reads* the audit log; it does not change what the domain layer writes to it. What gets written is narrower than "every mutation": `created`, `status_changed`, `assigned`, `unassigned` (an assignment cleared, or a departing user's tickets returned to the queue, #326), `resolved`, `closed`, `linked` and `unlinked` (a ticket link made or removed, on the source ticket only, with `target_ticket_id` and `link_type`, written in the change's transaction; removing a link that is not there writes nothing), `followed` and `unfollowed` (Ticket Followers above; withheld from staff unless `staff_can_view_follow_audit` is on, and from requesters always), `cc_added`, `cc_removed` and `cc_linked` (Ticket CC recipients above: ids and fixed values, never an address; not capped or merged on their own: they sit in the ticket's feed beside every other entry and are capped with it at 500), and `reopened` (every reopen: a requester's reply that reopens a Resolved ticket, a status change out of Resolved or Closed, and `POST /reopen`; a move out of Closed is a force-reopen allowed only by `closed_reopen_policy` (#349) and says so with `forced_reopen` and the policy in its "after"), `classified` (1.3.0: a change of category, type or item, by id, with the actor; a change of category also says what happened to the ticket's SLA, with the same `sla_outcome` and policy and record ids as `priority_changed`, see SLA Tracking → Re-matching when the category changes; the entry is written in the same transaction as the change, and a request that changes nothing writes none), `priority_changed` (#443: the "after" says why the priority changed, `manual` or `reopened`, what happened to the ticket's SLA, and the ids of the SLA policy and record in force before and after) and `sla_restarted` (#443, #464: written by a reopen that replaces an SLA record, with the id of the record it replaced and, when one starts, the new one; a reopen that starts a first clock on a ticket that had none replaced nothing and writes nothing; a staff priority change never writes it). A reply and an internal note are recorded too, as `reply_added` (a public reply) and `note_added` (an internal note). Each is written in the same transaction as the reply, by its author; a guest's has no actor. The entry carries only `reply_id` and `internal` in its "after" and never the text (`audit.Redact` allow-lists exactly those two keys). The feed shows it as a sentence such as "Erik Test added an internal note", a requester's name is masked like any other action's, and a reply by a deleted account reads "Deleted account". Replies and notes written before this existed are not backfilled. Reply and note entries are fetched on their own, with a cap of their own (like follows), so a long conversation cannot push a ticket's history off its feed. Custom-field edits on a ticket are recorded since 1.3.0, as `custom_field_changed`: one entry per field changed after creation, by whoever changed it, in the same transaction as the values, with `field_def_id`, `field_name` and `value_set` on each side and never the value itself; the feed shows "Erik changed Asset tag". Every entry also says which door it came through (`via`, and for a key or OAuth client `credential_kind`), shown as "via MCP", "via API key" or "via OAuth client" beside the actor (see MCP hardening under API).
 
 `requester_changed` (#857, *Changing the requester*) is written by a change of requester, in the same transaction, with the ids of the account it was and is for and each side's `requester_kind` (`account` or `guest`), never an address or a name. Staff and administrators see it in the feed like the other ticket entries; the account names in it resolve through the requester mask, as the actor column does.
 
 (The paragraphs below about what a *reporting user* sees in this feed describe the code's response shaping, which a requester no longer reaches: the route is refused to them. They still apply to the staff and administrator views where they mention the diff.)
 
 That inherited gate is enough for the entry itself (status, priority, subject, assignee are already visible on the ticket to anyone who can view it), but not for the *actor* on `assigned`/`unassigned` entries specifically: assignment is staff/admin-only, and unlike every other action here, nothing else on the ticket discloses that actor's identity to a reporting user — the ticket's own `assignee_user_id` is a bare UUID, and `GET /api/v1/staff`, the only place that resolves one to a name, is itself staff/admin-gated. So the API withholds `actor_id`/`actor_name` on those two actions when the caller is a plain reporting user, the same way `ticket.VisibleReplies` withholds internal-note authorship from that same viewer. Every other action's actor is fine to show as-is, subject to requester-name masking below (see `StatusHistoryEntry.ChangedByName`, which already does, via `/history`).
+
+The feed also follows the links list on which other tickets it names, with the change details on or off. A `linked` or `unlinked` entry whose other ticket the viewer may not open is left out whole, and a follow-up's `created` entry leaves out `follow_up_of` when the viewer may not open the original. An id that cannot be read, or a ticket that is gone, counts as one they may not open.
 
 The field-level before/after diff is a second, independent gate on top of the feed itself: admin always sees it; staff only when `staff_can_view_ticket_change_history` (an admin setting, off by default) is on; a reporting user never sees it, regardless of that setting. What is shown is filtered by `audit.Redact`, an allow-list described under Admin-Wide Audit View below: the same rule applies to this feed. The feed itself is reached with `tickets:read` by a machine credential (it holds ticket entries only, never MFA or password resets); the admin-wide view needs `audit:read`.
 
@@ -5861,7 +5864,7 @@ administrator has turned on **Guests may attach files**, off by default, and
 within the guest per-file limit; see Guest Submission, #445), authorized the
 same way `POST /api/v1/guest/replies` is: the ticket comes from the guest
 token in the `Authorization` header, never from an id in the path, so there
-is nothing for a guest to change to reach a different ticket. Which types are accepted is an operator setting, `attachment_allowed_types` — a JSON array of lowercase extensions with the leading dot, each matching `^\.[a-z0-9]{1,16}$`. The shipped default is PDF, DOCX, XLSX, TXT, LOG, JPG, JPEG, PNG, BMP; an empty array means this instance takes no attachments at all. `.jpg` and `.jpeg` name one format, so allowing either allows both. Changing it needs a signed-in administrator — an API key cannot widen what the instance accepts. `GET /me` sends the list as `attachment_allowed_types` for every role, and the public `GET /site` sends it while guests or copy recipients may upload, so the upload control can offer what the server accepts; the upload check stays the authority. The largest file is an operator setting too, `attachment_max_mb`, 25 MB by default (a guest's maximum is the lower of that and `guest_attachment_max_mb`, 5 MB by default, #445; see Per-file size limit, below, #673). Images (JPEG, PNG, BMP) are re-encoded to whichever of JPEG (quality 85) or PNG produces a smaller file — except an image with transparency in it, which is always PNG, because JPEG has no alpha channel and "smaller" would be comparing two different pictures. File names on disk are obfuscated (UUID-based); the original file name is preserved in the database for download.
+is nothing for a guest to change to reach a different ticket. Which types are accepted is an operator setting, `attachment_allowed_types` — a JSON array of lowercase extensions with the leading dot, each matching `^\.[a-z0-9]{1,16}$`. The shipped default is PDF, DOCX, XLSX, TXT, LOG, JPG, JPEG, PNG, BMP; an empty array means this instance takes no attachments at all. `.jpg` and `.jpeg` name one format, so allowing either allows both. Changing it needs a signed-in administrator — an API key cannot widen what the instance accepts. `GET /me` sends the list as `attachment_allowed_types` for every role, and the public `GET /site` sends it while guests or copy recipients may upload, so the upload control can offer what the server accepts; the upload check stays the authority. The largest file is an operator setting too, `attachment_max_mb`, 25 MB by default (a guest's maximum is the lower of that and `guest_attachment_max_mb`, 5 MB by default, #445; see Per-file size limit, below, #673). Images are re-encoded: a JPEG as JPEG (quality 85), whatever the file is named; a PNG or BMP as whichever of JPEG (quality 85) or PNG produces a smaller file — except an image with transparency in it, which is always PNG, because JPEG has no alpha channel and "smaller" would be comparing two different pictures. File names on disk are obfuscated (UUID-based); the original file name is preserved in the database for download.
 
 Every attachment upload — authenticated or guest — is authorized the same
 way a reply is (`CanUploadAttachment` / `CanGuestUploadAttachment`, reusing
@@ -6619,7 +6622,8 @@ encoder. The upload handler takes the first of these that applies.
    not; see the paragraph on shipped extensions below — recorded either way,
    and stored under its own name.
 3. **It is an image** — `.jpg`, `.jpeg`, `.png` or `.bmp` — and neither of the
-   above. It is recompressed to whichever of JPEG (quality 85) or PNG is
+   above. It is recompressed: a JPEG stays a JPEG (quality 85), whatever the
+   file is named; anything else becomes whichever of JPEG (quality 85) or PNG is
    smaller (always PNG when it has transparency, which JPEG would lose), under the name it was uploaded with. A JPEG's EXIF orientation is
    applied to the pixels first, so a phone photo is stored upright. No metadata
    is kept.
@@ -10849,14 +10853,14 @@ may call it: ..." and says who is mailed.
 | `assign_ticket` | false | false | false | false |
 | `update_ticket_status` | false | true (an administrator can move a ticket to Closed, which is terminal) | false | false |
 
-Neither `assign_ticket` nor `update_ticket_status` is idempotent: a repeat writes a second status-history row or audit entry (see *Same status*), though it changes no state and tells nobody.
+`assign_ticket` is not idempotent: a repeat writes a second audit entry, though it changes no state and tells nobody. A repeated `update_ticket_status` records nothing (see *Same status*).
 
 **Ticket text is data, and is marked so.** Every string in a tool's answer is
 returned wrapped where it stands, `"subject": {"untrusted_text": "Printer
 broken"}`, **except** a short list of structural keys, and a structural key is
 bare **only when its value is one the server wrote or can check**. Each key has
 a value rule, in one map in `internal/mcp/untrusted.go`: `id` and every `*_id`
-only if the value parses as a UUID, `*_at` only if it is an RFC 3339 time,
+only if the value is a UUID in its 36-character form, `*_at` only if it is an RFC 3339 time,
 `reason` and `field` only if they are in their fixed vocabularies (`not_offered`
 and the custom-field reasons; `priority`, `type_id`, `item_id`, `custom_fields`,
 `notify_customer`), `color` only if it is `green`, `amber` or `red` or a hex
@@ -10882,8 +10886,8 @@ curly quotes, some CJK and fullwidth punctuation and the digit 0; U+FE03 to
 U+FE06 after Egyptian hieroglyphs. The rule goes by kind of character, not by
 Unicode's lists of sequences, so a selector nothing draws can still follow
 some characters. One function applies it
-(`wrapUntrusted`, which rewrites the marshalled answer with a byte scanner that
-keeps member order and number spelling, called from `jsonResult` and the list
+(`wrapUntrusted`, which rewrites the marshalled answer with Go's
+`encoding/json/jsontext`, keeping member order and number spelling, called from `jsonResult` and the list
 exit), and `TestMCPResultKeys_EveryStringIsWrappedOrStructural` drives every
 tool as staff and as a requester against canary text and fails for a plain
 string at a key not on the list, a value outside its rule, an unwrapped canary
@@ -11825,8 +11829,9 @@ on the existing webhook feature instead of as plugins.
 - **Delivery is queued, not done on the request**
   ([#164](https://github.com/PubliciaLLC/go-help-desk/issues/164)). A request
   that triggers a notification writes it to `notification_outbox`, one row per
-  channel that can carry the event (`email`, `webhook`, and `verification`
-  for signup and password-reset mail, below), and returns. For a change to a ticket the rows are
+  channel that can carry the event (`email`, `webhook`, `verification`
+  for signup and password-reset mail, below, and `sla`, the retry of a new
+  ticket's SLA record, SLA Tracking), and returns. For a change to a ticket the rows are
   written in the change's own transaction (Ticket Events: One Change, One
   Event). A worker in every server process
   claims due rows (`FOR UPDATE SKIP LOCKED`, so replicas never share one, with
@@ -11837,7 +11842,7 @@ on the existing webhook feature instead of as plugins.
   waiting their turn), sends, and deletes
   on success. A failed send is retried after 30 seconds, doubling to at most an
   hour: 31 attempts for the `email` channel (about 24 hours, so ticket mail
-  outlasts a relay that is down overnight), eight for webhooks (which have
+  outlasts a relay that is down overnight), ten for `sla`, eight for webhooks (which have
   Redeliver) and for signup and password-reset mail (which somebody is waiting
   for and can ask for again); then the row is marked failed, logged, and
   deleted after thirty days. One row per channel means a failing channel is
@@ -12067,10 +12072,11 @@ What happens to a change, step by step:
 2. **The transaction writes the rows.** For each merged event, one row per
    channel that can carry it: `email` (when there is a requester recipient,
    a guest link, a staff user, or the change may mean staff mail), `webhook`
-   (when any of its kinds is a webhook event name) and `verification` (signup
-   verification mail and password-reset mail, never any other event)
+   (when any of its kinds is a webhook event name), `verification` (signup
+   verification mail and password-reset mail, never any other event) and `sla`
+   (a new ticket only, due a minute later: the retry of its SLA record)
    (`notification.Carries`, `channels.go`). The channel list is
-   `email`, `webhook`, `verification` (`cmd/server/outbox_wiring.go`).
+   `email`, `webhook`, `verification`, `sla` (`cmd/server/outbox_wiring.go`).
    When Postgres aborts the transaction for a deadlock (`40P01`) or a
    serialization failure (`40001`), `InTx` runs the function again with a new
    collector, so the rolled-back attempt's events are discarded with its
@@ -12092,7 +12098,9 @@ What happens to a change, step by step:
 4. **The senders.** The `email` channel is `ChangeSplitter`, wrapped around
    `StaffMailDispatcher`, wrapped around `GuestLinkDispatcher`, wrapped around
    `EmailDispatcher` (`cmd/server/main.go`). `webhook` is `WebhookDispatcher`.
-   `verification` is `VerificationDispatcher`.
+   `verification` is `VerificationDispatcher`. `sla` sends nothing to anyone:
+   it makes a new ticket's SLA record when the write after the ticket failed
+   (SLA Tracking).
    - `ChangeSplitter` (`notify/split.go`) works out who is mailed and turns the
      change's one email row into one row for the requester's mail and one row
      for each staff member (see Staff email). Rows that carry no `Kinds` are
@@ -12106,7 +12114,7 @@ What happens to a change, step by step:
      at send time.
 5. **Settling.** A successful send deletes the row. A failure is retried after
    30 seconds, doubling to at most an hour: 31 attempts for `email` (about 24
-   hours), eight for `webhook` and `verification`. A permanent
+   hours), ten for `sla`, eight for `webhook` and `verification`. A permanent
    error (a template that will not render, or a mailbox the relay says does not
    exist), or the last failure, marks the row failed. Failed rows are kept for
    30 days.
@@ -12142,7 +12150,7 @@ raises into the transaction's collector; none dispatches after the commit.
 | `create` (REST and guest `POST` ticket, MCP `create_ticket`, `CreateFollowUp`, `CreateRequesterFollowUpKeeping`) | `ticket.created`; plus `ticket.assigned` when routing picked someone (REST create, REST follow-up and guest follow-up only; guest create, MCP `create_ticket` and MCP `create_follow_up` pass no candidates) | Recipient = guest address and the guest-link flag for a guest. For routing, the `RoutedAssignment` flag (below). |
 | same, follow-up only | `ticket.linked` **on the original ticket** (its own event: one per ticket) | `target_id` = the new ticket, `link_type` = `parent_child` |
 | `UpdateStatus` (MCP `update_ticket_status`; REST `PATCH status_id` runs the same in-transaction step inside `Update`) | the status kinds | `new_status_id`; recipient = guest (none when closing); guest-link flag unless closing |
-| `Assign` (MCP `assign_ticket`; REST `PATCH` assignee or `clear_assignee` runs the same step inside `Update`) | `ticket.assigned`, only when the assignee user or group moved. A clear of an assigned ticket is a change; a clear of an unassigned one, or assigning the person and group already held, raises nothing (ruling 16). The audit entry is still written, as for a same-status move. | |
+| `Assign` (MCP `assign_ticket`; REST `PATCH` assignee or `clear_assignee` runs the same step inside `Update`) | `ticket.assigned`, only when the assignee user or group moved. A clear of an assigned ticket is a change; a clear of an unassigned one, or assigning the person and group already held, raises nothing (ruling 16). The audit entry is still written. | |
 | `ChangePriority` (no production caller: REST `PATCH priority` runs its step inside `Update`) | `ticket.priority_changed`, only when the priority moved | |
 | `UpdateCTI` (no production caller: REST `PATCH category_id` runs its step inside `Update`) | `ticket.classified`, only when category, type or item changed. Now in a transaction, and writes a `classified` audit entry in it (1.3.0). | |
 | `Update` (REST `PATCH /tickets/{id}`, `handler_tickets.go`; it calls the in-transaction step functions of the four rows above) | whatever its steps raise, merged | see *One transaction* |
@@ -12152,7 +12160,7 @@ raises into the transaction's collector; none dispatches after the commit.
 | `close` (REST close, auto-close scheduler as the system) | the status kinds into Closed (`status_changed`, `closed`) | no recipient |
 | `Reopen` (REST `POST /reopen`) | the status kinds (`status_changed`, `reopened`), plus `priority_changed` on the first reopen, if the priority moved | recipient = guest; guest-link flag |
 | `AddLink` (REST link) | `ticket.linked` on the source ticket | `target_id`, `link_type` |
-| `RemoveLink` (REST `DELETE` link; staff and admin) | `ticket.unlinked` on the source ticket, only when a link was removed. In a transaction that locks both tickets in `AddLink`'s order (the #210 deadlock). Writes **no audit entry**, as `AddLink` writes none. | `target_id`, `link_type`. No mail. The actor is the caller, or nobody for a credential with no person behind it. |
+| `RemoveLink` (REST `DELETE` link; staff and admin) | `ticket.unlinked` on the source ticket, only when a link was removed. In a transaction that locks both tickets in `AddLink`'s order (the #210 deadlock). Writes an `unlinked` audit entry in the same transaction, as `AddLink` writes `linked`. | `target_id`, `link_type`. No mail. The actor is the caller, or nobody for a credential with no person behind it. |
 | `CreateAttachment`, `CreateGuestAttachment` (REST and guest upload) | `ticket.attachment_added`, in the transaction that writes the row, so a refused or failed upload announces nothing | `attachment_id`. **No mail** (D39): a file usually comes with a reply, which already mails. An upload plus a reply is two deliveries. |
 | `Follow`, `Unfollow` (REST `PUT` and `DELETE /follow`); `AddFollower`, `RemoveFollower` (REST `PUT` and `DELETE /followers/{userId}`, #695) | `ticket.followed` or `ticket.unfollowed`, only when it changed something, in the transaction that writes the follower row and its audit entry. **Opt-in by name.** The actor is whoever acted. | `user_id` (the person followed or unfollowed, not their name). No mail. |
 | `UnassignForUser` (an administrator deletes a user) | `ticket.assigned` per open ticket the user held, the assignee cleared, with the deleting administrator as the actor; plus `ticket.unfollowed` when the user followed it (the follow goes with the assignment). **Staff mail is suppressed.** | `user_id` only when an unfollow rides along. `Changes` has `assignee_user_id`. |
@@ -12227,7 +12235,7 @@ name as `Type`), plus the signature. `*` does not include `ticket.followed` and
 | Resolve button | `resolved`, `status_changed` | 1 |
 | Close (button, scheduler, or `PATCH` to Closed) | `closed`, `status_changed` | 1 |
 | `PATCH` or assign that repeats the current assignee and group, or clears an unassigned ticket | nothing (the audit entry is still written) | 0 |
-| `PATCH` that repeats the ticket's current status | nothing about status (see *Same status*) | 0, or 1 for the other kinds in the request |
+| `PATCH` that repeats the ticket's current status | nothing about status, and nothing is recorded (see *Same status*) | 0, or 1 for the other kinds in the request |
 | Resolve button on an already-Resolved ticket, new notes | `resolved` only | 1 |
 | `PATCH` priority only | `priority_changed` | 1 |
 | `PATCH` category only | `classified` | 1 |
@@ -12294,6 +12302,9 @@ buttons, `PATCH`, MCP, a requester's reply and the scheduler.
 
 **Same status.** A move to the status the ticket already has is not a move: it
 carries no status kind and no `status_id` change (Erik's ruling 13, below).
+It also records nothing: no status-history row, no audit entry, and the ticket
+row is not written (decided 2026-12-31). A missing SLA resolution on a finished
+ticket is still filled in.
 Resolving an already-Resolved ticket with the Resolve button and new notes is
 the one exception, because that is a resolution; it carries `ticket.resolved`
 only (`resolveInTx`). Any other door repeating Resolved announces nothing about
@@ -12832,7 +12843,8 @@ comments on #506):
     re-resolve of an already-Resolved ticket carries `resolved` only, and only
     the Resolve button with notes sends it. A `PATCH` that sends the same status
     plus an assignee carries `assigned` only. 1.2.x announced `status_changed`
-    here, so the upgrade notes say so.
+    here, so the upgrade notes say so. Since 2026-12-31 such a change records
+    nothing either (see *Same status*).
 
 **Ruled by Erik, 2026-10-16.** Recorded on #506.
 
@@ -12847,8 +12859,7 @@ comments on #506):
     same assignee, or a clear on a ticket that is already unassigned. It changes
     1.2.x behaviour, so it is in the upgrade notes. (Two details are **build
     decisions**, not rulings of Erik's: that "same" means the same user and the
-    same group, and that the audit entry is still written, as for a same-status
-    move.)
+    same group, and that the audit entry is still written.)
 17. **An auto-routing assignment names nobody as the actor.** A hook told
     `ticket.assigned` gets `ActorID: null`, as in 1.2.x and as the audit log
     already records. The `ticket.created` delivery still names the creator.
@@ -13657,8 +13668,20 @@ both onto the record that replaces it.
 transaction, like the ticket service's other composite writes: an audit entry
 committed apart from the change it describes is not an audit trail. (A new
 ticket's SLA record, by contrast, is attached after the ticket commits and is
-best-effort.) A second change made at the same moment waits for the first, and
-the schema allows one current record per ticket.
+retried if that fails, below.) A second change made at the same moment waits for
+the first, and the schema allows one current record per ticket.
+
+**A new ticket's record is retried (decided 2026-12-31).** A failure to write
+the record never refuses the ticket. The ticket's own transaction also queues a
+row on the outbox's `sla` channel, due one minute later. Handling it does
+nothing while SLA tracking is off (a switch that cannot be read is retried).
+Otherwise it creates the record if the ticket has none, with its clock starting
+when the ticket was created (or at its last reopen), and records a first public
+staff reply at or after that start, and a resolution, that happened meanwhile. A
+record that is there is not replaced. A failure is retried up to 10 attempts in
+all, 30 seconds doubling to at most an hour (about three hours), then logged and
+kept 30 days. Only the record is covered: a first reply or a resolution that
+fails to write on an existing record is not retried.
 
 **Gated on the toggle.** A re-match creates records, so, like attaching a policy
 to a new ticket, it happens only while SLA tracking is on. Recording a first

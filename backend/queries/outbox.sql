@@ -2,7 +2,8 @@
 -- A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
 -- from the fan-out row, can be re-run after a crash without queueing a hook
 -- twice (#448).
-INSERT INTO notification_outbox (id, channel, event) VALUES ($1, $2, $3)
+INSERT INTO notification_outbox (id, channel, event, available_at)
+VALUES (sqlc.arg(id), sqlc.arg(channel), sqlc.arg(event), now() + make_interval(secs => sqlc.arg(delay_seconds)::int))
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ClaimNotifications :many

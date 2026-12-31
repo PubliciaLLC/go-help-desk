@@ -1,11 +1,17 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import * as ticketsApi from '@/api/tickets'
 import * as guestApi from '@/api/guest'
 import * as adminApi from '@/api/admin'
 import { GuestTicketPage } from './GuestTicketPage'
+
+vi.mock('@/components/editor/MarkdownEditor', () => ({
+  MarkdownEditor: (p: { value: string; onChange: (v: string) => void }) => (
+    <textarea aria-label="Description text" value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+  ),
+}))
 
 // #711: the guest form shows Category, then Type while GET /site says
 // guests_show_types, then Item while it says guests_show_items as well. Off, it
@@ -62,6 +68,7 @@ async function fillAndSubmit(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/name \*/i), 'Visitor')
   await user.type(screen.getByLabelText(/email \*/i), 'v@example.com')
   await user.type(screen.getByLabelText(/subject/i), 'Dock dead')
+  fireEvent.change(screen.getByLabelText('Description text'), { target: { value: 'It stopped.' } })
   await user.click(screen.getByRole('button', { name: /submit request/i }))
 }
 

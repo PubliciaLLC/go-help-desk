@@ -24,8 +24,11 @@ var accessSites = []string{"requireTicketAccess", "AddReply", "handleUploadAttac
 // the ticket it is copied on, or read history, through them.
 var pureSites = []string{
 	"CreateFollowUp", "StillEntitled", "TicketView", "addThread",
-	"handleAddFollower", "handleAddLink", "handleListLinks",
+	"handleAddFollower", "handleAddLink",
 	"handleListStatusHistory", "handleRemoveLink",
+	// canViewLinkEnd: the other ticket of a link, or a follow-up's original, for
+	// the links list and the audit feed.
+	"canViewLinkEnd",
 	// ccDeps: the copy's audit flag cc_outside_scope, which records whether a
 	// staff account copied on a ticket is outside its scope. It gates nothing.
 	"ccDeps",

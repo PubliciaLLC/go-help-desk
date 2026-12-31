@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // Retry-After on a 429 from the shared sixty-second window is the time left in
@@ -62,5 +64,33 @@ func TestRetryAfter_IsTheTimeLeftInTheWindow(t *testing.T) {
 			require.NoError(t, err)
 			require.Less(t, second, first, "the wait must shrink as the window runs down")
 		})
+	}
+}
+
+// The second-factor lock does the same: Retry-After is the time left on it, on
+// both routes that spend a code.
+func TestRetryAfter_IsTheTimeLeftOnTheSecondFactorLock(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	enrollMFA(t, ctx, h.userStore, h.staffID)
+	sd := auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true}
+	s := &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}
+	for i := range user.MFAMaxFailedAttempts {
+		require.NoError(t, h.userSvc.ClaimMFAAttempt(ctx, h.staffID), "attempt %d", i+1)
+	}
+
+	// Move the end of the lock closer, as if most of it had passed.
+	_, err := h.tx.ExecContext(ctx,
+		`UPDATE users SET mfa_locked_until = now() + interval '100 seconds' WHERE id = $1`, h.staffID)
+	require.NoError(t, err)
+
+	for _, path := range []string{verifyPath, "/api/v1/me/mfa/enroll/confirm"} {
+		res, body := s.send(t, http.MethodPost, path, map[string]any{"code": "000000"})
+		require.Equal(t, http.StatusTooManyRequests, res.StatusCode, "%s: %s", path, body)
+		secs, err := strconv.Atoi(res.Header.Get("Retry-After"))
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, secs, 1, path)
+		require.LessOrEqual(t, secs, 100, path)
 	}
 }

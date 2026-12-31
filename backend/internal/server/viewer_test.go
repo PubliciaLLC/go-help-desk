@@ -269,7 +269,13 @@ func (r *recorder) ExecContext(ctx context.Context, q string, a ...any) (sql.Res
 	return r.DBTX.ExecContext(ctx, q, a...)
 }
 func (r *recorder) QueryContext(ctx context.Context, q string, a ...any) (*sql.Rows, error) {
-	r.note(q)
+	// A batch read of settings is marked when it is the viewer's (it asks for
+	// the scope switch), so it can be told from another caller's (GET /me).
+	if strings.Contains(fmt.Sprint(a...), admin.KeyTicketScopeEnforced) {
+		r.note(q + viewerRead)
+	} else {
+		r.note(q)
+	}
 	return r.DBTX.QueryContext(ctx, q, a...)
 }
 func (r *recorder) QueryRowContext(ctx context.Context, q string, a ...any) *sql.Row {
@@ -277,14 +283,16 @@ func (r *recorder) QueryRowContext(ctx context.Context, q string, a ...any) *sql
 	return r.DBTX.QueryRowContext(ctx, q, a...)
 }
 
-// snapshots is how many times the five viewer settings were read in one
-// statement since the last reset.
+const viewerRead = " -- the viewer's settings"
+
+// snapshots is how many times the viewer's settings were read in one statement
+// since the last reset.
 func (r *recorder) snapshots() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := 0
 	for _, q := range r.sql {
-		if strings.Contains(q, "FROM settings WHERE key = ANY") {
+		if strings.Contains(q, "FROM settings WHERE key = ANY") && strings.HasSuffix(q, viewerRead) {
 			n++
 		}
 	}

@@ -60,10 +60,8 @@ The package owns ticket tags: a label with a globally unique, lower-case name th
 4. A tag row that is soft-deleted makes `Resolve` return `ErrDeleted` and does not restore it. The check runs on the row that either step returned, so a `Create` that comes back with a deleted row is also `ErrDeleted`. (src: backend/internal/domain/tag/service.go#Service.Resolve) (test: backend/internal/domain/tag/service_test.go#TestResolve_LookupAndCreate)
 5. A live row, found or created, is returned as it is. (src: backend/internal/domain/tag/service.go#Service.Resolve) (test: backend/internal/domain/tag/service_test.go#TestResolve_LookupAndCreate)
 
-6. `Search` refuses a prefix with a NUL (`ErrValidation`; the handler answers 400), checked on the raw prefix, then trims and lower-cases it. Bytes that are not UTF-8 are not refused. An empty prefix after trimming lists active tags; otherwise it passes `prefix%` to the store as a SQL `LIKE` pattern. (src: backend/internal/domain/tag/service.go#Service.Search) (test: backend/internal/domain/tag/service_test.go#TestSearch_ANULPrefixIsErrValidation) (test: backend/internal/domain/tag/service_test.go#TestSearch_InvalidUTF8StillSearches)
-7. The `LIKE` pattern is not escaped: a `%` or `_` in the prefix is a wildcard. The query returns at most 20 rows. (src: backend/internal/domain/tag/service.go#Service.Search) (src: backend/queries/tags.sql:7)
-
-> [!question] Rule 7: a prefix of `_` matches any one character, and `%` matches any run. No test pins this, and the code does not escape either character.
+6. `Search` refuses a prefix with a NUL (`ErrValidation`; the handler answers 400), checked on the raw prefix, then trims and lower-cases it. Bytes that are not UTF-8 are not refused. An empty prefix after trimming lists active tags; otherwise it passes the prefix to the store. (src: backend/internal/domain/tag/service.go#Service.Search) (test: backend/internal/domain/tag/service_test.go#TestSearch_ANULPrefixIsErrValidation) (test: backend/internal/domain/tag/service_test.go#TestSearch_InvalidUTF8StillSearches)
+7. The store escapes `\`, `%` and `_` in the prefix and adds the trailing `%`, so the prefix matches as written. The query returns at most 20 rows. (src: backend/internal/database/tagstore/tagstore.go#Store.Search) (src: backend/queries/tags.sql:7)
 
 8. `AddToTicket` resolves the name first (Rules 1 to 5) and links the resulting tag; a `Resolve` error stops the link. The store's link insert is `ON CONFLICT DO NOTHING`, so adding a tag already on the ticket is not an error. (src: backend/internal/domain/tag/service.go#Service.AddToTicket) (src: backend/queries/tags.sql:36)
 9. `Delete` and `Restore` take a tag ID and pass it to the store. The service does not check who calls it. The store's delete is `SoftDeleteTag`, which keeps the original `deleted_at` of a tag that is already deleted but counts it as found; only an unknown ID reports zero rows, which the store turns into `ErrNotFound`. (src: backend/internal/domain/tag/service.go#Service.Delete) (src: backend/internal/domain/tag/service.go#Service.Restore) (src: backend/queries/tags.sql:21) (test: backend/internal/database/tagstore/tagstore_test.go#TestSoftDelete_AlreadyDeletedKeepsItsOriginalTime)
@@ -79,9 +77,7 @@ The package owns ticket tags: a label with a globally unique, lower-case name th
 5. Resolve when the lookup fails with an error that is not `ErrNotFound`: that error is returned and `Create` is not called. (test: backend/internal/domain/tag/service_test.go#TestResolve_LookupAndCreate)
 6. Eight callers resolve one new name at once: all of them get the same tag and none sees an error. The test is a smoke test; the interleaving is likely but not forced. (test: backend/internal/database/tagstore/race_test.go#TestResolve_ConcurrentNewNameBothGetTheSameTag)
 7. A search prefix that is not valid UTF-8 still searches. (test: backend/internal/domain/tag/service_test.go#TestSearch_InvalidUTF8StillSearches)
-8. A search prefix containing `%` or `_`: the wildcard is applied (Rule 7). (src: backend/internal/domain/tag/service.go#Service.Search)
-
-> [!question] No test pins this (edge case 8).
+8. A search prefix containing `%`, `_` or `\`: matched as that character (Rule 7). (src: backend/internal/database/tagstore/tagstore.go#Store.Search)
 
 ## Flows
 
@@ -134,7 +130,7 @@ The package raises no events and writes no audit entries itself. The tag handler
 ## Security notes
 
 - The service does not check the caller. Authorisation is in the server (see [[capability-table]]).
-- The search prefix is passed to a `LIKE` query (Rule 7). The SQL parameter is bound, so this is a wildcard issue, not an injection.
+- The search prefix reaches a `LIKE` query as a bound parameter, with its wildcards escaped (Rule 7).
 
 ## Tests that pin it
 
@@ -159,8 +155,8 @@ The package raises no events and writes no audit entries itself. The tag handler
 - [ ] C9 n/a: no ADR
 - [ ] C10 open questions flagged
 - [ ] C11 the Resolve rules and the search pattern are stated here
-- [ ] A rebuild creates a tag on first use, only when the lookup says there is none; settles a concurrent create of one name in the insert; returns deleted tags as deleted; and decides the search pattern on purpose (escaped or not).
+- [ ] A rebuild creates a tag on first use, only when the lookup says there is none; settles a concurrent create of one name in the insert; returns deleted tags as deleted; and matches the search prefix as written.
 
 ## Open questions
 
-> [!question] Rule 7: the search prefix is not escaped for `LIKE`. Should it be?
+None.

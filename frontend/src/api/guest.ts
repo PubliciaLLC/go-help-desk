@@ -177,6 +177,13 @@ export async function listGuestCCs(token: string): Promise<{ ccs: GuestCopy[]; t
   return res.data
 }
 
+// Only the guest's own link adds. Answers the new list; a refused address is an
+// error whose message is the server's.
+export async function addGuestCC(token: string, emails: string[]): Promise<{ ccs: GuestCopy[]; total: number }> {
+  const res = await guestApi.post<{ ccs: GuestCopy[]; total: number }>('/ccs', { emails }, auth(token))
+  return res.data
+}
+
 // Remove me: the copy takes itself off the ticket. Its link stops working.
 export async function removeGuestCC(token: string, ccId: string): Promise<void> {
   await guestApi.delete(`/ccs/${seg(ccId)}`, auth(token))

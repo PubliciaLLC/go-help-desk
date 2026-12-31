@@ -57,8 +57,6 @@ func TestRemoveLink_AnnouncesUnlinkedWithTargetAndType(t *testing.T) {
 	require.Equal(t, ticket.LinkDuplicateOf, ev.Payload["link_type"])
 	require.NotNil(t, ev.Ticket, "the webhook filter needs the ticket")
 	requireNoMail(t, ev)
-	// D41: AddLink writes no audit entry, so neither does removing one.
-	require.Empty(t, h.auditStore.entries)
 }
 
 // Nothing to remove, nothing to announce: the call is still a success, as the
@@ -71,6 +69,7 @@ func TestRemoveLink_NoSuchLinkAnnouncesNothing(t *testing.T) {
 	require.NoError(t, removeLinkAs(h.svc, context.Background(), source.ID, target.ID, ticket.LinkRelatedTo,
 		ticket.Actor{UserID: &agent, Role: user.RoleStaff}))
 	require.Empty(t, h.dispatcher.events)
+	require.Empty(t, h.auditStore.entries, "and nothing to record")
 }
 
 // A service credential with no person behind it can remove a link (it could

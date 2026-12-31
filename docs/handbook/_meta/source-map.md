@@ -646,6 +646,7 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `frontend/src/components/ticket/CustomFieldsPanel.tsx` | [[custom-field-rules]] |
 | `frontend/src/components/ticket/FilterDialog.tsx` | [[accessibility]], [[small-screens]] |
 | `frontend/src/components/ticket/FollowersPanel.tsx` | [[followers-and-activity]] |
+| `frontend/src/components/ticket/GuestCopies.tsx` | [[copy-recipients]], [[guest-access]] |
 | `frontend/src/components/ticket/RelationPicker.tsx` | [[accessibility]], [[copy-recipients]], [[small-screens]], [[ticket-list-views-and-filters]] |
 | `frontend/src/components/ticket/ReplyComposer.tsx` | [[api-client-and-data]], [[canned-responses]], [[idempotency-key]], [[ticket-lifecycle]] |
 | `frontend/src/components/ticket/ReplyMatch.tsx` | [[text-formatting]] |

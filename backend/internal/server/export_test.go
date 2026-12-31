@@ -61,12 +61,18 @@ func (s *Server) PasskeyStartHandlersForTest() map[string]http.HandlerFunc {
 }
 
 // TicketAuditHandlerForTest is the per-ticket audit feed with its route's ticket
-// id planted, so a test can run it as a caller the route's role gate never lets
+// and ticket id planted, so a test can run it as a caller the route's role gate never lets
 // through (a reporting user), which is the case the handler's second safeguard
 // is for.
 func (s *Server) TicketAuditHandlerForTest(id uuid.UUID) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		s.handleListTicketAudit(w, r.WithContext(context.WithValue(r.Context(), ticketIDKey{}, id)))
+		t, err := s.tickets.GetByID(r.Context(), id)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		ctx := context.WithValue(r.Context(), ticketIDKey{}, id)
+		s.handleListTicketAudit(w, r.WithContext(context.WithValue(ctx, ticketKey{}, t)))
 	}
 }
 

@@ -238,7 +238,7 @@ func TestReplyMail_AnAccountHolderStillGetsIt(t *testing.T) {
 	h.dispatcher.next = email
 
 	tk, err := h.ticketSvc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Laptop will not boot", CategoryID: h.catID,
+		Subject: "Laptop will not boot", Description: "d", CategoryID: h.catID,
 		Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)

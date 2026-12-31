@@ -21,6 +21,7 @@ import { rememberReturnTo } from '@/lib/returnTo'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
 import { uploadKey } from '@/lib/uploadKey'
 import { Button } from '@/components/ui/button'
+import { GuestCopies } from '@/components/ticket/GuestCopies'
 import { TextLimit } from '@/components/TextLimit'
 import { isOverLimit } from '@/lib/textLimit'
 import { guestReplyLabel } from '@/lib/guestReplyLabel'
@@ -288,6 +289,11 @@ export function GuestTicketViewPage() {
                 </>
               )}
             </section>
+          )}
+
+          {/* The guest's own link: a copy's list always has its own row. */}
+          {copies && !self && (
+            <GuestCopies token={token} copies={copies.ccs} closed={ticket.status === 'Closed'} />
           )}
 
           <div className="space-y-3 border-t pt-4">
