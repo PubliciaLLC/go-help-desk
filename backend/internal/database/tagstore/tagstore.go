@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 )
@@ -69,8 +70,8 @@ func (s *Store) ListAll(ctx context.Context) ([]tag.Tag, error) {
 	return out, nil
 }
 
-func (s *Store) Search(ctx context.Context, likePattern string) ([]tag.Tag, error) {
-	rows, err := s.q.SearchActiveTags(ctx, likePattern)
+func (s *Store) Search(ctx context.Context, prefix string) ([]tag.Tag, error) {
+	rows, err := s.q.SearchActiveTags(ctx, database.EscapeLike(prefix)+"%")
 	if err != nil {
 		return nil, fmt.Errorf("searching tags: %w", err)
 	}
