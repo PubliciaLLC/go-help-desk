@@ -523,14 +523,11 @@ func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor, proved string) auth.
 //
 // The one thing read from the query is the flag "reauth=1" (C-02): the sign-in
 // is a re-authentication, so the provider is told to ask for credentials
-// (ForceAuthn, on a copy of the service provider for this request alone) and
-// /saml/complete is told to hold the assertion to a fresh AuthnInstant. The
-// flag travels in the URL the library records in its signed tracking cookie,
-// which is a constant here and the only place the return trip is decided, so
-// it is no more steerable than the path was. Dropping it can only make the
-// check milder for whoever dropped it, and a milder check is a sign-in that
-// sets ProvedAt from the provider's own time, which is what an ordinary
-// sign-in does.
+// (ForceAuthn, on a copy of the service provider for this request alone). The
+// flag is recorded with the request's ID in the library's signed tracking
+// cookie. The ACS compares that ID with the one the signed assertion answers,
+// and only a match is held to a fresh AuthnInstant and proves who is there. An
+// ordinary sign-in proves nothing, whatever time it carries.
 func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 	mw := s.samlHTTP()
 	if mw == nil {
@@ -538,7 +535,7 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r2 := r.Clone(r.Context())
-	r2.URL = &url.URL{Path: "/api/v1/auth/saml/complete"}
+	r2.URL = &url.URL{Path: samlCompletePath}
 	if r.URL.Query().Get("reauth") == "1" {
 		r2.URL.RawQuery = samlReauthQuery
 		// A value copy: the middleware is shared by every request and must not
@@ -554,6 +551,8 @@ func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 // samlReauthQuery is the query /saml/complete is sent back to when the sign-in
 // was started as a re-authentication.
 const samlReauthQuery = "reauth=1"
+
+const samlCompletePath = "/api/v1/auth/saml/complete"
 
 // maxSAMLACSBody caps what the ACS reads. A real response, even signed and
 // encrypted with a certificate chain, is tens of KiB; the route is
@@ -583,7 +582,23 @@ func (s *Server) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		mw.OnError(w, r, errSAMLArtifact)
 		return
 	}
-	mw.ServeHTTP(w, r)
+	// Which of this browser's requests asked for re-authentication, from the
+	// signed tracking cookies. On a copy, as in handleSAMLLogin.
+	session, ok := mw.Session.(samlsp.CookieSessionProvider)
+	codec, ok2 := session.Codec.(auth.HandoverCodec)
+	if !ok || !ok2 {
+		handleError(w, errors.New("SAML session provider is not the hand-over cookie"))
+		return
+	}
+	for _, tr := range mw.RequestTracker.GetTrackedRequests(r) {
+		if tr.URI == samlCompletePath+"?"+samlReauthQuery {
+			codec.ReauthRequestIDs = append(codec.ReauthRequestIDs, tr.SAMLRequestID)
+		}
+	}
+	session.Codec = codec
+	acs := *mw
+	acs.Session = session
+	acs.ServeHTTP(w, r)
 }
 
 // errSAMLArtifact is why the ACS turned a request away: it carries an artifact.
@@ -626,6 +641,10 @@ func (s *Server) handleSAMLComplete(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusServiceUnavailable, "saml_not_configured", "SAML is not configured")
 		return
 	}
+	// Without a token cookie the library starts a sign-in that returns to this
+	// URL. Only handleSAMLLogin starts a re-authentication, so the query goes.
+	r = r.Clone(r.Context())
+	r.URL.RawQuery = ""
 	mw.RequireAccount(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The library's "token" cookie is a signed JWT, valid for an hour,
 		// and RequireAccount accepts it in place of a fresh assertion. It is
@@ -726,7 +745,8 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	// refused re-authentication writes nothing, and the session the person
 	// already holds keeps its content (the browser keeps its cookie).
 	authnAt := auth.SAMLAuthnInstant(claims.Attributes)
-	if r.URL.RawQuery == samlReauthQuery {
+	reauth := auth.SAMLReauth(claims.Attributes)
+	if reauth {
 		current, _ := s.sessions.Get(r, auth.SessionName)
 		held, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
 		code, err := reauthRefusal(r.Context(), held.UserID, authnAt, time.Now(), func(ctx context.Context) (user.User, error) {
@@ -775,14 +795,18 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	// conversion, whatever the upsert did for a subject it already knew.
 	s.convertCopies(r.Context(), u.ID, email, ticket.ConvertedBySAML)
 
+	// Only a re-authentication gives a proof (C-02). Some providers set
+	// AuthnInstant to the time the assertion was issued, so on an ordinary
+	// sign-in it does not say when the person was last asked.
+	if !reauth {
+		authnAt = time.Time{}
+	} else if _, provider, _ := s.reauthMethods(r.Context(), u); provider != reauthSSOSAML {
+		// /me does not offer this account SAML as a way to confirm.
+		authnAt = time.Time{}
+	}
+
 	// SAML authentication counts as MFA, except for a role that must use a
 	// passkey and was not given a passkey-grade assertion (#616c).
-	// AuthnInstant is mandatory in SAML, so an assertion without one is
-	// malformed and is read as now, as it always was: unlike OIDC's optional
-	// auth_time, "none" here is not a provider that merely says nothing.
-	if authnAt.IsZero() {
-		authnAt = time.Now()
-	}
 	// Two ways an assertion proves a factor: the Entra attribute, and the
 	// authentication context of every statement under the profile the
 	// administrator chose (#538). Neither makes the sign-in passkey-grade but
@@ -817,7 +841,8 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 // or replace a factor (#333).
 //
 // asserted is when the provider says it authenticated the person (the OIDC
-// auth_time, the SAML AuthnInstant), zero if it did not say: it becomes
+// auth_time, the AuthnInstant of a SAML re-authentication), zero if it did not
+// say: it becomes
 // ProvedAt, never later than now (C-02).
 func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, factorProved, passkeyGrade bool, asserted time.Time) (string, error) {
 	// A single sign-on sign-in, SAML or OIDC, drops any SAML relink this

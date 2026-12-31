@@ -348,6 +348,9 @@ export interface SAMLConfig {
   // from the server's base URL.
   sp_metadata_url: string
   sp_acs_url: string
+  // An administrator has said that the provider, as configured now, refuses
+  // unsigned sign-in requests. Absent from a server that predates it.
+  idp_requires_signed?: boolean
 }
 
 export async function getSAMLConfig(): Promise<SAMLConfig> {
@@ -368,13 +371,15 @@ export async function getSAMLConfig(): Promise<SAMLConfig> {
 //
 // cert_pem and key_pem are sent together or not at all, and only when the
 // administrator replaces the generated pair with their own. regenerate_cert
-// replaces the pair with a newly generated one and is sent alone.
+// replaces the pair with a newly generated one and is sent alone, and so is
+// idp_requires_signed (the confirmation above; false withdraws it).
 export async function saveSAMLConfig(input: {
   metadata_url?: string
   metadata_xml?: string
   cert_pem?: string
   key_pem?: string
   regenerate_cert?: boolean
+  idp_requires_signed?: boolean
 }): Promise<{ warning?: string }> {
   const res = await api.put<{ warning?: string }>('/admin/saml', input)
   return res.data ?? {}
@@ -947,6 +952,12 @@ export interface SecurityWarnings {
    * start-up or at the last reload, or the pair is unusable).
    */
   saml_required_not_loaded?: { reason: 'incomplete' | 'not_loaded' }
+
+  /** SAML is loaded and its sign-in requests are not signed (saml_sign_requests). */
+  saml_requests_unsigned?: boolean
+
+  /** Requests are signed, and nobody has confirmed that the provider requires it. */
+  saml_signed_unconfirmed?: boolean
 
   /**
    * A stable release newer than the one running, found by the opt-in update

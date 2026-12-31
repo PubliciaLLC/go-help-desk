@@ -8,6 +8,9 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/crewjam/saml"
+	"github.com/crewjam/saml/samlsp"
+
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -138,6 +141,45 @@ func (s *Server) samlReachableNow() bool {
 	return s.samlHTTP() != nil
 }
 
+// samlRequestsSigned reports whether the loaded SAML signs its requests.
+func (s *Server) samlRequestsSigned() bool {
+	mw := s.samlHTTP()
+	return mw != nil && mw.ServiceProvider.SignatureMethod != ""
+}
+
+// samlRequestRoute names what an administrator's statement about signed
+// requests is about: the provider, where requests are sent, and who we say we
+// are. A renewed signing certificate changes none of them.
+func samlRequestRoute(mw *samlsp.Middleware) string {
+	sp := &mw.ServiceProvider
+	entity := sp.EntityID
+	if entity == "" {
+		entity = sp.MetadataURL.String()
+	}
+	return strings.Join([]string{
+		sp.IDPMetadata.EntityID,
+		sp.GetSSOBindingLocation(saml.HTTPRedirectBinding),
+		sp.GetSSOBindingLocation(saml.HTTPPostBinding),
+		entity,
+	}, " ")
+}
+
+// samlMayProve reports whether a SAML sign-in may confirm who somebody is:
+// requests are signed, and an administrator has said that this provider, as it
+// is loaded now, refuses unsigned ones. A failed read is no.
+func (s *Server) samlMayProve(ctx context.Context) bool {
+	mw := s.samlHTTP()
+	if mw == nil || mw.ServiceProvider.SignatureMethod == "" {
+		return false
+	}
+	route, err := s.adminSvc.ReadSAMLSignedRequired(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "SAML cannot confirm identity: reading whether the provider requires signed requests failed", "error", err)
+		return false
+	}
+	return route == samlRequestRoute(mw)
+}
+
 // oidcReachableNow reports OIDC's live reachability, unaffected by whatever
 // this request is changing — used when the SAML settings handler needs to
 // know OIDC's side of the picture.
@@ -175,6 +217,7 @@ func samlFieldsLookConfigured(c samlSettings) bool {
 // certificate and key.
 type samlSettings struct {
 	MetadataURL, MetadataXML, CertPEM, KeyPEM string
+	SignRequests                              bool
 }
 
 // readSAMLSettings is storedSAMLSettings for the reloads, which must not mistake
@@ -184,18 +227,35 @@ func (s *Server) readSAMLSettings(ctx context.Context) (samlSettings, error) {
 	if err != nil {
 		return samlSettings{}, err
 	}
-	return samlSettings{MetadataURL: url, MetadataXML: xml, CertPEM: cert, KeyPEM: key}, nil
+	sign, err := s.adminSvc.ReadSAMLSignRequests(ctx)
+	if err != nil {
+		return samlSettings{}, err
+	}
+	return samlSettings{MetadataURL: url, MetadataXML: xml, CertPEM: cert, KeyPEM: key, SignRequests: sign}, nil
 }
 
-// storedSAMLSettings reads the SAML configuration as currently stored.
-func (s *Server) storedSAMLSettings(ctx context.Context) samlSettings {
+// storedSAMLSettings reads the SAML configuration as currently stored. The error
+// is the signing switch's: a save must stop on it, because read as off it would
+// accept a pair that cannot sign. A caller that only reads may ignore it.
+func (s *Server) storedSAMLSettings(ctx context.Context) (samlSettings, error) {
 	url, cert, key := s.adminSvc.GetSAMLConfig(ctx)
+	sign, err := s.adminSvc.ReadSAMLSignRequests(ctx)
 	return samlSettings{
-		MetadataURL: url,
-		MetadataXML: s.adminSvc.GetSAMLMetadataXML(ctx),
-		CertPEM:     cert,
-		KeyPEM:      key,
+		MetadataURL:  url,
+		MetadataXML:  s.adminSvc.GetSAMLMetadataXML(ctx),
+		CertPEM:      cert,
+		KeyPEM:       key,
+		SignRequests: sign,
+	}, err
+}
+
+// signingRefusal refuses signed requests with a pair that cannot sign them, on
+// both doors. No pair yet is fine: the one the server generates is RSA.
+func (c samlSettings) signingRefusal() error {
+	if !c.SignRequests || (c.CertPEM == "" && c.KeyPEM == "") {
+		return nil
 	}
+	return auth.CheckSAMLSigningKey([]byte(c.CertPEM), []byte(c.KeyPEM))
 }
 
 // metadataRefusal is the 400 a save of c gets for its metadata, or code ""

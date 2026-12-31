@@ -80,6 +80,15 @@ type Service struct {
 	// default, so wiring that forgets it does not compile (#361).
 	queue   notification.Dispatcher
 	baseURL string
+	// mailBudget, when set, says whether one more link may be mailed to an
+	// address. See SetMailBudget.
+	mailBudget func(ctx context.Context, email string) (bool, error)
+}
+
+// SetMailBudget wires the per-recipient mail budget. Called once at start-up,
+// before the service is used.
+func (s *Service) SetMailBudget(allow func(ctx context.Context, email string) (bool, error)) {
+	s.mailBudget = allow
 }
 
 // NewService returns a Service that queues verification email on queue.
@@ -111,6 +120,19 @@ func (s *Service) Register(ctx context.Context, email string, allowedDomains []s
 			return ErrOpenRegistrationRequired
 		}
 		return ErrDomainNotAllowed
+	}
+
+	// Before the row is written, because writing it ends the link already
+	// mailed: over the budget that link stays good and nothing is sent. Charged
+	// for a taken address too, so the budget says nothing about accounts.
+	if s.mailBudget != nil {
+		ok, err := s.mailBudget(ctx, email)
+		if err != nil {
+			return fmt.Errorf("checking the mail budget: %w", err)
+		}
+		if !ok {
+			return nil
+		}
 	}
 
 	// The same work for an address that already has an account and one that

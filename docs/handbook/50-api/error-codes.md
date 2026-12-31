@@ -258,6 +258,8 @@ The table lists every envelope code: the status or statuses it is written under,
 | `saml_metadata_too_large` | `400` | (composed at run time: the parser's error) | (src: backend/internal/server/handler_admin_sso_guard.go#samlSettings.metadataRefusal) |
 | `saml_not_configured` | `503` | SAML is not configured | 4 functions in 1 files, for example (src: backend/internal/server/handler_auth.go#Server.handleSAMLLogin) |
 | `saml_relink_needs_password` | `403` | confirm with your help desk password to link a single sign-on identity | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) |
+| `saml_requests_unsigned` | `409` | SAML sign-in requests are not signed, so the identity provider cannot require it; turn signing on first | (spec: DESIGN.md, section "SAML (Optional, Off by Default)") |
+| `saml_signing_stays_on` | `409` | signed SAML requests cannot be turned off here; nothing was changed | (spec: DESIGN.md, section "SAML (Optional, Off by Default)") |
 | `saml_relink_not_pending` | `409` | there is no single sign-on identity waiting to be linked (a second message, "the single sign-on identity to link has expired or changed", answers a parked value that went stale) | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) |
 | `saml_relink_wrong_account` | `403` | you signed in as a different account from the one your identity provider named | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) |
 | `scanner_unavailable` | `503` | attachments cannot be accepted right now because the virus scanner is unavailable; please try again shortly | (src: backend/internal/server/handler_attachments.go#Server.scanUpload) |

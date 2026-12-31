@@ -39,8 +39,7 @@ const (
 // the test the callbacks apply: the provider is up, and with "Require SAML for
 // staff and users" on, a role other than administrator may use SAML and not
 // OIDC. With both usable SAML is the one named: it is the provider an
-// administrator can require, and its time of authentication is mandatory where
-// OIDC's auth_time is optional.
+// administrator can require.
 func (s *Server) reauthMethods(ctx context.Context, u user.User) (methods []string, sso string, holdsNoFactor bool) {
 	methods = []string{}
 	samlOn := s.adminSvc.SAMLEnabled(ctx)
@@ -67,7 +66,9 @@ func (s *Server) reauthMethods(ctx context.Context, u user.User) (methods []stri
 		methods = append(methods, reauthPasskey)
 	}
 	switch {
-	case u.SAMLSubject != "" && s.samlReachableNow():
+	// Confirming through SAML rests on the sign-in request reaching the provider
+	// as it was sent (samlMayProve).
+	case u.SAMLSubject != "" && s.samlMayProve(ctx):
 		sso = reauthSSOSAML
 	case u.OIDCSubject != "" && s.oidcReachableNow() && user.MaySignInWithoutSAML(u.Role, samlOn):
 		sso = reauthSSOOIDC
