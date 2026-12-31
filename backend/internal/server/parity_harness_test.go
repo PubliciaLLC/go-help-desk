@@ -322,7 +322,13 @@ func newParityFixture(t *testing.T, h *harness) *parityFixture {
 	require.NoError(t, h.ticketSvc.Close(ctx, fx.tkClosed, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
-	_, err = h.ticketSvc.AddReply(ctx, fx.tkIn, canaryNote, ticket.TextFormatPlain, true, false, "", staff, 0, uuid.Nil)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID: fx.tkIn,
+		Body:     canaryNote,
+		Format:   ticket.TextFormatPlain,
+		Internal: true,
+		Actor:    staff,
+	})
 	require.NoError(t, err)
 	parityAddCopies(t, h, fx)
 

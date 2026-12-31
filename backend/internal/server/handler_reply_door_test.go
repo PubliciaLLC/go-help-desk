@@ -106,10 +106,24 @@ func TestAddReply_BlankBodyRefusedOnEveryDoor(t *testing.T) {
 		})
 		t.Run("the service "+name, func(t *testing.T) {
 			actor := ticket.Actor{UserID: &h.staffID, Role: "staff"}
-			_, err := h.ticketSvc.AddReply(ctx, tk.ID, blank, ticket.TextFormatPlain, false, true, "", actor, 7, uuid.New())
+			_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             tk.ID,
+				Body:                 blank,
+				Format:               ticket.TextFormatPlain,
+				NotifyCustomer:       true,
+				Actor:                actor,
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: uuid.New(),
+			})
 			require.ErrorIs(t, err, ticket.ErrValidation)
 			require.EqualError(t, err, "body is required")
-			_, err = h.ticketSvc.AddGuestReply(ctx, gt.ID, blank, ticket.TextFormatPlain, 7, uuid.New())
+			_, err = h.ticketSvc.AddGuestReply(ctx, ticket.ReplyInput{
+				TicketID:             gt.ID,
+				Body:                 blank,
+				Format:               ticket.TextFormatPlain,
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: uuid.New(),
+			})
 			require.ErrorIs(t, err, ticket.ErrValidation)
 			require.EqualError(t, err, "body is required")
 		})
@@ -208,11 +222,24 @@ func TestGuestReplies_OneShapeListedAndPosted(t *testing.T) {
 	defer cleanup()
 	tk, token := seedGuestTicket(t, h)
 	ctx := context.Background()
-	_, err := h.ticketSvc.AddReply(ctx, tk.ID, "from support", ticket.TextFormatPlain, false, false, "",
-		ticket.Actor{UserID: &h.staffID, Role: "staff"}, 7, uuid.New())
+	_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "from support",
+		Format:               ticket.TextFormatPlain,
+		Actor:                ticket.Actor{UserID: &h.staffID, Role: "staff"},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "a staff note", ticket.TextFormatPlain, true, false, "",
-		ticket.Actor{UserID: &h.staffID, Role: "staff"}, 7, uuid.New())
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "a staff note",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                ticket.Actor{UserID: &h.staffID, Role: "staff"},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.NoError(t, err)
 
 	res := h.doGuest(t, http.MethodPost, "/api/v1/guest/replies", token, map[string]any{"body": "thanks", "internal": true})
@@ -476,9 +503,24 @@ func TestTicketView_DoorShapesForTheViewer(t *testing.T) {
 	ctx := context.Background()
 	tk := openTicketOf(t, h)
 	staff := ticket.Actor{UserID: &h.staffID, Role: "staff"}
-	_, err := h.ticketSvc.AddReply(ctx, tk.ID, "public", ticket.TextFormatPlain, false, false, "", staff, 7, uuid.New())
+	_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "public",
+		Format:               ticket.TextFormatPlain,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "internal", ticket.TextFormatPlain, true, false, "", staff, 7, uuid.New())
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "internal",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.NoError(t, err)
 	other := openTicketOf(t, h)
 	err = addLinkAs(h.ticketSvc, ctx, tk.ID, other.ID, ticket.LinkRelatedTo, staff)

@@ -139,8 +139,16 @@ func TestAddReply_RetryDoesNotKeepTheLockedRowOfTheRolledBackAttempt(t *testing.
 		func() { setStatus(h.inProgressStatus.ID) },
 		func() { setStatus(h.resolvedStatus.ID) })
 
-	_, err := svc.AddReply(context.Background(), tk.ID, "Still broken", ticket.TextFormatPlain, false, true, "reporter@example.com",
-		ticket.Actor{UserID: &reporter, Role: user.RoleUser}, 30, h.newStatus.ID)
+	_, err := svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "Still broken",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	stored := h.store.tickets[tk.ID]

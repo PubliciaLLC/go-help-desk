@@ -39,9 +39,22 @@ func TestAddReply_AResolveThatCommitsFirstIsReopened(t *testing.T) {
 
 			var err error
 			if actor.UserID == nil {
-				_, err = svc.AddGuestReply(context.Background(), seeded.ID, "still broken", ticket.TextFormatPlain, 7, h.pendingStatus.ID)
+				_, err = svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+					TicketID:             seeded.ID,
+					Body:                 "still broken",
+					Format:               ticket.TextFormatPlain,
+					ReopenWindowDays:     7,
+					ReopenTargetStatusID: h.pendingStatus.ID,
+				})
 			} else {
-				_, err = svc.AddReply(context.Background(), seeded.ID, "still broken", ticket.TextFormatPlain, false, false, "", actor, 7, h.pendingStatus.ID)
+				_, err = svc.AddReply(context.Background(), ticket.ReplyInput{
+					TicketID:             seeded.ID,
+					Body:                 "still broken",
+					Format:               ticket.TextFormatPlain,
+					Actor:                actor,
+					ReopenWindowDays:     7,
+					ReopenTargetStatusID: h.pendingStatus.ID,
+				})
 			}
 			require.NoError(t, err)
 

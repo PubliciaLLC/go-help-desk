@@ -133,9 +133,25 @@ func TestListReplies_HidesInternalNotesFromTheReporter(t *testing.T) {
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew)
 	staffActor := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 
-	_, err = h.ticketSvc.AddReply(ctx, own.ID, "We are looking into it", ticket.TextFormatPlain, false, true, "", staffActor, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             own.ID,
+		Body:                 "We are looking into it",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                staffActor,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, own.ID, "INTERNAL: replace under warranty, cost code 4471", ticket.TextFormatPlain, true, false, "", staffActor, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             own.ID,
+		Body:                 "INTERNAL: replace under warranty, cost code 4471",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staffActor,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
 
 	t.Run("the reporter sees only the public reply", func(t *testing.T) {

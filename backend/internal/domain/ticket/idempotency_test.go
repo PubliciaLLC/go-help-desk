@@ -116,8 +116,15 @@ func TestAddReplyClaimed_TheClaimCommitsWithTheReply(t *testing.T) {
 	tk := h.seedOpenTicket(reporter)
 	claim := claimOf(reporter, ticket.ScopeReply, "k-1")
 
-	reply, err := h.svc.AddReplyClaimed(context.Background(), claim, tk.ID, "Still broken", ticket.TextFormatPlain,
-		false, true, "", ticket.Actor{UserID: &reporter, Role: user.RoleUser}, 30, h.newStatus.ID)
+	reply, err := h.svc.AddReplyClaimed(context.Background(), claim, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "Still broken",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	rec, found, err := h.store.GetIdempotencyKey(context.Background(), reporter, ticket.ScopeReply, "k-1")
@@ -140,8 +147,15 @@ func TestAddReplyClaimed_ATakenKeyWritesNoReplyAndNoReopen(t *testing.T) {
 	audits := len(h.auditStore.entries)
 	events := len(h.dispatcher.events)
 
-	_, err = h.svc.AddReplyClaimed(context.Background(), claimOf(reporter, ticket.ScopeReply, "k-1"), tk.ID,
-		"It is broken again", ticket.TextFormatPlain, false, true, "", actor, 30, h.newStatus.ID)
+	_, err = h.svc.AddReplyClaimed(context.Background(), claimOf(reporter, ticket.ScopeReply, "k-1"), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "It is broken again",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                actor,
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.ErrorIs(t, err, ticket.ErrIdempotencyKeyTaken)
 
 	assert.Empty(t, h.store.replies[tk.ID], "a taken key wrote a reply")
@@ -163,14 +177,30 @@ func TestAddReplyClaimed_AFailureAfterTheClaimLeavesTheKeyFree(t *testing.T) {
 	claim := claimOf(reporter, ticket.ScopeReply, "k-1")
 	h.store.errCreateReply = errStoreDown
 
-	_, err := h.svc.AddReplyClaimed(context.Background(), claim, tk.ID, "x", ticket.TextFormatPlain, false, true, "", actor, 30, h.newStatus.ID)
+	_, err := h.svc.AddReplyClaimed(context.Background(), claim, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "x",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                actor,
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.ErrorIs(t, err, errStoreDown)
 	_, found, err := h.store.GetIdempotencyKey(context.Background(), reporter, ticket.ScopeReply, "k-1")
 	require.NoError(t, err)
 	assert.False(t, found, "the claim of a change that rolled back survived it")
 
 	h.store.errCreateReply = nil
-	_, err = h.svc.AddReplyClaimed(context.Background(), claim, tk.ID, "x", ticket.TextFormatPlain, false, true, "", actor, 30, h.newStatus.ID)
+	_, err = h.svc.AddReplyClaimed(context.Background(), claim, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "x",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                actor,
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 }
 
@@ -179,8 +209,15 @@ func TestAddReply_WithoutAClaimWritesNoKey(t *testing.T) {
 	h := newHarness(t)
 	reporter := uuid.New()
 	tk := h.seedOpenTicket(reporter)
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "hi", ticket.TextFormatPlain, false, true, "",
-		ticket.Actor{UserID: &reporter, Role: user.RoleUser}, 30, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "hi",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	assert.Empty(t, h.store.idem)
 }

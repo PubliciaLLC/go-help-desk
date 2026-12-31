@@ -532,7 +532,13 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 			if !allowOrRefuse(ctx, w, s.guestReplyLimiter, t.ID.String()) {
 				return
 			}
-			reply, err = s.tickets.AddGuestReply(ctx, t.ID, body.Body, format, window, reopenStatusID)
+			reply, err = s.tickets.AddGuestReply(ctx, ticket.ReplyInput{
+				TicketID:             t.ID,
+				Body:                 body.Body,
+				Format:               format,
+				ReopenWindowDays:     window,
+				ReopenTargetStatusID: reopenStatusID,
+			})
 		}
 	} else {
 		// A copy's replies are budgeted per copy row (S1), before anything is
@@ -543,8 +549,13 @@ func (s *Server) handleGuestAddReply(w http.ResponseWriter, r *http.Request) {
 			if !allowOrRefuse(ctx, w, s.ccReplyLimiter, ccID.String()) {
 				return
 			}
-			reply, err = s.tickets.AddCopyReplyByLink(ctx, t.ID, ccID,
-				body.Body, format, window, reopenStatusID)
+			reply, err = s.tickets.AddCopyReplyByLink(ctx, ccID, ticket.ReplyInput{
+				TicketID:             t.ID,
+				Body:                 body.Body,
+				Format:               format,
+				ReopenWindowDays:     window,
+				ReopenTargetStatusID: reopenStatusID,
+			})
 		}
 	}
 	if err != nil {

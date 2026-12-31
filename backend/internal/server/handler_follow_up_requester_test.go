@@ -41,8 +41,14 @@ func raisedClosedTicket(t *testing.T, h *harness) ticket.Ticket {
 	require.NoError(t, err)
 	_, err = h.ticketSvc.Assign(ctx, tk.ID, &h.staffID, nil, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "replaced the board", ticket.TextFormatPlain, false, false, "",
-		ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}, 7, statusIDNamed(t, h, ticket.StatusNameNew))
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "replaced the board",
+		Format:               ticket.TextFormatPlain,
+		Actor:                ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: statusIDNamed(t, h, ticket.StatusNameNew),
+	})
 	require.NoError(t, err)
 	require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 	return tk

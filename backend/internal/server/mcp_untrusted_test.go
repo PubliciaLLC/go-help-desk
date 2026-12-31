@@ -100,9 +100,25 @@ func newCanaryFixture(t *testing.T, h *harness) canaryFixture {
 
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew)
-	_, err = h.ticketSvc.AddReply(ctx, f.open.ID, "CANARY-reply-public", ticket.TextFormatPlain, false, true, "", staff, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             f.open.ID,
+		Body:                 "CANARY-reply-public",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, f.open.ID, "CANARY-note-internal", ticket.TextFormatPlain, true, false, "", staff, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             f.open.ID,
+		Body:                 "CANARY-note-internal",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
 
 	// A restart of the clock, so the ticket reports how the record it replaced ended.
