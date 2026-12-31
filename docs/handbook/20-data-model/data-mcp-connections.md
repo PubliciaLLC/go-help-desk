@@ -211,7 +211,7 @@ spent, and an error request is never sent anywhere automatically.
 - **Removed with its person**: the lifecycle statements in `users.sql` delete every request that names
   the account (`user_id`) in the same statement that ends its connections, approved or spent as well as
   unspent, so an approval whose code is unspent cannot become a token later
-  (src: backend/queries/users.sql:410) (src: backend/queries/users.sql:447) (src: backend/queries/users.sql:524).
+  (src: backend/queries/users.sql:385) (src: backend/queries/users.sql:422) (src: backend/queries/users.sql:499).
 
 ### oauth_authorization_requests: security notes
 
@@ -321,8 +321,8 @@ connection list and the audit entries show.
       `disabled`, `deleted`, `password_reset`, `mfa_reset`, `unlocked`, `owner_password` (the owner's own
       password change), and `passkey_removed_by_admin` (an administrator removing another person's passkey).
       The account statements in `users.sql` do this in the same statement as the change
-      (src: backend/queries/users.sql:410) (src: backend/queries/users.sql:447) (src: backend/queries/users.sql:524)
-      (src: backend/queries/users.sql:826).
+      (src: backend/queries/users.sql:385) (src: backend/queries/users.sql:422) (src: backend/queries/users.sql:499)
+      (src: backend/queries/users.sql:773).
   13. `CleanupGrants` (see below) deletes connections without an audit entry.
 - **Cleanup.** `CleanupGrants` deletes a connection that has passed its `expires_at`, or that is more
   than one hour old and has no live (unspent, unexpired) refresh token. The hour lets a fresh

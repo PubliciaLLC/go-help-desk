@@ -253,8 +253,7 @@ See [[groups-and-scope]], [[glossary#Ticket scope enforcement]].
 
 A person who opens a ticket with a link and has no account. A guest token opens exactly one ticket, and the token
 lasts 30 days (`GuestTokenTTL`). The public guest form also has a guest caller.
-Code: (src: backend/internal/domain/viewer/viewer.go#Kind), (src: backend/internal/domain/ticket/guesttoken.go#Service.TicketForGuestToken),
-(src: backend/internal/domain/ticket/guesttoken.go#GuestTokenTTL).
+Code: (src: backend/internal/domain/viewer/viewer.go#Kind), (src: backend/internal/domain/ticket/guesttoken.go#GuestTokenTTL).
 Specified in (spec: DESIGN.md, section "Guest Submission (Optional, Off by Default)").
 See [[guest-access]], [[viewer-layer]], [[glossary#Persona]].
 
@@ -602,9 +601,9 @@ See [[groups-and-scope]], [[viewer-layer]], [[glossary#Group scope]].
 ### TOTP
 
 Time-based one-time password: the code from an authenticator app, used as the second factor. The secret is stored per
-account. The server counts failed attempts and locks the account once the budget is spent (`RecordMFAFailure`).
+account. The server counts failed attempts and locks the account once the budget is spent (`ClaimMFAAttempt`).
 Code: (src: backend/internal/database/userstore/userstore.go#Store.SetSessionMFA),
-(src: backend/internal/database/userstore/userstore.go#Store.RecordMFAFailure).
+(src: backend/internal/database/userstore/userstore.go#Store.ClaimMFAAttempt).
 Specified in (spec: DESIGN.md, section "Passkeys (WebAuthn)").
 See [[mfa-totp]], [[glossary#MFA]].
 
