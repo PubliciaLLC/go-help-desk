@@ -70,20 +70,31 @@ func RequireRecentAuth(now func() time.Time) func(http.Handler) http.Handler {
 	}
 }
 
-// RequireLocalProof is for an action that asks every time: the session must have
-// proved who it is with a password, a passkey or an authenticator code, here, in
-// the last auth.LocalProofWindow. An identity provider's word is not enough, for
-// an action on the identity providers' links. It implies RequireRecentAuth and
-// answers as it does, so the page asks and sends the request again.
+// LocalProofOrRefuse is for an action that asks every time: the session must
+// have proved who it is with a password, a passkey or an authenticator code,
+// here, in the last auth.LocalProofWindow. An identity provider's word is not
+// enough, for an action on the identity providers' links. It implies
+// RecentAuthOrRefuse (so a machine credential is refused) and answers as it
+// does, so the page asks and sends the request again. A handler that asks only
+// for some bodies calls it; a route that always asks takes RequireLocalProof.
+func LocalProofOrRefuse(w http.ResponseWriter, r *http.Request, now func() time.Time) bool {
+	if !RecentAuthOrRefuse(w, r, now) {
+		return false
+	}
+	if a := GetActor(r); a.ProvedBySSO || now().Sub(a.ProvedAt) > auth.LocalProofWindow {
+		apierr.Write(w, http.StatusForbidden, "reauth_required", "Confirm with your password, a passkey or your authenticator app to continue.")
+		return false
+	}
+	return true
+}
+
+// RequireLocalProof is LocalProofOrRefuse for a whole route.
 func RequireLocalProof(now func() time.Time) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return RequireRecentAuth(now)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			a := GetActor(r)
-			if a.ProvedBySSO || now().Sub(a.ProvedAt) > auth.LocalProofWindow {
-				apierr.Write(w, http.StatusForbidden, "reauth_required", "Confirm with your password, a passkey or your authenticator app to continue.")
-				return
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if LocalProofOrRefuse(w, r, now) {
+				next.ServeHTTP(w, r)
 			}
-			next.ServeHTTP(w, r)
-		}))
+		})
 	}
 }

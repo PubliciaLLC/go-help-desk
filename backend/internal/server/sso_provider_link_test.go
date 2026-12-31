@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pquerna/otp/totp"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -238,6 +239,18 @@ func TestOIDCProviderChanged_RefusedWhenNoAdministratorCouldSignIn(t *testing.T)
 	res, body := moveOIDC(t, sess, next, nil)
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 	require.Equal(t, from, oh.adminSvc.GetOIDCConfig(ctx).IssuerURL, "nothing was saved")
+
+	// Single sign-on is all this administrator has, so keeping the links takes
+	// an authenticator code given here.
+	res, body = moveOIDC(t, sess, next, map[string]any{"keep_links_from": from})
+	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+
+	u, err := oh.userSvc.GetByOIDCSubject(ctx, from, "sole-sub")
+	require.NoError(t, err)
+	code, err := totp.GenerateCode(setTOTP(t, ctx, oh.userStore, u.ID), time.Now())
+	require.NoError(t, err)
+	res, raw := sess.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
+	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", raw)
 
 	res, body = moveOIDC(t, sess, next, map[string]any{"keep_links_from": from})
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)

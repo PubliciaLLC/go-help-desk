@@ -5043,7 +5043,7 @@ One rule, for SAML and OIDC alike (`user.linkRefusal`, `backend/internal/domain/
     - Never the provider in use: `409 provider_in_use`. For OIDC that is the saved issuer, even with OIDC off. For SAML it is the one loaded; `409 provider_unknown` while the saved configuration is not the one running.
     - Never the link of an administrator with no password, for the reason a single clear refuses it. They are left linked and named: `200 {"cleared": 12, "kept": ["ann@example.com"]}`. The other protocol's links, deleted accounts, roles, passwords, second factors and sessions are untouched.
     - Audited in the same transaction: `sso_binding_cleared` on each account and one `sso_links_cleared` with the protocol and the number.
-  - **The same provider under a new name** (a new domain or entity ID): `keep_links_from: "<the old name>"` on either `PUT` moves that provider's links to the one being saved, in the same transaction, audited as `sso_links_kept` with the protocol and the number. It needs a configuration that loads (`400 bad_request`). `GET /admin/saml` and `GET /admin/oidc` list `links`: each provider and how many accounts are linked there.
+  - **The same provider under a new name** (a new domain or entity ID): `keep_links_from: "<the old name>"` on either `PUT` moves that provider's links to the one being saved, in the same transaction, audited as `sso_links_kept` with the protocol and the number. It needs a configuration that loads (`400 bad_request`). `GET /admin/saml` and `GET /admin/oidc` list `links`: each provider and how many accounts are linked there. It decides who the next sign-in becomes, as clearing does, so a save that sends it asks for the same proof (`authmw.LocalProofOrRefuse`, the check the two `DELETE` routes use): a password, passkey or authenticator code given here in the last two minutes, never the identity provider's word, in a signed-in session, asked before anything is built or saved (`403 reauth_required`). An administrator with only single sign-on sets up a passkey or an authenticator first.
   - **Links from before 1.3.0** belong to the provider configured when migration 000095 runs. For SAML the entity ID is inside the metadata, so they carry the metadata's source until the server first loads it, before SAML sign-in starts.
   - One provider of each protocol can be configured; several at once is #887.
 - **A known subject** is not linked again: it signs in, has its address and name refreshed (an address that differs only in case, or that does not parse, is not a change) and is refused when it is inactive or when the address it will hold is off `allowed_email_domains`.
@@ -8313,7 +8313,7 @@ ask: incident response must not wait for a prompt.
   binding changes who the next sign-in becomes), `PUT /admin/users/{id}/domain-exemption` (an exempt
   administrator signs in off the allowed-domain list; ending it can strand one), `PUT /admin/saml`,
   `PUT /admin/oidc`, `DELETE /admin/saml/links` and `DELETE /admin/oidc/links`
-  (these two ask every time and take no identity provider's word), `POST /admin/webhooks`,
+  (these two ask every time and take no identity provider's word, as do the two `PUT`s when the body sends `keep_links_from`), `POST /admin/webhooks`,
   `POST /admin/webhooks/{id}/reapprove`, `PUT /admin/email-templates/{name}`
   (a borrowed session could point the reset mail at its own link, and the
   template outlives the session), `DELETE /admin/users/{id}/passkeys/{credId}`,

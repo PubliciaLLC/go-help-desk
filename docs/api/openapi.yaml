@@ -351,7 +351,10 @@ paths:
                   description: >-
                     The former name of this same identity provider (its issuer URL), as
                     listed in links. Accounts linked there stay linked. Refused with bad_request
-                    when the configuration being saved does not load.
+                    when the configuration being saved does not load. A non-empty value asks for
+                    what DELETE .../links asks: a password, passkey or authenticator code given
+                    on this server in the last two minutes, not single sign-on (403
+                    reauth_required), in a signed-in session only.
       responses:
         '200':
           description: >-
@@ -686,7 +689,10 @@ paths:
                   description: >-
                     The former name of this same identity provider (its entity ID), as
                     listed in links. Accounts linked there stay linked. Refused with bad_request
-                    when the configuration being saved does not load.
+                    when the configuration being saved does not load. A non-empty value asks for
+                    what DELETE .../links asks: a password, passkey or authenticator code given
+                    on this server in the last two minutes, not single sign-on (403
+                    reauth_required), in a signed-in session only.
       responses:
         '204':
           $ref: '#/components/responses/NoContent'

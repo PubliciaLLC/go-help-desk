@@ -94,6 +94,9 @@ it('OIDC: a renamed provider keeps its links only when the administrator says so
   await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
   expect(put.mock.calls[1][1]).toMatchObject({ issuer_url: 'https://next.test', keep_links_from: 'https://now.test' })
+  // Keeping links asks for a proof given here; an ordinary save does not.
+  expect(put.mock.calls[1][2]).toEqual({ _localProof: true })
+  expect(put.mock.calls[0][2]).toBeUndefined()
 })
 
 it('SAML: the same, when the metadata changes', async () => {
@@ -106,6 +109,7 @@ it('SAML: the same, when the metadata changes', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Save SAML config' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0][1]).toMatchObject({ keep_links_from: 'https://now.test' })
+  expect(put.mock.calls[0][2]).toEqual({ _localProof: true })
 })
 
 it('a refusal for want of a proof asks for one given here, then sends the request again', async () => {

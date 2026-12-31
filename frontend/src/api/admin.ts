@@ -372,6 +372,9 @@ export async function clearSSOLinks(protocol: 'saml' | 'oidc', provider: string)
   return res.data
 }
 
+// A save that keeps a renamed provider's links asks as clearing them does.
+const keepLinksProof = (input: { keep_links_from?: string }) => (input.keep_links_from ? [{ _localProof: true }] : [])
+
 export async function getSAMLConfig(): Promise<SAMLConfig> {
   const res = await api.get<SAMLConfig>('/admin/saml')
   return res.data
@@ -401,7 +404,7 @@ export async function saveSAMLConfig(input: {
   idp_requires_signed?: boolean
   keep_links_from?: string
 }): Promise<{ warning?: string }> {
-  const res = await api.put<{ warning?: string }>('/admin/saml', input)
+  const res = await api.put<{ warning?: string }>('/admin/saml', input, ...keepLinksProof(input))
   return res.data ?? {}
 }
 
@@ -434,7 +437,7 @@ export async function saveOIDCConfig(input: {
   // The provider being replaced, when it is the same one under a new name.
   keep_links_from?: string
 }): Promise<{ warning?: string }> {
-  const res = await api.put<{ warning?: string }>('/admin/oidc', input)
+  const res = await api.put<{ warning?: string }>('/admin/oidc', input, ...keepLinksProof(input))
   return res.data ?? {}
 }
 

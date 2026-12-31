@@ -76,6 +76,9 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
+	if !s.mayKeepLinks(w, r, body.KeepLinksFrom) {
+		return
+	}
 
 	// Refused before the lock, the stored read and any write: the column is
 	// jsonb, which cannot hold a NUL.
@@ -201,6 +204,13 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		resp["warning"] = warning
 	}
 	JSON(w, http.StatusOK, resp)
+}
+
+// mayKeepLinks: moving links to another provider's name decides who the next
+// sign-in becomes, as clearing them does, so it asks for the same proof
+// (DELETE /admin/{saml,oidc}/links). A save without it asks what every save does.
+func (s *Server) mayKeepLinks(w http.ResponseWriter, r *http.Request, from string) bool {
+	return from == "" || authmw.LocalProofOrRefuse(w, r, time.Now)
 }
 
 // keepLinksNeedsProvider: with nothing loaded there is no name to move links to.
@@ -516,6 +526,9 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		KeepLinksFrom string `json:"keep_links_from"`
 	}
 	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if !s.mayKeepLinks(w, r, body.KeepLinksFrom) {
 		return
 	}
 	// Sent alone: it is about the configuration that is running, not one this

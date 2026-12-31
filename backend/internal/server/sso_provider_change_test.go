@@ -13,6 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -184,4 +185,30 @@ func TestClearSSOLinks_CodeAfterSSOSignInIsAProof(t *testing.T) {
 
 	res, raw = sess.send(t, http.MethodDelete, linksURL("oidc", testIDP), nil)
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", raw)
+}
+
+// Keeping a renamed provider's links decides who the next sign-in becomes, so it
+// asks what clearing them asks, before anything is built: the configurations
+// here would not load, and the answer is still about the proof.
+func TestKeepLinksFrom_NeedsAProofGivenHere(t *testing.T) {
+	oh, cleanup := newOIDCHarness(t)
+	defer cleanup()
+	createFederated(t, oh, "linked@test.local", user.RoleStaff, "sub")
+	bodies := map[string]map[string]any{
+		"/api/v1/admin/oidc": {"enabled": true, "issuer_url": "https://nobody.invalid", "client_id": "c", "client_secret": "s", "keep_links_from": oh.idp.issuer()},
+		"/api/v1/admin/saml": {"metadata_url": "https://nobody.invalid/metadata", "keep_links_from": testIDP},
+	}
+	for name, sd := range map[string]auth.SessionData{
+		"confirmed five minutes ago": {ProvedAt: time.Now().Add(-5 * time.Minute)},
+		"confirmed through SSO":      {ProvedAt: time.Now(), ProvedBySSO: true},
+	} {
+		sd.UserID, sd.Role, sd.MFAPassed = oh.adminID, user.RoleAdmin, true
+		sess := &session{h: oh.harness, jar: cookiesFrom(oh.sessionCookieFor(t, sd))}
+		for path, body := range bodies {
+			res, raw := sess.send(t, http.MethodPut, path, body)
+			require.Equal(t, http.StatusForbidden, res.StatusCode, "%s %s: %s", name, path, raw)
+			require.Equal(t, "reauth_required", errorCodeOf(t, raw), "%s %s", name, path)
+		}
+	}
+	require.NotEqual(t, "https://nobody.invalid", oh.adminSvc.GetOIDCConfig(context.Background()).IssuerURL)
 }
