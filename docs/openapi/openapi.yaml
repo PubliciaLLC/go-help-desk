@@ -3711,7 +3711,7 @@ paths:
       summary: Submit a ticket without an account.
       description: |
         Opens a ticket for a guest. Answers 404 not_found while guest submission is switched off.
-        subject is required and is limited to 500 bytes. description is limited to 50,000 bytes. category_id
+        subject is required and is limited to 500 bytes. description is required (not blank) and limited to 50,000 bytes. category_id
         must name an active category that is open to guests. guest_email is required and must be a plain
         ASCII address without a display name (400 otherwise). guest_name is required. guest_phone is optional. Priority is always
         medium and cannot be set by a guest. type_id is read only while guests are shown types, and item_id only
@@ -3743,14 +3743,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [subject, category_id, guest_email, guest_name]
+              required: [subject, description, category_id, guest_email, guest_name]
               properties:
                 subject:
                   type: string
                   description: One-line summary. Must not be blank; at most 500 bytes.
                 description:
                   type: string
-                  description: Free text. At most 50,000 bytes.
+                  description: Free text. Required, not blank (400 bad_request, "description is required"). At most 50,000 bytes.
                 format:
                   description: How description is shown. See TextFormatRequest.
                   $ref: '#/components/schemas/TextFormatRequest'
@@ -6322,7 +6322,7 @@ paths:
         The checks run in this order, so the first thing wrong is the one named:
         whether the caller may make this request at all (a reporting user
         naming a reporter is 403 even with no subject); the channel
-        (source_channel); what is missing (subject, then category_id); a
+        (source_channel); what is missing (subject, then category_id, then description); a
         credential with no user behind it (403 user_identity_required); the
         classification, for every caller ("type_id does not belong to
         category_id" when a type is not the category's; for a reporting user a
@@ -6330,7 +6330,7 @@ paths:
         active category"); then the custom fields. Text that is not valid (a NUL
         byte, invalid UTF-8) is refused before a reporting user's
         classification words.
-        subject is required after trimming. description is optional. subject is
+        subject and description are required after trimming. subject is
         limited to 500 bytes and description to 50,000 bytes. type_id must belong
         to category_id, and an item_id (staff, administrators, and a reporting user
         while users_show_items is on) must belong to type_id.
@@ -6464,14 +6464,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [subject, category_id]
+              required: [subject, description, category_id]
               properties:
                 subject:
                   type: string
                   description: Required after trimming. At most 500 bytes.
                 description:
                   type: string
-                  description: Optional. At most 50,000 bytes.
+                  description: Required, not blank. At most 50,000 bytes.
                 format:
                   description: How description is shown. See TextFormatRequest.
                   $ref: '#/components/schemas/TextFormatRequest'
@@ -6548,7 +6548,7 @@ paths:
             `invalid_format` when format is present and is not exactly plain or markdown
             (an empty string, "Markdown", "html", a number and `null` are all refused; nothing is
             written). `bad_request`, with a message naming the field. Covers invalid JSON,
-            subject is required, category_id is required, a category, type or
+            subject is required, category_id is required, description is required, a category, type or
             item that is archived, for staff, administrators and reporting users
             alike (category_id is not an active category; type_id is not an active
             type; item_id is not an active item, which a reporting user never
