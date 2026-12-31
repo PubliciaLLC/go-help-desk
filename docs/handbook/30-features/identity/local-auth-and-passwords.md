@@ -308,8 +308,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
    current password is never checked. (src: backend/internal/server/handler_me.go#Server.handleChangePassword)
    > [!question] No test pins this.
 10. A password of exactly 72 bytes is accepted, and a password of 73 bytes is refused. (test: backend/internal/domain/user/service_test.go#TestValidatePassword)
-11. A wrong guess typed as a case or padding variant of the address is counted against the same budget as the lower-case address, because the key is trimmed and lower-cased before it is hashed. (src: backend/internal/server/handler_auth.go#loginRateKey)
-    > [!question] No test pins this.
+11. A wrong guess typed as a case or padding variant of the address is counted against the same budget as the lower-case address, because the key is trimmed and lower-cased before it is hashed. (src: backend/internal/server/handler_auth.go#loginRateKey) (Added after verified_at: `TestLoginThrottle_SpellingsOfAnAddressShareOneBudget` (`backend/internal/server/signin_gaps_test.go`).)
 
 ## Flows
 

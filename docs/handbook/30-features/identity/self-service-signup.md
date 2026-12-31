@@ -92,9 +92,7 @@ Migrations: `000011` creates the table with a `password_hash`, a `display_name` 
 3. A signup with a queue failure returns the error to the handler. (test: backend/internal/domain/registration/service_test.go#TestRegister_QueueFailureIsReturned)
 4. A link opened after its 24 hours is answered `422 token_expired` (the test drives the verify POST). (test: backend/internal/server/handler_signup_verify_test.go#TestVerifyEmail_AnExpiredLinkIsADeadLink)
 5. The verification mail goes to the address stored on the pending row, read when it is sent, not to any address the signup request carried. (test: backend/internal/domain/registration/service_test.go#TestRegister_MailsTheStoredAddressNotTheRequestedOne) (test: backend/internal/domain/registration/service_test.go#TestRegister_MailsTheStoredAddressNotTheRequestedOne)
-6. A pending row that expires and is never used stays for a week, then is deleted (see rule 23). (src: backend/cmd/server/main.go#run)
-
-> [!question] No test pins this.
+6. A pending row that expires and is never used stays for a week, then is deleted (see rule 23). (src: backend/cmd/server/main.go#run) (Added after verified_at: `TestRegistrationStore_DeleteExpiredKeepsAWeekOfExpiredLinks` (`backend/internal/database/registration_sweep_test.go`).)
 
 ## Flows
 
