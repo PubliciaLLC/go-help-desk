@@ -12744,6 +12744,7 @@ paths:
         Keys can't set passwords: an API key is refused with 403 session_required
         (an OAuth client by the role check, 403 forbidden), whatever the account and
         whatever the body. Sets a new local password without asking for the old one,
+        or gives a first password to an account that has none (its single sign-on link stays),
         and ends all of the account's sessions, since a reset usually answers a
         compromise. The password is temporary: it sets must_change_password, so the
         account must change it at its next password sign-in (login answers

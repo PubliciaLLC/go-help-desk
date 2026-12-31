@@ -57,7 +57,7 @@ describe('Clearing a single sign-on binding on the admin user page', () => {
     expect(del).not.toHaveBeenCalled()
     // What it costs, and what it does not: nothing is signed out, and the next
     // sign-in links the account again.
-    expect(await screen.findByText(/next sign-in/i)).toBeTruthy()
+    expect(await screen.findByText(/linked to that sign-in again/i)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
 
     await waitFor(() => expect(del).toHaveBeenCalledWith('/admin/users/u-2/sso-binding'))
