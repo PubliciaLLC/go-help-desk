@@ -35,27 +35,27 @@ func TestCreate_Validation(t *testing.T) {
 	}{
 		{
 			name:  "reporter user is sufficient",
-			input: ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Printer jammed", ReporterUserID: &reporter},
+			input: ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Printer jammed", Description: "d", ReporterUserID: &reporter},
 		},
 		{
 			name:  "guest email is sufficient",
-			input: ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Printer jammed", GuestEmail: &guest},
+			input: ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Printer jammed", Description: "d", GuestEmail: &guest},
 		},
 		{
 			name:    "subject is required",
-			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "", ReporterUserID: &reporter},
+			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "", Description: "d", ReporterUserID: &reporter},
 			wantErr: true,
 		},
 		{
 			name:    "whitespace-only subject is not a subject",
-			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "   \t\n ", ReporterUserID: &reporter},
+			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "   \t\n ", Description: "d", ReporterUserID: &reporter},
 			wantErr: true,
 		},
 		{
 			// Both columns feed tickets.search_vector; Postgres rejects an
 			// oversized tsvector, so the cap is enforced before the write.
 			name:    "subject over the cap is refused",
-			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: strings.Repeat("x", ticket.MaxSubjectLength+1), ReporterUserID: &reporter},
+			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: strings.Repeat("x", ticket.MaxSubjectLength+1), Description: "d", ReporterUserID: &reporter},
 			wantErr: true,
 		},
 		{
@@ -69,12 +69,12 @@ func TestCreate_Validation(t *testing.T) {
 		},
 		{
 			name:    "anonymous with no guest email is refused",
-			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Who are you"},
+			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Who are you", Description: "d"},
 			wantErr: true,
 		},
 		{
 			name:    "empty guest email does not count as a reporter",
-			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Who are you", GuestEmail: &empty},
+			input:   ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb, Subject: "Who are you", Description: "d", GuestEmail: &empty},
 			wantErr: true,
 		},
 	}
@@ -108,7 +108,7 @@ func TestCreate_TrimsSubjectAndRecordsOpening(t *testing.T) {
 	reporter := uuid.New()
 
 	got, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "  Padded subject  ",
+		Subject: "  Padded subject  ", Description: "d",
 		ReporterUserID: &reporter,
 	})
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestCreate_SequenceFailureCreatesNothing(t *testing.T) {
 	h.store.errNextSeq = errStoreDown
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "Sequence is down",
+		Subject: "Sequence is down", Description: "d",
 		ReporterUserID: &reporter,
 	})
 

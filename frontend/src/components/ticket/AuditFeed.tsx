@@ -25,6 +25,8 @@ const ACTION_LABELS: Record<string, string> = {
   resolved: 'Resolved',
   closed: 'Closed',
   reopened: 'Reopened',
+  linked: 'Ticket linked',
+  unlinked: 'Link removed',
   followed: 'Started following',
   unfollowed: 'Stopped following',
   custom_field_changed: 'Custom field changed',

@@ -154,7 +154,7 @@ func TestCreateEvent_CarriesWhatTheEmailNeeds(t *testing.T) {
 
 	guest := "guest@example.com"
 	created, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:    "Printer jammed",
+		Subject: "Printer jammed", Description: "d",
 		CategoryID: h.seedOpen().CategoryID,
 		Priority:   ticket.PriorityHigh,
 		GuestEmail: &guest,
@@ -187,7 +187,7 @@ func TestCreateEvent_NoGuestEmailForAuthenticatedReporters(t *testing.T) {
 	reporter := uuid.New()
 
 	_, err := h.svc.Create(context.Background(), ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject:        "Signed in",
+		Subject: "Signed in", Description: "d",
 		CategoryID:     h.seedOpen().CategoryID,
 		Priority:       ticket.PriorityLow,
 		ReporterUserID: &reporter,

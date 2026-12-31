@@ -304,7 +304,7 @@ func TestCreateTicket_OnBehalf_NeedsTheTicketsWriteScope(t *testing.T) {
 	readOnly := mintKey(t, h, []string{"tickets:read"})
 
 	res := withKey(t, h, readOnly, http.MethodPost, "/api/v1/tickets", map[string]any{
-		"subject": "x", "category_id": h.catID.String(), "reporter_user_id": h.userID.String(),
+		"subject": "x", "description": "d", "category_id": h.catID.String(), "reporter_user_id": h.userID.String(),
 	})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusForbidden, res.StatusCode)

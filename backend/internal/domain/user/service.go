@@ -1687,8 +1687,26 @@ func ValidatePassword(plain string) error {
 // ErrMFALocked reports that an account has spent its TOTP attempts.
 var ErrMFALocked = errors.New("too many incorrect codes; try again later")
 
+// MFALockedError is ErrMFALocked carrying how long the lock has left, which is
+// what a caller puts in Retry-After.
+type MFALockedError struct{ RetryAfter time.Duration }
+
+func (e *MFALockedError) Error() string        { return ErrMFALocked.Error() }
+func (e *MFALockedError) Is(target error) bool { return target == ErrMFALocked }
+
+// mfaLocked builds that error. The end of the lock is the database's clock and
+// "now" is ours, so the answer is capped at the lock's length in case the two
+// disagree. With no end to read, the whole length is the safe answer.
+func mfaLocked(until *time.Time) error {
+	left := MFALockDuration
+	if until != nil {
+		left = min(left, time.Until(*until))
+	}
+	return &MFALockedError{RetryAfter: left}
+}
+
 // ClaimMFAAttempt spends one of the account's TOTP attempts and reports
-// ErrMFALocked when there are none left.
+// ErrMFALocked (as an *MFALockedError) when there are none left.
 //
 // Called BEFORE the code is checked, and that ordering is the control. The
 // previous shape was CheckMFALock, then VerifyMFACode, then RecordMFAFailure:
@@ -1718,13 +1736,13 @@ func (s *Service) ClaimMFAAttempt(ctx context.Context, id uuid.UUID) error {
 	// is still allowed to verify — it is the fifth of five, not the sixth —
 	// and it is the one that sets the lock for everything after it.
 	if attempts > MFAMaxFailedAttempts {
-		return ErrMFALocked
+		return mfaLocked(lockedUntil)
 	}
 	if lockedUntil != nil && attempts >= MFAMaxFailedAttempts && time.Now().After(*lockedUntil) {
 		// Cannot happen: the statement clears an expired lock and resets the
 		// count in the same breath. Here so that a future edit to that SQL
 		// which breaks the reset fails closed rather than open.
-		return ErrMFALocked
+		return mfaLocked(lockedUntil)
 	}
 	return nil
 }

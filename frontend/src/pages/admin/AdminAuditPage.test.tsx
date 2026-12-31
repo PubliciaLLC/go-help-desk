@@ -611,3 +611,18 @@ describe('a failed load or refresh', () => {
     expect(screen.queryByText('Resolved')).toBeNull()
   })
 })
+
+describe('AdminAuditPage entity type filter', () => {
+  it('offers exactly the kinds the server writes', async () => {
+    mockList({ entries: [], total: 0, has_more: false })
+    renderWithQuery(<AdminAuditPage />)
+
+    const select = await screen.findByLabelText('Entity type')
+    const offered = within(select).getAllByRole('option').map((o) => o.getAttribute('value'))
+    expect(offered).toEqual([
+      '', 'ticket', 'user', 'user_import', 'group', 'category', 'type', 'item', 'custom_field',
+      'setting', 'api_key', 'oauth_client', 'webhook', 'email', 'email_template', 'secrets',
+      'oauth_grant', 'oauth_connections',
+    ])
+  })
+})

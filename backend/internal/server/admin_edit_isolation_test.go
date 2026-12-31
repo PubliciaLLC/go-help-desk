@@ -194,6 +194,14 @@ func TestUpdateTicket_ReclassificationIsCheckedToo(t *testing.T) {
 			name: "a category that does not exist",
 			body: map[string]any{"category_id": "22222222-2222-2222-2222-222222222222"},
 		},
+		{
+			name: "a type with no category",
+			body: map[string]any{"type_id": otherType.ID.String()},
+		},
+		{
+			name: "an item with no category",
+			body: map[string]any{"item_id": otherItem.ID.String()},
+		},
 	}
 
 	for _, tc := range cases {

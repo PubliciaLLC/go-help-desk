@@ -228,6 +228,7 @@ test.describe('copy recipients', () => {
 
     await page.goto('/submit')
     await page.getByLabel('Subject').fill('Printer on fire')
+    await page.getByRole('textbox', { name: 'Description *' }).fill('It stopped working')
     await page.getByLabel('Category').selectOption('cat-1')
     await page.getByLabel('Name').fill('Pat Copy')
     await page.getByLabel('Email').fill('pat@example.com')

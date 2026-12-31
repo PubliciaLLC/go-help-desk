@@ -666,7 +666,10 @@ func checkCreateText(in CreateInput) error {
 // checkCreateInput is every check of a create's own fields that needs no store
 // and does not depend on who the ticket is for. An empty priority is allowed:
 // create gives it the default.
-func checkCreateInput(in CreateInput) error {
+//
+// A follow-up may have no description: it copies its original's, which may be
+// from before 1.3.0, when one was not required.
+func checkCreateInput(in CreateInput, followUp bool) error {
 	if err := checkCreateText(in); err != nil {
 		return err
 	}
@@ -681,6 +684,9 @@ func checkCreateInput(in CreateInput) error {
 	}
 	if len(in.Subject) > MaxSubjectLength {
 		return fmt.Errorf("subject must be at most %d bytes: %w", MaxSubjectLength, ErrValidation)
+	}
+	if !followUp && strings.TrimSpace(in.Description) == "" {
+		return fmt.Errorf("description is required: %w", ErrValidation)
 	}
 	if len(in.Description) > MaxDescriptionLength {
 		return fmt.Errorf("description must be at most %d bytes: %w", MaxDescriptionLength, ErrValidation)
@@ -715,7 +721,7 @@ func checkPhoneHasFiler(in CreateInput) error {
 // does not affect, a bad category would tell the caller which addresses have
 // accounts, for free (#290, "no enumeration surface").
 func (s *Service) ValidateCreate(ctx context.Context, in CreateInput) error {
-	if err := checkCreateInput(in); err != nil {
+	if err := checkCreateInput(in, false); err != nil {
 		return err
 	}
 	return s.validateClassification(ctx, in, nil)
@@ -826,7 +832,7 @@ func (s *Service) doorPick(ctx context.Context, in CreateInput) error {
 // create (Create passes them), the member of staff for a follow-up. followUpOf
 // is the closed ticket a follow-up continues, or nil.
 func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, followUpOf *Ticket) (Ticket, error) {
-	if err := checkCreateInput(in); err != nil {
+	if err := checkCreateInput(in, followUpOf != nil); err != nil {
 		return Ticket{}, err
 	}
 	if err := checkPhoneHasFiler(in); err != nil {
@@ -1044,6 +1050,9 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 			link := TicketLink{SourceTicketID: followUpOf.ID, TargetTicketID: t.ID, LinkType: LinkParentChild, FollowUp: true}
 			if err := st.CreateLink(ctx, link); err != nil {
 				return fmt.Errorf("linking follow-up to the closed ticket: %w", err)
+			}
+			if err := auditLink(ctx, au, actor, AuditActionLinked, link); err != nil {
+				return err
 			}
 		}
 		// A guest's first link. Created at send time, not here (#164): see
@@ -1369,13 +1378,17 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 		return Ticket{}, time.Time{}, err
 	}
 	now := time.Now()
+	// The status it already has: nothing to write, and nothing to announce.
+	if t.StatusID == newStatusID {
+		return t, now, nil
+	}
 	// Closed is terminal by default (#349): nothing leaves it by a status
 	// change unless closed_reopen_policy lets this role. Decided on the
 	// locked row, so a close that committed first is seen, and the policy
 	// is read now. Staff and admin otherwise get a new linked ticket
 	// (CreateFollowUp).
 	forcedPolicy := ""
-	if t.StatusID == s.sys.closedID && newStatusID != s.sys.closedID {
+	if t.StatusID == s.sys.closedID {
 		p, err := s.forceReopenGate(ctx, actor)
 		if err != nil {
 			return Ticket{}, time.Time{}, err
@@ -1383,10 +1396,9 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 		forcedPolicy = p
 	}
 	// A retired status takes no new tickets, whoever asks. Decided on the
-	// locked row so "already in it" is the truth: a ticket sitting in an
-	// inactive status may be sent the status it holds (a PATCH that
-	// repeats it alongside another change), and may leave.
-	if !newStatus.Active && t.StatusID != newStatusID {
+	// locked row: a ticket sitting in an inactive status may be sent the
+	// status it holds (above), and may leave.
+	if !newStatus.Active {
 		return Ticket{}, time.Time{}, fmt.Errorf("status %q: %w", newStatus.Name, ErrStatusInactive)
 	}
 	oldStatusID := t.StatusID
@@ -1491,6 +1503,9 @@ func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UU
 		return refusedInput("priority must be one of critical, high, medium, low")
 	}
 	if p.CTI != nil {
+		if p.CTI.CategoryID == uuid.Nil {
+			return refusedInput("category_id is required with type_id or item_id")
+		}
 		if err := s.ValidateCTI(ctx, id, p.CTI.CategoryID, p.CTI.TypeID, p.CTI.ItemID); err != nil {
 			return err
 		}
@@ -2523,6 +2538,19 @@ func replyAccess(t Ticket, actor Actor) Access {
 	return Access{}
 }
 
+// checkResolutionNotes is what Resolve and ResolveAsDuplicate ask of the notes:
+// storable text, no longer than a reply. field is the name the caller sent them
+// under.
+func checkResolutionNotes(field, notes string) error {
+	if err := CheckFreeText(field, notes); err != nil {
+		return err
+	}
+	if len(notes) > MaxReplyLength {
+		return fmt.Errorf("%s must be at most %d bytes: %w", field, MaxReplyLength, ErrValidation)
+	}
+	return nil
+}
+
 // resolutionNotesMatch reports whether notes is exactly what a ticket already
 // has recorded as its resolution notes. A nil stored value (a ticket moved to
 // Resolved through a door other than Resolve/ResolveAsDuplicate — UpdateStatus
@@ -2605,7 +2633,7 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 	if err := CanTransitionStatus(s.sys.resolved, actor.Role); err != nil {
 		return Ticket{}, fmt.Errorf("cannot resolve ticket: %w", err)
 	}
-	if err := CheckFreeText("notes", notes); err != nil {
+	if err := checkResolutionNotes("notes", notes); err != nil {
 		return Ticket{}, err
 	}
 	if err := s.gateResolve(ctx, ticketID, s.sys.resolvedID); err != nil {
@@ -2651,7 +2679,7 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
 		return Ticket{}, err
 	}
-	if err := CheckFreeText("resolution_notes", notes); err != nil {
+	if err := checkResolutionNotes("resolution_notes", notes); err != nil {
 		return Ticket{}, err
 	}
 	if sourceID == targetID {
@@ -2714,6 +2742,9 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 			link := TicketLink{SourceTicketID: sourceID, TargetTicketID: targetID, LinkType: LinkDuplicateOf}
 			if err := st.CreateLink(ctx, link); err != nil {
 				return fmt.Errorf("creating duplicate link: %w", err)
+			}
+			if err := auditLink(ctx, au, actor, AuditActionLinked, link); err != nil {
+				return err
 			}
 			// #229: announced only when a link was made — AddLink (or an
 			// earlier ResolveAsDuplicate call) already announced the link that
@@ -2988,7 +3019,7 @@ func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, target
 		return fmt.Errorf("%q: %w", lt, ErrInvalidLinkType)
 	}
 
-	if err := s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
+	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
@@ -3000,6 +3031,9 @@ func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, target
 		if err := st.CreateLink(ctx, link); err != nil {
 			return fmt.Errorf("creating link: %w", err)
 		}
+		if err := auditLink(ctx, au, actor, AuditActionLinked, link); err != nil {
+			return err
+		}
 		ev := raiseOn(source, actor, time.Now())
 		ev.Kinds = []notification.EventType{notification.EventTicketLinked}
 		ev.Payload = map[string]any{"target_id": targetID, "link_type": lt}
@@ -3007,6 +3041,26 @@ func (s *Service) AddLink(ctx context.Context, v viewer.Viewer, sourceID, target
 		return nil
 	}); err != nil {
 		return err
+	}
+	return nil
+}
+
+// Audit actions for a link made or removed.
+const (
+	AuditActionLinked   = "linked"
+	AuditActionUnlinked = "unlinked"
+)
+
+// auditLink records a link made or removed, on the source ticket, as the event
+// is announced there. It says which ticket and what kind of link, by id.
+func auditLink(ctx context.Context, au audit.Store, actor Actor, action string, l TicketLink) error {
+	what := map[string]any{"target_ticket_id": l.TargetTicketID, "link_type": l.LinkType}
+	before, after := map[string]any(nil), what
+	if action == AuditActionUnlinked {
+		before, after = what, nil
+	}
+	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", l.SourceTicketID, action, before, after)); err != nil {
+		return fmt.Errorf("auditing a ticket link: %w", err)
 	}
 	return nil
 }
@@ -3039,8 +3093,8 @@ func lockLinkPair(ctx context.Context, st Store, sourceID, targetID uuid.UUID) (
 }
 
 // RemoveLink deletes a directed link between two tickets and announces it as
-// ticket.unlinked on the source ticket, as ticket.linked is (#630). It writes
-// no audit entry, for symmetry with AddLink, which writes none (D41).
+// ticket.unlinked on the source ticket, as ticket.linked is (#630). Both write
+// an audit entry in the same transaction (auditLink).
 //
 // actor is who removed it; a credential with no person behind it passes an
 // Actor with a nil UserID and the event names nobody. Removing a link that is
@@ -3050,7 +3104,7 @@ func (s *Service) RemoveLink(ctx context.Context, v viewer.Viewer, sourceID, tar
 	if err := capability.Require(v, capability.TicketLinksWrite); err != nil {
 		return err
 	}
-	return s.atomic.InTx(ctx, func(st Store, _ audit.Store, ch *notification.Changes) error {
+	return s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		source, _, err := lockLinkPair(ctx, st, sourceID, targetID)
 		if err != nil {
 			return err
@@ -3061,6 +3115,10 @@ func (s *Service) RemoveLink(ctx context.Context, v viewer.Viewer, sourceID, tar
 		}
 		if !removed {
 			return nil
+		}
+		link := TicketLink{SourceTicketID: sourceID, TargetTicketID: targetID, LinkType: lt}
+		if err := auditLink(ctx, au, actor, AuditActionUnlinked, link); err != nil {
+			return err
 		}
 		ev := raiseOn(source, actor, time.Now())
 		ev.Kinds = []notification.EventType{notification.EventTicketUnlinked}

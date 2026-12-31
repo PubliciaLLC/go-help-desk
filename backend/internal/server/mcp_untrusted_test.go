@@ -285,7 +285,7 @@ func TestMCPResultKeys_EveryStringIsWrappedOrStructural(t *testing.T) {
 			{tool: "add_reply", args: map[string]any{"ticket_id": id, "body": "CANARY-new-reply"}},
 			{tool: "create_follow_up", args: map[string]any{"ticket_id": closed.ID.String()}},
 			// A ticket filed without the value its category requires.
-			{tool: "create_ticket", refusal: true, args: map[string]any{"subject": "CANARY-refused", "category_id": f.strictCat.String()}},
+			{tool: "create_ticket", refusal: true, args: map[string]any{"subject": "CANARY-refused", "description": "d", "category_id": f.strictCat.String()}},
 		}
 		if staff {
 			cs = append(cs,

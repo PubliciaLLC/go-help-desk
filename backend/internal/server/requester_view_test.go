@@ -25,7 +25,7 @@ func reopenedTicketOf(t *testing.T, h *harness) ticket.Ticket {
 	ctx := context.Background()
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		Subject: "Printer", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
+		Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityLow, ReporterUserID: &h.userID,
 	})
 	require.NoError(t, err)
 	_, err = h.ticketSvc.Resolve(ctx, tk.ID, "done", staff)

@@ -1,9 +1,15 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderWithQuery } from '@/test/render'
 import { useAuthStore } from '@/store/auth'
 import * as ticketsApi from '@/api/tickets'
+
+vi.mock('@/components/editor/MarkdownEditor', () => ({
+  MarkdownEditor: (p: { value: string; onChange: (v: string) => void }) => (
+    <textarea aria-label="Description text" value={p.value} onChange={(e) => p.onChange(e.target.value)} />
+  ),
+}))
 
 // The resolver keeps returning inactive fields (the ticket page needs them), so
 // the new-ticket form has to leave them out itself. A required one included:
@@ -80,6 +86,7 @@ describe('the new-ticket form and inactive custom fields', () => {
     await screen.findByLabelText('Asset tag')
 
     await user.type(screen.getByLabelText(/subject/i), 'Printer down')
+    fireEvent.change(screen.getByLabelText('Description text'), { target: { value: 'It stopped.' } })
     await user.click(screen.getByRole('button', { name: 'Submit ticket' }))
 
     expect(screen.queryByText(/Retired approval code is required/)).toBeNull()

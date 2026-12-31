@@ -138,7 +138,7 @@ func TestToolsList_ACallToAFilteredOutToolIsRefused(t *testing.T) {
 			ro := tr.open(t, h, mintKey(t, h, []string{"tickets:read"}))
 			before := ticketCount(t, h)
 			require.Equal(t, "this credential does not carry the tickets:write scope",
-				mcpRefused(t, ro, "create_ticket", map[string]any{"subject": "x", "category_id": h.catID.String()}))
+				mcpRefused(t, ro, "create_ticket", map[string]any{"subject": "x", "description": "d", "category_id": h.catID.String()}))
 			require.Equal(t, "this credential does not carry the tickets:write scope",
 				mcpRefused(t, ro, "add_reply", map[string]any{"ticket_id": tk.ID.String(), "body": "x"}))
 			require.Equal(t, before, ticketCount(t, h))

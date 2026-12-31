@@ -54,7 +54,7 @@ func writeTools(s *Server) map[string]func(context.Context) (*mcpgo.CallToolResu
 		"create_ticket": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
 			return scopedTool("create_ticket", s.handleCreateTicket)(ctx,
 				callToolRequest("create_ticket", map[string]any{
-					"subject": "x", "category_id": uuid.New().String()}))
+					"subject": "x", "description": "d", "category_id": uuid.New().String()}))
 		},
 		"add_reply": func(ctx context.Context) (*mcpgo.CallToolResult, error) {
 			return scopedTool("add_reply", s.handleAddReply)(ctx,

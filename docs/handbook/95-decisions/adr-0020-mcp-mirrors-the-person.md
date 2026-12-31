@@ -47,11 +47,11 @@ Features with no tool, such as tags, followers, priority, links, uploads, downlo
 
 A string is left bare only when the server wrote it or can check it:
 
-- `id` and every key ending in `_id`, when the value is a UUID. (src: backend/internal/mcp/untrusted.go#ruleFor)
+- `id` and every key ending in `_id`, when the value is a UUID in its 36-character form. (src: backend/internal/mcp/untrusted.go#ruleFor)
 - every key ending in `_at`, when the value is a time. (src: backend/internal/mcp/untrusted.go#ruleFor)
 - a key in `valueRules`, when the value passes that key's rule (an enum, a hash, a MIME type, a tracking number). (src: backend/internal/mcp/untrusted.go#valueRules) The 18 keys are `tracking_number`, `priority`, `link_type`, `kind`, `level`, `scope_type`, `field_type`, `body_format`, `description_format`, `source_channel`, `mime_type`, `detected_mime`, `sha256`, `reputation_url`, `outcome`, `color`, `reason` and `field`.
 
-The marking is applied to the marshalled bytes of the answer, by a scanner that keeps member order and number spelling. (src: backend/internal/mcp/untrusted.go#rewriteText) In list rows, the summary answer also drops the named members. (src: backend/internal/mcp/untrusted.go#rewrite)
+The marking is applied to the marshalled bytes of the answer, with Go's `encoding/json/jsontext`, keeping member order and number spelling; nesting past the decoder's depth limit is an error. (src: backend/internal/mcp/untrusted.go#rewriteText) In list rows, the summary answer also drops the named members. (src: backend/internal/mcp/untrusted.go#rewrite)
 
 Object keys are never wrapped. An empty string is wrapped, so that a key has one type. (src: backend/internal/mcp/untrusted.go#wrapUntrusted)
 

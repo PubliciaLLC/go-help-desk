@@ -149,6 +149,7 @@ export function NewTicketPage() {
     setError('')
     setCcError(undefined)
     if (!subject.trim()) { setError('Subject is required'); return }
+    if (!description.trim()) { setError('Description is required'); return }
     if (!categoryId) { setError('Category is required'); return }
     if (isOverLimit(description)) { setError('The description is too long. Shorten it to send.'); return }
 
@@ -285,7 +286,7 @@ export function NewTicketPage() {
               </div>
 
               <div className="space-y-1">
-                <Label id="description-label">Description</Label>
+                <Label id="description-label">Description *</Label>
                 <MarkdownEditor
                   value={description}
                   onChange={setDescription}

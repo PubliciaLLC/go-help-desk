@@ -111,7 +111,7 @@ describe('a service user on the user page', () => {
 
   it('saves a rename without sending its system-made email address', async () => {
     const user = userEvent.setup()
-    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: {} })
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: SERVICE })
     renderWithQuery(<UserDetailPage />)
     await screen.findByRole('heading', { name: 'JIRA sync' })
     const name = screen.getAllByRole('textbox')[0]
@@ -119,7 +119,7 @@ describe('a service user on the user page', () => {
     await user.type(name, 'JIRA two')
     await user.click(screen.getByRole('button', { name: 'Save profile' }))
     await waitFor(() => expect(patch).toHaveBeenCalled())
-    expect(patch).toHaveBeenCalledWith('/admin/users/u-2', { display_name: 'JIRA two', role: 'staff' })
+    expect(patch).toHaveBeenCalledWith('/admin/users/u-2', { display_name: 'JIRA two' })
   })
 
   it('can still be disabled', async () => {

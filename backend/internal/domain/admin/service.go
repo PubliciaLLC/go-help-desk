@@ -32,7 +32,7 @@ func NewService(store Store) *Service { return &Service{store: store} }
 
 // GetBool returns a boolean setting value.
 func (s *Service) GetBool(ctx context.Context, key string) (bool, error) {
-	raw, err := s.store.Get(ctx, key)
+	raw, err := s.get(ctx, key)
 	if err != nil {
 		return false, fmt.Errorf("getting setting %q: %w", key, err)
 	}
@@ -45,7 +45,7 @@ func (s *Service) GetBool(ctx context.Context, key string) (bool, error) {
 
 // GetInt returns an integer setting value.
 func (s *Service) GetInt(ctx context.Context, key string) (int, error) {
-	raw, err := s.store.Get(ctx, key)
+	raw, err := s.get(ctx, key)
 	if err != nil {
 		return 0, fmt.Errorf("getting setting %q: %w", key, err)
 	}
@@ -58,7 +58,7 @@ func (s *Service) GetInt(ctx context.Context, key string) (int, error) {
 
 // GetString returns a string setting value.
 func (s *Service) GetString(ctx context.Context, key string) (string, error) {
-	raw, err := s.store.Get(ctx, key)
+	raw, err := s.get(ctx, key)
 	if err != nil {
 		return "", fmt.Errorf("getting setting %q: %w", key, err)
 	}
@@ -93,7 +93,7 @@ const defaultReopenWindowDays = 7
 // stored. A read that FAILS is an error, never 7: the auto-close sweep would
 // close tickets that are still inside a longer window, and Closed is terminal.
 func (s *Service) ReopenWindowDays(ctx context.Context) (int, error) {
-	raw, err := s.store.Get(ctx, KeyReopenWindowDays)
+	raw, err := s.get(ctx, KeyReopenWindowDays)
 	if errors.Is(err, ErrSettingNotFound) {
 		return defaultReopenWindowDays, nil
 	}
@@ -140,7 +140,7 @@ func (s *Service) ReadSAMLAuthTimeAttribute(ctx context.Context) (string, error)
 // ReadSAMLSignedRequired returns what an administrator last said requires
 // signed requests, "" for nothing.
 func (s *Service) ReadSAMLSignedRequired(ctx context.Context) (string, error) {
-	raw, err := s.store.Get(ctx, KeySAMLSignedRequired)
+	raw, err := s.get(ctx, KeySAMLSignedRequired)
 	if errors.Is(err, ErrSettingNotFound) {
 		return "", nil
 	}
@@ -179,7 +179,7 @@ func (s *Service) SetSAMLSignedRequired(ctx context.Context, actor uuid.UUID, ro
 // always has (off, none). A read that FAILS is an error, never "off": an
 // unreadable restriction must not become no restriction.
 func (s *Service) readFlag(ctx context.Context, key string) (bool, error) {
-	raw, err := s.store.Get(ctx, key)
+	raw, err := s.get(ctx, key)
 	if errors.Is(err, ErrSettingNotFound) {
 		return false, nil
 	}
@@ -194,7 +194,7 @@ func (s *Service) readFlag(ctx context.Context, key string) (bool, error) {
 }
 
 func (s *Service) readList(ctx context.Context, key string) ([]string, error) {
-	raw, err := s.store.Get(ctx, key)
+	raw, err := s.get(ctx, key)
 	if errors.Is(err, ErrSettingNotFound) {
 		return nil, nil
 	}
@@ -563,7 +563,7 @@ var guestSwitchKeys = []string{
 // routes that decide on it and nothing else (one key, not the batch). A key with
 // no row, or a value that is not a boolean, is off. A read that fails is an error.
 func (s *Service) ReadGuestSubmission(ctx context.Context) (bool, error) {
-	raw, err := s.store.Get(ctx, KeyGuestSubmissionEnabled)
+	raw, err := s.get(ctx, KeyGuestSubmissionEnabled)
 	if errors.Is(err, ErrSettingNotFound) {
 		return false, nil
 	}
@@ -717,7 +717,7 @@ func (s *Service) Snapshot(ctx context.Context, keys ...string) (Snapshot, error
 		return Snapshot{svc: s, vals: vals}, nil
 	}
 	for _, k := range keys {
-		raw, err := s.store.Get(ctx, k)
+		raw, err := s.get(ctx, k)
 		if err != nil {
 			if !errors.Is(err, ErrSettingNotFound) {
 				return Snapshot{}, fmt.Errorf("reading setting %q: %w", k, err)
@@ -806,7 +806,7 @@ func scopeEnforcedFrom(raw []byte) bool {
 // boolean is on (scopeEnforcedFrom): the one setting where a damaged value fails
 // closed.
 func (s *Service) TicketScopeEnforced(ctx context.Context) bool {
-	raw, err := s.store.Get(ctx, KeyTicketScopeEnforced)
+	raw, err := s.get(ctx, KeyTicketScopeEnforced)
 	if err != nil {
 		return false
 	}
@@ -816,7 +816,7 @@ func (s *Service) TicketScopeEnforced(ctx context.Context) bool {
 // AvailableQueueRoles returns the roles listed in available_queue_roles. A
 // missing or damaged row reads as none.
 func (s *Service) AvailableQueueRoles(ctx context.Context) []string {
-	raw, err := s.store.Get(ctx, KeyAvailableQueueRoles)
+	raw, err := s.get(ctx, KeyAvailableQueueRoles)
 	if err != nil {
 		return nil
 	}
@@ -889,7 +889,7 @@ func (s *Service) ReadMCPConnectionsEnabled(ctx context.Context) (bool, error) {
 // never reported as absent, so the caller can fail closed: an unreadable
 // restriction must not become no restriction.
 func (s *Service) MCPConnectionRedirectHosts(ctx context.Context) (raw []byte, present bool, err error) {
-	raw, err = s.store.Get(ctx, KeyMCPConnectionRedirectHosts)
+	raw, err = s.get(ctx, KeyMCPConnectionRedirectHosts)
 	if errors.Is(err, ErrSettingNotFound) {
 		return nil, false, nil
 	}
@@ -917,7 +917,7 @@ func (s *Service) APIKeyMaxLifetimeYears(ctx context.Context) int {
 // error, never the default: that can be longer than the limit an administrator
 // set.
 func (s *Service) ReadAPIKeyMaxLifetimeYears(ctx context.Context) (int, error) {
-	raw, err := s.store.Get(ctx, KeyAPIKeyMaxLifetimeYears)
+	raw, err := s.get(ctx, KeyAPIKeyMaxLifetimeYears)
 	if errors.Is(err, ErrSettingNotFound) {
 		return APIKeyMaxLifetimeDefault, nil
 	}
@@ -1034,7 +1034,7 @@ func (s *Service) ReadMFAEnforcedRoles(ctx context.Context) ([]string, error) {
 // must finish every sign-in with a passkey (#616c). A missing or damaged row
 // reads as no roles.
 func (s *Service) PasskeyRequiredRoles(ctx context.Context) []string {
-	raw, err := s.store.Get(ctx, KeyPasskeyRequiredRoles)
+	raw, err := s.get(ctx, KeyPasskeyRequiredRoles)
 	if err != nil {
 		return nil
 	}
@@ -1292,7 +1292,7 @@ func (s *Service) ListAll(ctx context.Context) (map[string][]byte, error) {
 
 // GetRaw returns the stored JSON for a key, or an error when there is none.
 func (s *Service) GetRaw(ctx context.Context, key string) ([]byte, error) {
-	return s.store.Get(ctx, key)
+	return s.get(ctx, key)
 }
 
 // SetRaw persists a raw JSON value for the given key.
@@ -1379,7 +1379,7 @@ func (s *Service) AutoAssignGroupID(ctx context.Context) *uuid.UUID {
 
 // AutoAssignUserIDs returns the configured round-robin user list, or nil if not set.
 func (s *Service) AutoAssignUserIDs(ctx context.Context) []uuid.UUID {
-	raw, err := s.store.Get(ctx, KeyAutoAssignUserIDs)
+	raw, err := s.get(ctx, KeyAutoAssignUserIDs)
 	if err != nil {
 		return nil
 	}
@@ -1425,7 +1425,7 @@ func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool)
 // default: with no scanner address that default is "off", and a saved
 // "required" would then store the file unscanned.
 func (s *Service) ReadAttachmentScanPolicy(ctx context.Context, addrConfigured bool) (attachment.ScanPolicy, error) {
-	raw, err := s.store.Get(ctx, KeyAttachmentScanPolicy)
+	raw, err := s.get(ctx, KeyAttachmentScanPolicy)
 	if err != nil && !errors.Is(err, ErrSettingNotFound) {
 		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanPolicy, err)
 	}
@@ -1465,7 +1465,7 @@ func (s *Service) AttachmentScanAddress(ctx context.Context) string {
 // address (the environment's stands). A read that FAILS is an error: with no
 // address the default policy is off, so a fault must not store a file unscanned.
 func (s *Service) ReadAttachmentScanAddress(ctx context.Context) (string, error) {
-	raw, err := s.store.Get(ctx, KeyAttachmentScanAddress)
+	raw, err := s.get(ctx, KeyAttachmentScanAddress)
 	if errors.Is(err, ErrSettingNotFound) {
 		return "", nil
 	}
@@ -1506,7 +1506,7 @@ func DefaultAllowedTypes() []string {
 // takes no attachments at all, which is a legitimate choice.
 func (s *Service) AllowedTypes(ctx context.Context) map[string]bool {
 	list := DefaultAllowedTypes()
-	if raw, err := s.store.Get(ctx, KeyAttachmentAllowedTypes); err == nil {
+	if raw, err := s.get(ctx, KeyAttachmentAllowedTypes); err == nil {
 		var stored []string
 		if err := json.Unmarshal(raw, &stored); err == nil && stored != nil {
 			list = stored
