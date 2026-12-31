@@ -56,26 +56,30 @@ function FieldRow({ label, htmlFor, children }: { label: string; htmlFor: string
 }
 
 function ProfileCard({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
-  const [displayName, setDisplayName] = useState(user.display_name)
-  const [email, setEmail] = useState(user.email)
-  const [role, setRole] = useState<Role>(user.role)
+  const qc = useQueryClient()
+  // Only what has been typed. An untouched field shows, and follows, the user as
+  // last read, and is not sent: sending it would undo what another administrator
+  // changed since the page opened.
+  const [edits, setEdits] = useState<{ display_name?: string; email?: string; role?: Role }>({})
+  const displayName = edits.display_name ?? user.display_name
+  const email = edits.email ?? user.email
+  const role = edits.role ?? user.role
   const [profileError, setProfileError] = useState('')
   const [profileSaved, setProfileSaved] = useState(false)
   const isService = !!user.service_account
 
   const profileMutation = useMutation({
-    // A service user's address is made by the system, so it is never sent back.
-    mutationFn: () =>
-      updateUser(user.id, isService
-        ? { display_name: displayName, role }
-        : { display_name: displayName, email, role }),
-    onSuccess: (saved) => {
+    // A service user's address has no field, so it is never among the edits.
+    mutationFn: (sent: typeof edits) => updateUser(user.id, sent),
+    onSuccess: (saved, sent) => {
       // The server trims and lowercases, so show what it stored.
-      if (saved) {
-        setDisplayName(saved.display_name)
-        setEmail(saved.email)
-        setRole(saved.role)
-      }
+      if (saved) qc.setQueryData(['admin', 'users', user.id], saved)
+      // Anything typed while the save was in flight stays.
+      setEdits((now) => ({
+        display_name: now.display_name === sent.display_name ? undefined : now.display_name,
+        email: now.email === sent.email ? undefined : now.email,
+        role: now.role === sent.role ? undefined : now.role,
+      }))
       setProfileSaved(true)
       setProfileError('')
       setTimeout(() => setProfileSaved(false), 2500)
@@ -90,7 +94,7 @@ function ProfileCard({ user, onSaved }: { user: AdminUser; onSaved: () => void }
         <Input
           id="user-display-name"
           value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
+          onChange={(e) => setEdits({ ...edits, display_name: e.target.value })}
           disabled={user.disabled}
         />
       </FieldRow>
@@ -100,7 +104,7 @@ function ProfileCard({ user, onSaved }: { user: AdminUser; onSaved: () => void }
             id="user-email"
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => setEdits({ ...edits, email: e.target.value })}
             disabled={user.disabled}
           />
         </FieldRow>
@@ -109,7 +113,7 @@ function ProfileCard({ user, onSaved }: { user: AdminUser; onSaved: () => void }
         <Select
           id="user-role"
           value={role}
-          onChange={(e) => setRole(e.target.value as Role)}
+          onChange={(e) => setEdits({ ...edits, role: e.target.value as Role })}
           disabled={user.disabled}
         >
           {(isService ? SERVICE_ROLES : ROLES).map((r) => (
@@ -124,7 +128,7 @@ function ProfileCard({ user, onSaved }: { user: AdminUser; onSaved: () => void }
       <div className="flex items-center gap-3 pt-1">
         <Button
           size="sm"
-          onClick={() => profileMutation.mutate()}
+          onClick={() => profileMutation.mutate(edits)}
           disabled={profileMutation.isPending || user.disabled}
         >
           {profileMutation.isPending ? 'Saving…' : 'Save profile'}
@@ -355,8 +359,7 @@ export function UserDetailPage() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* ── Profile ──────────────────────────────────────────────────── */}
-          {/* Keyed by user: the form takes its values when it mounts, so a
-              re-read of the same user keeps what has been typed. */}
+          {/* Keyed by user, so edits never carry over to another account. */}
           <ProfileCard key={user.id} user={user} onSaved={invalidate} />
 
           {/* ── Account ──────────────────────────────────────────────────── */}

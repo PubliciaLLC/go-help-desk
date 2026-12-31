@@ -104,4 +104,28 @@ describe('Admin user page', () => {
 
     await waitFor(() => expect(screen.getByLabelText('Email address')).toHaveProperty('value', 'new@example.com'))
   })
+
+  // Sending a field nobody typed in would put back what another administrator
+  // changed while the page was open.
+  it('sends only the edited fields, and the others follow a re-read', async () => {
+    const patch = vi.spyOn(api, 'patch').mockImplementation((() => {
+      user = { ...user, display_name: 'New name' }
+      return Promise.resolve({ data: user })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any)
+    const { queryClient } = renderWithQuery(<UserDetailPage />)
+
+    const name = await screen.findByLabelText('Display name')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'New name')
+
+    user = { ...user, role: 'admin', email: 'changed@example.com' }
+    await queryClient.invalidateQueries({ queryKey: ['admin', 'users', 'u-2'] })
+    await waitFor(() => expect(screen.getByLabelText('Role')).toHaveProperty('value', 'admin'))
+    expect(screen.getByLabelText('Email address')).toHaveProperty('value', 'changed@example.com')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    await waitFor(() => expect(patch).toHaveBeenCalled())
+    expect(patch.mock.calls[0][1]).toStrictEqual({ display_name: 'New name' })
+  })
 })
