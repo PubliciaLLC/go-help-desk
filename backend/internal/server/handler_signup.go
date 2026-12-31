@@ -18,7 +18,7 @@ import (
 // GET /api/v1/auth/signup/status — public; tells the frontend whether to show signup.
 //
 // open_registration is what Register will do, not the setting: a non-empty
-// domain list overrides open registration (registration.isEmailDomainAllowed),
+// domain list overrides open registration (registration.Service.Register),
 // so the setting alone claimed "anyone may sign up" for an instance that only
 // admitted listed domains (#421). restricted_by_domain_list is that override,
 // reported so the admin page can say why. Who may sign up is unchanged.

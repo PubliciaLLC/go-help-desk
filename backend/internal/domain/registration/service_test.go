@@ -166,31 +166,51 @@ func newSendingService(store Store, users userCreator, mailer Mailer, baseURL st
 	return q.s
 }
 
-// ── isEmailDomainAllowed ──────────────────────────────────────────────────────
+// ── Allowed domains ───────────────────────────────────────────────────────────
 
-func TestIsEmailDomainAllowed(t *testing.T) {
+// Signup and single sign-on give one answer for the same address and list.
+func TestRegister_JudgesTheDomainAsSingleSignOnDoes(t *testing.T) {
 	cases := []struct {
 		name    string
 		email   string
 		allowed []string
-		openReg bool
 		want    bool
 	}{
-		{"empty allowed + openReg", "a@example.com", nil, true, true},
-		{"empty allowed + no openReg", "a@example.com", nil, false, false},
-		{"matching domain", "a@example.com", []string{"example.com"}, false, true},
-		{"non-matching domain", "a@other.com", []string{"example.com"}, false, false},
-		{"case insensitive allowed", "a@EXAMPLE.COM", []string{"example.com"}, false, false},
-		{"case insensitive list", "a@example.com", []string{"  EXAMPLE.COM  "}, false, true},
-		{"multiple domains match", "a@b.com", []string{"a.com", "b.com"}, false, true},
-		{"no @ in email", "badmail", []string{"example.com"}, false, false},
+		{"listed domain", "a@example.com", []string{"example.com"}, true},
+		{"unlisted domain", "a@other.com", []string{"example.com"}, false},
+		{"upper-case address", "A@EXAMPLE.COM", []string{"example.com"}, true},
+		{"untidy list entry", "a@example.com", []string{"  EXAMPLE.COM  "}, true},
+		{"second entry", "a@b.com", []string{"a.com", "b.com"}, true},
+		{"subdomain of a listed domain", "a@x.example.com", []string{"example.com"}, false},
+		{"international domain", "a@xn--bcher-kva.de", []string{"xn--bcher-kva.de"}, true},
+		{"international domain, upper case", "A@XN--BCHER-KVA.DE", []string{"xn--bcher-kva.de"}, true},
+		{"another international domain", "a@xn--bcker-gra.de", []string{"xn--bcher-kva.de"}, false},
+		{"ASCII spelling of an international domain", "a@bucher.de", []string{"xn--bcher-kva.de"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isEmailDomainAllowed(tc.email, tc.allowed, tc.openReg); got != tc.want {
-				t.Errorf("got %v, want %v", got, tc.want)
+			svc := newSendingService(&fakeStore{}, &fakeUsers{}, &fakeMailer{}, "https://help.example.com")
+			err := svc.Register(context.Background(), tc.email, tc.allowed, false)
+			if !tc.want {
+				require.ErrorIs(t, err, ErrDomainNotAllowed)
+			} else {
+				require.NoError(t, err)
 			}
+			require.Equal(t, tc.want, user.IsEmailDomainAllowed(tc.email, tc.allowed), "single sign-on")
 		})
+	}
+}
+
+// With no list, the open-registration setting decides.
+func TestRegister_WithNoDomainListTheSettingDecides(t *testing.T) {
+	for _, openReg := range []bool{true, false} {
+		svc := newSendingService(&fakeStore{}, &fakeUsers{}, &fakeMailer{}, "https://help.example.com")
+		err := svc.Register(context.Background(), "a@example.com", nil, openReg)
+		if openReg {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, ErrOpenRegistrationRequired)
+		}
 	}
 }
 
