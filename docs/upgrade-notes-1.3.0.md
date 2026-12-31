@@ -71,7 +71,7 @@ An install whose `BASE_URL` is not what people type in the address bar is **lock
 3. **If your administrators sign in only through single sign-on, make sure before you upgrade that at least one administrator account can sign in with a password.** 1.2 has no passkeys, and no screen where a person without a password can add an authenticator app. After the upgrade, adding either one needs a proof of identity from the last 15 minutes (see *Confirm it's you*), and an administrator whose identity provider does not send the time of authentication cannot give one. The way out is then another administrator, or the operator running `server unlock <email>` on the server. The notice on that person's Account page ("Add an authenticator app or a passkey, so you can confirm it's you if your identity provider is unavailable") shows the same circle after the upgrade: it asks for something the person may be unable to do. Do it beforehand.
 4. **Run the key query** (below) to see whose API keys the upgrade deletes, and move those scripts to an account that keeps its keys.
 5. **Stop every 1.2 replica before the first 1.3.0 one migrates** (migration 000073, below). Two versions must not serve at once across it.
-6. **List your own reverse proxies** in `TRUSTED_PROXIES` if you want per-address limits to see real clients (below), and set `SETUP_TOKEN` if the install is not yet configured and reachable.
+6. **List your own reverse proxies** in `TRUSTED_PROXIES` if you want per-address limits to see real clients (below), and set `SETUP_TOKEN` if the install is not yet configured and reachable. Without it behind a proxy, everyone signing in shares one quarter of the password-check turns.
 7. **Run `email-twins` with the new image against the current database, before you upgrade** (*Email addresses ignore case*, below): `docker compose run --rm --no-deps app email-twins`. It writes nothing and runs on the old schema. **Exit status 1 means the upgrade will not start** until each pair it lists as `BLOCKS UPGRADE` is resolved. It prints, under each such account, the two commands that resolve it: `email-twins rename <user-id> <new-address>` and `email-twins retire <user-id>` (the same image and database; a dry run until you add `--confirm`). You name the account; nothing chooses for you. The web UI of the version you run now still works as the alternative. Without the image: `SELECT lower(email), count(*) FROM users WHERE deleted_at IS NULL GROUP BY 1 HAVING count(*) > 1;` (no rows is good).
 8. Read the rest of this section against your scripts and receivers.
 
@@ -1400,6 +1400,7 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 - **Default**: empty.
 - **Description**: A comma-separated list of addresses and CIDR ranges of **your own** reverse proxies (`10.0.0.1,192.0.2.0/28`). When the connecting address is in the list, the client's address is taken from `X-Forwarded-For` (every line of the header, read from the right, skipping your proxies; an entry with a port or in brackets is read correctly). Every address-keyed limit (signup, guest forms, forgot password, verify-email) then counts real clients. Only `X-Forwarded-For` is read.
 - **Impact**: **List only your own proxies.** A range broad enough to include clients lets those clients name any address they like. An invalid entry stops the server at start, naming it. With it empty, nothing changes and behind a proxy every visitor shares one bucket per route.
+- **Sign-in:** one address may hold at most a quarter of the password-check turns. An install behind a proxy that has not set this gives everyone together that quarter. Administrators can list **trusted networks** (System → Authentication) whose sign-ins never wait; that is a different list, of people's networks and not of proxies, and an address on it is not limited at all.
 
 #### `ACTOR_RATE_LIMIT_PER_MINUTE` (API hardening)
 
@@ -1613,7 +1614,7 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ### Only So Many Passwords Are Checked at Once
 
-Password checks use at most half the processors for sign-ins and a quarter for people already signed in. A sign-in that cannot be checked within 5 seconds answers `503 sign_in_busy` with `Retry-After`. During a flood of sign-ins, some real ones get that answer and must try again, so put a per-address limit on `POST /api/v1/auth/local/login` at your reverse proxy.
+Password checks use at most half the processors for sign-ins and a quarter for people already signed in. A sign-in that cannot be checked within 5 seconds answers `503 sign_in_busy` with `Retry-After`. One address may hold at most a quarter of the sign-in turns; networks listed under **Trusted networks** (System → Authentication) never wait. During a flood of sign-ins, some real ones get that answer and must try again, so put a per-address limit on `POST /api/v1/auth/local/login` at your reverse proxy.
 
 ### Ticket Mail Is Retried for About a Day
 

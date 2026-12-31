@@ -182,6 +182,8 @@ Not applicable.
 | `SLA_ENABLED` | `${...:-false}` | `false` | (src: docker/docker-compose.yml:187) |
 | `LOG_LEVEL` | `${...:-info}` | `info` | (src: docker/docker-compose.yml:188) |
 
+Behind a reverse proxy, set `TRUSTED_PROXIES`: see [[env-vars#TRUSTED_PROXIES]] and "Behind a reverse proxy" in the README.
+
 The meaning, validation and refusals for each variable are in [[env-vars]] and [[configuration-loading]]. Two facts matter to an operator and are in `Load` and `.env.example`: a negative `AUTH_RATE_LIMIT_PER_MINUTE` or `ACTOR_RATE_LIMIT_PER_MINUTE` or `OAUTH_RATE_LIMIT_PER_MINUTE` stops the server at start, and `0` turns the limit off; `SETUP_TOKEN`, when set, must be at least 16 bytes. (src: backend/internal/config/config.go#Load) (src: docker/.env.example#"a negative value stops the server at start")
 
 Variables the server or its commands read that Compose does not forward: `SESSION_SECRET_PREVIOUS`, read by `rotate-secrets` from the environment of that one command (see [[cli-subcommands]]); `GHD_ALLOW_ZERO_AUTH_THROTTLE`, a switch for tests that lets `AUTH_THROTTLE_DELAY` be zero when it is `1`; and `TEST_DATABASE_URL` and `TEST_DATABASE_OPTIONAL`, read only by the tests. (src: backend/cmd/server/secrets.go#rotateSecrets) (src: backend/internal/config/config.go#Load) (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)

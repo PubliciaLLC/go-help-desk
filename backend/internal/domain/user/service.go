@@ -576,14 +576,15 @@ func (s *Service) GetByEmail(ctx context.Context, email string) (User, error) {
 // It never refuses on the age of the hash: it is also how a signed-in person
 // proves their current password while changing it, and changing it is the cure.
 func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User, error) {
-	u, err := s.verifyPassword(ctx, s.proofs, email, plain, false, false)
+	u, err := s.verifyPassword(ctx, s.proofs, SignInClient{}, email, plain, false, false)
 	if err != nil {
 		return User{}, err
 	}
 	return u, nil
 }
 
-// VerifyPasswordForSignIn is VerifyPassword for the sign-in form. With
+// VerifyPasswordForSignIn is VerifyPassword for the sign-in form, for the client
+// from (see checkTurns). With
 // samlEnabled, a non-administrator's correct password returns
 // ErrLocalAuthNotAllowed, spending what a wrong password spends (S-19). After
 // the grace period a correct password on a hash below the current cost returns
@@ -592,14 +593,14 @@ func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User
 // found for (a wrong password, a disabled account, the two above), so the
 // caller can name it without reading the row again; it is zero when no account
 // holds the address.
-func (s *Service) VerifyPasswordForSignIn(ctx context.Context, email, plain string, samlEnabled bool) (User, error) {
-	return s.verifyPassword(ctx, s.signIns, email, plain, true, samlEnabled)
+func (s *Service) VerifyPasswordForSignIn(ctx context.Context, from SignInClient, email, plain string, samlEnabled bool) (User, error) {
+	return s.verifyPassword(ctx, s.signIns, from, email, plain, true, samlEnabled)
 }
 
-func (s *Service) verifyPassword(ctx context.Context, turns *checkTurns, email, plain string, enforceExpiry, samlEnabled bool) (User, error) {
+func (s *Service) verifyPassword(ctx context.Context, turns *checkTurns, from SignInClient, email, plain string, enforceExpiry, samlEnabled bool) (User, error) {
 	// Before the account is read, so neither the wait nor the refusal depends on
 	// whether the address has one.
-	done, err := turns.take(ctx)
+	done, err := turns.take(ctx, from)
 	if err != nil {
 		return User{}, err
 	}

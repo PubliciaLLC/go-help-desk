@@ -211,6 +211,10 @@ const (
 	KeySelfSignupEnabled       = "self_signup_enabled"       // bool
 	KeyOpenRegistrationEnabled = "open_registration_enabled" // bool — allow signup with no domain restriction
 
+	// The networks whose sign-ins never wait for a password check (addresses and
+	// CIDR ranges). Not TRUSTED_PROXIES: that names proxies, this names people.
+	KeyTrustedNetworks = "trusted_networks" // []string
+
 	// Tracking-number prefix, e.g. the GHD in GHD-2026-000001. Uppercase
 	// letters and digits, 1-8 characters. Changing it affects only tickets
 	// created afterwards; existing tracking numbers are never rewritten,
@@ -638,6 +642,9 @@ var settingPolicy = func() map[string]SettingPolicy {
 		// configuration, and a key may not read it either.
 		KeySAMLMFAProfile: sessionOnly(stepUp), KeyOIDCMFAProfile: sessionOnly(stepUp),
 		KeyMFAEnabled: stepUp, KeyMFAEnforcedRoles: stepUp, KeyPasskeyRequiredRoles: stepUp,
+		// Exempts whoever is on it from the limit that keeps a flood of sign-ins
+		// off the processors.
+		KeyTrustedNetworks:     stepUp,
 		KeyAllowedEmailDomains: stepUp, KeySelfSignupEnabled: stepUp, KeyOpenRegistrationEnabled: stepUp,
 		KeyStaffCanCreateAPIKeys: stepUp, KeyAPIKeyMaxLifetimeYears: stepUp, KeyPasswordRehashGraceDays: stepUp,
 		// Pointed at a daemon of the caller's choosing, the scanner receives

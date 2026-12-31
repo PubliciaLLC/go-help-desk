@@ -106,7 +106,7 @@ Nine pages, each at its own route, all in `frontend/src/pages/admin/settings`. T
 | `/admin/settings/email/templates` | `EmailTemplatesSettingsPage.tsx` | Email templates (no draft, no save bar) |
 | `/admin/settings/attachments` | `AttachmentSettingsPage.tsx` | Uploads, File size, Malware scanning, Reputation lookup |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage.tsx` | Submissions |
-| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | SAML, OIDC / OpenID Connect, Allowed email domains, Multi-factor authentication, Passwords, API keys, Registration, AI assistants (MCP), AI assistant connections, Connected apps across the help desk |
+| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | SAML, OIDC / OpenID Connect, Allowed email domains, Multi-factor authentication, Passwords, Trusted networks, API keys, Registration, AI assistants (MCP), AI assistant connections, Connected apps across the help desk |
 | `/admin/settings/privacy` | `PrivacySettingsPage.tsx` | Ticket visibility, Available queue, Audit log, Privacy |
 
 (src: frontend/src/pages/admin/settings/settings-pages.test.tsx#PAGES) (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Features has one tab, SLA") (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Templates holds the template list under the h2")
@@ -146,6 +146,7 @@ One row for each file in `frontend/src/pages/admin/settings/sections` that draws
 | `ConnectedAppsOrgSection.tsx` | Every connection across the help desk, grouped by app, with "Disconnect everyone from this app" (shown only for an app that has an id) and "Disconnect all connections". It reads no draft key, and works while the switch is off. |
 | `TicketVisibilitySection.tsx` | `ticket_scope_enforced`. |
 | `AuditLogSettingsSection.tsx` | `staff_can_view_ticket_change_history`, `staff_can_view_follow_audit` and `audit_retention_days` (0 when unset, 0 means keep everything). |
+| `TrustedNetworksSection.tsx` | `trusted_networks`, one address or range a line, with the address the server sees the administrator at (`your_address`) and a red warning when it looks like a proxy. |
 | `PrivacyMaskSection.tsx` | `audit_mask_requester_names` (`admin_log`, `ticket_log` or `everywhere`; shown as everywhere when unset). |
 
 `EmailTemplatesTab.tsx` (570 lines, in `settings`, not `sections`) is the template list and editor on the Email page's Templates tab. The draft is checked by the server 400 ms after the last keystroke (`CHECK_DELAY_MS`), the open template is kept in the address as `?t=name`, and the HTML preview is an iframe with an empty `sandbox`. See [[email-templates]].

@@ -127,6 +127,8 @@ func TestSettingPolicy_TheDecisions(t *testing.T) {
 		// for their account to a program, and the redirect list decides where
 		// an app is sent back to.
 		admin.KeyMCPConnectionsEnabled, admin.KeyMCPConnectionRedirectHosts,
+		// Exempts an address from the sign-in turns.
+		admin.KeyTrustedNetworks,
 		// Which authentication-context classes a SAML sign-in may say MFA
 		// with (#538): it decides who may add or replace a factor.
 		admin.KeySAMLMFAProfile,

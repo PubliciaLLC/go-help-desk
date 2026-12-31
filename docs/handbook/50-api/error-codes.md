@@ -199,6 +199,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `invalid_theme` | `400` | (composed at run time) | (src: backend/internal/server/handler_me.go#Server.handleUpdateAppearance) |
 | `invalid_ticket_prefix` | `400` | ticket prefix must be 1-8 characters, uppercase letters or digits only | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_type` | `400` | (composed at run time) | (src: backend/internal/server/handler_logo.go#Server.handleUploadLogo) (src: backend/internal/server/handler_site_icon.go#Server.handleUploadSiteIcon) |
+| `invalid_trusted_networks` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `invalid_url` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveSAMLConfig) (src: backend/internal/server/handler_admin_sso.go#Server.handleSaveOIDCConfig) (src: backend/internal/server/handler_admin_settings.go#Server.ssoSettingsWarning) |
 | `item_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `last_passkey_required` | `409` | Your role requires a passkey. Add another passkey before removing this one. | (src: backend/internal/server/handler_passkeys.go#Server.handleDeletePasskey) |
@@ -290,6 +291,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `too_many_streams` | `429` | (composed at run time) | (src: backend/internal/mcp/server.go#sseSessionIDs.serveStream) |
 | `type_in_use` | `409` | (composed at run time) | (src: backend/internal/server/respond.go#handleError) |
 | `unauthorized` | `401` | authentication required | 16 functions in 12 files, for example (src: backend/internal/middleware/auth.go#RequireScope) |
+| `trusted_network_is_proxy` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `unavailable` | `404`, `503` | redelivery is not available | (src: backend/internal/server/handler_admin_webhook_history.go#Server.handleRedeliverWebhook) (src: backend/internal/server/handler_connect.go#connectUnavailable) |
 | `unknown_field` | `400` | (composed at run time) | (src: backend/internal/server/respond.go#refuseJSON) |
 | `unknown_filter_category` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#Server.checkFilter) |

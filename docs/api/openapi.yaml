@@ -8608,7 +8608,8 @@ paths:
                   trusted_proxies_unset:
                     type: boolean
                     description: >-
-                      True when OAuth requests have arrived from a private or loopback address while
+                      True when OAuth requests have arrived from a private or loopback address, or a
+                      password sign-in from such an address has sent a forwarding header, while
                       TRUSTED_PROXIES is empty and BASE_URL is not a loopback host: the shape of a reverse
                       proxy the server was not told about, so every OAuth limit and pending-request cap
                       counts the proxy and not the visitor. A per-process flag that stays set until restart.
@@ -9243,6 +9244,10 @@ paths:
           space, U+2028). Empty means the site name is used. A number, a
           boolean, null, a longer string or such a character is refused with 400
           invalid_site_short_name and nothing is written.
+        - trusted_networks is at most 50 addresses or ranges, none wider than /8
+          (IPv4) or /32 (IPv6; /7 inside fc00::/7): 400 invalid_trusted_networks. A
+          list that includes the caller's address while that address looks like a
+          reverse proxy is 400 trusted_network_is_proxy.
         - saml_metadata_url and saml_metadata_xml cannot both be non-empty after
           the write, and saml_metadata_xml must be SAML IdP metadata of at most
           262144 bytes; either refusal is 400 bad_request. Declared encodings
@@ -9288,7 +9293,7 @@ paths:
         saml_mfa_profile,
         oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret,
         oidc_redirect_url, oidc_mfa_profile, mfa_enabled, mfa_enforced_roles, passkey_required_roles,
-        allowed_email_domains, self_signup_enabled, open_registration_enabled,
+        trusted_networks, allowed_email_domains, self_signup_enabled, open_registration_enabled,
         staff_can_create_api_keys, api_key_max_lifetime_years, password_rehash_grace_days,
         attachment_scan_address, audit_retention_days, attachment_scan_policy,
         attachment_infected_handling, attachment_mismatch_handling,
@@ -9347,7 +9352,7 @@ paths:
             invalid_mismatch_handling, invalid_reputation_refresh,
             invalid_ticket_prefix, invalid_scanner_address, invalid_allowed_types,
             invalid_reputation_config, invalid_staff_email_override,
-            invalid_site_short_name, invalid_reopen_target, invalid_saml_mfa_profile, invalid_oidc_mfa_profile.
+            invalid_site_short_name, invalid_trusted_networks, trusted_network_is_proxy, invalid_reopen_target, invalid_saml_mfa_profile, invalid_oidc_mfa_profile.
             Also refused with 400 bad_request for a value holding a NUL in any string, a list element or an object key included, or a string that is not UTF-8 or holds a lone surrogate escape (nothing is written).
           content:
             application/json:
@@ -9397,8 +9402,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [step_up, server_kept, connections_base_url]
+                required: [step_up, server_kept, connections_base_url, your_address]
                 properties:
+                  your_address:
+                    type: object
+                    required: [address, looks_like_proxy]
+                    description: Where this server sees the caller, for the trusted_networks list.
+                    properties:
+                      address:
+                        type: string
+                      looks_like_proxy:
+                        type: boolean
+                        description: >-
+                          The address looks like a reverse proxy's, not the caller's own. It is never
+                          exempt at sign-in.
                   connections_base_url:
                     type: object
                     required: [usable, reason]
@@ -17990,6 +18007,14 @@ components:
           items:
             type: string
           description: UUIDs of the staff or administrators to assign new tickets to, in turn. Each must name an existing staff or administrator account; an empty list or null turns it off.
+        trusted_networks:
+          type: array
+          items: {type: string}
+          maxItems: 50
+          description: >-
+            Addresses and CIDR ranges whose password sign-ins never wait for a turn. Failed attempts
+            are still counted. A sign-in that came through an address that looks like a reverse proxy
+            is never exempt.
         allowed_email_domains:
           type: array
           items:

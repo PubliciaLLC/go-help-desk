@@ -14,6 +14,8 @@ export interface SettingsPolicy {
    * server that predates it reads as usable, so nothing is disabled on a guess.
    */
   connections_base_url?: { usable: boolean; reason: string }
+  /** The address the server sees this browser at, and whether that is a proxy's. */
+  your_address?: { address: string; looks_like_proxy: boolean }
 }
 
 export async function getSettingsPolicy(): Promise<SettingsPolicy> {

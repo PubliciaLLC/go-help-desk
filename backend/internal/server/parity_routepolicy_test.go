@@ -830,6 +830,7 @@ var (
 		"audit_retention_days", "attachment_scan_policy", "attachment_infected_handling",
 		"attachment_mismatch_handling", "attachment_allowed_types",
 		"mcp_connections_enabled", "mcp_connection_redirect_hosts", "saml_mfa_profile", "oidc_mfa_profile",
+		"trusted_networks",
 	}
 )
 

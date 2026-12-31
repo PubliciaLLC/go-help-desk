@@ -49,7 +49,7 @@ const PAGES: PageDef[] = [
     path: '/admin/settings/authentication',
     Page: AuthenticationSettingsPage,
     h1: 'Authentication',
-    h2: ['SAML', 'OIDC / OpenID Connect', 'Allowed email domains', 'Multi-factor authentication', 'Passwords', 'API keys', 'Registration', 'AI assistants (MCP)', 'AI assistant connections', 'Connected apps across the help desk'],
+    h2: ['SAML', 'OIDC / OpenID Connect', 'Allowed email domains', 'Multi-factor authentication', 'Passwords', 'Trusted networks', 'API keys', 'Registration', 'AI assistants (MCP)', 'AI assistant connections', 'Connected apps across the help desk'],
   },
   {
     path: '/admin/settings/privacy',
@@ -436,7 +436,7 @@ describe('blurring a field without typing does not prompt', () => {
 // with unsaved edits. Run over the default dump, an empty one and one with every
 // key the pages read.
 const FULL_DUMP: Record<string, unknown> = {
-  allowed_email_domains: ['a.com'], attachment_allowed_types: ['application/pdf'], mfa_enforced_roles: [],
+  trusted_networks: ['192.0.2.0/24'], allowed_email_domains: ['a.com'], attachment_allowed_types: ['application/pdf'], mfa_enforced_roles: [],
   passkey_required_roles: [], guests_show_items: [], guests_show_types: [], users_show_items: [],
   api_key_max_lifetime_years: 1, attachment_max_mb: 25, audit_retention_days: 365, guest_attachment_max_mb: 10,
   guest_attachment_max_per_ticket: 5, guest_attachment_uploads_per_hour: 20, password_rehash_grace_days: 30,

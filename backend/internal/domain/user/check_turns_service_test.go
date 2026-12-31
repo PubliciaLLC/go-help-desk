@@ -21,7 +21,7 @@ func TestVerifyPassword_SignInsDoNotTakeTheSignedInTurns(t *testing.T) {
 
 	for _, email := range []string{u.Email, "nobody@example.com"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		_, err := svc.VerifyPasswordForSignIn(ctx, email, "correct horse", false)
+		_, err := svc.VerifyPasswordForSignIn(ctx, user.SignInClient{}, email, "correct horse", false)
 		cancel()
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	}
@@ -29,7 +29,7 @@ func TestVerifyPassword_SignInsDoNotTakeTheSignedInTurns(t *testing.T) {
 	require.NoError(t, err)
 
 	free()
-	_, err = svc.VerifyPasswordForSignIn(context.Background(), u.Email, "correct horse", false)
+	_, err = svc.VerifyPasswordForSignIn(context.Background(), user.SignInClient{}, u.Email, "correct horse", false)
 	require.NoError(t, err)
 }
 

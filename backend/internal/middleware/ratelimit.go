@@ -67,6 +67,20 @@ func ClientAddress(trusted []netip.Prefix) func(http.Handler) http.Handler {
 	}
 }
 
+// AddrIsClient reports whether ClientAddr(r) is the client's own address, and
+// not that of a reverse proxy the request came through. It is not when the
+// address is a listed proxy (which sent no usable X-Forwarded-For), or when an
+// unlisted address sent a forwarding header, as a proxy does. A client can add
+// such a header itself, so use this only to withhold something. A proxy that is
+// not listed and sends no header cannot be told from a client.
+func AddrIsClient(trusted []netip.Prefix, r *http.Request) bool {
+	if conn, ok := parseAddr(transportAddr(r)); !ok || !isTrusted(trusted, conn) {
+		return r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("X-Real-Ip") == "" && r.Header.Get("Forwarded") == ""
+	}
+	a, ok := parseAddr(ClientAddr(r))
+	return ok && !isTrusted(trusted, a)
+}
+
 func clientFor(trusted []netip.Prefix, r *http.Request) string {
 	conn := transportAddr(r)
 	if len(trusted) == 0 {
