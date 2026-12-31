@@ -36,11 +36,27 @@ func (h *harness) doFrom(t *testing.T, method, path, remoteAddr string, headers 
 	return rr.Result()
 }
 
-// TestAddressBudgets_CountAnIPv6ClientByIts64 pins that every per-address
-// budget keys an IPv6 client on its /64: a second host in the same /64 shares
-// the first host's count, and the next /64 is a new client. Each row uses its
-// own /64, so the guest-submit key that two routes share is not a factor.
-func TestAddressBudgets_CountAnIPv6ClientByIts64(t *testing.T) {
+// addressBudgetCase is one anonymous route that draws on the per-address
+// AUTH_RATE_LIMIT_PER_MINUTE budget.
+type addressBudgetCase struct {
+	name   string
+	key    string // the route's part of the auth:<key>: counter key
+	email  bool   // the route is only mounted with email on
+	gate   func(t *testing.T, h *harness) func() map[string]string
+	method string
+	path   string
+	body   any
+}
+
+// harness is one with the route's budget at limit a minute.
+func (tc addressBudgetCase) harness(t *testing.T, limit int) (*harness, func()) {
+	if tc.email {
+		return newHarnessCfg(t, limit, "", emailOn)
+	}
+	return newHarnessWithRateLimit(t, limit)
+}
+
+func addressBudgetCases() []addressBudgetCase {
 	token := strings.Repeat("a", 64)
 	// Each gate sets up the route and returns a func that yields the headers
 	// for one request. A follow-up reopens the ticket it follows, so each
@@ -68,15 +84,7 @@ func TestAddressBudgets_CountAnIPv6ClientByIts64(t *testing.T) {
 			return map[string]string{"Authorization": "Guest " + guestToken}
 		}
 	}
-	cases := []struct {
-		name   string
-		key    string // the route's part of the auth:<key>: counter key
-		email  bool   // the route is only mounted with email on
-		gate   func(t *testing.T, h *harness) func() map[string]string
-		method string
-		path   string
-		body   any
-	}{
+	return []addressBudgetCase{
 		{"signup", "signup", false, signupOn, http.MethodPost, "/api/v1/auth/signup", map[string]any{"email": "a@example.test"}},
 		{"verify-email GET", "verify-email", false, none, http.MethodGet, "/api/v1/auth/verify-email?token=" + token, nil},
 		{"verify-email POST", "verify-email", false, none, http.MethodPost, "/api/v1/auth/verify-email", map[string]any{"token": token, "display_name": "X", "password": "a-long-enough-one"}},
@@ -87,15 +95,36 @@ func TestAddressBudgets_CountAnIPv6ClientByIts64(t *testing.T) {
 		{"forgot-password", "forgot-password", true, none, http.MethodPost, "/api/v1/auth/forgot-password", map[string]any{"email": "a@example.test"}},
 		{"reset-password", "reset-password", true, none, http.MethodPost, "/api/v1/auth/reset-password", map[string]any{"token": token, "new_password": "a-long-enough-one"}},
 	}
+}
+
+// AUTH_RATE_LIMIT_PER_MINUTE=0 turns every one of these budgets off (DESIGN,
+// "Credential throttling"): more requests than the default of 10 a minute, none
+// refused, nothing counted.
+func TestAddressBudgets_LimitZeroTurnsThemAllOff(t *testing.T) {
+	for _, tc := range addressBudgetCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cleanup := tc.harness(t, 0)
+			defer cleanup()
+			next := tc.gate(t, h)
+			for i := range 12 {
+				res := h.doFrom(t, tc.method, tc.path, "[2001:db8:99:2::1]:1234", next(), tc.body)
+				res.Body.Close()
+				require.NotEqual(t, http.StatusTooManyRequests, res.StatusCode, "request %d", i+1)
+			}
+			require.Empty(t, rateRows(t, h, "auth:"))
+		})
+	}
+}
+
+// TestAddressBudgets_CountAnIPv6ClientByIts64 pins that every per-address
+// budget keys an IPv6 client on its /64: a second host in the same /64 shares
+// the first host's count, and the next /64 is a new client. Each row uses its
+// own /64, so the guest-submit key that two routes share is not a factor.
+func TestAddressBudgets_CountAnIPv6ClientByIts64(t *testing.T) {
+	cases := addressBudgetCases()
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var h *harness
-			var cleanup func()
-			if tc.email {
-				h, cleanup = newHarnessCfg(t, 1, "", emailOn)
-			} else {
-				h, cleanup = newHarnessWithRateLimit(t, 1)
-			}
+			h, cleanup := tc.harness(t, 1)
 			defer cleanup()
 			next := tc.gate(t, h)
 			base := fmt.Sprintf("2001:db8:%x:2", 0x10+i)
