@@ -107,6 +107,7 @@ func TestRegister_LoopbackPortsShareAClient(t *testing.T) {
 	a := jsonOf(t, h.reg(t, app("Claude Code", "http://127.0.0.1:50001/callback")))
 	b := jsonOf(t, h.reg(t, app("Claude Code", "http://127.0.0.1:61777/callback")))
 	require.Equal(t, a["client_id"], b["client_id"])
+	require.Equal(t, []any{"http://127.0.0.1:61777/callback"}, b["redirect_uris"], "each is answered with what it sent")
 	c := jsonOf(t, h.reg(t, app("Claude Code", "http://127.0.0.1:61777/other")))
 	require.NotEqual(t, a["client_id"], c["client_id"])
 }

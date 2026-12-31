@@ -150,9 +150,11 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body := map[string]any{
-		"client_id":                  c.ClientID,
-		"client_id_issued_at":        c.CreatedAt.Unix(),
-		"redirect_uris":              c.RedirectURIs,
+		"client_id":           c.ClientID,
+		"client_id_issued_at": c.CreatedAt.Unix(),
+		// This caller's own list, not the stored one: they are the same app when
+		// they differ only in a loopback port, and an app reads its port back here.
+		"redirect_uris":              in.RedirectURIs,
 		"grant_types":                []string{"authorization_code", "refresh_token"},
 		"response_types":             []string{"code"},
 		"token_endpoint_auth_method": "none",
