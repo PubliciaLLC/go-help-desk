@@ -11,6 +11,7 @@ code_sources:
   - frontend/src/lib/reauth.ts
   - frontend/src/lib/noticeDismissal.ts
   - frontend/src/lib/returnTo.ts
+  - frontend/src/lib/ccLink.ts
   - frontend/src/lib/theme.ts
   - frontend/src/components/theme/ThemeController.tsx
   - frontend/src/components/Layout.tsx
@@ -135,9 +136,10 @@ Settings keys: none. Environment variables: none. The browser keys are fixed in 
 | `ghd.update-notice-dismissed` | `localStorage` | the dismissed release version | until the browser clears it | not cleared |
 | `ghd:return-to` | `sessionStorage` | a path and query | 15 minutes (`ghd:return-to:at`) | sign-out and Sign out everywhere, any read by `takeReturnTo` (followed or not), the consent page's own `forgetReturnTo` calls, a changed value |
 | `ghd:return-to:at` | `sessionStorage` | the time it was kept | the same | the same |
+| `ghd:cc-link` | `sessionStorage` | the token of a copy recipient's link, while they sign in | the tab's life | the guest page, once it has used it, and sign-out |
 | `ghd.notice-dismissed.<key>` | `sessionStorage` | `1` | the tab's life | sign-out and a session `401` |
 
-Keys are listed from `frontend/src/lib/theme.ts#THEME_KEY`, `frontend/src/components/Layout.tsx#readRemembered`, `frontend/src/components/InsecureConfigBanner.tsx#readDismissedUpdate`, `frontend/src/lib/returnTo.ts#RETURN_TO_KEY`, and `frontend/src/lib/noticeDismissal.ts#DISMISS_PREFIX`.
+Keys are listed from `frontend/src/lib/theme.ts#THEME_KEY`, `frontend/src/components/Layout.tsx#readRemembered`, `frontend/src/components/InsecureConfigBanner.tsx#readDismissedUpdate`, `frontend/src/lib/returnTo.ts#RETURN_TO_KEY`, `frontend/src/lib/ccLink.ts#CC_LINK_KEY`, and `frontend/src/lib/noticeDismissal.ts#DISMISS_PREFIX`.
 
 ## Events and audit
 
@@ -148,7 +150,7 @@ Not applicable: the stores raise no events. The theme save writes no audit entry
 - The auth store holds the signed-in user's profile for rendering only. Authorisation is decided by the server on every call.
 - The return-to path is kept in `sessionStorage`, not `localStorage`, so a closed tab forgets it. Its validation is in [[routing-and-guards]].
 - Notice dismissals are per tab and cleared on sign-out, so a hidden warning does not stay hidden for the next administrator.
-- Nothing secret is kept in browser storage by this code. The write-only settings are held in React state for one form and never stored (see [[settings-shell-and-drafts]]).
+- One secret is kept in browser storage: a copy recipient's link token (`frontend/src/lib/ccLink.ts`), in `sessionStorage`, from the moment the link asks for a sign-in until it is read back or somebody signs out. Nothing else is. The write-only settings are held in React state for one form and never stored (see [[settings-shell-and-drafts]]).
 
 ## Tests that pin it
 

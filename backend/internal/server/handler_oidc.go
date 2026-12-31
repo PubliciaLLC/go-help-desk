@@ -370,8 +370,6 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// the role some statements ago; an administrator demoted in between would
 	// otherwise sign in once more as the staff account they now are. Cheap, and
 	// it makes the decision about the account that actually gets the session.
-	// (Not reachable by a test without a hook between the two statements; the
-	// demotion test covers the pre-check on the next sign-in.)
 	if !user.MaySignInWithoutSAML(u.Role, samlOn) {
 		samlRequiredRefused(fail, claims.Subject, u.Role)
 		return

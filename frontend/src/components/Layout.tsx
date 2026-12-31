@@ -6,6 +6,7 @@ import { getMe } from '@/api/auth'
 import { useAuthStore } from '@/store/auth'
 import { logout } from '@/api/auth'
 import { forgetReturnTo } from '@/lib/returnTo'
+import { forgetCCLink } from '@/lib/ccLink'
 import { useSiteBranding } from '@/hooks/useSiteBranding'
 import { InsecureConfigBanner } from '@/components/InsecureConfigBanner'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
@@ -439,6 +440,7 @@ export function Layout({ children }: LayoutProps) {
     clearDismissedNotices()
     // Where this person was going is not where the next one signing in here should land.
     forgetReturnTo()
+    forgetCCLink()
     clear()
     window.location.href = '/login'
   }

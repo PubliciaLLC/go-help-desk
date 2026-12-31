@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { endedLine } from '@/lib/factorChangeCopy'
 import { openPasskeyEnrolAfterCode } from '@/lib/enrolNow'
 import { takeReturnTo } from '@/lib/returnTo'
+import { forgetCCLink } from '@/lib/ccLink'
 import { useAuthStore } from '@/store/auth'
 
 interface Props {
@@ -161,6 +162,7 @@ export function MFACleanupPage({ removedPasskey = false }: Props) {
     setEndError('')
     try {
       await logout()
+      forgetCCLink()
       clear()
       navigate({ to: '/login' })
     } catch (err) {
