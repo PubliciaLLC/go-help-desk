@@ -1267,6 +1267,18 @@ func (s *Service) SelfSignupEnabled(ctx context.Context) bool {
 	return v
 }
 
+// ReadSelfSignupEnabled is SelfSignupEnabled for a decision about an account: a
+// read that fails is an error, not "off".
+func (s *Service) ReadSelfSignupEnabled(ctx context.Context) (bool, error) {
+	return s.readFlag(ctx, KeySelfSignupEnabled)
+}
+
+// ReadOpenRegistrationEnabled is OpenRegistrationEnabled for a decision about
+// an account: a read that fails is an error, not "off".
+func (s *Service) ReadOpenRegistrationEnabled(ctx context.Context) (bool, error) {
+	return s.readFlag(ctx, KeyOpenRegistrationEnabled)
+}
+
 // OpenRegistrationEnabled returns whether signup is allowed without a domain restriction.
 func (s *Service) OpenRegistrationEnabled(ctx context.Context) bool {
 	v, _ := s.GetBool(ctx, KeyOpenRegistrationEnabled)

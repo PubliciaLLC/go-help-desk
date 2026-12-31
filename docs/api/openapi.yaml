@@ -1811,8 +1811,10 @@ paths:
         has gained an account since the link was sent is refused with 422
         token_invalid, the same answer POST /auth/verify-email gives (before
         1.3.0 this answered 200). A fault while checking the address is a 500, not
-        a 422. While saml_enabled is on it answers 403 signup_disabled and the
-        link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        a 422. While signup is off (self_signup_enabled) or saml_enabled is on it answers 403 signup_disabled and the
+        link is kept. An address the domain list no
+        longer admits (or, with no list, while open registration is off) is
+        answered 422 domain_not_allowed, and the link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleLookupVerification
       security: []
@@ -1845,7 +1847,7 @@ paths:
                 properties:
                   email: {type: string}
         '403':
-          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          description: Signup is off, or saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1870,8 +1872,10 @@ paths:
         password outside 8 to 72 bytes with password_too_short or password_too_long,
         and in each case the link still works. A token that is invalid, expired or
         already used, or an address that has gained an account since, is refused
-        with 422. While saml_enabled is on it answers 403 signup_disabled and the
-        link is not used up. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
+        with 422. While signup is off (self_signup_enabled) or saml_enabled is on it answers 403 signup_disabled and the
+        link is not used up. An address the domain list no
+        longer admits (or, with no list, while open registration is off) is
+        answered 422 domain_not_allowed, and the link is kept. Public. The token is 64 hexadecimal characters (a link mailed since 1.3.0, stored only as a hash) or a UUID (a link mailed before, honoured for its 24 hours); anything else is refused 422 token_invalid without a lookup. Rate limited per client address like the other anonymous routes: 429 rate_limited with Retry-After.
       tags: ['Signup']
       x-ghd-handler: handleVerifyEmail
       security: []
@@ -1922,7 +1926,7 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '403':
-          description: saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
+          description: Signup is off, or saml_enabled is on, so no email signup is taken (signup_disabled). The link is not used up. Sent as application/json.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}

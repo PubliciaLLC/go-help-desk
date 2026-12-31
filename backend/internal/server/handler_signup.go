@@ -27,7 +27,7 @@ func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
 	restricted := len(s.adminSvc.AllowedEmailDomains(ctx)) > 0
 	saml := s.adminSvc.SAMLEnabled(ctx)
 	JSON(w, http.StatusOK, map[string]any{
-		// "Require SAML" refuses every signup (signupRefusedBySAML).
+		// "Require SAML" refuses every signup (signupRefused).
 		"enabled":                   s.adminSvc.SelfSignupEnabled(ctx) && !saml,
 		"open_registration":         s.adminSvc.OpenRegistrationEnabled(ctx) && !restricted,
 		"restricted_by_domain_list": restricted,
@@ -35,10 +35,21 @@ func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// signupRefusedBySAML answers and returns true while "Require SAML" is on: an
-// account made here has only a password, which sign-in would refuse. A read
-// that fails is a 500, not "off".
-func (s *Server) signupRefusedBySAML(w http.ResponseWriter, r *http.Request) bool {
+// signupRefused answers and returns true while no account may be made by email
+// signup: signup is switched off, or "Require SAML" is on (an account made here
+// has only a password, which sign-in would refuse). The signup request and both
+// halves of the link ask it, so a link already mailed follows the switches too.
+// A read that fails is a 500, not a refusal.
+func (s *Server) signupRefused(w http.ResponseWriter, r *http.Request) bool {
+	enabled, err := s.adminSvc.ReadSelfSignupEnabled(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return true
+	}
+	if !enabled {
+		Error(w, http.StatusForbidden, "signup_disabled", "self-service signup is not enabled")
+		return true
+	}
 	on, err := s.adminSvc.ReadSAMLEnabled(r.Context())
 	if err != nil {
 		handleError(w, err)
@@ -51,14 +62,33 @@ func (s *Server) signupRefusedBySAML(w http.ResponseWriter, r *http.Request) boo
 	return on
 }
 
+// signupAddressRefused answers and returns true when a mailed link's address may
+// no longer sign up: the domain list, or open registration when there is no
+// list, has changed since the link was sent. A read that fails is a 500.
+func (s *Server) signupAddressRefused(w http.ResponseWriter, r *http.Request, email string) bool {
+	allowed, err := s.adminSvc.ReadAllowedEmailDomains(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return true
+	}
+	var openReg bool
+	if len(allowed) == 0 { // the switch decides only without a list
+		if openReg, err = s.adminSvc.ReadOpenRegistrationEnabled(r.Context()); err != nil {
+			handleError(w, err)
+			return true
+		}
+	}
+	if registration.CheckDomain(email, allowed, openReg) != nil {
+		Error(w, http.StatusUnprocessableEntity, "domain_not_allowed", "your email domain is not permitted")
+		return true
+	}
+	return false
+}
+
 // POST /api/v1/auth/signup — submit a new registration request.
 func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if !s.adminSvc.SelfSignupEnabled(ctx) {
-		Error(w, http.StatusForbidden, "signup_disabled", "self-service signup is not enabled")
-		return
-	}
-	if s.signupRefusedBySAML(w, r) {
+	if s.signupRefused(w, r) {
 		return
 	}
 
@@ -151,7 +181,7 @@ func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request
 		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
 		return
 	}
-	if s.signupRefusedBySAML(w, r) {
+	if s.signupRefused(w, r) {
 		return
 	}
 	pr, err := s.registration.Lookup(r.Context(), token)
@@ -161,6 +191,9 @@ func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request
 	}
 	if err != nil {
 		handleError(w, err)
+		return
+	}
+	if s.signupAddressRefused(w, r, pr.Email) {
 		return
 	}
 	JSON(w, http.StatusOK, map[string]string{"email": pr.Email})
@@ -225,8 +258,23 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Before the link is spent, so it still works if SAML stops being required.
-	if s.signupRefusedBySAML(w, r) {
+	// Before the link is spent, so it still works if signup is open again in time.
+	if s.signupRefused(w, r) {
+		return
+	}
+
+	// Also before the link is spent, for the same reason. The address is the
+	// link's own, so it takes a lookup.
+	pr, err := s.registration.Lookup(r.Context(), body.Token)
+	if isVerificationVerdict(err) {
+		verificationRefused(w, err)
+		return
+	}
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if s.signupAddressRefused(w, r, pr.Email) {
 		return
 	}
 
