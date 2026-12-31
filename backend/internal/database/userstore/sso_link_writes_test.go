@@ -45,7 +45,7 @@ func ssoLinkWrites() []ssoLinkWrite {
 		{
 			name: "saml",
 			bind: func(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error) {
-				_, ok, err := e.store.LinkSAMLSubject(e.ctx, id, email, subject, displayName)
+				_, ok, err := e.store.LinkSAMLSubject(e.ctx, id, email, testIDP, subject, displayName)
 				return ok, err
 			},
 			subjectOf: func(u user.User) string { return u.SAMLSubject },
@@ -147,6 +147,6 @@ func seedLinkableStaff(t *testing.T, e *samlEnv, _ ssoLinkWrite, addr string) uu
 // adoptOIDC is the one place the OIDC write is called, so its signature is
 // written once in this file.
 func adoptOIDC(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error) {
-	applied, _, err := e.store.AdoptOIDCSubject(e.ctx, id, email, subject, displayName)
+	applied, _, err := e.store.AdoptOIDCSubject(e.ctx, id, email, testIDP, subject, displayName)
 	return applied, err
 }

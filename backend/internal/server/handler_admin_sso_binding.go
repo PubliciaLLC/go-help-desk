@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -39,4 +40,80 @@ func (s *Server) handleAdminClearSSOBinding(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// DELETE /api/v1/admin/saml/links?provider=<entity ID>
+//
+// Unlinks every account linked at a SAML provider that is no longer the one
+// configured, so that each next sign-in is a first one. Session only, and it asks
+// for a password, passkey or authenticator code every time.
+//
+// 200 {"cleared", "kept"}: kept names the administrators left linked because they
+// have no password (user.Service.ClearSSOLinks). 409 provider_in_use for the
+// provider that signs people in now, and provider_unknown while SAML is set up but
+// not running, when nobody can say which one that is.
+func (s *Server) handleClearSAMLLinks(w http.ResponseWriter, r *http.Request) {
+	if !linksProviderNamed(w, r) {
+		return
+	}
+	// Held to the end: no save may bring the provider back meanwhile.
+	s.samlReloadMu.Lock()
+	defer s.samlReloadMu.Unlock()
+	c, err := s.storedSAMLSettings(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	s.samlMu.RLock()
+	from := s.samlBuiltFrom
+	s.samlMu.RUnlock()
+	now := s.samlProviderNow()
+	saved := c.MetadataURL != "" || c.MetadataXML != ""
+	if saved && (now == "" || from.MetadataURL != c.MetadataURL || from.MetadataXML != c.MetadataXML) {
+		Error(w, http.StatusConflict, "provider_unknown", "The saved SAML configuration is not running, so the provider in use is not known. Get it running first.")
+		return
+	}
+	s.clearSSOLinks(w, r, "saml", now)
+}
+
+// DELETE /api/v1/admin/oidc/links?provider=<issuer>, as for SAML. The provider in
+// use is the saved issuer, whether or not OIDC is on or the provider answers.
+func (s *Server) handleClearOIDCLinks(w http.ResponseWriter, r *http.Request) {
+	if !linksProviderNamed(w, r) {
+		return
+	}
+	s.oidcReloadMu.Lock()
+	defer s.oidcReloadMu.Unlock()
+	cfg, err := s.adminSvc.OIDCSettings(r.Context())
+	if err != nil {
+		handleError(w, err) // not "no provider": its links would look unused
+		return
+	}
+	s.clearSSOLinks(w, r, "oidc", cfg.IssuerURL, s.oidcProviderNow())
+}
+
+func linksProviderNamed(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Query().Get("provider") == "" {
+		Error(w, http.StatusBadRequest, "bad_request", "provider is required: the identity provider whose links to clear")
+		return false
+	}
+	return true
+}
+
+func (s *Server) clearSSOLinks(w http.ResponseWriter, r *http.Request, protocol string, inUse ...string) {
+	provider := r.URL.Query().Get("provider")
+	if slices.Contains(inUse, provider) {
+		Error(w, http.StatusConflict, "provider_in_use", "This is the identity provider in use. Only links to an earlier one can be cleared together.")
+		return
+	}
+	done, err := s.users.ClearSSOLinks(r.Context(), protocol, provider, actorIDOf(r))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	kept := make([]string, len(done.Kept)) // never null
+	for i, u := range done.Kept {
+		kept[i] = u.Email
+	}
+	JSON(w, http.StatusOK, map[string]any{"cleared": done.Cleared, "kept": kept})
 }

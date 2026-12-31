@@ -119,7 +119,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 
 ### Routes that always ask
 
-9. Twenty-three routes are wrapped in `RequireRecentAuth` in `routes.go`:
+9. Twenty-five routes ask every time: twenty-three wrapped in `RequireRecentAuth` in `routes.go`, and `DELETE /admin/saml/links` and `DELETE /admin/oidc/links` wrapped in `RequireLocalProof` (rule 9a). The twenty-three:
    `POST /admin/users`, `POST /admin/users/{id}/password`,
    `DELETE /admin/users/{id}/passkeys/{credId}`, `DELETE /admin/users/{id}/sso-binding`,
    `PUT /admin/users/{id}/domain-exemption`, `DELETE /admin/users/{id}/connections`,
@@ -131,8 +131,8 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
    `POST /me/mfa/enroll/confirm`, `POST /me/passkeys/register/start`,
    `POST /me/passkeys/register/finish`, `DELETE /me/passkeys/{id}` and
    `POST /me/api-keys` (all under `/api/v1`). Counted by grep of `RequireRecentAuth` in
-   `routes.go` (25 matches, two of them comments). `TestRoutes_AlwaysAskForAFreshProof`
-   probes nineteen of them with a stale session. The other four are `POST /connect/approve`
+   `routes.go` (at `verified_at`, 25 matches, two of them comments). `TestRoutes_AlwaysAskForAFreshProof`
+   probes nineteen of them with a stale session. Of the rest, four are `POST /connect/approve`
    and the three administrator deletes of connections (`DELETE /admin/connections`,
    `DELETE /admin/users/{id}/connections`, `DELETE /admin/users/{id}/connections/{grantId}`),
    which `TestAdminConnections_DisconnectEveryoneFromApp`, `TestAdminConnections_DisconnectAll`
@@ -156,6 +156,8 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     `403 session_required`. A connection token is accepted on no `/api` route and gets the
     answer a request with no credential gets (`401`). The cited key test uses an
     administrator's key with every scope. (src: backend/internal/middleware/reauth.go#RequireRecentAuth) (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/middleware/auth.go#RequireRole) (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskRoutesTellAKeyItNeedsASession) (test: backend/internal/server/handler_apikey_keys_cannot_make_keys_test.go#TestAdminCreateAPIKey_NoMachineCredentialCanCreateAnyKey) (test: backend/internal/server/mcp_connection_test.go#TestConnectionToken_RefusedOnEveryAPIRoute)
+
+9a. `RequireLocalProof` is for clearing the links to an earlier identity provider. It asks every time: the proof must be a password, a passkey or an authenticator code given on this server in the last two minutes (`LocalProofWindow`). An identity provider's word never counts, so the session records whether its last proof was single sign-on (`ProvedBySSO`, set and carried with `ProvedAt`). It answers `403 reauth_required` as `RequireRecentAuth` does, and the dialog offers no single sign-on for this action. (spec: DESIGN.md, section "Who may be linked to a single sign-on identity") (src: backend/internal/middleware/reauth.go#RequireRecentAuth)
 
 ### Routes that ask for some bodies
 
@@ -390,8 +392,8 @@ their own entries; see [[audit]].
 
 - `backend/internal/middleware/reauth_test.go#TestRecentAuth_Window`: the window's edges and the clock skew (DB-free).
 - `backend/internal/middleware/reauth_test.go#TestRequireRecentAuth_Refusals`: the three refusals, from the middleware and the function (DB-free).
-- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 23 always, 3 conditional (DB-free).
-- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: nineteen of the twenty-three always-ask routes refuse a stale session; the other four have their own tests (rule 9).
+- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 25 always, 3 conditional (DB-free).
+- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: nineteen of the twenty-five always-ask routes refuse a stale session; the others have their own tests (rule 9).
 - `backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt`: enrolment is not a proof.
 - `backend/internal/server/stepup_sso_test.go#TestOIDCReauth_FreshAuthTimeProves`: a fresh provider time proves.
 - `backend/internal/server/signin_policy_fault_test.go#TestReauth_AnUnreadableSAMLSwitchIs500`: an unreadable `saml_enabled` at `POST /me/reauth` is `500 internal_error` and writes no session.

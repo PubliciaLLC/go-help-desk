@@ -587,6 +587,17 @@ type SPPairStore interface {
 	SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifAbsent bool, e audit.Entry) (written bool, err error)
 }
 
+// LinksKept is an administrator's word that the provider From is now called To:
+// the accounts linked there stay linked. Protocol is "saml" or "oidc".
+type LinksKept struct{ Protocol, From, To string }
+
+// LinkKeeper is what a Store implements to save a provider's settings and move the
+// links in one transaction; separate for the reason SPPairStore is. moved is the
+// audit entry for the move; the store adds how many accounts moved, as "count".
+type LinkKeeper interface {
+	SetManyKeepingLinks(ctx context.Context, values map[string][]byte, entry *audit.Entry, k LinksKept, moved audit.Entry) error
+}
+
 // Writer says who may change a setting through PATCH /admin/settings.
 type Writer int
 

@@ -248,7 +248,7 @@ func TestSaveSAMLConfig_GuardTreatsPastedMetadataAsReachable(t *testing.T) {
 		Email:       "saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "saml-admin-sub",
+		SAMLSubject: "saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 	sess := signInAsAdmin(t, h)

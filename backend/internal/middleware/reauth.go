@@ -69,3 +69,21 @@ func RequireRecentAuth(now func() time.Time) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// RequireLocalProof is for an action that asks every time: the session must have
+// proved who it is with a password, a passkey or an authenticator code, here, in
+// the last auth.LocalProofWindow. An identity provider's word is not enough, for
+// an action on the identity providers' links. It implies RequireRecentAuth and
+// answers as it does, so the page asks and sends the request again.
+func RequireLocalProof(now func() time.Time) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return RequireRecentAuth(now)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a := GetActor(r)
+			if a.ProvedBySSO || now().Sub(a.ProvedAt) > auth.LocalProofWindow {
+				apierr.Write(w, http.StatusForbidden, "reauth_required", "Confirm with your password, a passkey or your authenticator app to continue.")
+				return
+			}
+			next.ServeHTTP(w, r)
+		}))
+	}
+}

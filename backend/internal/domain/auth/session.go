@@ -102,6 +102,11 @@ type SessionData struct {
 	// holder is asked to confirm it is them.
 	ProvedAt time.Time
 
+	// ProvedBySSO: that proof was the identity provider's word, not a password,
+	// code or passkey checked here. Set and cleared with ProvedAt, and carried
+	// with it. See middleware.RequireLocalProof.
+	ProvedBySSO bool
+
 	// Epoch is the account's security epoch this session was minted under:
 	// read with the credential at sign-in, and copied from the session being
 	// replaced on every re-mint, never read from the account again. A recovery
@@ -217,6 +222,11 @@ const (
 	// routes that make or replace a credential. A constant, not a setting
 	// (C-02): a knob here is a knob an attacker with an admin session turns.
 	RecentAuthWindow = 15 * time.Minute
+
+	// LocalProofWindow is how old a proof may be where the person has to give one
+	// for the very action (middleware.RequireLocalProof): long enough to send the
+	// request again after it, too short to ride on an earlier one.
+	LocalProofWindow = 2 * time.Minute
 	// SSOFreshProofWindow is how old an identity provider's own authentication
 	// time may be when a sign-in was started as a re-authentication. Shorter
 	// than RecentAuthWindow because the person has just been sent to the

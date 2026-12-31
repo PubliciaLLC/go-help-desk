@@ -38,15 +38,13 @@ import (
 // prevent, just imposed on somebody else's account instead of avoided.
 //
 // Called from every route that can change SAML/OIDC reachability: the two
-// dedicated PUT endpoints (with samlReachable/oidcReachable computed by
+// dedicated PUT endpoints (with the providers computed by
 // actually building the middleware/provider against the candidate config —
 // see buildSAMLMiddleware/buildOIDCProvider in server.go — so the decision
 // reflects what will really happen rather than an optimistic guess) and the
 // generic PATCH /admin/settings endpoint (see ssoSettingsWarning in
-// handler_admin_settings.go, which uses the simpler field-completeness read
-// since that path reloads only after the settings are written
-// (reloadSSOAfterSettings), so the guard has no real construction attempt to
-// observe).
+// handler_admin_settings.go; samlProviderOf there says who a changed
+// configuration would trust).
 //
 // Not the same kind of guard as the *UnlessLastAdmin statements: those decide
 // and write a single row in one UPDATE, atomic against a concurrent guard of
@@ -64,12 +62,12 @@ import (
 // way in only while the list admits the account (user.StrandedAdmins). The two
 // dedicated PUT endpoints pass the stored list; the PATCH passes the one its body
 // carries, when it carries one.
-func (s *Server) refuseIfOrphaning(ctx context.Context, samlReachable, oidcReachable bool, domains []string) (warning string, err error) {
+func (s *Server) refuseIfOrphaning(ctx context.Context, p user.SSOProviders, domains []string) (warning string, err error) {
 	admins, err := s.users.ListActiveAdmins(ctx)
 	if err != nil {
 		return "", fmt.Errorf("listing active admins: %w", err)
 	}
-	stranded := user.StrandedAdmins(admins, samlReachable, oidcReachable, domains)
+	stranded := user.StrandedAdmins(admins, p, domains)
 	if len(stranded) == 0 {
 		return "", nil
 	}
@@ -98,11 +96,11 @@ func (s *Server) refuseIfOrphaning(ctx context.Context, samlReachable, oidcReach
 // unrestricted, answers nothing and is never refused. Not atomic with the write,
 // as refuseIfOrphaning is not: the race is accepted for the same reasons, and the
 // way back is `server unlock`.
-func domainListGuard(admins []user.User, samlReachable, oidcReachable bool, domains []string) (string, error) {
+func domainListGuard(admins []user.User, p user.SSOProviders, domains []string) (string, error) {
 	if len(domains) == 0 {
 		return "", nil
 	}
-	if len(admins) > 0 && len(user.StrandedAdmins(admins, samlReachable, oidcReachable, domains)) == len(admins) {
+	if len(admins) > 0 && len(user.StrandedAdmins(admins, p, domains)) == len(admins) {
 		return "", user.ErrWouldOrphanInstance
 	}
 	return domainExclusionWarning(user.DomainExcludedAdmins(admins, domains)), nil
@@ -180,29 +178,110 @@ func (s *Server) samlMayProve(ctx context.Context) bool {
 	return route == samlRequestRoute(mw)
 }
 
-// oidcReachableNow reports OIDC's live reachability, unaffected by whatever
-// this request is changing — used when the SAML settings handler needs to
-// know OIDC's side of the picture.
-func (s *Server) oidcReachableNow() bool {
-	s.oidcMu.RLock()
-	defer s.oidcMu.RUnlock()
-	return s.oidcProvider != nil
+// samlProviderNow is the entity ID of the loaded SAML provider, "" for none.
+func (s *Server) samlProviderNow() string { return samlEntityID(s.samlHTTP()) }
+
+func samlEntityID(mw *samlsp.Middleware) string {
+	if mw == nil || mw.ServiceProvider.IDPMetadata == nil {
+		return ""
+	}
+	return mw.ServiceProvider.IDPMetadata.EntityID
 }
 
-// samlFieldsLookConfigured and oidcFieldsLookConfigured are the field-only
-// completeness check the dedicated PUT endpoints used to rely on exclusively,
-// before #300's own review round found that it can be wrong in the dangerous
-// direction: "the fields are all present" is not "the IdP actually answered",
-// and treating them the same let a save through that could silently orphan an
-// administrator the moment the real construction attempt failed. The two
-// dedicated endpoints no longer use these — they build the real
-// middleware/provider first and use that outcome (see server.go) — but
-// PATCH /admin/settings (handler_admin_settings.go) reloads only after the
-// settings are written, so the guard, which runs before, has no real
-// construction attempt to observe there; this field check is what it has, and it is still a real
-// improvement over no check at all for the settings-PATCH bypass #300's
-// review found (that path could set oidc_enabled=false, or blank any SAML
-// field, with zero refusal).
+// oidcProviderNow is the issuer of the loaded OIDC provider, "" for none.
+func (s *Server) oidcProviderNow() string {
+	s.oidcMu.RLock()
+	defer s.oidcMu.RUnlock()
+	if s.oidcProvider == nil {
+		return ""
+	}
+	return s.oidcProvider.Issuer
+}
+
+func (s *Server) ssoProvidersNow() user.SSOProviders {
+	return user.SSOProviders{SAML: s.samlProviderNow(), OIDC: s.oidcProviderNow()}
+}
+
+// nameSAMLProvider gives links from before 1.3.0 the entity ID of mw, which was
+// built from c, when they were made under c's metadata source (migration 000095).
+func (s *Server) nameSAMLProvider(ctx context.Context, c samlSettings, mw *samlsp.Middleware) error {
+	if mw == nil {
+		return nil
+	}
+	return s.users.NameSAMLProvider(ctx, user.SAMLMetadataSource(c.MetadataURL, c.MetadataXML), samlEntityID(mw))
+}
+
+// samlProviderOf is who a candidate configuration c would trust, "" when it is
+// incomplete or does not load. The metadata in use is not fetched again.
+func (s *Server) samlProviderOf(ctx context.Context, c samlSettings) string {
+	if !samlFieldsLookConfigured(c) {
+		return ""
+	}
+	s.samlMu.RLock()
+	live, from := s.samlHandler, s.samlBuiltFrom
+	s.samlMu.RUnlock()
+	if live != nil && from.MetadataURL == c.MetadataURL && from.MetadataXML == c.MetadataXML {
+		return samlEntityID(live)
+	}
+	_, mw, _, err := s.buildSAMLMiddleware(ctx, c, samlLoadSaved)
+	if err != nil {
+		slog.WarnContext(ctx, "SAML settings: the provider could not be loaded", "error", err)
+		return ""
+	}
+	if err := s.nameSAMLProvider(ctx, c, mw); err != nil {
+		slog.ErrorContext(ctx, "SAML settings", "error", err)
+		return ""
+	}
+	return samlEntityID(mw)
+}
+
+// linksAt is GET /admin/saml's and /admin/oidc's "links": how many people are
+// linked at each provider the protocol has had. Never null.
+func (s *Server) linksAt(ctx context.Context, protocol string) ([]user.SSOLinks, error) {
+	all, err := s.users.ListSSOLinks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []user.SSOLinks{}
+	for _, l := range all {
+		if l.Protocol == protocol {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// otherProviderWarning says, when a save changed the provider from before to now,
+// how many people are linked at another one and what happens to them. "" when it
+// did not change, or nobody is. The save has happened: a failed count is logged.
+func (s *Server) otherProviderWarning(ctx context.Context, protocol, before, now string) string {
+	if now == "" || before == now {
+		return ""
+	}
+	links, err := s.linksAt(ctx, protocol)
+	if err != nil {
+		slog.ErrorContext(ctx, "counting the accounts linked at another provider", "error", err)
+		return ""
+	}
+	n := 0
+	for _, l := range links {
+		if l.Provider != now {
+			n += l.Accounts
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Accounts linked to another identity provider: %d. They cannot use single sign-on until an administrator clears those links, "+
+		"one by one on each user's page or all together below.", n)
+}
+
+// oidcReachableNow reports whether an OIDC provider is loaded.
+func (s *Server) oidcReachableNow() bool { return s.oidcProviderNow() != "" }
+
+// samlFieldsLookConfigured is the field-only completeness check: samlProviderOf
+// asks it before building, and "the fields are all present" alone is never read
+// as "the provider answered" (#300's review).
 //
 // samlFieldsLookConfigured takes no enabled flag, unlike its OIDC
 // counterpart — SAML reachability has never depended on one; see
@@ -294,13 +373,8 @@ func (s *Server) metadataURLLoadRefusal(ctx context.Context, field, raw string) 
 	return ""
 }
 
-func oidcFieldsLookConfigured(cfg auth.OIDCConfig) bool {
-	return cfg.Enabled && cfg.IssuerURL != "" && cfg.ClientID != "" && cfg.ClientSecret != ""
-}
-
-// oidcConfigComplete is oidcFieldsLookConfigured without the Enabled check —
-// used to validate an enabled config's own fields, as distinct from asking
-// whether the whole thing currently looks live.
+// oidcConfigComplete validates an enabled config's own fields, as distinct from
+// asking whether the whole thing currently looks live.
 func oidcConfigComplete(cfg auth.OIDCConfig) bool {
 	return cfg.IssuerURL != "" && cfg.ClientID != "" && cfg.ClientSecret != ""
 }

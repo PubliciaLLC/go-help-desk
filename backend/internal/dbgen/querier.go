@@ -215,6 +215,12 @@ type Querier interface {
 	// Called after a correct code. NIST SP 800-63B has the verifier disregard
 	// prior failed attempts once the user authenticates successfully.
 	ClearMFAFailures(ctx context.Context, id uuid.UUID) error
+	// ClearSAMLLinks for OIDC.
+	ClearOIDCLinks(ctx context.Context, provider string) ([]uuid.UUID, error)
+	// An administrator unlinks everybody linked at a provider that is no longer used.
+	// An administrator with no password is left (see ClearSSOBinding), and so is a
+	// deleted account, whose link says which provider created it. Returns whose went.
+	ClearSAMLLinks(ctx context.Context, provider string) ([]uuid.UUID, error)
 	// Clears both SSO subjects of a live account, so the next sign-in through
 	// either provider links it by address again (the administrator's way out of an
 	// account bound to the wrong identity, or to the other provider). It says which
@@ -1024,8 +1030,8 @@ type Querier interface {
 	GetUserByEmailAnyState(ctx context.Context, lower string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
 	GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, error)
-	GetUserByOIDCSubject(ctx context.Context, oidcSubject string) (User, error)
-	GetUserBySAMLSubject(ctx context.Context, samlSubject string) (User, error)
+	GetUserByOIDCSubject(ctx context.Context, arg GetUserByOIDCSubjectParams) (User, error)
+	GetUserBySAMLSubject(ctx context.Context, arg GetUserBySAMLSubjectParams) (User, error)
 	// Every stored TOTP secret, under a row lock, for the start-time seal.
 	GetUserMFASecretsForUpdate(ctx context.Context) ([]GetUserMFASecretsForUpdateRow, error)
 	// The verdict of the start guard reads the stored TOTP secrets without a row
@@ -1154,6 +1160,11 @@ type Querier interface {
 	// TestSQL_DashboardQueriesShareTheListRule; the three filters are the list's,
 	// on the ticket's current values.
 	KPIPeriod(ctx context.Context, arg KPIPeriodParams) (KPIPeriodRow, error)
+	// KeepSAMLLinks for OIDC.
+	KeepOIDCLinks(ctx context.Context, arg KeepOIDCLinksParams) (int64, error)
+	// An administrator says provider old is now called new: its links follow. A
+	// subject somebody already holds at the new name stays where it was.
+	KeepSAMLLinks(ctx context.Context, arg KeepSAMLLinksParams) (int64, error)
 	// Binds a SAML subject to a live local account at its owner's first SAML
 	// sign-in (DESIGN: SAML -> First sign-in provisioning and account matching,
 	// step 5). The rules are asked at the write, not only by the caller: the
@@ -1266,6 +1277,8 @@ type Querier interface {
 	// sees no ticket. A switched-off client is not one of them (it acts as
 	// nobody), which is what lets the warning clear by disabling it.
 	ListOAuthClientsWithoutGroups(ctx context.Context) ([]string, error)
+	// Whom ClearOIDCLinks leaves.
+	ListOIDCLinkedWithoutPassword(ctx context.Context, provider string) ([]User, error)
 	// Hooks tied to an API key that is no longer a working credential: its row is
 	// gone (revoked, or deleted with its owner), it has expired, or its owner is
 	// disabled or deleted (APIKeyAuth refuses such a key on every request). Judged
@@ -1303,6 +1316,8 @@ type Querier interface {
 	// every sweep, locked, skipped by stillEligible, and listed again forever —
 	// see #191.
 	ListResolvedTicketsBefore(ctx context.Context, arg ListResolvedTicketsBeforeParams) ([]ListResolvedTicketsBeforeRow, error)
+	// Whom ClearSAMLLinks leaves.
+	ListSAMLLinkedWithoutPassword(ctx context.Context, provider string) ([]User, error)
 	// Tickets the breach sweep must evaluate: open, under a policy, with at least
 	// one target that is neither met nor already stamped, using the same
 	// pause-aware elapsed time as sla.Record.Elapsed (see sla.ElapsedFrom's doc
@@ -1344,6 +1359,9 @@ type Querier interface {
 	// predecessor's started_at, so ties are broken by superseded_at, current row
 	// first. A NULL started_at is the ticket's creation.
 	ListSLARecordsForTicket(ctx context.Context, ticketID uuid.UUID) ([]SlaRecord, error)
+	// How many people are linked, by protocol and provider. A disabled account is
+	// counted: it can be enabled again.
+	ListSSOLinks(ctx context.Context) ([]ListSSOLinksRow, error)
 	// Every session row a user holds, locked, with its payload, so the store can
 	// decide which of them a factor change ends or restricts by what each one
 	// proved. Taken after the account's row (the lock order is users, then session
@@ -1605,6 +1623,10 @@ type Querier interface {
 	// retrying entry changes, so a finished result stays a fact and a drop with no
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
 	MarkWebhookDeliveryDropped(ctx context.Context, arg MarkWebhookDeliveryDroppedParams) error
+	// Gives the links made under a metadata source (migration 000095) the entity ID
+	// that source turned out to hold. Run whenever SAML loads; it matches nothing
+	// after the first time.
+	NameSAMLProvider(ctx context.Context, arg NameSAMLProviderParams) (int64, error)
 	NextTicketSeq(ctx context.Context) (int64, error)
 	// Whether there is an unexpired link for this hash, without spending it: the
 	// check Reset makes before it pays for a bcrypt hash, so an anonymous caller
@@ -1681,16 +1703,16 @@ type Querier interface {
 	// Retires the deleted account that holds an OIDC subject, exactly as
 	// ReleaseDeletedUserEmail retires one found by that subject (address to
 	// 'deleted-<id>@invalid', both subjects cleared), so a live account can take
-	// it: oidc_subject is unique across every row, deleted included, and a person
+	// it: a provider's subject is unique across every row, deleted included, and a person
 	// who signs in again with an address a live local account holds is adopted
 	// into that account rather than recreated. The row keeps its id, so what
 	// points at it stays. Only a deleted row is ever touched; an empty subject
 	// frees none, and every id comes back so each can be audited.
-	ReleaseDeletedOIDCSubject(ctx context.Context, oidcSubject string) ([]uuid.UUID, error)
+	ReleaseDeletedOIDCSubject(ctx context.Context, arg ReleaseDeletedOIDCSubjectParams) ([]uuid.UUID, error)
 	// Frees an address held by a deleted account, so a new account can have it:
 	// the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
 	// domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.
-	// The OIDC one matters: oidc_subject is unique across every row, deleted
+	// The OIDC one matters: it is unique per provider across every row, deleted
 	// included, so a retired row that kept it would stop the person ever signing
 	// in with OIDC again. The row keeps its id, so the tickets, replies and audit
 	// entries that point at it stay on it. Only a deleted row is ever touched.
@@ -1709,7 +1731,8 @@ type Querier interface {
 	// deleted, disabled or changed kind between the read and this statement is
 	// not relinked on the strength of the older read. Writes the subject and the
 	// name and nothing else, so the role, the groups and the MFA state it carries
-	// are not touched. An empty display name leaves the stored one alone.
+	// are not touched. An empty display name leaves the stored one alone. Only
+	// the provider that has the link may.
 	RelinkSAMLSubject(ctx context.Context, arg RelinkSAMLSubjectParams) (User, error)
 	// The relink an administrator with a password confirms with that password
 	// (DESIGN: SAML, step 2). RelinkSAMLSubject with a compare-and-swap on the

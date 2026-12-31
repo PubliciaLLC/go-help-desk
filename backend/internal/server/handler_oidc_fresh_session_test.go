@@ -28,7 +28,7 @@ func TestOIDCCallback_DoesNotInheritTheBrowsersPreviousSessionFlags(t *testing.T
 		Email:       "federated@test.local",
 		DisplayName: "Federated",
 		Role:        user.RoleUser,
-		OIDCSubject: "federated-sub",
+		OIDCSubject: "federated-sub", OIDCProvider: oh.idp.issuer(),
 	})
 	require.NoError(t, err)
 

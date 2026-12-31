@@ -18,7 +18,7 @@ import (
 // spelling, and the lost race.
 
 func (e *samlEnv) signInOIDC(subject, email, name string) (user.User, error) {
-	return e.svc.UpsertOIDCUser(e.ctx, subject, email, name, nil)
+	return e.svc.UpsertOIDCUser(e.ctx, testIDP, subject, email, name, nil)
 }
 
 func TestOIDCSignIn_FirstSignInLinksALocalAccount(t *testing.T) {
@@ -93,7 +93,7 @@ func TestOIDCSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
 func TestOIDCSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *testing.T) {
 	e := newCommittedSAMLEnv(t) // a unique violation aborts a rolled-back transaction
 	mover := e.localWithRole(t, uniqueAddr("oidc-mover"), user.RoleUser)
-	e.exec(t, `UPDATE users SET oidc_subject = 'known-mover' WHERE id = $1`, mover.ID)
+	e.exec(t, `UPDATE users SET oidc_provider = 'https://idp.test', oidc_subject = 'known-mover' WHERE id = $1`, mover.ID)
 	held := uniqueAddr("oidc-held")
 	e.localWithRole(t, held, user.RoleAdmin)
 
@@ -129,12 +129,12 @@ func TestOIDCSignIn_LocalAccountsThatAreNotLinked(t *testing.T) {
 		}, user.ErrEmailTaken},
 		{"staff bound to a SAML identity", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET saml_subject = 'saml-x' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET saml_provider = 'https://idp.test', saml_subject = 'saml-x' WHERE id = $1`, u.ID)
 			return u.ID
 		}, user.ErrAccountLinkRefused},
 		{"staff bound to another OIDC identity", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET oidc_subject = 'oidc-x' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET oidc_provider = 'https://idp.test', oidc_subject = 'oidc-x' WHERE id = $1`, u.ID)
 			return u.ID
 		}, user.ErrAccountLinkRefused},
 	}
@@ -205,7 +205,7 @@ func TestOIDCSignIn_KnownSubjectRespectsTheDomainAllowlist(t *testing.T) {
 			require.NoError(t, err)
 			before := e.row(t, first.ID)
 
-			_, err = e.svc.UpsertOIDCUser(e.ctx, "oidc-kd-1", tc.sent(addr), "Renamed", tc.domains)
+			_, err = e.svc.UpsertOIDCUser(e.ctx, testIDP, "oidc-kd-1", tc.sent(addr), "Renamed", tc.domains)
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 				require.Equal(t, before, e.row(t, first.ID), "a refusal writes nothing")
@@ -349,11 +349,11 @@ func TestOIDCSignIn_AdoptingRefusesALiveHoldersSubject(t *testing.T) {
 	e := newCommittedSAMLEnv(t)
 	sub := "oidc-live-holder-" + uuid.NewString()
 	holder := e.localWithRole(t, uniqueAddr("oidc-live-holder"), user.RoleStaff)
-	e.exec(t, `UPDATE users SET oidc_subject = $1 WHERE id = $2`, sub, holder.ID)
+	e.exec(t, `UPDATE users SET oidc_provider = 'https://idp.test', oidc_subject = $1 WHERE id = $2`, sub, holder.ID)
 	local := e.localWithRole(t, uniqueAddr("oidc-live-target"), user.RoleStaff)
 	before := e.row(t, local.ID)
 
-	applied, released, err := e.store.AdoptOIDCSubject(e.ctx, local.ID, local.Email, sub, "Name")
+	applied, released, err := e.store.AdoptOIDCSubject(e.ctx, local.ID, local.Email, testIDP, sub, "Name")
 	require.ErrorIs(t, err, user.ErrAccountLinkRefused)
 	require.False(t, applied)
 	require.Empty(t, released)

@@ -7,6 +7,9 @@
 // interceptor, which has no component to hold it.
 
 let pending: Promise<boolean> | null = null
+// The server wants a proof it checks itself: signing in again through an identity
+// provider would be refused.
+let local = false
 let finish: ((proved: boolean) => void) | null = null
 const listeners = new Set<() => void>()
 
@@ -16,7 +19,8 @@ function notify() {
 
 export const reauth = {
   /** Resolves true when the person proved who they are, false when they gave up. */
-  request(): Promise<boolean> {
+  request(opts: { local?: boolean } = {}): Promise<boolean> {
+    if (opts.local) local = true
     if (!pending) {
       pending = new Promise<boolean>((resolve) => { finish = resolve })
       notify()
@@ -30,12 +34,18 @@ export const reauth = {
     const resolve = finish
     pending = null
     finish = null
+    local = false
     resolve(proved)
     notify()
   },
 
   isOpen(): boolean {
     return pending !== null
+  },
+
+  /** Whether an identity provider's word is not enough this time. */
+  isLocal(): boolean {
+    return local
   },
 
   subscribe(listener: () => void): () => void {

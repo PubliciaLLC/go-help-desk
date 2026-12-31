@@ -126,6 +126,8 @@ var routePolicy = map[string]routeRule{
 	"DELETE /api/v1/admin/oauth-clients/{id}":                                                  {class: classSession},
 	"POST /api/v1/admin/oauth-clients/{id}/rotate-secret":                                      {class: classSession, stepUp: stepUpAlways},
 	"GET /api/v1/admin/oidc":                                                                   {class: classSession},
+	"DELETE /api/v1/admin/oidc/links":                                                          {class: classSession, stepUp: stepUpAlways},
+	"DELETE /api/v1/admin/saml/links":                                                          {class: classSession, stepUp: stepUpAlways},
 	"PUT /api/v1/admin/oidc":                                                                   {class: classSession, stepUp: stepUpAlways},
 	"GET /api/v1/admin/plugins":                                                                {class: classMachine, keyScopes: []string{"plugins:read"}},
 	"POST /api/v1/admin/plugins":                                                               {class: classSession},
@@ -446,12 +448,13 @@ func TestRoutePolicy_StepUpCounts(t *testing.T) {
 	for _, rule := range routePolicy {
 		steps[rule.stepUp]++
 	}
-	// DESIGN, Fresh proof: twenty-three routes always ask, three ask for some bodies
+	// DESIGN, Fresh proof: twenty-five routes always ask, three ask for some bodies
 	// (seventeen, four more: approving a connection and the administrator's
 	// three deletes of connections, one more: clearing an account's SSO
-	// binding, and one more: an account's exemption from the allowed-domain list).
-	if steps[stepUpAlways] != 23 || steps[stepUpConditional] != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; want 23 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
+	// binding, one more: an account's exemption from the allowed-domain list, and
+	// two more: clearing the links to an earlier identity provider).
+	if steps[stepUpAlways] != 25 || steps[stepUpConditional] != 3 {
+		t.Errorf("step-up rows: %d always, %d conditional; want 25 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
 	}
 }
 

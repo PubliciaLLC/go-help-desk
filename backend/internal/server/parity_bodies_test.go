@@ -388,8 +388,10 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/admin/oauth-clients": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "Parity client", "scopes": []string{"tickets:read"}}}
 	},
-	"PUT /api/v1/admin/oidc": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"enabled": false}} },
-	"PUT /api/v1/admin/saml": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"regenerate_cert": false}} },
+	"DELETE /api/v1/admin/oidc/links": func(fx *parityFixture) parityBody { return parityBody{Query: "provider=https://retired.test"} },
+	"DELETE /api/v1/admin/saml/links": func(fx *parityFixture) parityBody { return parityBody{Query: "provider=https://retired.test"} },
+	"PUT /api/v1/admin/oidc":          func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"enabled": false}} },
+	"PUT /api/v1/admin/saml":          func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"regenerate_cert": false}} },
 	"PATCH /api/v1/admin/plugins/{id}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"enabled": true}}
 	},

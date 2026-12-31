@@ -493,6 +493,7 @@ func afterTOTPFields(prev auth.SessionData, a *authmw.Actor, proved string) auth
 		PasskeyOwed:    prev.PasskeyOwed,
 		PasskeyHeld:    prev.PasskeyHeld,
 		ProvedAt:       prev.ProvedAt,
+		ProvedBySSO:    prev.ProvedBySSO,
 
 		MustChangePassword: a.MustChangePassword,
 	}
@@ -507,7 +508,7 @@ func afterTOTPFields(prev auth.SessionData, a *authmw.Actor, proved string) auth
 // person has just shown the second factor, so it is a proof (C-02).
 func afterTOTPProof(prev auth.SessionData, a *authmw.Actor, proved string, now time.Time) auth.SessionData {
 	sd := afterTOTPFields(prev, a, proved)
-	sd.ProvedAt = now
+	sd.ProvedAt, sd.ProvedBySSO = now, false
 	return sd
 }
 
@@ -751,6 +752,15 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The provider that signed the assertion has to be the one configured now: it
+	// can have been changed since the hand-over token was made.
+	provider := auth.SAMLProvider(claims.Attributes)
+	if provider == "" || provider != s.samlProviderNow() {
+		slog.WarnContext(r.Context(), "SAML sign-in refused: the assertion is from a provider that is no longer configured")
+		loginRefused(w, r, "sso_session_used")
+		return
+	}
+
 	// Trimmed as the user service trims before storing, or the lookups below miss.
 	nameID := strings.TrimSpace(claims.Subject)
 	email, displayName := samlIdentity(nameID, claims.Attributes)
@@ -775,7 +785,7 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		current, _ := s.sessions.Get(r, auth.SessionName)
 		held, _ := current.Values[auth.SessionDataKey].(auth.SessionData)
 		code, err := reauthRefusal(r.Context(), held.UserID, authnAt, time.Now(), func(ctx context.Context) (user.User, error) {
-			return s.users.GetBySAMLSubject(ctx, nameID)
+			return s.users.GetBySAMLSubject(ctx, provider, nameID)
 		})
 		if err != nil {
 			ssoFault(w, r, "SAML", err)
@@ -792,11 +802,11 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		ssoFault(w, r, "SAML", err)
 		return
 	}
-	u, err := s.users.UpsertSAMLUser(r.Context(), nameID, email, displayName, allowedDomains)
+	u, err := s.users.UpsertSAMLUser(r.Context(), provider, nameID, email, displayName, allowedDomains)
 	if errors.Is(err, user.ErrSAMLRelinkNeedsProof) {
 		// An administrator with a password does not move to a new NameID on the
 		// provider's word: nothing was written, and nobody is signed in.
-		s.promptSAMLRelink(w, r, u, nameID, displayName)
+		s.promptSAMLRelink(w, r, u, provider, nameID, displayName)
 		return
 	}
 	if err != nil {
@@ -885,6 +895,7 @@ func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, 
 		FactorVerified: factorProved || passkeyGrade,
 		ProvedWith:     "sso",
 		ProvedAt:       auth.SSOProvedAt(asserted, now),
+		ProvedBySSO:    true,
 	}
 	to := "/"
 

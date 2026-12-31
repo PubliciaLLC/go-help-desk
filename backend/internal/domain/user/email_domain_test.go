@@ -65,7 +65,7 @@ func TestUpsertSAMLUser_ANewAccountWithAnAddressThatCannotBeStoredIsRefused(t *t
 	store := newFakeUserStore()
 	svc := user.NewService(store, testCeiling)
 
-	_, err := svc.UpsertSAMLUser(context.Background(),
+	_, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-quoted", `"a b"@example.com`, "Quoted", []string{"example.com"})
 	require.Error(t, err)
 	require.Equal(t, 0, store.creates)
@@ -86,7 +86,7 @@ func TestUpsertSAMLUser_BracketedAddressInAnAllowedDomain(t *testing.T) {
 	store := newFakeUserStore()
 	svc := user.NewService(store, testCeiling)
 
-	got, err := svc.UpsertSAMLUser(context.Background(),
+	got, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-bracketed", "<Person@Example.COM>", "Bracketed", []string{"example.com"})
 	require.NoError(t, err)
 	require.Equal(t, "person@example.com", got.Email, "the account holds the bare address")
@@ -96,7 +96,7 @@ func TestUpsertSAMLUser_BracketedAddressInADisallowedDomainIsStillRefused(t *tes
 	store := newFakeUserStore()
 	svc := user.NewService(store, testCeiling)
 
-	_, err := svc.UpsertSAMLUser(context.Background(),
+	_, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-bracketed", "<person@other.test>", "Bracketed", []string{"example.com"})
 	require.ErrorIs(t, err, user.ErrDomainNotAllowed)
 	require.Equal(t, 0, store.creates)

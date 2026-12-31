@@ -50,7 +50,11 @@ type User struct {
 	MFAEnabled   bool      `json:"mfa_enabled"`
 	SAMLSubject  string    `json:"-"`
 	OIDCSubject  string    `json:"-"`
-	Disabled     bool      `json:"disabled"`
+	// SAMLProvider (an entity ID) and OIDCProvider (an issuer) say whose subject
+	// that is. A link is used only for a sign-in from that provider.
+	SAMLProvider string `json:"-"`
+	OIDCProvider string `json:"-"`
+	Disabled     bool   `json:"disabled"`
 	// ServiceAccount marks the identity an OAuth client acts as. It can never
 	// sign in: the database refuses a password, a second factor, an SSO
 	// identity or the admin role on such a row.
