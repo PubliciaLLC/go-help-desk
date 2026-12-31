@@ -133,6 +133,7 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 			if found {
 				return s.replayCreate(ctx, v, rec)
 			}
+			return ticket.CreatedTicket{}, ticket.ErrIdempotencyKeyReused
 		}
 		return ticket.CreatedTicket{}, err
 	}
@@ -218,6 +219,11 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	}
 	// A credential with no user behind it is refused below, with the answer it
 	// always had; the key is looked at only for a caller with an account.
+	if !v.IsStaff() && v.CC == nil {
+		if err := s.chargeRequesterReply(ctx, t.ID); err != nil {
+			return ticket.ReplyResult{}, err
+		}
+	}
 	var claim *ticket.IdempotencyClaim
 	if k := shaped.Request.Key; k != nil && v.UserID != uuid.Nil {
 		rec, found, err := s.lookupKey(ctx, v.UserID, *k)
@@ -284,6 +290,7 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 			if found {
 				return s.replayReply(ctx, v, t, rec)
 			}
+			return ticket.ReplyResult{}, ticket.ErrIdempotencyKeyReused
 		}
 		return ticket.ReplyResult{}, err
 	}
@@ -386,7 +393,7 @@ func (s *Server) replayReply(ctx context.Context, v viewer.Viewer, t ticket.Tick
 		return ticket.ReplyResult{}, err
 	}
 	out := ticket.ReplyFor(v, reply)
-	if reply.TicketID != t.ID || out == nil {
+	if reply.TicketID != t.ID {
 		return ticket.ReplyResult{}, ticketstore.TicketNotFoundError(t.ID.String())
 	}
 	return ticket.ReplyResult{Reply: out, Replayed: true}, nil

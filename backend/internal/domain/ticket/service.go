@@ -3238,6 +3238,9 @@ func (s *Service) classifyInTx(ctx context.Context, st Store, au audit.Store, ch
 	}
 	now := time.Now()
 	was := t
+	if c.TypeID == nil {
+		c.TypeID, c.ItemID = t.TypeID, t.ItemID
+	}
 	t.CategoryID, t.TypeID, t.ItemID = c.CategoryID, c.TypeID, c.ItemID
 	ev := raiseOn(t, actor, now)
 	ev.Kinds = []notification.EventType{notification.EventTicketClassified}

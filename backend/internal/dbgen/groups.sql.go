@@ -13,8 +13,7 @@ import (
 )
 
 const addGroupMember = `-- name: AddGroupMember :exec
-INSERT INTO group_members (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
-`
+INSERT INTO group_members (group_id, user_id) VALUES ($1, $2) `
 
 type AddGroupMemberParams struct {
 	GroupID uuid.UUID `json:"group_id"`
@@ -28,7 +27,6 @@ func (q *Queries) AddGroupMember(ctx context.Context, arg AddGroupMemberParams) 
 
 const addGroupScope = `-- name: AddGroupScope :exec
 INSERT INTO group_scopes (group_id, category_id, type_id) VALUES ($1, $2, $3)
-ON CONFLICT DO NOTHING
 `
 
 type AddGroupScopeParams struct {
@@ -319,7 +317,6 @@ JOIN group_scopes gs ON g.id = gs.group_id
 WHERE gs.category_id = $1
 AND (gs.type_id IS NULL OR gs.type_id = $2)
 AND g.active
-ORDER BY g.name
 `
 
 type ListGroupsInScopeParams struct {

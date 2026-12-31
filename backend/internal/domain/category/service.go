@@ -88,6 +88,16 @@ func (s *Service) CreateCategoryWithDescription(ctx context.Context, name, descr
 	if err := checkSortOrder("category", c.SortOrder); err != nil {
 		return Category{}, err
 	}
+	if all, _ := s.store.ListCategories(ctx, false); func() bool {
+		for _, o := range all {
+			if o.Name == c.Name {
+				return true
+			}
+		}
+		return false
+	}() {
+		return Category{}, fmt.Errorf("category name: %w", ErrValidation)
+	}
 	if err := s.store.CreateCategory(ctx, c); err != nil {
 		return Category{}, fmt.Errorf("creating category: %w", err)
 	}
