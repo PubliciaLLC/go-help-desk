@@ -710,7 +710,7 @@ func (d *EmailDispatcher) SendVerificationEmail(ctx context.Context, to, token, 
 		return nil
 	}
 	return d.sendAccountMail(ctx, to, "email_verification", map[string]string{
-		"VerifyURL": baseURL + "/verify-email?token=" + token,
+		"VerifyURL": baseURL + "/verify-email#token=" + token,
 	})
 }
 
@@ -723,7 +723,7 @@ func (d *EmailDispatcher) SendPasswordResetEmail(ctx context.Context, to, token,
 		return nil
 	}
 	return d.sendAccountMail(ctx, to, "password_reset", map[string]string{
-		"ResetURL": baseURL + "/reset-password?token=" + token,
+		"ResetURL": baseURL + "/reset-password#token=" + token,
 	})
 }
 

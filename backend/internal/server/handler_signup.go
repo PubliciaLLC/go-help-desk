@@ -127,8 +127,12 @@ func signupAccepted(w http.ResponseWriter) {
 	})
 }
 
-// GET /api/v1/auth/verify-email?token= — what a verification link is for,
-// without using it (#370): the address, and nothing else. The page shows it,
+// verificationTokenHeader carries the token of a lookup, out of the address and
+// so out of every access log on the way.
+const verificationTokenHeader = "X-Verification-Token"
+
+// GET /api/v1/auth/verify-email — what a verification link is for, without
+// using it (#370): the address, and nothing else. The page shows it,
 // gives a password manager the address, and says a dead link is dead before a
 // password is typed. The token is the only key, and whoever holds it was
 // mailed exactly this address.
@@ -138,7 +142,11 @@ func (s *Server) handleLookupVerification(w http.ResponseWriter, r *http.Request
 	if !allowOrRefuse(r.Context(), w, s.loginLimiter, "verify-email:"+ticket.ClientPrefix(authmw.ClientAddr(r))) {
 		return
 	}
-	token := r.URL.Query().Get("token")
+	token := r.Header.Get(verificationTokenHeader)
+	if token == "" {
+		// Deprecated: how a client written before the header sends it.
+		token = r.URL.Query().Get("token")
+	}
 	if !validLinkToken(token) {
 		Error(w, http.StatusUnprocessableEntity, "token_invalid", "invalid verification token")
 		return
