@@ -127,7 +127,8 @@ func TestAddReplyClaimed_TheClaimCommitsWithTheReplyOnRealRows(t *testing.T) {
 	svc := f.service(t, nil)
 	claim := f.claim(ticket.ScopeReply, "k-1")
 
-	reply, err := svc.AddReplyClaimed(f.ctx, claim, ticket.ReplyInput{
+	reply, err := svc.AddReply(f.ctx, ticket.ReplyInput{
+		Claim:                claim,
 		TicketID:             f.tk.ID,
 		Body:                 "hello",
 		Format:               ticket.TextFormatPlain,
@@ -159,7 +160,8 @@ func TestAddReplyClaimed_ATakenKeyWritesNothingOnRealRows(t *testing.T) {
 	f := newChangePriorityFx(t)
 	svc := f.service(t, nil)
 	claim := f.claim(ticket.ScopeReply, "k-1")
-	_, err := svc.AddReplyClaimed(f.ctx, claim, ticket.ReplyInput{
+	_, err := svc.AddReply(f.ctx, ticket.ReplyInput{
+		Claim:                claim,
 		TicketID:             f.tk.ID,
 		Body:                 "hello",
 		Format:               ticket.TextFormatPlain,
@@ -170,7 +172,8 @@ func TestAddReplyClaimed_ATakenKeyWritesNothingOnRealRows(t *testing.T) {
 	require.NoError(t, err)
 	actions := f.actions(t)
 
-	_, err = svc.AddReplyClaimed(f.ctx, claim, ticket.ReplyInput{
+	_, err = svc.AddReply(f.ctx, ticket.ReplyInput{
+		Claim:                claim,
 		TicketID:             f.tk.ID,
 		Body:                 "hello again",
 		Format:               ticket.TextFormatPlain,
@@ -197,7 +200,8 @@ func TestAddReplyClaimed_AFailureAfterTheClaimTakesTheClaimWithIt(t *testing.T) 
 	claim := f.claim(ticket.ScopeReply, "k-1")
 
 	_, err := f.service(t, failingStepAtomic{db: f.db.SQL, step: "audit", err: errStep}).
-		AddReplyClaimed(f.ctx, claim, ticket.ReplyInput{
+		AddReply(f.ctx, ticket.ReplyInput{
+			Claim:                claim,
 			TicketID:             f.tk.ID,
 			Body:                 "hello",
 			Format:               ticket.TextFormatPlain,
@@ -212,7 +216,8 @@ func TestAddReplyClaimed_AFailureAfterTheClaimTakesTheClaimWithIt(t *testing.T) 
 	require.Empty(t, replies, "the reply survived its own rollback")
 
 	_, err = f.service(t, nil).
-		AddReplyClaimed(f.ctx, claim, ticket.ReplyInput{
+		AddReply(f.ctx, ticket.ReplyInput{
+			Claim:                claim,
 			TicketID:             f.tk.ID,
 			Body:                 "hello",
 			Format:               ticket.TextFormatPlain,

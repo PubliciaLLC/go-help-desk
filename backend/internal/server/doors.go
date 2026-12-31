@@ -272,7 +272,8 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
-	reply, err := s.tickets.AddReplyClaimed(ctx, claim, ticket.ReplyInput{
+	reply, err := s.tickets.AddReply(ctx, ticket.ReplyInput{
+		Claim:                claim,
 		TicketID:             t.ID,
 		Body:                 r.Body,
 		Format:               r.Format,

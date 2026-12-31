@@ -2071,22 +2071,20 @@ type ReplyInput struct {
 
 	ReopenWindowDays     int
 	ReopenTargetStatusID uuid.UUID
+
+	// Claim is the reply's Idempotency-Key, or nil. It is written as the first
+	// statement of the reply's transaction, so it commits with the reply or not
+	// at all. A key that is already taken refuses the reply with
+	// ErrIdempotencyKeyTaken, before the closed re-check, the reply and the
+	// reopen.
+	Claim *IdempotencyClaim
 }
 
 // AddReply appends a reply to a ticket. If the actor is a user replying to a
 // Resolved ticket within the reopen window, the ticket is automatically
 // reopened to the configured target status.
 func (s *Service) AddReply(ctx context.Context, in ReplyInput) (Reply, error) {
-	return s.addReply(ctx, in, nil, nil)
-}
-
-// AddReplyClaimed is AddReply with an Idempotency-Key: the claim is written as
-// the first statement of the reply's transaction, so it commits with the reply
-// or not at all. A key that is already taken refuses the reply with
-// ErrIdempotencyKeyTaken, before the closed re-check, the reply and the reopen.
-// A nil claim is AddReply.
-func (s *Service) AddReplyClaimed(ctx context.Context, c *IdempotencyClaim, in ReplyInput) (Reply, error) {
-	return s.addReply(ctx, in, nil, c)
+	return s.addReply(ctx, in, nil)
 }
 
 // AddGuestReply appends a reply from a guest, who has no account.
@@ -2114,7 +2112,7 @@ func (s *Service) AddGuestReply(ctx context.Context, in ReplyInput) (Reply, erro
 	},
 		func(t Ticket, status Status) error {
 			return CanGuestUpdate(t, status, in.ReopenWindowDays)
-		}, nil)
+		})
 }
 
 // AddCopyReplyByLink appends a reply from a copy recipient that came by its own
@@ -2151,7 +2149,7 @@ func (s *Service) AddCopyReplyByLink(ctx context.Context, ccID uuid.UUID, in Rep
 		Actor:                actor,
 		ReopenWindowDays:     in.ReopenWindowDays,
 		ReopenTargetStatusID: in.ReopenTargetStatusID,
-	}, nil, nil)
+	}, nil)
 }
 
 // CheckReplyText is the body and format rule every reply door shares: what a
@@ -2250,7 +2248,7 @@ func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Tick
 // addReply is the one reply path. authorize replaces the default ownership
 // check when non-nil; everything after it — the reopen, the write, the audit,
 // the dispatch — is shared, so a guest reply cannot drift from a user's.
-func (s *Service) addReply(ctx context.Context, in ReplyInput, authorize func(Ticket, Status) error, c *IdempotencyClaim) (Reply, error) {
+func (s *Service) addReply(ctx context.Context, in ReplyInput, authorize func(Ticket, Status) error) (Reply, error) {
 	ticketID, body, format, actor := in.TicketID, in.Body, in.Format, in.Actor
 	internal, notifyCustomer, reporterEmail := in.Internal, in.NotifyCustomer, in.ReporterEmail
 	reopenWindowDays, reopenTargetStatusID := in.ReopenWindowDays, in.ReopenTargetStatusID
@@ -2348,7 +2346,7 @@ func (s *Service) addReply(ctx context.Context, in ReplyInput, authorize func(Ti
 		// The Idempotency-Key is the first write: a key that is already taken
 		// refuses the reply before the closed re-check and the reopen, and a reply
 		// that does not commit takes the key with it.
-		if err := claim(ctx, st, c, ticketID, &reply.ID); err != nil {
+		if err := claim(ctx, st, in.Claim, ticketID, &reply.ID); err != nil {
 			return err
 		}
 		// A requester's reply is decided AGAIN here, on the locked row (#349).
