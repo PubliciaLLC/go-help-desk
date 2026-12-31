@@ -62,7 +62,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 |---|---|---|
 | `sessions` | `ProvedAt` is a field of the session payload (`auth.SessionData`), so it needs no column | [[data-identity-and-sessions#sessions]] |
 | `rate_limit_counters` | `POST /me/reauth` spends the `auth:change-password:<user id>` budget on a wrong password | [[data-instance-and-misc]] |
-| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 29 step-up keys; `POST /me/reauth` and `PATCH /me/password` read `saml_enabled` | [[settings-keys]] |
+| `settings` | `PATCH /admin/settings` asks for a proof when the body names one of the 30 step-up keys; `POST /me/reauth` and `PATCH /me/password` read `saml_enabled` | [[settings-keys]] |
 
 ## Rules
 
@@ -176,7 +176,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     `reauth_required`, writing nothing, if the hook moved in between. `POST
     /admin/webhooks` also calls the rule in the handler, besides the route. (src: backend/internal/server/handler_admin_credentials.go#Server.handleUpdateWebhook) (src: backend/internal/server/handler_admin_credentials.go#webhookPatch.applyTo) (src: backend/internal/server/handler_admin_credentials.go#Server.handleCreateWebhook) (spec: DESIGN.md, section "Webhooks (C-08, DE-7, C-15)") (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_URLChangeAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_EnablingADisabledHookAsksForFreshProof) (test: backend/internal/server/handler_webhook_session_only_test.go#TestWebhook_CreateAsksForFreshProof) (test: backend/internal/server/handler_webhook_race_test.go#TestWebhookUpdate_IsBuiltOnTheLockedRow)
 14. `PATCH /admin/settings` asks when the body names any key whose writer is step-up
-    (`admin.StepUpKeys`: 29 of the 78 keys, two of them the write-only secrets
+    (`admin.StepUpKeys`: 30 of the keys, two of them the write-only secrets
     `saml_key_pem` and `oidc_client_secret`). It asks after the `unknown_setting` and
     `readonly_setting` refusals and before any value is read, so nothing in the body,
     session-only keys included, is validated or written for a stale session. (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) (src: backend/internal/domain/admin/settings.go#StepUpKeys) (test: backend/internal/server/handler_admin_settings_policy_test.go#TestSettingsPatch_StepUpKeysAsk)
@@ -230,6 +230,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
     `saml_enabled` with `admin.Service.SAMLEnabled`, which takes a failed read as off
     (edge case 10). A failed passkey count is logged as a warning and leaves `passkey`
     out, and the answer is still `200`. (src: backend/internal/server/handler_reauth.go#Server.reauthMethods) (src: backend/internal/server/handler_me.go#Server.handleGetMe) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_ReauthMethods) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_ReauthSSO) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_NeedsBackupFactor_IsFalseWhenThePasskeysCannotBeCounted)
+    SAML is listed, and a SAML sign-in proves anything, only while sign-in requests are signed and an administrator has confirmed that the identity provider refuses unsigned ones (see [[saml]] rule 4).
 20. `GET /me` sets `needs_backup_factor` for an administrator with no password, no
     TOTP and no passkey; it is false when the passkeys could not be counted. (src: backend/internal/server/handler_me.go#Server.meView) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_NeedsBackupFactor) (test: backend/internal/server/stepup_reauth_test.go#TestGetMe_NeedsBackupFactor_IsFalseWhenThePasskeysCannotBeCounted)
 

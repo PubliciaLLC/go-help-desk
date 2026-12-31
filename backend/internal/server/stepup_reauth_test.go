@@ -347,7 +347,7 @@ func TestGetMe_ReauthSSO(t *testing.T) {
 	t.Run("SAML only", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
-		samlIdPFor(t, h)
+		confirmedSAMLIdPFor(t, h)
 		h.setSubjects(t, h.staffID, "sso-staff", "")
 		m := staff(h)
 		require.Equal(t, []string{"sso"}, reauthMethods(t, m))
@@ -357,7 +357,7 @@ func TestGetMe_ReauthSSO(t *testing.T) {
 	t.Run("both subjects and both providers: SAML", func(t *testing.T) {
 		oh, cleanup := newOIDCHarness(t)
 		defer cleanup()
-		samlIdPFor(t, oh.harness)
+		confirmedSAMLIdPFor(t, oh.harness)
 		oh.setSubjects(t, oh.staffID, "sso-staff", "sub-staff")
 		m := staff(oh.harness)
 		require.Equal(t, "saml", reauthSSO(m))
@@ -378,7 +378,7 @@ func TestGetMe_ReauthSSO(t *testing.T) {
 	t.Run("SAML required: staff with both subjects is sent to SAML", func(t *testing.T) {
 		oh, cleanup := newOIDCHarness(t)
 		defer cleanup()
-		samlIdPFor(t, oh.harness)
+		confirmedSAMLIdPFor(t, oh.harness)
 		require.NoError(t, oh.adminSvc.SetBool(context.Background(), admin.KeySAMLEnabled, true))
 		oh.setSubjects(t, oh.staffID, "sso-staff", "sub-staff")
 		m := staff(oh.harness)

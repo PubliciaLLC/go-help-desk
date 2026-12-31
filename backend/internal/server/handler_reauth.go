@@ -66,7 +66,9 @@ func (s *Server) reauthMethods(ctx context.Context, u user.User) (methods []stri
 		methods = append(methods, reauthPasskey)
 	}
 	switch {
-	case u.SAMLSubject != "" && s.samlReachableNow():
+	// Confirming through SAML rests on the sign-in request reaching the provider
+	// as it was sent (samlMayProve).
+	case u.SAMLSubject != "" && s.samlMayProve(ctx):
 		sso = reauthSSOSAML
 	case u.OIDCSubject != "" && s.oidcReachableNow() && user.MaySignInWithoutSAML(u.Role, samlOn):
 		sso = reauthSSOOIDC

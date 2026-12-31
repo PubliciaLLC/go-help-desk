@@ -450,7 +450,7 @@ const FULL_DUMP: Record<string, unknown> = {
   attachment_reputation_virustotal_key_set: false, attachment_reputation_metadefender_key_set: false,
   attachment_reputation_polyswarm_key_set: false,
   audit_mask_requester_names: false, guest_attachments_enabled: false, guest_submission_enabled: false,
-  mcp_enabled: false, mfa_enabled: false, open_registration_enabled: false, saml_enabled: false,
+  mcp_enabled: false, mfa_enabled: false, open_registration_enabled: false, saml_enabled: false, saml_sign_requests: false,
   self_signup_enabled: false, sla_alerts_enabled: false, sla_enabled: false, staff_can_create_api_keys: false,
   staff_can_view_follow_audit: false, staff_can_view_ticket_change_history: false,
   ticket_cc_attachments_enabled: false, ticket_cc_enabled: false, ticket_scope_enforced: false, update_check_enabled: false,

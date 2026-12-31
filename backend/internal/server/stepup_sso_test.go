@@ -291,7 +291,7 @@ func TestProvedAt_SAMLSignInGivesNoProof(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
-			idp := samlIdPFor(t, h)
+			idp := confirmedSAMLIdPFor(t, h)
 			_, res := samlRoundTrip(t, h, idp, "", authnAt, nil)
 			require.Equal(t, http.StatusSeeOther, res.StatusCode)
 			require.Equal(t, "/", res.Header.Get("Location"))
@@ -332,7 +332,7 @@ func TestSAMLReauth_DecidedByTheRequestAnswered(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
-			idp := samlIdPFor(t, h)
+			idp := confirmedSAMLIdPFor(t, h)
 			first := samlSignedIn(t, h, idp)
 
 			toIdP, tracking := samlStart(t, h, tc.start, first)
@@ -409,7 +409,7 @@ func samlSignedIn(t *testing.T, h *harness, idp *fakeIdP) []*http.Cookie {
 func TestSAMLReauth_FreshAuthnInstantProves(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	idp := samlIdPFor(t, h)
+	idp := confirmedSAMLIdPFor(t, h)
 	first := samlSignedIn(t, h, idp)
 
 	at := time.Now().Add(-30 * time.Second)
@@ -551,7 +551,7 @@ func TestProvedAt_SSOPendingEnrolment(t *testing.T) {
 	t.Run("a sign-in that owes nothing has no proof", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
-		idp := samlIdPFor(t, h)
+		idp := confirmedSAMLIdPFor(t, h)
 		_, res := samlRoundTrip(t, h, idp, "", old, nil)
 		require.Equal(t, "/", res.Header.Get("Location"))
 		require.True(t, sessionFrom(t, h, appCookies(res)).ProvedAt.IsZero())

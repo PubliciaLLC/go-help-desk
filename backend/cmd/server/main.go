@@ -117,6 +117,13 @@ func main() {
 		}
 		os.Exit(exit)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "saml-signing-off" {
+		if err := samlSigningOff(context.Background(), os.Stdout); err != nil {
+			slog.Error("saml-signing-off", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "unlock" {
 		var email string
 		if len(os.Args) > 2 {
