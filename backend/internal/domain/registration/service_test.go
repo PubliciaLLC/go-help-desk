@@ -213,6 +213,34 @@ func TestRegister(t *testing.T) {
 		}
 	})
 
+	// Before the row is written: writing it would end the link already mailed.
+	t.Run("over the mail budget nothing is written or sent", func(t *testing.T) {
+		for name, users := range map[string]*fakeUsers{
+			"a free address":  {},
+			"a taken address": {existing: map[string]bool{"a@any.com": true}},
+		} {
+			store, mailer := &fakeStore{}, &fakeMailer{}
+			svc := newSendingService(store, users, mailer, "http://localhost")
+			asked := ""
+			svc.SetMailBudget(func(_ context.Context, email string) (bool, error) { asked = email; return false, nil })
+			if err := svc.Register(context.Background(), "a@any.com", nil, true); err != nil {
+				t.Fatalf("%s: the answer must not change: %v", name, err)
+			}
+			if asked != "a@any.com" || store.record.Email != "" || mailer.sent {
+				t.Errorf("%s: asked %q, wrote %+v, sent %v", name, asked, store.record, mailer.sent)
+			}
+		}
+	})
+
+	t.Run("a budget that cannot be read is an error", func(t *testing.T) {
+		store := &fakeStore{}
+		svc := newSendingService(store, &fakeUsers{}, &fakeMailer{}, "http://localhost")
+		svc.SetMailBudget(func(context.Context, string) (bool, error) { return false, errors.New("down") })
+		if err := svc.Register(context.Background(), "a@any.com", nil, true); err == nil || store.record.Email != "" {
+			t.Errorf("want an error and nothing written, got %v, %+v", err, store.record)
+		}
+	})
+
 	t.Run("happy path — email sent", func(t *testing.T) {
 		store := &fakeStore{}
 		mailer := &fakeMailer{}
