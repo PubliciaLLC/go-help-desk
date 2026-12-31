@@ -14,7 +14,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // saml_sign_requests: off without a row, applied by the save itself, refused
@@ -151,7 +150,7 @@ func TestSAML_ProviderRequiresSigned(t *testing.T) {
 
 	samlIdPFor(t, h)
 	check(false, true, "signed, nothing said")
-	stale := h.sessionFor(t, h.adminID, user.RoleAdmin) // no recent proof
+	stale := h.staleAdmin(t)
 	r, body := stale.send(t, http.MethodPut, "/api/v1/admin/saml", yes)
 	require.Equal(t, http.StatusForbidden, r.StatusCode, "%s", body)
 	require.Equal(t, "reauth_required", bodyErrorCode(string(body)))
