@@ -65,7 +65,7 @@ func renderDiscord(s summary) ([]byte, error) {
 	for _, ln := range s.lines(l) {
 		if ln.Field == notification.FieldReply {
 			b.WriteString("\n> ")
-			b.WriteString(strings.ReplaceAll(escapeChatMarkdown(ln.Text), "\n", "\n> "))
+			b.WriteString(quoteLines(escapeChatMarkdown(chatLines.Replace(ln.Text))))
 			continue
 		}
 		b.WriteString("\n")

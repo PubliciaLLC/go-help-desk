@@ -771,3 +771,15 @@ func TestRender_PriorityChangedAndClassifiedHaveReadableHeadlines(t *testing.T) 
 		}
 	}
 }
+
+func TestEscapeChatMarkdown_EscapesTheBackslash(t *testing.T) {
+	require.Equal(t, `\\\[a\\\]\(b\)`, escapeChatMarkdown(`\[a\](b)`))
+}
+
+// Every character a chat product may break a line at keeps the reply in its quote.
+func TestQuoteLines_EveryLineBreakStaysInTheQuote(t *testing.T) {
+	in := "a\r\nb\rc\nd\u2028e\u2029f\u0085g\vh\fi"
+	const want = "a\n> b\n> c\n> d\n> e\n> f\n> g\n> h\n> i"
+	require.Equal(t, want, quoteLines(escapeChatMarkdown(chatLines.Replace(in))))
+	require.Equal(t, want, quoteLines(slackEscape(chatLines.Replace(in))))
+}

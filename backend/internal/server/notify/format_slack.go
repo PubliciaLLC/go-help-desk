@@ -41,7 +41,7 @@ func renderSlack(s summary) ([]byte, error) {
 	for _, ln := range s.lines(l) {
 		if ln.Field == notification.FieldReply {
 			b.WriteString("\n> ")
-			b.WriteString(strings.ReplaceAll(slackEscape(ln.Text), "\n", "\n> "))
+			b.WriteString(quoteLines(slackEscape(chatLines.Replace(ln.Text))))
 			continue
 		}
 		b.WriteString("\n")
