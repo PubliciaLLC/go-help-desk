@@ -344,3 +344,32 @@ func TestCCMail_ABudgetSpentIsLoggedAsSpent(t *testing.T) {
 	require.Contains(t, logs.String(), "budget", "the log says the budget was spent")
 	require.NotContains(t, logs.String(), "nobody to send it to")
 }
+
+// With email off the channel settles a row without preparing it: a step that
+// makes a new link must not run when no mail can carry it.
+func TestEmailChannel_PreparesOnlyWhatCanBeSent(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(map[bool]string{true: "email on", false: "email off"}[on], func(t *testing.T) {
+			next := &recorder{}
+			var guest, cc int
+			ch := NewEmailChannel(func() bool { return on }, next, nil, nil,
+				func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+					guest++
+					return ev, true, nil
+				},
+				func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+					cc++
+					return ev, true, nil
+				})
+			require.NoError(t, ch.Dispatch(context.Background(), sampleEvent()))
+			copyRow := sampleEvent()
+			copyRow.CCMail = []uuid.UUID{uuid.New()}
+			require.NoError(t, ch.Dispatch(context.Background(), copyRow))
+
+			want := map[bool]int{true: 1, false: 0}[on]
+			require.Equal(t, want, guest)
+			require.Equal(t, want, cc)
+			require.Equal(t, 2*want, next.count())
+		})
+	}
+}
