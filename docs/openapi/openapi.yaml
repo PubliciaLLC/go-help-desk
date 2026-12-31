@@ -940,7 +940,8 @@ paths:
         Checks a six-digit TOTP code for the signed-in account and, on success,
         rotates the session with the second factor marked as passed. Attempts are
         counted on the account, not the session, and a spent budget locks the
-        account for 15 minutes: the response is 429 with Retry-After: 900. The
+        account for 15 minutes: the response is 429 with Retry-After set to the
+        seconds left on the lock (rounded up, at least 1). The
         attempt is spent before the code is checked, so a correct code sent during
         a lock is refused. Reachable with a session only, not an API key or OAuth
         client (403 session_required).
@@ -4824,7 +4825,7 @@ paths:
         (the first factor or a replacement) answers 401 session_ended: the secret is not written, and nothing
         is ended a second time.
         Each attempt, right or wrong, spends one of the account's TOTP attempts. Too many wrong codes lock
-        the account for the lock duration, which Retry-After reports (900 seconds). Session only: refused to API keys, OAuth clients and MCP connections. As for
+        the account for 15 minutes; Retry-After reports the seconds left. Session only: refused to API keys, OAuth clients and MCP connections. As for
         POST /me/mfa/enroll, if the account already has a second factor the session must have proved one,
         or the answer is 403 mfa_required.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -16117,8 +16118,8 @@ components:
         Seconds to wait before trying again. On a 429 rate_limited from a
         counted window it is the time left in the refused key's own window,
         rounded up and at least 1 (at most the window's length, 60 for the
-        one-minute budget); before 1.3.0 it was always 60. The MFA lock
-        keeps its fixed length. On a 429 checked_recently it is the time until the earliest
+        one-minute budget); before 1.3.0 it was always 60. On the MFA lock
+        it is the time left on the lock. On a 429 checked_recently it is the time until the earliest
         provider's seven-day floor clears. On a 503 it is a fixed 60, a
         suggestion rather than a promise.
       schema:
