@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -120,6 +121,13 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Only failures are counted, and the refusal happens here rather than
 		// before the check, so a legitimate user is never held out.
+		if r.Context().Err() != nil && errors.Is(err, context.Canceled) {
+			return // it hung up before its password was checked: not a guess, not a fault
+		}
+		if errors.Is(err, user.ErrBusy) {
+			passwordCheckBusy(w)
+			return // nor is this: no password was checked
+		}
 		if signInFailureIsFault(err) {
 			// A store fault, not a wrong password. Logged by its SQLSTATE alone: the
 			// store's error names the address it was looking up, so its text is not.
@@ -276,6 +284,13 @@ func (s *Server) writeAuditInBackground(reqCtx context.Context, e audit.Entry) {
 			slog.ErrorContext(ctx, "writing audit entry failed", "entity_type", e.EntityType, "entity_id", e.EntityID, "action", e.Action, "error", err)
 		}
 	}()
+}
+
+// passwordCheckBusy answers a password that was not checked because too many
+// others were (user.ErrBusy): 503, and when to try again.
+func passwordCheckBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(user.CheckWait.Seconds())))
+	Error(w, http.StatusServiceUnavailable, "sign_in_busy", user.ErrBusy.Error())
 }
 
 // signInFailureIsFault reports whether a failed VerifyPasswordForSignIn is a

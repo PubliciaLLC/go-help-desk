@@ -1611,6 +1611,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ## Changed behaviour
 
+### Only So Many Passwords Are Checked at Once
+
+Password checks use at most half the processors for sign-ins and a quarter for people already signed in. A sign-in that cannot be checked within 5 seconds answers `503 sign_in_busy` with `Retry-After`. During a flood of sign-ins, some real ones get that answer and must try again, so put a per-address limit on `POST /api/v1/auth/local/login` at your reverse proxy.
+
 ### Ticket Mail Is Retried for About a Day
 
 Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.
