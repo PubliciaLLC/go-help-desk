@@ -66,6 +66,13 @@ describe('an account with no password', () => {
     expect(screen.queryByText(/this account has no password/i)).toBeNull()
   })
 
+  it('is not given one by its own holder', async () => {
+    useAuthStore.setState((s) => ({ user: s.user && { ...s.user, id: 'u-2' } }))
+    renderWithQuery(<UserDetailPage />)
+    expect(await screen.findByText(/change your own password on your account page/i)).toBeTruthy()
+    expect(screen.queryByPlaceholderText('New password')).toBeNull()
+  })
+
   it('is not offered one when it is a service account', async () => {
     account.service_account = true
     renderWithQuery(<UserDetailPage />)

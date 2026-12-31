@@ -542,7 +542,13 @@ export function UserDetailPage() {
               </div>
 
               {/* Password: reset it, or set a first one for an account without */}
-              {!isService && (
+              {!isService && isOwnAccount && (
+                <p className="border-t pt-3 text-sm text-fg-muted">
+                  Change your own password on your Account page. If you do not have it, another
+                  administrator can set one from this page.
+                </p>
+              )}
+              {!isService && !isOwnAccount && (
                 <div className="space-y-2 border-t pt-3">
                   <p className="text-sm font-medium text-fg-soft">
                     {user.has_password ? 'Reset password' : 'Set a password'}

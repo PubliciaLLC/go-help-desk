@@ -12825,7 +12825,9 @@ paths:
         '409':
           description: >-
             service_account, when the account is a service account (the identity
-            an OAuth client acts as). It never has a password.
+            an OAuth client acts as). It never has a password. own_account, when the
+            account is the caller's own: PATCH /me/password changes that one, and asks
+            for the current password. Reached only after the password has passed validation.
           content:
             application/json:
               schema:
