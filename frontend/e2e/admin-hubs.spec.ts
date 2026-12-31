@@ -81,10 +81,14 @@ test.describe('the keyboard', () => {
   test('Back returns to the previous tab with focus on the bar', async ({ page }) => {
     await mockAdminApi(page, { short: true })
     await page.goto('/admin/users')
+    // The URL changes before the next page has loaded, so wait for each page's
+    // own heading. Back before Roles has arrived only cancels the navigation:
+    // the Groups page never left, and focus stays on the tab just pressed.
+    const heading = (name: string) => page.getByRole('heading', { level: 1, name, exact: true })
     await tab(page, 'People', 'Groups').click()
-    await expect(page).toHaveURL(/\/admin\/groups$/)
+    await expect(heading('Groups')).toBeVisible()
     await tab(page, 'People', 'Roles').click()
-    await expect(page).toHaveURL(/\/admin\/roles$/)
+    await expect(heading('Roles')).toBeVisible()
 
     await page.goBack()
     await expect(page).toHaveURL(/\/admin\/groups$/)
