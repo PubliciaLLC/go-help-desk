@@ -18,9 +18,11 @@ export function addressedTo(text, to) {
 }
 
 // The token in an email-verification link, or null. The link is
-// `<base>/verify-email?token=<64 hex>`; anything else after the `=` is not a token.
+// `<base>/verify-email#token=<64 hex>` (the token rides in the fragment so a
+// server log never sees it, 56949807); links mailed before that used `?token=`,
+// which is still read. Anything else after the `=` is not a token.
 export function verifyTokenFrom(text) {
-  const m = /\/verify-email\?token=([0-9a-f]{64})\b/.exec(text)
+  const m = /\/verify-email[?#]token=([0-9a-f]{64})\b/.exec(text)
   return m ? m[1] : null
 }
 

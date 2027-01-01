@@ -230,9 +230,9 @@ See [[fe-pages]] for the page list.
 
 *Screen: ticket header for a ticket taken by phone, signed in as Jordan Blake (staff), extras seed. Shot 35-ticket-via-phone.png, captured at 7ca7e671078d.*
 
-![The Change requester dialog: the Requester choice with Another user chosen and Casey Nguyen picked as the new requester, the notice that nobody is emailed, and the Cancel and Change requester buttons](../../assets/screenshots/67-ticket-change-requester.png)
+![The Change requester dialog: the Requester choice with Another user chosen and Casey Nguyen picked as the new requester, the Notify the new requester box unticked, the notice that the new requester is emailed only if the box is ticked, and the Cancel and Change requester buttons](../../assets/screenshots/67-ticket-change-requester.png)
 
-*Screen: the Change requester dialog on a ticket, signed in as Alex Rivera (admin), extras seed. Shot 67-ticket-change-requester.png, captured at 7ca7e671078d.*
+*Screen: the Change requester dialog on a ticket with email on, signed in as Alex Rivera (admin), extras seed. Shot 67-ticket-change-requester.png, captured at 7ca7e671078d.*
 
 ## Configuration
 
