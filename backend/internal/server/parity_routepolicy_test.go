@@ -594,7 +594,7 @@ func (r *rpRun) sessionRows(t *testing.T) {
 			unreachable = append(unreachable, row.Key)
 		}
 	}
-	// Twenty-seven today (9 under users:write, 18 under settings:write): covered by the
+	// Thirty-one today (9 under users:write, 22 under settings:write): covered by the
 	// check's own rp:users_write and rp:settings_write callers. The number is pinned,
 	// because a twenty-eighth row is a route somebody put behind a scope no key can
 	// hold, and a Logf on a passing test is read by nobody. The two administrator deletes of
@@ -602,7 +602,7 @@ func (r *rpRun) sessionRows(t *testing.T) {
 	// binding and an account's exemption from the allowed-domain list are the same case as the delete of a person's passkey: under
 	// /admin/users, whose write scope no key is offered. The two clears of an
 	// earlier identity provider's links are settings writes.
-	require.Len(t, unreachable, 27, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
+	require.Len(t, unreachable, 31, "session rows whose group scope cannot be minted (no caller the product can make reaches session_required): %s", strings.Join(unreachable, ", "))
 	t.Logf("%d session rows, %d requests (sampled: %v)", sessionRows, asked, rpRace)
 }
 
@@ -780,7 +780,7 @@ func (r *rpRun) caller(id string) (parityCaller, bool) {
 }
 
 // The step-up classes, spelt out. They are written here from DESIGN ("Fresh proof for
-// actions that make credentials" and "Settings": twenty-two routes always ask (the seventeen of
+// actions that make credentials" and "Settings": twenty-six routes always ask (the seventeen of
 // request policy and five more: approving a connection, the clearing of an SSO binding and an
 // account's domain exemption and the two clears of an earlier provider's links), three
 // ask for some bodies, thirty-two settings need a fresh proof) and not read from
@@ -791,6 +791,10 @@ var (
 	parityStepUpAlways = []string{
 		"POST /api/v1/admin/api-keys",
 		"PUT /api/v1/admin/email-templates/{name}",
+		"PUT /api/v1/admin/email/smtp",
+		"DELETE /api/v1/admin/email/smtp",
+		"PUT /api/v1/admin/email/sending",
+		"POST /api/v1/admin/email/smtp/test",
 		"DELETE /api/v1/admin/oidc/links",
 		"DELETE /api/v1/admin/saml/links",
 		"POST /api/v1/admin/oauth-clients",
@@ -858,7 +862,7 @@ func (r *rpRun) stepUp(t *testing.T) {
 	wantAlways, wantConditional := append([]string(nil), parityStepUpAlways...), append([]string(nil), parityStepUpConditional...)
 	sort.Strings(wantAlways)
 	sort.Strings(wantConditional)
-	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's twenty-two")
+	require.Equal(t, wantAlways, always, "the routes routePolicy says always ask for a fresh proof are not DESIGN's twenty-six")
 	require.Equal(t, wantConditional, conditional, "the routes routePolicy says ask for a fresh proof for some bodies are not DESIGN's three")
 	wantSettings := append([]string(nil), parityStepUpSettings...)
 	sort.Strings(wantSettings)
