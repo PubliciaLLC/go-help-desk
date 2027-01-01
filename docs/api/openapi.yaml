@@ -2637,9 +2637,11 @@ paths:
                   email_enabled:
                     type: boolean
                     description: |
-                      Whether the instance can send mail (#1124): SMTP host and sender are both set.
-                      The change dialog offers Notify the new requester only while this is true. Public,
+                      Whether the instance can send mail now (#1124, #872): a complete configuration
+                      from the environment or the saved settings, and the Send email switch on. The
+                      change dialog offers Notify the new requester only while this is true. Public,
                       like the other switches; it reveals nothing the password reset route does not.
+                      A failed read of the settings answers false.
                   guest_cc_enabled:
                     type: boolean
                     description: |
@@ -9162,17 +9164,39 @@ paths:
                         description: The operating system's reason, without the path. Empty when writable.
                   email:
                     type: object
-                    required: [enabled, missing, signup_without_email, guest_submission_without_email, failing, failing_count, last_error, broken_templates, failed_count]
+                    required: [enabled, source, switched_off, password_unreadable, stored_overridden, missing, signup_without_email, guest_submission_without_email, failing, failing_count, last_error, broken_templates, failed_count]
                     description: |
                       Whether email can be sent and whether it is being
                       delivered. Never carries a credential or an address.
                     properties:
                       enabled:
                         type: boolean
-                        description: False until both SMTP_HOST and SMTP_FROM are set.
+                        description: |
+                          True when mail will be sent: a complete configuration and the Send
+                          email switch on (the one rule, #872). False otherwise, and never a
+                          guess: a failed read of the settings is a 500 for this whole route.
+                          The HESK importer reads false as safe to import.
+                      source:
+                        type: string
+                        enum: [environment, settings, none]
+                        description: |
+                          Where the configuration comes from. environment when SMTP_HOST or
+                          SMTP_FROM is set in the environment, which wins; settings when the
+                          saved settings have a host; none otherwise.
+                      switched_off:
+                        type: boolean
+                        description: True when a configuration is in force but the Send email switch is off, so nothing is sent.
+                      password_unreadable:
+                        type: boolean
+                        description: True when the saved password does not open (sealed under another SESSION_SECRET). Settings source only.
+                      stored_overridden:
+                        type: boolean
+                        description: True when the environment wins and saved settings are also stored, which are then not in use. Informational; no banner.
                       missing:
                         type: array
-                        description: The unset variables, SMTP_HOST and SMTP_FROM, while enabled is false. Empty otherwise.
+                        description: |
+                          Environment source: the incomplete variable, SMTP_HOST or SMTP_FROM,
+                          when one is unset. None: both names. Settings source: empty. Never null.
                         items:
                           type: string
                           enum: [SMTP_HOST, SMTP_FROM]
@@ -9228,6 +9252,17 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '500':
+          description: >-
+            The outgoing-mail settings could not be read, so the email object cannot be
+            told. The whole route answers 500 and nothing is reported, not even the other
+            warnings. This is not "email is off": enabled is not false here. A client that
+            reads the body must refuse on any non-2xx status (the HESK importer does), or
+            a guessed off would let it import.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/post-upgrade:
     get:
       operationId: getPostUpgrade
@@ -9435,8 +9470,9 @@ paths:
           string and null are refused with bad_request, and nothing is stored. Unset
           reads as 2.
         - guest_submission_enabled and self_signup_enabled cannot be turned from
-          off to on while email is not configured (SMTP_HOST and SMTP_FROM): 400
-          email_required, and nothing in the body is stored. Both send an email
+          off to on while email is off (no complete configuration, or the Send email
+          switch off): 400 email_required, and nothing in the body is stored. A failed
+          read of the settings is 500, and nothing is stored either. Both send an email
           the person needs (the guest's ticket link, the signup verification
           link). Only a change from off to on is refused, judged against the
           stored value, so a settings page that sends the whole object back with
@@ -13278,8 +13314,11 @@ paths:
         nowhere else: the request carries no recipient, and a field that looks like one
         (to, recipient, email) is refused with 400 unknown_field. The subject starts with "[Test] ". Sent during the request. At most
         5 per 10 minutes per administrator (429 rate_limited with Retry-After). An invalid
-        draft is 400 invalid_template; email not set up is 503 email_not_configured; a
-        failure of the mail relay is 502 send_failed with the relay's message. The audit
+        draft is 400 invalid_template; email not set up is 503 email_not_configured (the text
+        says "email is not set up"); a failure of the mail relay is 502 send_failed with the
+        relay's message. The test uses the configuration, not the Send email switch: with the
+        switch off it still sends, so it answers as it would with the switch on. A failed read of
+        the outgoing-mail settings is 500 and nothing is sent. The audit
         entry (email_template_test_sent) names the template, never the address. A draft with
         an HTML part is sent as multipart/alternative, text first.
       tags: ['Admin: Email templates']
@@ -13337,8 +13376,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          description: The outgoing-mail settings could not be read. Nothing is sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          description: email_not_configured.
+          description: email_not_configured (email is not set up).
           content:
             application/json:
               schema:
@@ -13354,7 +13399,9 @@ paths:
         deliveries are not included. The send steps run again when the mail goes, so staff
         access, copies and guest links are those of that moment; mail to a signed-in
         requester goes to the address it was queued with. With email off it is refused 503
-        email_not_configured and nothing changes. When anything was queued, the audit entry
+        email_not_configured (the text says "email is off") and nothing changes. A failed read
+        of the outgoing-mail settings is 500 and nothing changes either: requeueing while the
+        state is unknown could settle rows as sent. When anything was queued, the audit entry
         failed_email_requeued records the count.
       tags: ['Admin: Email templates']
       x-ghd-handler: handleResendFailedEmail
@@ -13376,8 +13423,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '500':
+          description: The outgoing-mail settings could not be read. Nothing is requeued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          description: email_not_configured.
+          description: email_not_configured (email is off). Nothing is requeued.
           content:
             application/json:
               schema:
@@ -18068,7 +18121,7 @@ components:
             (1.3.0): email-only CCs and their links, the copy-recipients-only
             position. Off when absent, so an upgrade changes nothing. Setup
             writes it on when email is configured. Turning it on while email is
-            not configured is refused 400 email_required. A JSON boolean only.
+            off is refused 400 email_required. A JSON boolean only.
             Turning it off deletes no rows and revokes no links: links are
             checked at use, and mail at send.
         ticket_cc_enabled:
@@ -18076,7 +18129,7 @@ components:
           description: |
             The master switch for copy recipients of every kind (1.3.0). Off
             when absent. Setup writes it on when email is configured. Turning
-            it on while email is not configured is refused 400 email_required.
+            it on while email is off is refused 400 email_required.
             A JSON boolean only.
         ticket_cc_attachments_enabled:
           type: boolean
@@ -18086,7 +18139,7 @@ components:
             install too: setup does not write it. Independent of
             guest_attachments_enabled, which governs only the guest's own link
             and guest submissions. The requester and staff are not copies and are
-            not governed by it. Turning it on while email is not configured is
+            not governed by it. Turning it on while email is off is
             refused 400 email_required; an install that already has it on keeps
             it. Session-only. A JSON boolean only (null and strings are refused
             400 bad_request).

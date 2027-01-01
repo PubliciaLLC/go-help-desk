@@ -208,13 +208,16 @@ func (c *Config) IsDevelopment() bool {
 	return c.AppEnv == "development"
 }
 
-// EmailEnabled returns true when SMTP is configured.
+// EmailEnabled returns true when SMTP is configured in the environment.
+// Environment only: the server asks Server.emailOn, which also reads the
+// saved settings and the Send email switch. Only the startup line uses this.
 func (c *Config) EmailEnabled() bool {
 	return c.SMTPHost != "" && c.SMTPFrom != ""
 }
 
 // EmailStatus says in one line whether email is on and, if not, what is
-// missing. misconfigured is true when exactly one of SMTP_HOST and SMTP_FROM is
+// missing. Environment only: the server asks Server.emailOn; only the startup
+// line uses this. misconfigured is true when exactly one of SMTP_HOST and SMTP_FROM is
 // set: that is a mistake, where neither set is a choice.
 func (c *Config) EmailStatus() (msg string, misconfigured bool) {
 	switch {

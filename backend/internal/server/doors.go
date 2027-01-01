@@ -160,8 +160,16 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 		return ticket.CreatedTicket{}, fmt.Errorf("shaping the created ticket: %w", err)
 	}
 	warnings := append(shaped.Warnings, customFieldWarnings(cfWarnings)...)
-	if in.GuestEmail != nil && !s.cfg.EmailEnabled() {
-		warnings = append(warnings, ticket.Warning{Field: "reporter_email", Reason: warnNoLinkSent})
+	// No link is mailed while email is off. A failed read is not "no link": the
+	// ticket exists, so it is warned, and the error is logged, never returned.
+	if in.GuestEmail != nil {
+		on, err := s.emailOn(ctx)
+		if err != nil {
+			slog.ErrorContext(ctx, "reading outgoing email for a new ticket failed; the ticket is warned no_link_sent", "ticket_id", t.ID, "error", err)
+		}
+		if err != nil || !on {
+			warnings = append(warnings, ticket.Warning{Field: "reporter_email", Reason: warnNoLinkSent})
+		}
 	}
 	return ticket.CreatedTicket{Ticket: shapedTicket, Warnings: warnings}, nil
 }

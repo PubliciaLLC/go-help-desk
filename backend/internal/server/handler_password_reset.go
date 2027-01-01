@@ -18,9 +18,19 @@ import (
 
 // passwordResetAvailable reports whether "forgot password" can work here: the
 // feature is wired and the server can send the mail. It is what the request
-// endpoint answers 503 on and what /auth/providers reports.
-func (s *Server) passwordResetAvailable() bool {
-	return s.passwordReset != nil && s.cfg.EmailEnabled()
+// endpoint answers 503 on and what /auth/providers reports. A failed read is
+// logged and answers no: the answer does not depend on the address, so nothing
+// leaks.
+func (s *Server) passwordResetAvailable(ctx context.Context) bool {
+	if s.passwordReset == nil {
+		return false
+	}
+	on, err := s.emailOn(ctx)
+	if err != nil {
+		logEmailReadFailure(ctx, "reading outgoing email for forgot password failed; it is reported unavailable", err)
+		return false
+	}
+	return on
 }
 
 // forgotPasswordKey is the per-address budget for asking for a reset link. The
@@ -56,15 +66,17 @@ func (s *Server) requestPasswordReset(ctx context.Context, email string) bool {
 // (SendPasswordReset), off the request, as signup does (#348). Anything that
 // distinguished the two would make this a way to find out who has an account.
 func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
-	if !s.passwordResetAvailable() {
-		Error(w, http.StatusServiceUnavailable, "email_not_configured",
-			"password reset needs email, and this server cannot send it; ask an administrator to reset your password")
-		return
-	}
 	// Counted per source address, as signup is: there is no account to key on,
 	// because whether there is one must not be learned. The per-account limit is
-	// on the send, where it costs the requester no information.
+	// on the send, where it costs the requester no information. The budget is
+	// spent before the availability read, so a request is limited the same
+	// whether or not mail is set up.
 	if !allowOrRefuse(r.Context(), w, s.loginLimiter, forgotPasswordKey(r)) {
+		return
+	}
+	if !s.passwordResetAvailable(r.Context()) {
+		Error(w, http.StatusServiceUnavailable, "email_not_configured",
+			"password reset needs email, and this server cannot send it; ask an administrator to reset your password")
 		return
 	}
 	var body struct {
