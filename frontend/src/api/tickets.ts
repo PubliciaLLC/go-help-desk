@@ -161,8 +161,6 @@ export type RequesterChange = (
   | { reporter_user_id: string }
   | { reporter_email: string; guest_name: string; guest_phone?: string }
 ) & { notify_new_requester?: boolean }
-| { reporter_user_id: string }
-  | { reporter_email: string; guest_name: string; guest_phone?: string }
 
 // PUT /tickets/{id}/requester. Staff and administrators only; the server
 // answers the ticket as the caller may read it. The new requester is mailed only
