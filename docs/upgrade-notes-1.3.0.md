@@ -683,6 +683,8 @@ These affect scripts and integrations that call the API. Eight can make a reques
 
 1.3.0 stores the secrets the server must hold in clear sealed under a key derived from `SESSION_SECRET`: webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and TOTP secrets. Migration 000078 adds the guard, and the first start seals the values already stored.
 
+The full steps for changing `SESSION_SECRET` are on the website: https://gohelpdesk.org/docs/getting-started#change-session-secret. The notes below are the same steps.
+
 - **Back up `SESSION_SECRET` apart from the database.** A database backup now holds only ciphertext. A restore needs the same `SESSION_SECRET`.
 - **Changing `SESSION_SECRET` needs a command once a secret is stored.** A changed value already signed every session out. Now a server started with a different value does not exit. It starts in maintenance mode: it answers only the maintenance page, logs the two key ids and the command to run, and waits. Everyone signs in again after the rotation.
 
