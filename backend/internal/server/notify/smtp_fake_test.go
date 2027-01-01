@@ -34,6 +34,8 @@ type fakeSMTP struct {
 	hideAUTH     bool // do not advertise AUTH
 	hangUpAfter  bool // close the connection once a message is accepted, answering no QUIT
 	rcptAnswer   string
+	banner       string // the greeting; "" means a plain 220
+	authAnswer   string // the answer to AUTH; "" means 235
 
 	mu sync.Mutex
 	// authOverPlaintext is set when an AUTH command, credentials included,
@@ -41,6 +43,7 @@ type fakeSMTP struct {
 	// exists to prevent.
 	authOverPlaintext bool
 	authCount         int
+	startTLSed        int // STARTTLS handshakes completed
 	mailFrom          int
 	delivered         int
 }
@@ -106,7 +109,7 @@ func (f *fakeSMTP) handle(raw net.Conn) {
 	r := bufio.NewReader(conn)
 	say := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
 
-	say("220 fake ESMTP")
+	say(cmp.Or(f.banner, "220 fake ESMTP"))
 	for {
 		line, err := r.ReadString('\n')
 		if err != nil {
@@ -135,6 +138,9 @@ func (f *fakeSMTP) handle(raw net.Conn) {
 				return
 			}
 			conn, encrypted = tc, true
+			f.mu.Lock()
+			f.startTLSed++
+			f.mu.Unlock()
 			r = bufio.NewReader(conn)
 		case "AUTH":
 			f.mu.Lock()
@@ -143,7 +149,7 @@ func (f *fakeSMTP) handle(raw net.Conn) {
 				f.authOverPlaintext = true
 			}
 			f.mu.Unlock()
-			say("235 ok")
+			say(cmp.Or(f.authAnswer, "235 ok"))
 		case "MAIL":
 			f.mu.Lock()
 			f.mailFrom++
@@ -176,6 +182,12 @@ func (f *fakeSMTP) handle(raw net.Conn) {
 			say("250 ok")
 		}
 	}
+}
+
+func (f *fakeSMTP) starttlsCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.startTLSed
 }
 
 func (f *fakeSMTP) snapshot() (delivered, auth, mail int, plaintextAuth bool) {
