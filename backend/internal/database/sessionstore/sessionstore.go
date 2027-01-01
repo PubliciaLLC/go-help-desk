@@ -300,7 +300,7 @@ func (s *Store) Delete(ctx context.Context, id string) (bool, error) {
 // ends the connections too in the connection service's transaction). A user
 // that does not exist ends nothing and is not an error.
 func (s *Store) EndForUser(ctx context.Context, userID uuid.UUID) error {
-	_, err := s.q.EndSessionsOfUser(ctx, dbgen.EndSessionsOfUserParams{UserID: userID})
+	_, err := s.q.EndSessionsOfUser(ctx, userID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("ending sessions: %w", err)
 	}

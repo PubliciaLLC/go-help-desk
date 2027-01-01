@@ -111,24 +111,14 @@ func (s *Server) expireConnectCookie(w http.ResponseWriter) {
 // is not so it has written the answer.
 func (s *Server) connectOpen(w http.ResponseWriter, r *http.Request) (connection.AllowList, bool) {
 	ctx := r.Context()
-	on, err := s.connectionsState(ctx)
+	allow, ok, err := s.openConnections(ctx)
 	if err != nil {
-		slog.ErrorContext(ctx, "reading whether MCP connections are on failed", "error", err)
+		slog.ErrorContext(ctx, "reading whether apps can be connected failed", "error", err)
 		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
 		return connection.AllowList{}, false
 	}
-	if !on {
+	if !ok {
 		connectUnavailable(w)
-		return connection.AllowList{}, false
-	}
-	allow, err := s.redirectAllowList(ctx)
-	if errors.Is(err, errAllowListUnusable) {
-		connectUnavailable(w)
-		return connection.AllowList{}, false
-	}
-	if err != nil {
-		slog.ErrorContext(ctx, "reading the redirect allow-list failed", "error", err)
-		Error(w, http.StatusInternalServerError, "internal_error", "an internal error occurred")
 		return connection.AllowList{}, false
 	}
 	if a := authmw.GetActor(r); a != nil && a.Machine {
@@ -223,23 +213,24 @@ func (s *Server) ownHost() string {
 	return u.Host
 }
 
-// redirectOf describes where a stored redirect URI sends the browser. It reads
-// the URI again, as the Service does: a row that no longer parses is not shown.
-func (s *Server) redirectOf(uri string) (redirectBlock, bool) {
+// redirectOf describes where a stored redirect URI sends the browser, and
+// returns it as parsed for the allow-list. It reads the URI again, as the
+// Service does: a row that no longer parses is not shown.
+func (s *Server) redirectOf(uri string) (connection.Redirect, redirectBlock, bool) {
 	red, err := connection.ParseRedirect(uri, s.ownHost())
 	if err != nil {
-		return redirectBlock{}, false
+		return connection.Redirect{}, redirectBlock{}, false
 	}
 	u, err := url.Parse(uri)
 	if err != nil {
-		return redirectBlock{}, false
+		return connection.Redirect{}, redirectBlock{}, false
 	}
 	host := displayHost(u)
 	b := redirectBlock{Kind: string(red.Kind), Host: host, URI: uri}
 	if red.Kind == connection.RedirectWeb {
 		b.RegistrableDomain = registrableDomain(strings.ToLower(u.Hostname()))
 	}
-	return b, true
+	return red, b, true
 }
 
 // displayHost is the host as a browser's URL.hostname spells it: lower case, an
@@ -282,12 +273,19 @@ func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	binding, sent := s.connectBinding(r)
 
-	req, _, err := s.connections.Lookup(ctx, handle, binding, uuid.Nil)
+	// One read for everybody. The person is passed so that their connections
+	// are counted; what is told to whom is decided below.
+	a := authmw.GetActor(r)
+	userID := uuid.Nil
+	if a != nil {
+		userID = a.UserID
+	}
+	req, view, err := s.connections.Lookup(ctx, handle, binding, userID)
 	if err != nil {
 		connectError(w, err, sent)
 		return
 	}
-	to, ok := s.redirectOf(req.RedirectURI)
+	red, to, ok := s.redirectOf(req.RedirectURI)
 	if !ok {
 		connectNotFound(w)
 		return
@@ -296,7 +294,7 @@ func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 	if req.ErrorCode != nil {
 		// The link is a click to the app's address: not one the allow-list
 		// refuses now, whatever it admitted when the request was made.
-		if red, err := connection.ParseRedirect(req.RedirectURI, s.ownHost()); err != nil || !allow.Admits(red) {
+		if !allow.Admits(red) {
 			connectError(w, connection.ErrRedirectNotAllowed, sent)
 			return
 		}
@@ -312,7 +310,6 @@ func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a := authmw.GetActor(r)
 	if a == nil {
 		Error(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
@@ -327,11 +324,6 @@ func (s *Server) handleConnectRequest(w http.ResponseWriter, r *http.Request) {
 	u, err := s.users.GetByID(ctx, a.UserID)
 	if err != nil {
 		handleError(w, err)
-		return
-	}
-	req, view, err := s.connections.Lookup(ctx, handle, binding, a.UserID)
-	if err != nil {
-		connectError(w, err, sent)
 		return
 	}
 	JSON(w, http.StatusOK, consentDetails{

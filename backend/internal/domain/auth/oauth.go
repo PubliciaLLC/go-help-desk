@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -106,11 +105,4 @@ func VerifyAccessToken(tokenString, jwtSecret string) (Claims, error) {
 		return Claims{}, fmt.Errorf("invalid token claims")
 	}
 	return *claims, nil
-}
-
-// OAuthClientStore is the persistence interface for OAuth clients.
-type OAuthClientStore interface {
-	Create(ctx context.Context, c OAuthClient) error
-	Delete(ctx context.Context, id uuid.UUID) error
-	List(ctx context.Context) ([]OAuthClient, error)
 }
