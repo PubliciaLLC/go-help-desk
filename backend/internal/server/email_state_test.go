@@ -1,35 +1,66 @@
 package server
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-// TestEmailOn_OneRule: no handler reads the environment's email switch or the
-// SMTP fields on its own. Every "is email on" asks emailOn, and the environment
-// is read in one place, SMTPEnv.
+// emailReaders are the only non-test files that may read the environment's
+// email settings: the config that loads them, the server's SMTPEnv that hands
+// them to the reader, and the startup line. Each entry must still match
+// something, so a file that stops reading them is taken off the list.
+var emailReaders = map[string]string{
+	"internal/config/config.go":      "the loader and the environment-only helpers",
+	"internal/server/email_state.go": "SMTPEnv, the one place the server reads the environment",
+	"cmd/server/outbox_wiring.go":    "emailStartLine, the startup line",
+}
+
+// envEmailRead is a bare SMTP field or an environment-only helper, read anywhere
+// in the code. Word-bounded, so an alias (c := s.cfg; c.SMTPHost) cannot hide it.
+var envEmailRead = regexp.MustCompile(`\bSMTP(Host|From|Port|User|Password)\b|\.EmailEnabled\(|\.EmailStatus\(`)
+
+// TestEmailOn_OneRule: no handler reads the environment's email settings on its
+// own. Every "is email on" asks emailOn; the environment is read only by the
+// files on emailReaders.
 func TestEmailOn_OneRule(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+	root := filepath.Join("..", "..")
+	matched := map[string]bool{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel := filepath.ToSlash(filepath.Clean(path))
+		rel = strings.TrimPrefix(rel, filepath.ToSlash(filepath.Clean(root))+"/")
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for n, line := range strings.Split(string(src), "\n") {
+			if !envEmailRead.MatchString(line) {
+				continue
+			}
+			if _, ok := emailReaders[rel]; ok {
+				matched[rel] = true
+				continue
+			}
+			t.Errorf("%s:%d reads the environment's email settings (%s); ask s.emailOn instead",
+				rel, n+1, strings.TrimSpace(line))
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	banned := []string{".EmailEnabled(", ".EmailStatus(", "cfg.SMTP", "s.cfg.SMTP"}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "email_state.go" {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for n, line := range strings.Split(string(src), "\n") {
-			for _, b := range banned {
-				if strings.Contains(line, b) {
-					t.Errorf("%s:%d reads the environment directly (%s); ask s.emailOn instead", f, n+1, b)
-				}
-			}
+	for f, why := range emailReaders {
+		if !matched[f] {
+			t.Errorf("%s is on the allow-list (%s) but no longer reads the environment: take it off", f, why)
 		}
 	}
 }
