@@ -44,6 +44,7 @@ const FeaturesSettingsPage = lazyRouteComponent(() => import('@/pages/admin/sett
 const BrandingSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/BrandingSettingsPage'), 'BrandingSettingsPage')
 const EmailSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/EmailSettingsPage'), 'EmailSettingsPage')
 const EmailTemplatesSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/EmailTemplatesSettingsPage'), 'EmailTemplatesSettingsPage')
+const EmailSendingSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/EmailSendingSettingsPage'), 'EmailSendingSettingsPage')
 const AttachmentSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AttachmentSettingsPage'), 'AttachmentSettingsPage')
 const GuestAccessSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/GuestAccessSettingsPage'), 'GuestAccessSettingsPage')
 const AuthenticationSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'AuthenticationSettingsPage')
@@ -301,6 +302,12 @@ const adminSettingsEmailTemplatesRoute = createRoute({
   beforeLoad: requireAdmin,
   component: EmailTemplatesSettingsPage,
 })
+const adminSettingsEmailSendingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/settings/email/sending',
+  beforeLoad: requireAdmin,
+  component: EmailSendingSettingsPage,
+})
 const adminSettingsAttachmentRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin/settings/attachments',
@@ -522,6 +529,7 @@ export const router = createRouter({
     adminSettingsBrandingRoute,
     adminSettingsEmailRoute,
     adminSettingsEmailTemplatesRoute,
+    adminSettingsEmailSendingRoute,
     adminSettingsAttachmentRoute,
     adminSettingsGuestAccessRoute,
     adminSettingsAuthenticationRoute,
