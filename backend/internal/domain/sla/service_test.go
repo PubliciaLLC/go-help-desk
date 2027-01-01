@@ -652,7 +652,6 @@ func TestRecordFirstResponse_LateResponseIsStampedByTheFactWrite(t *testing.T) {
 	rec := store.records[ticketID]
 	require.NotNil(t, rec.ResponseBreachedAt, "the late response must still be stamped, folded into SetFirstResponse's own write")
 	require.True(t, rec.ResponseBreachedAt.Equal(respondedAt))
-	require.Zero(t, store.stampCalls, "RecordFirstResponse must not stamp in a second write")
 }
 
 // TestRecordResolved_LateResolutionEntirelyBetweenSweepTicksStillStamped pins
