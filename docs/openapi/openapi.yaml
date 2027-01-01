@@ -9213,7 +9213,7 @@ paths:
                       failing:
                         type: boolean
                         description: |
-                          True while email rows (including signup verification mail) in the notification outbox are
+                          True while email rows (including signup verification and account-created mail) in the notification outbox are
                           retrying after an error, or gave up within the last 24
                           hours. A row is delivered and removed, so a working
                           mailer reports false.
@@ -9231,7 +9231,7 @@ paths:
                       failed_count:
                         type: integer
                         description: |
-                          Ticket mail rows that were given up on and can be sent
+                          Ticket and account-created mail rows that were given up on and can be sent
                           again (POST /api/v1/admin/email/resend-failed), however
                           long ago; they are kept for 30 days. 0 when there are
                           none, or when they could not be read.
@@ -13680,10 +13680,10 @@ paths:
   /api/v1/admin/email/resend-failed:
     post:
       operationId: resendFailedEmail
-      summary: Send ticket mail that was given up on again.
+      summary: Send ticket and account-created mail that was given up on again.
       description: >-
         Administrators only, in a signed-in session (second factor required). Queues every
-        ticket mail the server stopped retrying, with its attempts starting again; the
+        ticket and account-created mail the server stopped retrying, with its attempts starting again; the
         background worker sends it, not this request. Signup, password reset and webhook
         deliveries are not included. The send steps run again when the mail goes, so staff
         access, copies and guest links are those of that moment; mail to a signed-in
