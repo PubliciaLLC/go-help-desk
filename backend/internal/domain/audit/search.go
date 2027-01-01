@@ -35,6 +35,7 @@ var searchSpellings = []string{
 	"changed_settings",
 	"import_rows", "import_created", "import_exists", "import_errors", "import_released",
 	"import_role_user", "import_role_staff", "import_user_ids", "credential_mode", "import_id", "auth",
+	"smtp_security", "smtp_stage",
 }
 
 // SearchableKeys is every Before/After key a free-text search may look inside,
