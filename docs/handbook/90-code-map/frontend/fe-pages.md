@@ -118,6 +118,11 @@ The router defines 44 routes (`grep -c` of `^const .*Route = createRoute` in `fr
 | `/admin/settings/attachments` | `AttachmentSettingsPage` | `requireAdmin` |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage` | `requireAdmin` |
 | `/admin/settings/authentication` | `AuthenticationSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/saml` | `SAMLSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/oidc` | `OIDCSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/api` | `APISettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/mcp` | `MCPSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/connected-apps` | `ConnectedAppsPage` | `requireAdmin` |
 | `/admin/settings/privacy` | `PrivacySettingsPage` | `requireAdmin` |
 | `/admin/settings` | none (it redirects) | redirects with `replace` to `/admin/settings/general` |
 | `/admin/audit` | `AdminAuditPage` | `requireAdmin` |

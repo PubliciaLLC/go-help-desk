@@ -226,6 +226,11 @@ Every route, its guard and its page component. The guard column is the `beforeLo
 | `/admin/settings/attachments` | `requireAdmin` | `adminSettingsAttachmentRoute` | `frontend/src/pages/admin/settings/AttachmentSettingsPage.tsx` |
 | `/admin/settings/guest-access` | `requireAdmin` | `adminSettingsGuestAccessRoute` | `frontend/src/pages/admin/settings/GuestAccessSettingsPage.tsx` |
 | `/admin/settings/authentication` | `requireAdmin` | `adminSettingsAuthenticationRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/saml` | `requireAdmin` | `adminSettingsAuthenticationSAMLRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/oidc` | `requireAdmin` | `adminSettingsAuthenticationOIDCRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/api` | `requireAdmin` | `adminSettingsAuthenticationAPIRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/mcp` | `requireAdmin` | `adminSettingsAuthenticationMCPRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/connected-apps` | `requireAdmin` | `adminSettingsAuthenticationConnectedAppsRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
 | `/admin/settings/privacy` | `requireAdmin` | `adminSettingsPrivacyRoute` | `frontend/src/pages/admin/settings/PrivacySettingsPage.tsx` |
 | `/admin/settings` | redirect to `/admin/settings/general` | `adminSettingsRoute` | none |
 | `/admin/audit` | `requireAdmin` | `adminAuditRoute` | `frontend/src/pages/admin/AdminAuditPage.tsx` |

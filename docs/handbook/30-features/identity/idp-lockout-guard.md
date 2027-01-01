@@ -193,7 +193,7 @@ None.
 
 ### UI
 
-- `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx`: the page that hosts both SSO sections.
+- `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx`: the page that hosts both SSO sections, on its SAML and OIDC tabs (#885).
 - `frontend/src/pages/admin/settings/sections/SAMLSettingsSection.tsx`: shows the `warning` that `PUT /admin/saml` returns.
 - `frontend/src/pages/admin/settings/sections/OIDCSettingsSection.tsx`: shows the error of a refused save, and the `warning` that `PUT /admin/oidc` returns in place of the "saved" line. When the configuration cannot be read, it shows the error and **Try again** and no form.
 - `frontend/src/pages/admin/settings/useSettingsDraft.ts` and `SettingsPageShell.tsx`: show the `warning` of a settings `PATCH`.

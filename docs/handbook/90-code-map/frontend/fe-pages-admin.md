@@ -106,12 +106,17 @@ Nine pages, each at its own route, all in `frontend/src/pages/admin/settings`. T
 | `/admin/settings/email/templates` | `EmailTemplatesSettingsPage.tsx` | Email templates (no draft, no save bar) |
 | `/admin/settings/attachments` | `AttachmentSettingsPage.tsx` | Uploads, File size, Malware scanning, Reputation lookup |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage.tsx` | Submissions |
-| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | SAML, OIDC / OpenID Connect, Allowed email domains, Multi-factor authentication, Passwords, Trusted networks, API keys, Registration, AI assistants (MCP), AI assistant connections, Connected apps across the help desk |
+| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | General: Allowed email domains, Multi-factor authentication, Passwords, Trusted networks, Registration |
+| `/admin/settings/authentication/saml` | `AuthenticationSettingsPage.tsx` | SAML (`SAMLSettingsPage`) |
+| `/admin/settings/authentication/oidc` | `AuthenticationSettingsPage.tsx` | OIDC / OpenID Connect (`OIDCSettingsPage`) |
+| `/admin/settings/authentication/api` | `AuthenticationSettingsPage.tsx` | API keys (`APISettingsPage`) |
+| `/admin/settings/authentication/mcp` | `AuthenticationSettingsPage.tsx` | AI assistants (MCP), AI assistant connections (`MCPSettingsPage`) |
+| `/admin/settings/authentication/connected-apps` | `AuthenticationSettingsPage.tsx` | Connected apps across the help desk (`ConnectedAppsPage`, no draft) |
 | `/admin/settings/privacy` | `PrivacySettingsPage.tsx` | Ticket visibility, Available queue, Audit log, Privacy |
 
 (src: frontend/src/pages/admin/settings/settings-pages.test.tsx#PAGES) (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Features has one tab, SLA") (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Templates holds the template list under the h2")
 
-Every page except Email templates calls `useSettingsDraft` and `useLeaveGuard` and draws a `SaveBar`. The Available queue section is `frontend/src/components/admin/AvailableQueueSection.tsx` and has its own save; the File size section is `frontend/src/components/admin/AttachmentSizeLimitSection.tsx`, fed by `AttachmentSizeSection.tsx`. The Authentication page sends its save bar through `useConnectionsSwitchOff` and so can ask a question before it saves.
+Every page except Email templates, Email sending and Connected apps calls `useSettingsDraft` and `useLeaveGuard` and draws a `SaveBar`. The Available queue section is `frontend/src/components/admin/AvailableQueueSection.tsx` and has its own save; the File size section is `frontend/src/components/admin/AttachmentSizeLimitSection.tsx`, fed by `AttachmentSizeSection.tsx`. The Authentication page sends its save bar through `useConnectionsSwitchOff` and so can ask a question before it saves.
 
 ### The settings sections
 
