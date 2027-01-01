@@ -762,8 +762,8 @@ func IsKnownKey(key string) bool {
 // IsServerKeptKey reports whether the server writes key itself, or a dedicated
 // route does: it is a known setting row that PATCH /admin/settings refuses and
 // the settings dump omits, because the page sends the dump back on save. The
-// route's own refusal code (route_setting) is the handler's to give; until it
-// does, PATCH answers these keys readonly_setting.
+// PATCH answers these keys readonly_setting; the outgoing-mail keys are written by
+// their own routes (/admin/email/smtp and /admin/email/sending, #872).
 func IsServerKeptKey(key string) bool {
 	p, ok := Policy(key)
 	return ok && (p.Writer == WriterServer || p.Writer == WriterRoute)

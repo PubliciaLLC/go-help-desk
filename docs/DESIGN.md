@@ -7272,6 +7272,21 @@ and is still flagged, not discarded. A long `JWT_SECRET` that merely looks like 
 placeholder without being an exact example is used (it is the key), so it is
 flagged in the admin warnings like `SESSION_SECRET`.
 
+#### Outgoing email settings (1.3.0)
+
+The server that mail goes through is either the environment's (`SMTP_HOST` or `SMTP_FROM` set: the
+environment always wins) or the saved one, kept on the screen only when the environment does not
+claim SMTP. A half-set environment claims SMTP and turns email off. The Send email switch is
+separate and works for every source: it is a pause, and while it is off mail is dropped, not
+queued. Five routes under `/admin/email`: `GET /smtp` (no fresh proof; the read holds no secret),
+`PUT` and `DELETE /smtp`, `PUT /sending`, and `POST /smtp/test`. Every write asks for a fresh proof.
+A save is refused with `409 smtp_managed_by_environment` while the environment claims SMTP. A test
+sends one fixed message through the server in force, ignores the switch, is limited to five per
+ten minutes per administrator (`smtp-test`), and answers with the stage it reached, never a banner
+or a reply text. The audit entries (`email_smtp_changed`, `email_smtp_removed`,
+`email_sending_switched`, `email_smtp_test_sent`) name kinds and ids only: never the host, the port,
+a user name, an address or a password.
+
 #### Secrets at rest (1.3.0)
 
 Every secret the server must hold in clear is stored sealed (AES-256-GCM) under a
@@ -8315,7 +8330,7 @@ can sign in.
   credential that reaches it is refused `403 session_required`, so a route
   wrongly opened to keys fails closed. Handlers that ask only for some bodies
   call the same function (`authmw.RecentAuthOrRefuse`), never a copy.
-- **Routes that always ask (twenty-two):** `POST /me/api-keys`, `POST /admin/api-keys`,
+- **Routes that always ask (twenty-six):** `POST /me/api-keys`, `POST /admin/api-keys`,
   `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`,
   `POST /admin/users`, `POST /admin/users/{id}/password`,
   `DELETE /admin/users/{id}/sso-binding` (clearing an account's SAML and OIDC
@@ -8325,7 +8340,9 @@ can sign in.
   (these two and the single clear ask every time and take no identity provider's word, as do the two `PUT`s when the body sends `keep_links_from`), `POST /admin/webhooks`,
   `POST /admin/webhooks/{id}/reapprove`, `PUT /admin/email-templates/{name}`
   (a borrowed session could point the reset mail at its own link, and the
-  template outlives the session), `DELETE /admin/users/{id}/passkeys/{credId}`,
+  template outlives the session), `PUT` and `DELETE /admin/email/smtp`, `PUT /admin/email/sending`
+  and `POST /admin/email/smtp/test` (the outgoing server, its removal, the switch, and a test that
+  sends through it), `DELETE /admin/users/{id}/passkeys/{credId}`,
   `POST /connect/approve` (a connection outlives the session that approved it),
   and every route that adds, replaces or removes the caller's own factor:
   `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm`,
@@ -8591,7 +8608,7 @@ configuration.
 |---|---|
 | step-up | `saml_*` (seven, `saml_sign_requests` and `saml_auth_time_attribute` among them), `saml_mfa_profile` and `oidc_mfa_profile` (which of the provider's claims count as MFA: they decide who may add or replace a factor), `oidc_*` (five), `mfa_enabled`, `mfa_enforced_roles`, `passkey_required_roles`, `trusted_networks`, `allowed_email_domains`, `self_signup_enabled`, `open_registration_enabled`, `staff_can_create_api_keys`, `api_key_max_lifetime_years`, `password_rehash_grace_days`, `mcp_connections_enabled` and `mcp_connection_redirect_hosts` (whether, and to which apps, a person may hand their account to an assistant: a standing channel), `attachment_scan_address` (pointed at a daemon of the caller's choosing it receives every upload and answers "clean": a standing channel), `audit_retention_days` (the one setting that destroys evidence), and the four that decide what the instance will accept and keep: `attachment_scan_policy`, `attachment_infected_handling`, `attachment_mismatch_handling` and `attachment_allowed_types` (review ruling: a stale or hijacked session that cannot move the scanner's address must not be able to reach the same "nothing is scanned or refused" by switching scanning `off`, choosing to `wrap` a mismatch or allowing `.exe`, `.html`, `.svg` and `.js`) |
 | server | `password_rehash_started_at`, `update_check_result`, `site_logo_url` |
-| route | `saml_signed_required` (written by `PUT /admin/saml`; session-read-only), `smtp_host`, `smtp_port`, `smtp_user`, `smtp_from`, `smtp_security`, `smtp_password` (write-only, sealed, session-read-only), `smtp_enabled` |
+| route | `saml_signed_required` (written by `PUT /admin/saml`; session-read-only), `smtp_host`, `smtp_port`, `smtp_user`, `smtp_from`, `smtp_security`, `smtp_password` (written by `PUT` and `DELETE /admin/email/smtp`; write-only, sealed, session-read-only), `smtp_enabled` (written by `PUT /admin/email/sending`) |
 | session | every other key, including `attachment_max_mb` (it costs disk, it does not let anything in), `ticket_scope_enforced`, the guest switches (`guest_submission_enabled`, `guest_attachments_enabled`) and `ticket_cc_attachments_enabled` (a copy's upload switch, S8), which stay session by the same review, and the eleven keys a key could change until now and the ruling on each: `site_name` (the name the sign-in page shows, a phishing aid), `ticket_prefix` (the numbering every ticket carries), `sla_enabled` and `sla_alerts_enabled` (whether breach mail goes to staff), `reopen_window_days` and `reopen_target_status_name` (who may reopen and to what, the family of `closed_reopen_policy`), the four `staff_email_*_override` keys (mail forced on every staff member), and `post_upgrade_130_seen` (a key must not dismiss the upgrade questions for the administrators) |
 
 Rows whose reason is not obvious from the key:

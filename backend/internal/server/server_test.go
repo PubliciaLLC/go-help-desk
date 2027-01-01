@@ -344,7 +344,13 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost), user.WithAuditStore(auStore))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
-	adminSvc := admin.NewService(aStore)
+	// The ordinary harness cannot run the three outgoing-mail writes in their own
+	// transaction (PR 1 refuses that), so they run on the harness's queries.
+	var adminBacking admin.Store = aStore
+	if !committed {
+		adminBacking = joiningSMTP{Store: aStore, q: q}
+	}
+	adminSvc := admin.NewService(adminBacking)
 	tagSvc := tag.NewService(tagSt)
 	customFieldSvc := customfield.NewService(cfStore)
 	cannedResponseSvc := cannedresponse.NewService(crStore)
@@ -2129,7 +2135,13 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	userSvc := user.NewService(uStore, auth.KeyCeiling, user.WithBcryptCost(bcrypt.MinCost))
 	categorySvc := category.NewService(cStore)
 	groupSvc := group.NewService(gStore)
-	adminSvc := admin.NewService(aStore)
+	// The ordinary harness cannot run the three outgoing-mail writes in their own
+	// transaction (PR 1 refuses that), so they run on the harness's queries.
+	var adminBacking admin.Store = aStore
+	if !committed {
+		adminBacking = joiningSMTP{Store: aStore, q: q}
+	}
+	adminSvc := admin.NewService(adminBacking)
 	tagSvc := tag.NewService(tagSt)
 	customFieldSvc := customfield.NewService(cfStore)
 	cannedResponseSvc := cannedresponse.NewService(crStore)

@@ -121,13 +121,14 @@ Reading with the right scope is unchanged for every route in this list. Where a 
 
 A session lasts seven days, so a borrowed one could mint an API key that outlives it by years. These actions now ask for a proof of identity from the **last 15 minutes**, a password, an authenticator code, a passkey, or a fresh sign-in through the identity provider, otherwise `403 reauth_required` ("Confirm it's you to continue."). The web app shows a "Confirm it's you" dialog and sends the action again by itself (after single sign-on, the person returns to the page and presses the button again). Actions that only take access away from someone else (revoking a key, disabling an account) never ask.
 
-**Twenty-two routes always ask:**
+**Twenty-six routes always ask:**
 
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
 - `POST /admin/users`, `POST /admin/users/{id}/password`, `DELETE /admin/users/{id}/passkeys/{credId}`;
 - `DELETE /admin/users/{id}/sso-binding` (clear an account's single sign-on binding; asks every time, and not through the identity provider), `PUT /admin/users/{id}/domain-exemption` (exempt an administrator from the allowed-domain list, or end it);
 - `PUT /admin/saml`, `PUT /admin/oidc`, `PUT /admin/email-templates/{name}`;
+- `PUT` and `DELETE /admin/email/smtp` (the outgoing-mail server), `PUT /admin/email/sending` (the Send email switch) and `POST /admin/email/smtp/test` (a test send through it);
 - `DELETE /admin/saml/links`, `DELETE /admin/oidc/links` (clear the links to an earlier provider; these ask every time, and not through the identity provider);
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
 - `POST /me/mfa/enroll`, `POST /me/mfa/enroll/confirm` (authenticator app, start and confirm);

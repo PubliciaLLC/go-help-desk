@@ -521,10 +521,20 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Post("/{name}/test", s.handleTestEmailTemplate)
 	})
 
-	// Sends the ticket mail that was given up on again. A person's act, like the
-	// rest of the mail settings.
-	r.With(authmw.RequireResource(auth.ResourceSettings), authmw.DenyMachineCredentials).
-		Post("/email/resend-failed", s.handleResendFailedEmail)
+	// Sends the ticket mail that was given up on again, and the outgoing-mail
+	// server and its switch (#872). A person's act, like the rest of the mail
+	// settings: the saves and the test ask for a fresh proof, and the read does not.
+	r.Route("/email", func(r chi.Router) {
+		r.Use(authmw.RequireResource(auth.ResourceSettings))
+		r.Use(authmw.DenyMachineCredentials)
+		r.Post("/resend-failed", s.handleResendFailedEmail)
+		r.Get("/smtp", s.handleGetSMTP)
+		fresh := r.With(authmw.RequireRecentAuth(time.Now))
+		fresh.Put("/smtp", s.handlePutSMTP)
+		fresh.Delete("/smtp", s.handleDeleteSMTP)
+		fresh.Put("/sending", s.handlePutSending)
+		fresh.Post("/smtp/test", s.handleTestSMTP)
+	})
 
 	r.Route("/tags", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceTags))
