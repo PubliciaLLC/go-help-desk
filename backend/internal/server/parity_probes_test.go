@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 // The probes (R.21, S3). A write whose cell is "accepted and ignored" (a requester's
@@ -55,15 +56,15 @@ func parityApplied(cp capability.Cap, persona capability.Persona, profile string
 	case capability.Yes:
 		return true
 	case capability.Own, capability.InScope, capability.SessionOnly, capability.Gated:
-		return r.Gate == "" || capability.GateOpen(profile, r.Gate, persona)
+		return r.Gate == "" || captest.GateOpen(profile, r.Gate, persona)
 	}
 	return false
 }
 
 // parityPersonaOf is the column of the table a row's caller is read as on a key.
 func parityPersonaOf(c parityCaller, key, profile string) capability.Persona {
-	route, _ := capability.SplitKey(key)
-	if p, ok := capability.AnonymousAs[route]; ok {
+	route, _ := captest.SplitKey(key)
+	if p, ok := captest.AnonymousAs[route]; ok {
 		return p
 	}
 	return c.PersonaFor(key, profile)
@@ -112,7 +113,7 @@ func parityProbeCreate(subject string, sendsPriority, sendsType, sendsItem bool)
 // parityProbeReply reads the reply the request wrote: the one on the path's ticket (or
 // the guest's) with the matrix's body.
 func parityProbeReply(e *parityEnv, c parityCaller, key, profile string, pr parityReq) (string, []string) {
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	ticketID, body := e.fx.guestTicket.String(), "Still broken"
 	if c.ID == "cc_link" {
 		ticketID = e.fx.tkIn.String() // a copy's link reaches the account's ticket it is a copy of

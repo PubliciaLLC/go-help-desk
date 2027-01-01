@@ -13,6 +13,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
@@ -33,7 +34,7 @@ import (
 //     own order (403 forbidden, insufficient_scope, session_required), never by
 //     the cell;
 //   - a Refused cell allows only 401, 403 or 404;
-//   - a cell whose gate is closed in the profile (capability.GateOpen) allows
+//   - a cell whose gate is closed in the profile (captest.GateOpen) allows
 //     only 403:forbidden;
 //   - a Yes cell, and a gated one that is open, never answer 401 or
 //     403:forbidden to a caller of the route's class;
@@ -97,7 +98,7 @@ var leakHalfAdmitted = map[string]bool{
 
 // parityJudge is parityGuard with the object's state (the part of an Exception's
 // condition that is not a setting) and with what it found: excused is the
-// indexes of the capability.Exceptions that a row needed (the row departs from
+// indexes of the captest.Exceptions that a row needed (the row departs from
 // its cell, and an Exception whose When holds says it may), so that a test can
 // ask both ways: no row departs without one, and every Exception is needed by
 // some row.
@@ -117,10 +118,10 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 		return []string{"the answer is a 5xx"}, nil
 	}
 
-	route, variant := capability.SplitKey(key)
+	route, variant := captest.SplitKey(key)
 	routeClass := parityRouteClass[route]
 	persona := c.PersonaFor(key, profile)
-	if p, ok := capability.AnonymousAs[route]; ok {
+	if p, ok := captest.AnonymousAs[route]; ok {
 		persona = p
 	}
 
@@ -188,8 +189,8 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	}
 
 	// The ticket a caller cannot open is not found, whatever the cell.
-	if parityOutOfReach(c, profile) && capability.ObjectChecked(key) {
-		if want, _ := capability.OutOfReach(key); class != want {
+	if parityOutOfReach(c, profile) && captest.ObjectChecked(key) {
+		if want, _ := captest.OutOfReach(key); class != want {
 			say("out of scope, %s answered %s, not %s", c.ID, class, want)
 		}
 		return bad, nil
@@ -203,7 +204,7 @@ func parityJudge(c parityCaller, key, profile, class, code, state string) (bad [
 	// permits the class; the ones that do are what the row needed.
 	excuse := func(class string) bool {
 		found := false
-		for i, e := range capability.Exceptions {
+		for i, e := range captest.Exceptions {
 			if e.Route != key || !e.Holds(profile, persona) || (e.Machine && !c.Machine) {
 				continue
 			}
@@ -312,7 +313,7 @@ func parityScopesFor(key string) []string {
 	if key == paritySelfRevoke {
 		return nil
 	}
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	return append(append([]string(nil), parityKeyScopes[route]...), parityVariantScopes[key]...)
 }
 
@@ -343,7 +344,7 @@ func parityCatalogue(route string) bool {
 func parityCells(key, route, variant string, p capability.Persona) ([]capability.Rule, bool) {
 	var rules []capability.Rule
 	for _, k := range []string{route, key} {
-		door, ok := capability.Door(k)
+		door, ok := captest.Door(k)
 		if !ok {
 			return nil, false
 		}
@@ -368,7 +369,7 @@ func parityState(rules []capability.Rule, profile string, p capability.Persona, 
 		switch {
 		case r.Cell == capability.Refused || r.Cell == capability.NoSuchDoor:
 			return "refused"
-		case r.Gate != "" && !capability.GateOpen(profile, r.Gate, p):
+		case r.Gate != "" && !captest.GateOpen(profile, r.Gate, p):
 			state = "closed"
 		case r.Cell == capability.SessionOnly && machine && state == "open":
 			state = "session_required"
@@ -459,7 +460,7 @@ func (r leakResult) id() string {
 // (leakStateSent) and TestParityMatrix_StateIsWhatTheRequestsSend holds the two
 // to each other, so a change of parityTicket cannot make them disagree.
 func leakStateOf(c parityCaller, key string) string {
-	route, variant := capability.SplitKey(key)
+	route, variant := captest.SplitKey(key)
 	switch {
 	case c.ID == "cc_link" || c.ID == "cc_link_ro":
 		return "the link is a copy's" // a copy's own link, read-only or not
@@ -481,7 +482,7 @@ func leakStateOf(c parityCaller, key string) string {
 // leakStateFor is the state a row is judged in: the caller's own state where it has
 // one (a copy's link), else the state of the ticket the request names.
 func leakStateFor(c parityCaller, fx *parityFixture, key, path string) string {
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	if s := leakStateOf(c, key); s != "" && (c.ID == "cc_link" || c.ID == "cc_link_ro" || route == "POST /api/v1/me/cc-link") {
 		return s
 	}
@@ -491,7 +492,7 @@ func leakStateFor(c parityCaller, fx *parityFixture, key, path string) string {
 // leakStateSent is the state of the ticket the request names, read from the
 // fixture: Closed when the id is one of the fixture's Closed tickets.
 func leakStateSent(fx *parityFixture, key, path string) string {
-	route, variant := capability.SplitKey(key)
+	route, variant := captest.SplitKey(key)
 	if variant == "other_key" {
 		return "the key is another's"
 	}
@@ -516,9 +517,9 @@ type leakExtra struct {
 }
 
 var leakExtras = []leakExtra{
-	{"staff", "POST /api/v1/tickets/{id}/reopen", capability.BaseProfile, "an open ticket", "the ticket is not Closed",
+	{"staff", "POST /api/v1/tickets/{id}/reopen", captest.BaseProfile, "an open ticket", "the ticket is not Closed",
 		func(c parityCaller, fx *parityFixture) parityReq { return leakReopenOpen(c, fx) }},
-	{"admin", "POST /api/v1/tickets/{id}/reopen", capability.BaseProfile, "an open ticket", "the ticket is not Closed",
+	{"admin", "POST /api/v1/tickets/{id}/reopen", captest.BaseProfile, "an open ticket", "the ticket is not Closed",
 		func(c parityCaller, fx *parityFixture) parityReq { return leakReopenOpen(c, fx) }},
 }
 
@@ -579,7 +580,7 @@ func parityRunExtras(e *parityEnv, profile string) []leakResult {
 // asks first.
 func leakLive(t *testing.T) *parityRecord { return parityRestRecord(t) }
 
-// parityUnexercised is every Exception of capability.Exceptions that no row of the
+// parityUnexercised is every Exception of captest.Exceptions that no row of the
 // live matrix needs, with the reason it cannot be reached. Both ways, like
 // parityKnownDisagreements: the test fails on one that is needed after all.
 // Keyed by the Exception's spelling (leakExceptionName).
@@ -606,9 +607,9 @@ const leakCopyIsRequester = "a copy is a requester off its ticket (PersonaFor): 
 const leakOnlyAdminStale = "the matrix's only stale session is the administrator's (admin_stale)"
 
 // leakExceptionName spells an Exception so that a message and a list can name it.
-func leakExceptionName(e capability.Exception) string {
+func leakExceptionName(e captest.Exception) string {
 	who := "every persona"
-	if e.Persona != capability.EveryPersona {
+	if e.Persona != captest.EveryPersona {
 		who = e.Persona.String()
 	}
 	if e.Machine {
@@ -629,12 +630,12 @@ func leakExceptionName(e capability.Exception) string {
 // gave. An Exception is exercised when some row does.
 func leakExercises(r leakResult) []int {
 	persona := r.C.PersonaFor(r.Key, r.Profile)
-	route, _ := capability.SplitKey(r.Key)
-	if p, ok := capability.AnonymousAs[route]; ok {
+	route, _ := captest.SplitKey(r.Key)
+	if p, ok := captest.AnonymousAs[route]; ok {
 		persona = p
 	}
 	var out []int
-	for i, e := range capability.Exceptions {
+	for i, e := range captest.Exceptions {
 		if e.Route != r.Key || !e.Holds(r.Profile, persona) || (e.Machine && !r.C.Machine) {
 			continue
 		}
@@ -695,7 +696,7 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 		}
 	}
 
-	for i, e := range capability.Exceptions {
+	for i, e := range captest.Exceptions {
 		name := leakExceptionName(e)
 		_, why := parityUnexercised[name]
 		switch {
@@ -709,7 +710,7 @@ func TestParityMatrix_GoldenAgreesWithCapabilityTable(t *testing.T) {
 	}
 	for _, name := range paritySortedKeys(parityUnexercised) {
 		found := false
-		for _, e := range capability.Exceptions {
+		for _, e := range captest.Exceptions {
 			found = found || leakExceptionName(e) == name
 		}
 		if !found {
@@ -769,7 +770,7 @@ func leakCanaries() []leakCanary {
 	return []leakCanary{
 		{"hidden field value", func(*parityFixture) string { return canaryHidden },
 			func(r leakResult) bool {
-				return staffOrAdmin(r) || (leakIsReporter(r) && capability.GateOpen(r.Profile, "users_show_items", capability.Requester))
+				return staffOrAdmin(r) || (leakIsReporter(r) && captest.GateOpen(r.Profile, "users_show_items", capability.Requester))
 			}},
 		{"internal note", func(*parityFixture) string { return canaryNote }, staffOrAdmin},
 		{"out-of-scope ticket id", func(fx *parityFixture) string { return parityID(fx.tkOut) }, inReach},
@@ -780,9 +781,9 @@ func leakCanaries() []leakCanary {
 				case capability.Staff, capability.Admin:
 					return true
 				case capability.Requester:
-					return capability.GateOpen(r.Profile, "users_show_items", capability.Requester)
+					return captest.GateOpen(r.Profile, "users_show_items", capability.Requester)
 				case capability.Guest, capability.Anonymous:
-					return capability.GateOpen(r.Profile, "guests_show_items", r.C.Persona)
+					return captest.GateOpen(r.Profile, "guests_show_items", r.C.Persona)
 				}
 				return false
 			}},
@@ -798,9 +799,9 @@ func leakCanaries() []leakCanary {
 				case capability.Staff, capability.Admin:
 					return true
 				case capability.Requester:
-					return capability.GateOpen(r.Profile, "users_show_items", capability.Requester)
+					return captest.GateOpen(r.Profile, "users_show_items", capability.Requester)
 				case capability.Guest, capability.Anonymous:
-					return capability.GateOpen(r.Profile, "guests_show_items", r.C.Persona)
+					return captest.GateOpen(r.Profile, "guests_show_items", r.C.Persona)
 				}
 				return false
 			}},
@@ -1132,7 +1133,7 @@ func TestParityMatrix_KeyAllowLists(t *testing.T) {
 
 // ---- Guard 4: the body caps ------------------------------------------------
 //
-// A body cap (capability.BodyCaps) is what an answer CARRIES, which no status
+// A body cap (captest.BodyCaps) is what an answer CARRIES, which no status
 // shows: the feed's door (ticket.audit) lets staff in and the setting decides
 // whether the entry has its diff (ticket.audit.diff) and whether the follow
 // entries are in it at all (ticket.audit.follow); the catalogue's door lets
@@ -1189,7 +1190,7 @@ func leakBodyCapProblems(r leakResult) []string {
 	// The credential's id is the admin audit view's, to an administrator, and
 	// nobody else's, on any route. Which door an entry came through and what kind
 	// of credential opened it is for staff and administrators, never a requester.
-	route, _ := capability.SplitKey(r.Key)
+	route, _ := captest.SplitKey(r.Key)
 	if keys["credential_id"] && !(route == "GET /api/v1/admin/audit" && r.C.Persona == capability.Admin) {
 		say("%s answered a body with a credential_id", r.C.ID)
 	}
@@ -1219,8 +1220,8 @@ func leakBodyCapProblems(r leakResult) []string {
 			}
 		}
 		if r.Key == leakAuditKey {
-			diff := capability.GateOpen(r.Profile, "staff_can_view_ticket_change_history", capability.Staff)
-			follow := capability.GateOpen(r.Profile, "staff_can_view_follow_audit", capability.Staff)
+			diff := captest.GateOpen(r.Profile, "staff_can_view_ticket_change_history", capability.Staff)
+			follow := captest.GateOpen(r.Profile, "staff_can_view_follow_audit", capability.Staff)
 			if r.C.Persona == capability.Admin {
 				diff, follow = true, true
 			}

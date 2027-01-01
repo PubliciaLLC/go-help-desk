@@ -1,9 +1,11 @@
-package capability
+package captest
 
 import (
 	"encoding/json"
 	"slices"
 	"sort"
+
+	. "github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 )
 
 // BaseProfile is the name of the run with every setting at its shipped default.

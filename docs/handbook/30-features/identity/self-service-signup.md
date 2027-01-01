@@ -92,9 +92,7 @@ Migrations: `000011` creates the table with a `password_hash`, a `display_name` 
 3. A signup with a queue failure returns the error to the handler. (test: backend/internal/domain/registration/service_test.go#TestRegister_QueueFailureIsReturned)
 4. A link opened after its 24 hours is answered `422 token_expired` (the test drives the verify POST). (test: backend/internal/server/handler_signup_verify_test.go#TestVerifyEmail_AnExpiredLinkIsADeadLink)
 5. The verification mail goes to the address stored on the pending row, read when it is sent, not to any address the signup request carried. (test: backend/internal/domain/registration/service_test.go#TestRegister_MailsTheStoredAddressNotTheRequestedOne) (test: backend/internal/domain/registration/service_test.go#TestRegister_MailsTheStoredAddressNotTheRequestedOne)
-6. A pending row that expires and is never used stays for a week, then is deleted (see rule 23). (src: backend/cmd/server/main.go#run)
-
-> [!question] No test pins this.
+6. A pending row that expires and is never used stays for a week, then is deleted (see rule 23). (src: backend/cmd/server/main.go#run) (Added after verified_at: `TestRegistrationStore_DeleteExpiredKeepsAWeekOfExpiredLinks` (`backend/internal/database/registration_sweep_test.go`).)
 
 ## Flows
 
@@ -124,7 +122,7 @@ Caption: the life of a pending registration. Drawn from `Service.Register`, `Ser
 | GET | `/api/v1/auth/verify-email` | lookupVerification | anyone (`AuthSignIn`) |
 | POST | `/api/v1/auth/verify-email` | verifyEmail | anyone (`AuthSignIn`) |
 
-Capability rows: `AuthSignUp` and `AuthSignIn` in `backend/internal/domain/capability/table.go`. Route mapping: `RouteCaps` in `backend/internal/domain/capability/routes.go#RouteCaps`. The routes are in `backend/internal/server/routes.go#Server.authRouter`.
+Capability rows: `AuthSignUp` and `AuthSignIn` in `backend/internal/domain/capability/table.go`. Route mapping: `RouteCaps` in `backend/internal/domain/capability/captest/routes.go#RouteCaps`. The routes are in `backend/internal/server/routes.go#Server.authRouter`.
 
 Error codes of this surface: `403 signup_disabled`; `202` for every accepted signup; `422 domain_not_allowed`; `400 bad_request` for an invalid address; `429` from the limiter; `422 token_invalid`, `422 token_expired`; `403 signup_disabled` from both verify-email routes while signup is off or `saml_enabled` is on; `422 domain_not_allowed` from them for an address no longer admitted; `400 display_name_required`, `400 password_too_short`, `400 password_too_long`; `500 internal_error`.
 

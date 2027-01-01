@@ -556,9 +556,8 @@ type Server struct {
 
 // Option adjusts a Server after its collaborators are in place.
 //
-// Variadic rather than another positional parameter: New already takes
-// sixteen, and a seventeenth would make every caller state a dependency most
-// of them do not have. The shape matches user.NewService(store,
+// Variadic rather than a field of Deps: a Deps field is required, and these
+// are what a caller may leave out. The shape matches user.NewService(store,
 // user.WithBcryptCost(...)).
 type Option func(*Server)
 
@@ -594,17 +593,14 @@ func WithPasskeysUnavailable(reason string) Option {
 // Unlike WithReputationLookup, this is not optional in the sense of a
 // feature some deployments genuinely lack — every deployment already has an
 // audit.Store, because ticket.Service and user.Service both require one to
-// write entries. It is an Option rather than New's seventeenth positional
-// parameter only because of this file's own rule above: every existing
-// caller can pass the same store it already built for those two services.
+// write entries, so a caller can pass the same store it built for those.
 func WithAuditStore(store audit.Store) Option {
 	return func(s *Server) {
 		s.auditStore = store
 	}
 }
 
-// WithPasswordReset turns on "forgot password" (#451). It is an Option rather
-// than another positional parameter for the reason Option gives. Without it, or
+// WithPasswordReset turns on "forgot password" (#451). Without it, or
 // with email off, the feature reports itself unavailable (503 on the request,
 // password_reset false on /auth/providers).
 func WithPasswordReset(svc *passwordreset.Service) Option {
@@ -681,50 +677,105 @@ func WithEmailHealth(r notification.HealthReader) Option {
 	}
 }
 
-// New constructs a Server and registers all routes.
-func New(
-	cfg *config.Config,
-	sessionStore SessionStore,
-	users *user.Service,
-	tickets *ticket.Service,
-	categories *category.Service,
-	passkeys *webauthn.Service,
-	passkeyStore webauthn.Store,
-	groups *group.Service,
-	tags *tag.Service,
-	adminSvc *admin.Service,
-	customFields *customfield.Service,
-	slaPolicies *sla.Service,
-	plugins plugin.Registry,
-	apiKeyLookup authmw.APIKeyAuthFunc,
-	oauthClients OAuthClientLookup,
-	authStore AuthStoreIface,
-	registrationSvc *registration.Service,
-	cannedResponses *cannedresponse.Service,
-	reports *report.Service,
-	opts ...Option,
-) *Server {
+// Deps is what New needs to build a Server. Every field is required except
+// Passkeys; what a deployment may go without is an Option.
+type Deps struct {
+	Config          *config.Config
+	Sessions        SessionStore
+	Users           *user.Service
+	Tickets         *ticket.Service
+	Categories      *category.Service
+	PasskeyStore    webauthn.Store
+	Groups          *group.Service
+	Tags            *tag.Service
+	Admin           *admin.Service
+	CustomFields    *customfield.Service
+	SLAPolicies     *sla.Service
+	Plugins         plugin.Registry
+	APIKeyLookup    authmw.APIKeyAuthFunc
+	OAuthClients    OAuthClientLookup
+	AuthStore       AuthStoreIface
+	Registration    *registration.Service
+	CannedResponses *cannedresponse.Service
+	Reports         *report.Service
+
+	// Passkeys is nil when BASE_URL cannot be a relying party, which turns
+	// passkeys off (see WithPasskeysUnavailable).
+	Passkeys *webauthn.Service
+}
+
+// check names every required dependency that was left out. A nil pointer of a
+// concrete type stored in an interface field is not seen.
+func (d Deps) check() error {
+	var missing []string
+	for _, f := range []struct {
+		name  string
+		unset bool
+	}{
+		{"Config", d.Config == nil},
+		{"Sessions", d.Sessions == nil},
+		{"Users", d.Users == nil},
+		{"Tickets", d.Tickets == nil},
+		{"Categories", d.Categories == nil},
+		{"PasskeyStore", d.PasskeyStore == nil},
+		{"Groups", d.Groups == nil},
+		{"Tags", d.Tags == nil},
+		{"Admin", d.Admin == nil},
+		{"CustomFields", d.CustomFields == nil},
+		{"SLAPolicies", d.SLAPolicies == nil},
+		{"Plugins", d.Plugins == nil},
+		{"APIKeyLookup", d.APIKeyLookup == nil},
+		{"OAuthClients", d.OAuthClients == nil},
+		{"AuthStore", d.AuthStore == nil},
+		{"Registration", d.Registration == nil},
+		{"CannedResponses", d.CannedResponses == nil},
+		{"Reports", d.Reports == nil},
+	} {
+		if f.unset {
+			missing = append(missing, f.name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("server: missing dependencies: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// New constructs a Server and registers all routes. It refuses to build one
+// with a required dependency missing.
+func New(d Deps, opts ...Option) (*Server, error) {
+	if err := d.check(); err != nil {
+		return nil, err
+	}
+	return build(d, opts...), nil
+}
+
+// build is New without the check, for tests in this package that walk the
+// router or reach one handler and have no database to give the rest.
+func build(d Deps, opts ...Option) *Server {
+	cfg, users, tickets, adminSvc := d.Config, d.Users, d.Tickets, d.Admin
+	customFields, groups := d.CustomFields, d.Groups
 	s := &Server{
-		cfg:              cfg,
+		cfg:              d.Config,
 		diskSpace:        diskSpace,
-		sessions:         sessionStore,
-		users:            users,
-		tickets:          tickets,
-		registration:     registrationSvc,
-		categories:       categories,
-		passkeys:         passkeys,
-		passkeyStore:     passkeyStore,
-		groups:           groups,
-		tags:             tags,
-		adminSvc:         adminSvc,
-		customFields:     customFields,
-		slaPolicies:      slaPolicies,
-		plugins:          plugins,
-		apiKeyLookup:     apiKeyLookup,
-		oauthClientStore: oauthClients,
-		authStore:        authStore,
-		cannedResponses:  cannedResponses,
-		reports:          reports,
+		sessions:         d.Sessions,
+		users:            d.Users,
+		tickets:          d.Tickets,
+		registration:     d.Registration,
+		categories:       d.Categories,
+		passkeys:         d.Passkeys,
+		passkeyStore:     d.PasskeyStore,
+		groups:           d.Groups,
+		tags:             d.Tags,
+		adminSvc:         d.Admin,
+		customFields:     d.CustomFields,
+		slaPolicies:      d.SLAPolicies,
+		plugins:          d.Plugins,
+		apiKeyLookup:     d.APIKeyLookup,
+		oauthClientStore: d.OAuthClients,
+		authStore:        d.AuthStore,
+		cannedResponses:  d.CannedResponses,
+		reports:          d.Reports,
 		// One Budget for the life of the process, always — even when no
 		// lookup is wired, so that nothing has to check for nil later. A
 		// Budget built per request is a fresh allowance per request, which is

@@ -13,7 +13,7 @@ code_sources:
   - backend/internal/mcp/classification.go
   - backend/internal/domain/capability/tools.go
   - backend/internal/domain/capability/table.go
-  - backend/internal/domain/capability/twins.go
+  - backend/internal/domain/capability/captest/twins.go
   - backend/internal/server/server.go
   - backend/internal/server/rootmux.go
   - backend/internal/server/origin_guard.go
@@ -183,9 +183,9 @@ Not applicable as a REST surface. The routes are `/mcp`, `/mcp/` (Streamable HTT
 
 ### MCP tools
 
-Every tool is in the capability table under the capability named. "Requester" means a signed-in requester (a user-role account, its session or its connection token). "Scope" means the object check the tool makes for a staff member, who sees only what their groups cover while ticket scope enforcement is on. Each tool takes the scope named. The REST twin column is the `capability.Twins` table, one row per tool (src: backend/internal/domain/capability/twins.go#Twins).
+Every tool is in the capability table under the capability named. "Requester" means a signed-in requester (a user-role account, its session or its connection token). "Scope" means the object check the tool makes for a staff member, who sees only what their groups cover while ticket scope enforcement is on. Each tool takes the scope named. The REST twin column is the `captest.Twins` table, one row per tool (src: backend/internal/domain/capability/twins.go#Twins).
 
-| Tool | Capability | REST twin (`capability.Twins`) | Who may call it | Scope a key needs | Arguments |
+| Tool | Capability | REST twin (`captest.Twins`) | Who may call it | Scope a key needs | Arguments |
 |---|---|---|---|---|---|
 | `get_ticket` | `TicketRead` | `GET /api/v1/tickets/{id}` (with its replies, links and custom-fields routes) | Requester (own tickets), staff (in scope), administrator | `tickets:read` | `id` (required; UUID or tracking number), `include_replies` (boolean, default true) |
 | `list_tickets` | `ListOwn` | `GET /api/v1/tickets` (default scope `visible` over MCP, `mine` over REST) | Requester (own tickets only, no queues), staff (in scope), administrator | `tickets:read` | Many filters: `assignee_user_id`, `assignee_group_id`, `status_id`, `status_ids` (up to 20), `include_closed`, `awaiting_reply` (staff only), `priority` (one or up to 20), `category_id`, `type_id`, `item_id`, `reporter_id`, `requester` (needs `requester_search:read` for a key), `created_after`, `created_before`, `updated_after`, `updated_before`, `source_channel` (up to 20), `scope`, `held_by`, `sla`, `sort`, `order`, `q`, `search_replies`, `include_description`, `limit` (1 to 100, default 20), `offset` |

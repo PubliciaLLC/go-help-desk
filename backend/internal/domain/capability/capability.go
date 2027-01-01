@@ -11,9 +11,9 @@
 // expects of the door: each door enforces it with its own setting reader, and
 // where the table and a door disagree, the parity matrix fails.
 //
-// The route and tool maps are beside the table: RouteCaps and the declared
-// exceptions and profiles (routes.go), ToolCaps and ToolScopes (tools.go) and the
-// tools' REST twins (twins.go). Tests hold them to the table, to the router and
+// ToolCaps and ToolScopes (tools.go) are beside the table. What only tests read,
+// RouteCaps, the gates, the declared exceptions and profiles and the tools' REST
+// twins, is in package captest. Tests hold all of them to the table, to the router and
 // to routePolicy, which owns the machine scope of a REST route.
 package capability
 

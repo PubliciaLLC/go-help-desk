@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/sessions"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
@@ -20,23 +21,34 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/categorystore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/customfieldstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/groupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ratelimitstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/registrationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/replyindex"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/slastore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/tagstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/txrunner"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/webauthnstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/plugin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/registration"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/report"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/tag"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
@@ -150,10 +162,30 @@ func TestTicketTransactions_NeverWaitForTheirOwnPool(t *testing.T) {
 	svc := ticket.NewService(ts, ts, notification.Noop{}, au, txrunner.New(one, nil, nil), slaSvc)
 	require.NoError(t, svc.LoadSystemStatuses(ctx))
 	svc.SetSLAEnabled(slaToggle(lookups.Admin, slog.Default()))
-	server.New(&config.Config{BaseURL: "http://127.0.0.1", SessionSecret: gateSecretA, JWTSecret: gateSecretA},
-		nil, users, svc, category.NewService(categorystore.NewWithDB(q, one)), nil, nil, groups, nil, adminSvc, fields,
-		nil, nil, nil, nil, nil, nil, nil, nil,
-		server.WithRateLimitStore(ratelimitstore.New(q)), server.WithTicketLookups(lookups))
+	// Only the ticket service's wiring is under test; the rest is there because
+	// New requires it.
+	authSt := authstore.New(q).WithKey(key)
+	_, err = server.New(server.Deps{
+		Config:          &config.Config{BaseURL: "http://127.0.0.1", SessionSecret: gateSecretA, JWTSecret: gateSecretA},
+		Sessions:        sessionstore.New(q, []byte(gateSecretA), nil, &sessions.Options{}),
+		Users:           users,
+		Tickets:         svc,
+		Categories:      category.NewService(categorystore.NewWithDB(q, one)),
+		PasskeyStore:    webauthnstore.NewWithDB(q, one),
+		Groups:          groups,
+		Tags:            tag.NewService(tagstore.New(q)),
+		Admin:           adminSvc,
+		CustomFields:    fields,
+		SLAPolicies:     sla.NewService(slastore.New(q), nil),
+		Plugins:         plugin.NewRegistry(),
+		APIKeyLookup:    server.APIKeyLookup(authSt, users),
+		OAuthClients:    authSt,
+		AuthStore:       authSt,
+		Registration:    registration.NewService(registrationstore.New(q), users, nil, nil, "http://127.0.0.1"),
+		CannedResponses: cannedresponse.NewService(cannedresponsestore.New(q)),
+		Reports:         report.NewService(ts),
+	}, server.WithRateLimitStore(ratelimitstore.New(q)), server.WithTicketLookups(lookups))
+	require.NoError(t, err)
 
 	setSetting(t, db, admin.KeyClosedReopenPolicy, `"staff_admin"`)
 	setSetting(t, db, admin.KeyTicketCCEnabled, `true`)

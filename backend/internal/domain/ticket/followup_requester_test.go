@@ -360,7 +360,7 @@ func TestRequesterFollowUp_LeavesTheOriginalUntouched(t *testing.T) {
 	require.Equal(t, updates, h.store.updates)
 	require.Equal(t, histBefore, len(historyFor(h, tk.ID)))
 	require.Equal(t, tokensBefore, h.store.guestTokenCount(tk.ID))
-	_, err = h.svc.TicketForGuestToken(context.Background(), token)
+	_, err = h.svc.GuestLinkForToken(context.Background(), token)
 	require.NoError(t, err)
 }
 

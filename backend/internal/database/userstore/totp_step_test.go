@@ -42,7 +42,7 @@ func TestAcceptTOTPStep_OnlyOneOfTwoConcurrentAcceptsWins(t *testing.T) {
 
 	for range 20 {
 		id := seedUserForClaim(t, store)
-		require.NoError(t, store.SetMFA(ctx, id, secret, true))
+		testutil.SetUserTOTP(t, db.SQL, testAtRestKey(), id, secret, true)
 
 		var (
 			mu   sync.Mutex
@@ -124,8 +124,7 @@ func TestAcceptTOTPStep_ClearsTheAttemptCount(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	attempts, locked, err := f.store.GetMFALock(f.ctx, owner.ID)
-	require.NoError(t, err)
+	attempts, locked := testutil.UserMFALock(t, f.tx, owner.ID)
 	require.Zero(t, attempts)
 	require.Nil(t, locked)
 	var locks int
@@ -180,7 +179,7 @@ func TestVerifyMFACodeSecret_SealedSecretAcceptsOnceAndRefusesReplay(t *testing.
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "go-help-desk", AccountName: "sealed@test.local"})
 	require.NoError(t, err)
 	secret := key.Secret()
-	require.NoError(t, f.store.SetMFA(f.ctx, owner.ID, secret, true))
+	testutil.SetUserTOTP(t, f.tx, testAtRestKey(), owner.ID, secret, true)
 
 	var stored string
 	require.NoError(t, f.tx.QueryRowContext(f.ctx, `SELECT mfa_secret FROM users WHERE id = $1`, owner.ID).Scan(&stored))

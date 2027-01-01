@@ -85,6 +85,37 @@ These are covered on the site:
 - [MCP server](https://gohelpdesk.org/docs/mcp)
 - [Security advisories and reporting](https://gohelpdesk.org/docs/security), and [SECURITY.md](SECURITY.md)
 
+## Backups
+
+An installation is the database, the attached files and `docker/.env`, plus any Compose override files and your reverse proxy and TLS configuration. Back up all of them. The commands run from `docker/`.
+
+```sh
+# 1. The database: tickets, accounts and settings.
+(umask 077 && docker compose exec -T db pg_dump -U helpdesk helpdesk > helpdesk.sql)
+# 2. Attached files and the uploaded logo.
+sudo sh -c 'umask 077 && tar -czf attachments.tar.gz data/attachments'
+```
+
+The third is `docker/.env`. Keep the `.env` that matches each dump. Its `SESSION_SECRET` opens the secrets stored in the database (webhook signing secrets, single sign-on keys and authenticator app secrets among them), so a restore needs the same value. Keep it apart from the database dump, and keep the dump private.
+
+To restore, check out the release the backup was made with, or a newer one, put `docker/.env` back, and load the dump into an empty database:
+
+```sh
+docker compose down &&
+sudo mv data/postgres data/postgres.old &&   # delete it once the restore is checked
+docker compose up -d --wait db &&
+docker compose exec -T db psql -U helpdesk -v ON_ERROR_STOP=1 --single-transaction helpdesk < helpdesk.sql
+```
+
+Continue only if this finished without an error.
+
+```sh
+sudo tar -xzf attachments.tar.gz &&
+docker compose up -d
+```
+
+On a new machine there is no `data/postgres` to move; skip that line.
+
 ## Upgrading
 
 Read the full notes before upgrading: [1.3.0](https://gohelpdesk.org/docs/upgrading-1.3.0) and [1.2.0](https://gohelpdesk.org/docs/upgrading-1.2.0).

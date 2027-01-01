@@ -16,7 +16,7 @@ code_sources:
   - backend/internal/server/openapi_spec_test.go
   - backend/internal/server/error_shape_test.go
   - backend/internal/mcp/server.go
-  - backend/internal/domain/capability/routes.go
+  - backend/internal/domain/capability/captest/routes.go
   - docs/api/openapi.yaml
 design_sections:
   - "Routes: one table of who may call what"
@@ -41,7 +41,7 @@ note maps the spec to the code and states what a rebuilder needs. DESIGN.md wins
 In: the root mux and its four handlers; every route of the `/api` router (223), each with its
 operationId, class, roles, API key scopes, OAuth client scopes, step-up mark and door
 capability; the 53 variant keys of the capability table; the OAuth router's paths; the MCP
-paths; how the three tables (router, `routePolicy`, `capability.RouteCaps`) and the OpenAPI file
+paths; how the three tables (router, `routePolicy`, `captest.RouteCaps`) and the OpenAPI file
 are held to each other.
 
 Out: what each route does (the chapters named under each tag); the order of the middleware
@@ -56,7 +56,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 
 - **Route key**: `METHOD /path`, with chi's parameter names and no trailing slash, for example
   `PATCH /api/v1/tickets/{id}`. The same spelling is used by the router walk, `routePolicy`,
-  `capability.RouteCaps` and the OpenAPI tests.
+  `captest.RouteCaps` and the OpenAPI tests.
 - **Class**: who the router's own middleware lets in, measured by running each route's
   middleware in front of a stub: `public` (no credential asked for), `guest` (the per-ticket
   guest link), `session` (a signed-in session; every machine credential refused), `machine` (a
@@ -81,7 +81,7 @@ Not applicable: routing reads and writes no table.
 5. Every scope named in `routePolicy` is a scope `auth.All` offers. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_NamesRealScopes)
 6. 22 routes ask for a fresh proof always and 3 ask for some bodies (`PATCH /api/v1/admin/settings`, `PATCH /api/v1/admin/users/{id}`, `PATCH /api/v1/admin/webhooks/{id}`); the test pins both numbers because the router cannot measure a conditional step-up. (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts)
 7. The 227 routes split by class into 29 `public`, 7 `guest`, 83 `session` and 108 `machine`. Of the `machine` routes, 38 also admit an OAuth client (their OpenAPI roles include staff); the other 70 list only the `admin` role, and their OAuth client scopes are refused in `routePolicy`. (src: backend/internal/server/route_policy_test.go#routePolicy) (src: backend/internal/middleware/auth.go#RequireRole)
-8. Every `capability.RouteCaps` key names a served route (with or without a variant), and each key's door may not let in a caller the route's class refuses: a `session` route's door lets no machine credential through, a `public` route's door admits a caller with no credential, a `guest` route's door admits a guest. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy)
+8. Every `captest.RouteCaps` key names a served route (with or without a variant), and each key's door may not let in a caller the route's class refuses: a `session` route's door lets no machine credential through, a `public` route's door admits a caller with no credential, a `guest` route's door admits a guest. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy)
 9. `RouteCaps` has 280 keys: one per served route (227) and 53 variants. Every route and every MCP tool has a capability. The capability package's test holds the keys to the table and the tools to their maps; the server's test holds the keys to the router, so every served route has a key. (src: backend/internal/domain/capability/routes.go#RouteCaps) (test: backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap) (test: backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap)
 10. The OpenAPI file documents 235 operations: the 227 routes of the `/api` router, each with an `x-ghd-handler` equal to the handler the router serves it with, and 8 root OAuth operations listed as served elsewhere (`specOnlyRoutes`). The file's `x-ghd-roles`, `x-ghd-mfa` and security requirements are checked against the router's middleware. (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_CoversEveryRoute) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter)
 11. The OAuth router registers nine paths: the four protected-resource documents (`/.well-known/oauth-protected-resource`, its `/mcp`, `/mcp/` and `/mcp/sse` forms), `/.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`. OpenAPI documents eight of them; the `/mcp/` form has no operation of its own, because an OpenAPI path cannot spell the trailing slash and the test's walk folds `/mcp/` into `/mcp` (rule 13). The four documents are not the same document: each names its own `resource`, which is the issuer followed by nothing, `/mcp`, `/mcp/` or `/mcp/sse` ([[oauth-and-well-known]] rule 6). (src: backend/internal/server/oauth_server.go#Server.OAuthHandler) (src: backend/internal/server/openapi_spec_test.go#specOnlyRoutes) (src: backend/internal/server/oauth_metadata.go#Server.handleProtectedResource) (test: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes) (test: backend/internal/server/oauth_metadata_test.go#TestMetadata_ResourceFollowsPath)
@@ -123,7 +123,7 @@ the route lookup and the per-route gates run. (src: backend/internal/server/root
 
 The tables below list every route of the `/api` router, grouped by OpenAPI tag in the file's tag
 order. Counted by walking the router with `chi.Walk` (the walk the policy test runs, on a router
-built with no database) and joined with `routePolicy`, `capability.RouteCaps` and the OpenAPI
+built with no database) and joined with `routePolicy`, `captest.RouteCaps` and the OpenAPI
 operations on the route key. Columns:
 
 - **Class**: from `routePolicy` (rule 3).
@@ -566,7 +566,7 @@ Chapters: [[mcp-connections]]. Routes: 5.
 #### Variant keys
 
 The 53 `RouteCaps` keys that name a route called a particular way, and the capabilities each
-exercises (the first is its door). Listed from `capability.RouteCaps`. (src: backend/internal/domain/capability/routes.go#RouteCaps) This table gives what each variant exercises, not the request that makes it (the suffixes such as `#second` and `#target_out` are suggestive only); the request each variant sends is built by `parityBuild` (src: backend/internal/server/parity_bodies_test.go#parityBuild); how the plan uses the keys is in [[parity-matrix]].
+exercises (the first is its door). Listed from `captest.RouteCaps`. (src: backend/internal/domain/capability/routes.go#RouteCaps) This table gives what each variant exercises, not the request that makes it (the suffixes such as `#second` and `#target_out` are suggestive only); the request each variant sends is built by `parityBuild` (src: backend/internal/server/parity_bodies_test.go#parityBuild); how the plan uses the keys is in [[parity-matrix]].
 
 | Variant key | Capabilities |
 |---|---|
@@ -626,7 +626,7 @@ exercises (the first is its door). Listed from `capability.RouteCaps`. (src: bac
 
 #### Body capabilities of base keys
 
-Fourteen base keys carry capabilities after their door; every other base key has its door only. Listed from `capability.RouteCaps`. (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/routes.go#BodyCaps)
+Fourteen base keys carry capabilities after their door; every other base key has its door only. Listed from `captest.RouteCaps`. (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/routes.go#BodyCaps)
 
 | Route key | Door | Body capabilities |
 |---|---|---|
@@ -687,7 +687,7 @@ Not applicable: routing raises no event and writes no audit entry.
 - `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 22 always and 3 conditional.
 - `backend/internal/server/route_policy_test.go#TestRoutePolicy_NamesRealScopes`: every scope is real.
 - `backend/internal/server/capability_routes_test.go#TestCapability_RouteCapsAgreeWithRoutePolicy`: doors agree with classes.
-- `backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap`: every route and tool has a capability.
+- `backend/internal/domain/capability/captest/routes_test.go#TestCapability_EveryRouteAndToolHasACap`: every route and tool has a capability.
 - `backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_CoversEveryRoute`: OpenAPI and router agree on routes and handlers.
 - `backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_AuthMatchesRouter`: OpenAPI roles, MFA and security agree with the router.
 - `backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes`: the root OAuth operations.
@@ -715,13 +715,3 @@ Not applicable: routing raises no event and writes no audit entry.
   count (233) as numbers. The equality tests hold each table to the router, so adding a route
   by decision changes these counts without a count test failing. The step-up counts are pinned
   (rule 6). (test: backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts)
-
-> [!question] The comment above `TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes` reads: "The endpoints the spec documents outside /api are the ones OAuthHandler serves,
-> no more and no fewer: specOnlyRoutes would otherwise let the spec describe a
-> route that does not exist. The /mcp/ form of the protected resource metadata
-> is the same document as /mcp's, which a path of the spec (no trailing slash)
-> cannot spell, so both walk to one key." The comment on `handleProtectedResource` reads: "handleProtectedResource serves RFC 9728 metadata. Claude requires the
-> resource to equal the URL the person entered, path included, so each of the
-> four documents names its own (suffix is "" for the root document, which names
-> the origin). Everything comes from BASE_URL, never from Host." The code registers `/mcp/` with the suffix `/mcp/`, so its `resource` is the issuer followed by `/mcp/`, and differs from `/mcp`'s (rule 11), as `TestMetadata_ResourceFollowsPath` pins.
-> (src: backend/internal/server/oauth_metadata.go#Server.handleProtectedResource) (src: backend/internal/server/openapi_spec_test.go#TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes) (test: backend/internal/server/oauth_metadata_test.go#TestMetadata_ResourceFollowsPath)

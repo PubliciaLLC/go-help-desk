@@ -9,6 +9,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // S5 (Fable): with passkeys unavailable on the instance (#494) the passkey
@@ -23,7 +24,7 @@ func TestDeletePasskey_PasskeysOffSuspendsTheRoleRequirement(t *testing.T) {
 	ctx := context.Background()
 	mfaOptionalForStaff(t, h)
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyPasskeyRequiredRoles, []byte(`["staff"]`)))
-	require.NoError(t, h.userStore.SetMFA(ctx, h.staffID, "PASSKEYS-OFF-TOTP", true))
+	testutil.SetUserTOTP(t, h.dbtx, harnessAtRestKey(t), h.staffID, "PASSKEYS-OFF-TOTP", true)
 	require.NoError(t, h.passkeyStore.Create(ctx, passkeyFor(h.staffID, "last-key")))
 	creds, err := h.passkeyStore.ListByUser(ctx, h.staffID)
 	require.NoError(t, err)

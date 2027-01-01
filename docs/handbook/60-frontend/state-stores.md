@@ -136,6 +136,7 @@ Settings keys: none. Environment variables: none. The browser keys are fixed in 
 | `ghd.update-notice-dismissed` | `localStorage` | the dismissed release version | until the browser clears it | not cleared |
 | `ghd:return-to` | `sessionStorage` | a path and query | 15 minutes (`ghd:return-to:at`) | sign-out and Sign out everywhere, any read by `takeReturnTo` (followed or not), the consent page's own `forgetReturnTo` calls, a changed value |
 | `ghd:return-to:at` | `sessionStorage` | the time it was kept | the same | the same |
+| `ghd.users.show-disabled` | `sessionStorage` | `1` while "Show disabled users" is ticked on the people list | the tab's life | unticking the box |
 | `ghd:cc-link` | `sessionStorage` | the token of a copy recipient's link, while they sign in | the tab's life | the guest page, once it has used it, and sign-out |
 | `ghd.notice-dismissed.<key>` | `sessionStorage` | `1` | the tab's life | sign-out and a session `401` |
 

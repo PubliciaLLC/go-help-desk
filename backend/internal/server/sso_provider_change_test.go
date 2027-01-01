@@ -172,7 +172,7 @@ func TestClearSSOLinks_CodeAfterSSOSignInIsAProof(t *testing.T) {
 	sess := &session{h: oh.harness, jar: createOIDCAdmin(t, oh, "sso-admin@test.local", "sso-admin-sub")}
 	u, err := oh.userSvc.GetByOIDCSubject(ctx, oh.idp.issuer(), "sso-admin-sub")
 	require.NoError(t, err)
-	secret := setTOTP(t, ctx, oh.userStore, u.ID)
+	secret := setTOTP(t, ctx, oh.dbtx, u.ID)
 
 	res, raw := sess.send(t, http.MethodDelete, linksURL("oidc", testIDP), nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", raw)

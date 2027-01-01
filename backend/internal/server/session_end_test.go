@@ -65,7 +65,7 @@ func TestSessionEnd_TheSecondStepGetsTheFullLifetime(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	requireMFAFor(t, h, "staff")
-	enrollMFA(t, context.Background(), h.userStore, h.staffID)
+	enrollMFA(t, context.Background(), h.dbtx, h.staffID)
 	u, err := h.userSvc.GetByID(context.Background(), h.staffID)
 	require.NoError(t, err)
 

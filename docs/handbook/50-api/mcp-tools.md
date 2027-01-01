@@ -10,7 +10,7 @@ code_sources:
   - backend/internal/mcp/server.go
   - backend/internal/mcp/envelope.go
   - backend/internal/domain/capability/tools.go
-  - backend/internal/domain/capability/twins.go
+  - backend/internal/domain/capability/captest/twins.go
   - backend/internal/domain/capability/table.go
 design_sections:
   - MCP Interface
@@ -64,7 +64,7 @@ Not applicable: the tools own no table; each calls the doors of the feature it m
 7. Each tool's description contains a sentence that starts "Who may call it:". (test: backend/internal/mcp/envelope_test.go#TestToolDescriptions_NameWhoMayCall)
 8. Every tool has a `Twin` naming its REST routes, and every twin declares the `untrusted_text` difference; other differences are declared per tool with the reason. (src: backend/internal/domain/capability/twins.go#Twins) (src: backend/internal/domain/capability/twins.go#UntrustedText) (spec: DESIGN.md, section "MCP Interface")
 9. A ticket argument (`id` or `ticket_id`) takes a UUID or a tracking number, looked up by `ticket.Service.ByIdentifier` after `ticket.CanonicalIdentifier`, as REST does. An argument whose text, with surrounding white space trimmed, is longer than 64 bytes (Go `len`, so fewer than 64 characters when the text has multi-byte characters) is refused as `invalid ticket_id` (or `invalid id`) before any lookup, and the text is not echoed. (src: backend/internal/mcp/server.go#Server.resolveTicket) (src: backend/internal/mcp/server.go#maxIdentifier) (src: backend/internal/domain/ticket/service.go#Service.ByIdentifier) (src: backend/internal/server/ticket_access.go#Server.requireTicketAccess) (test: backend/internal/mcp/arg_types_test.go#TestResolveTicket_RefusesALongIdentifierWithoutEchoingIt)
-10. A declared argument of the wrong JSON type is refused, and nothing is written: with "invalid <name>" for most arguments, with "reporter_email must be a string" and "custom_fields must be an object of field id to string value" for those two. A value inside `custom_fields` that is not a string is refused with "custom_fields values must be strings". A JSON `null` counts as not given, except for `format`, `reporter_email` and `custom_fields`, where it is refused. (src: backend/internal/mcp/server.go#mcpTextFormat) (src: backend/internal/mcp/server.go#customFieldArgs) (src: backend/internal/mcp/server.go#optionalBool) (src: backend/internal/mcp/server.go#optionalString) (test: backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored) (test: backend/internal/mcp/arg_types_test.go#TestArguments_NullAndRightTypeStillWork)
+10. A declared argument of the wrong JSON type is refused, and nothing is written: with "invalid <name>" for most arguments, with "reporter_email must be a string" and "custom_fields must be an object of field id to string value" for those two. A value inside `custom_fields` that is not a string is refused with "custom_fields values must be strings". A JSON `null` counts as not given, except for five arguments where it is refused: `format`, `reporter_email`, `custom_fields`, and `assignee_user_id` and `assignee_group_id` of `assign_ticket` (the refusal for the last two says to pass `clear_assignee`). (src: backend/internal/mcp/server.go#assignArgumentProblem) (src: backend/internal/mcp/server.go#mcpTextFormat) (src: backend/internal/mcp/server.go#customFieldArgs) (src: backend/internal/mcp/server.go#optionalBool) (src: backend/internal/mcp/server.go#optionalString) (test: backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored) (test: backend/internal/mcp/arg_types_test.go#TestArguments_NullAndRightTypeStillWork)
 11. `assign_ticket` asks the capability table before it resolves the ticket, so a requester is refused whatever id they send. (src: backend/internal/mcp/server.go#Server.handleAssignTicket) (test: backend/internal/mcp/authz_test.go#TestAssignAndStatus_RefuseARequester)
 12. `add_reply` with `internal` true asks the capability table (`ticket.reply.internal`) before it looks the ticket up, so a requester is refused the same sentence for any id, and the reply door asks again. With `internal` false the ticket is resolved first, as REST does, and the door decides the reply. (src: backend/internal/mcp/server.go#Server.handleAddReply) (test: backend/internal/mcp/authz_test.go#TestAddReply_InternalNoteAsksTheCapabilityBeforeTheTicket) (test: backend/internal/server/parity_twins_test.go#TestParityTwins_ToolAndRESTTwinAgree)
 13. No copy recipient is reachable through a copy argument on MCP. `create_ticket` has no copies argument and its request carries no copy fields, so a ticket filed over MCP gets no copies. `list_tickets` has no `relation` argument, so a requester's list holds the tickets the caller reports and never the tickets the caller is copied on. A signed-in copy reaches a ticket through `get_ticket`, `list_attachments` and `add_reply`, which admit it by the same access as REST. (src: backend/internal/mcp/server.go#Server.handleCreateTicket) (src: backend/internal/mcp/server.go#Server.handleListTickets) (src: backend/internal/domain/ticket/filter.go#Relation) (src: backend/internal/domain/capability/table.go#buildTable) (spec: DESIGN.md, section "Ticket CC recipients") (spec: DESIGN.md, section "MCP Interface"). The copy feature is in [[copy-recipients]].
@@ -141,7 +141,7 @@ What each argument does to the ticket is in the chapters: [[ticket-submission-by
 
 #### REST twins and declared differences
 
-From `capability.Twins`; every twin also has the `untrusted_text` difference (rule 8). (src: backend/internal/domain/capability/twins.go#Twins)
+From `captest.Twins`; every twin also has the `untrusted_text` difference (rule 8). (src: backend/internal/domain/capability/twins.go#Twins)
 
 | Tool | REST twin | Declared differences besides `untrusted_text` |
 |---|---|---|
@@ -187,7 +187,7 @@ provenance `mcp`; see [[mcp-server]] and [[audit]].
 - `backend/internal/mcp/envelope_test.go#TestToolAnnotations`: annotations.
 - `backend/internal/mcp/envelope_test.go#TestEveryToolSchemaForbidsAdditionalProperties`: schemas.
 - `backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored`: argument types.
-- `backend/internal/domain/capability/twins_test.go`: the twins (see [[parity-matrix]]).
+- `backend/internal/domain/capability/captest/twins_test.go`: the twins (see [[parity-matrix]]).
 
 ## Rebuild checklist
 

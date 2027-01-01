@@ -103,8 +103,8 @@ func newSearchFixture(t *testing.T) *searchFixture {
 	f.bob = mkUser("Bob Brown", "bob.brown@example.com", user.RoleUser)
 	f.gone = mkUser("Gone Goner", "gone@example.com", user.RoleUser)
 	f.disabled = mkUser("Dis Abled", "dis.abled@example.com", user.RoleUser)
-	require.NoError(t, f.us.SoftDelete(ctx, f.gone.ID))
-	require.NoError(t, f.us.Disable(ctx, f.disabled.ID))
+	testutil.SoftDeleteUser(t, tx, f.gone.ID)
+	testutil.DisableUser(t, tx, f.disabled.ID)
 
 	f.catA = category.Category{ID: uuid.New(), Name: "SrchA", SortOrder: 1, Active: true}
 	f.catB = category.Category{ID: uuid.New(), Name: "SrchB", SortOrder: 2, Active: true}

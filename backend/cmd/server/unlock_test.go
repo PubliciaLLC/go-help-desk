@@ -23,6 +23,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // unlockFixture is a database of its own with the server's environment set,
@@ -123,8 +124,7 @@ func TestUnlock_AppliesEveryEffectInOneGo(t *testing.T) {
 	require.True(t, after.MustChangePassword, "the new password does not have to be changed")
 	require.Equal(t, user.RoleAdmin, after.Role, "it changed the role")
 
-	attempts, lockedUntil, err := f.users.GetMFALock(ctx, u.ID)
-	require.NoError(t, err)
+	attempts, lockedUntil := testutil.UserMFALock(t, f.sqlDB, u.ID)
 	require.Zero(t, attempts, "the MFA failure count was not cleared")
 	require.Nil(t, lockedUntil, "the MFA lock was not cleared")
 	var locks int
@@ -211,7 +211,7 @@ func TestUnlock_RefusesWhatItCannotUnlock(t *testing.T) {
 	deleted := user.User{ID: uuid.New(), Email: "gone-" + uuid.NewString() + "@test.local",
 		DisplayName: "Deleted", Role: user.RoleStaff, PasswordHash: "$2a$10$keep"}
 	require.NoError(t, f.users.Create(ctx, deleted))
-	require.NoError(t, f.users.SoftDelete(ctx, deleted.ID))
+	testutil.SoftDeleteUser(t, f.sqlDB, deleted.ID)
 
 	for name, email := range map[string]string{
 		"unknown": "nobody-" + uuid.NewString() + "@test.local",
@@ -307,8 +307,7 @@ func TestUnlock_AFailureLeavesTheAccountAsItWasAndPrintsNothing(t *testing.T) {
 	require.Equal(t, "$2a$10$oldhash", after.PasswordHash)
 	require.False(t, after.MustChangePassword)
 	require.Equal(t, 1, f.sessionRows(t, sid), "the session was ended though the unlock rolled back")
-	attempts, _, err := f.users.GetMFALock(ctx, u.ID)
-	require.NoError(t, err)
+	attempts, _ := testutil.UserMFALock(t, f.sqlDB, u.ID)
 	require.EqualValues(t, 5, attempts)
 }
 
@@ -327,8 +326,7 @@ func TestResetFactors_StillLeavesThePasswordAndTheFlagAlone(t *testing.T) {
 	require.Equal(t, "$2a$10$oldhash", after.PasswordHash)
 	require.False(t, after.MustChangePassword)
 	require.True(t, after.Disabled, "reset-factors re-enabled the account; that is unlock's job")
-	attempts, lockedUntil, err := f.users.GetMFALock(ctx, u.ID)
-	require.NoError(t, err)
+	attempts, lockedUntil := testutil.UserMFALock(t, f.sqlDB, u.ID)
 	require.Zero(t, attempts, "reset-factors kept the lock on a secret it removed (S-34)")
 	require.Nil(t, lockedUntil)
 }

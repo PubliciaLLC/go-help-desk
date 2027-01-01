@@ -11,6 +11,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // The account's security epoch. A change that ends an account's sessions for a
@@ -176,7 +177,7 @@ func TestEpoch_ASessionFromBeforeADisableOrDeleteStaysDeadAfterwards(t *testing.
 		{"disable, then enable", func(u user.User) error { return e.svc.Disable(ctx, u.ID, &e.admin) },
 			func(u user.User) error { return e.store.Enable(ctx, u.ID) }},
 		{"delete, then restore", func(u user.User) error { return e.svc.SoftDelete(ctx, u.ID, &e.admin) },
-			func(u user.User) error { return e.store.Restore(ctx, u.ID) }},
+			func(u user.User) error { testutil.RestoreUser(t, e.db.SQL, u.ID); return nil }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,4 +1,4 @@
-package capability_test
+package captest_test
 
 import (
 	"fmt"
@@ -11,12 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 // departure is one place the code answers differently from the table's cell, as
 // the reviewers and the builders found it, with the code that does it: a file
 // under backend/internal and a name that must appear in it. The registry below is
-// the other half of capability.Exceptions: an Exception with no entry here is a
+// the other half of captest.Exceptions: an Exception with no entry here is a
 // claim nobody has traced to the code, and an entry with no Exception is a
 // departure the matrix would read as a leak.
 type departure struct {
@@ -114,7 +115,7 @@ var knownDepartures = []departure{
 func (d departure) tuples() []string {
 	who := d.who
 	if who == nil {
-		who = []capability.Persona{capability.EveryPersona}
+		who = []capability.Persona{captest.EveryPersona}
 	}
 	var out []string
 	for _, p := range who {
@@ -125,7 +126,7 @@ func (d departure) tuples() []string {
 
 func spell(route string, c capability.Cap, answer string, p capability.Persona, machine bool, state string) string {
 	who := "*"
-	if p != capability.EveryPersona {
+	if p != captest.EveryPersona {
 		who = p.String()
 	}
 	return fmt.Sprintf("%s | %s | %s | %s | machine=%v | %s", route, c, answer, who, machine, state)
@@ -141,7 +142,7 @@ func TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing(t *testing.T) {
 		require.NotEmpty(t, d.evidence, d.route)
 		path, name, ok := strings.Cut(d.evidence, " ")
 		require.True(t, ok, "%s: evidence is a path and a name", d.route)
-		src, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(path)))
+		src, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(path)))
 		require.NoError(t, err, "%s: evidence file %s", d.route, path)
 		require.Contains(t, string(src), name, "%s: %s does not mention %q", d.route, path, name)
 		for _, tup := range d.tuples() {
@@ -150,7 +151,7 @@ func TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing(t *testing.T) {
 		}
 	}
 	got := map[string]bool{}
-	for _, e := range capability.Exceptions {
+	for _, e := range captest.Exceptions {
 		tup := spell(e.Route, e.Cap, e.Answer, e.Persona, e.Machine, e.When.State)
 		got[tup] = true
 	}
@@ -174,13 +175,13 @@ func TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing(t *testing.T) {
 // The quirks are traced the same way.
 func TestQuirks_AreTracedToTheCode(t *testing.T) {
 	evidence := map[string]string{"GET /api/v1/guest/fields": "server/handler_guest.go guestFormViewer"}
-	for _, q := range capability.Quirks {
+	for _, q := range captest.Quirks {
 		e, ok := evidence[q.Route]
 		require.True(t, ok, "%s has no evidence", q.Route)
 		path, name, _ := strings.Cut(e, " ")
-		src, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(path)))
+		src, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(path)))
 		require.NoError(t, err)
 		require.Contains(t, string(src), name)
 	}
-	require.Len(t, evidence, len(capability.Quirks))
+	require.Len(t, evidence, len(captest.Quirks))
 }

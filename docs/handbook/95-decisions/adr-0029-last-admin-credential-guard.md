@@ -135,7 +135,7 @@ Several nearby guards were added in the single sign-on work (#818, #819). Each i
 > CLAUDE.md says the guard is "correct only while a password is always a way in." The code allows an administrator with no password in two ways (see Context). DESIGN acknowledges password-less local accounts and federated accounts with no password. The guard does not count sign-in ability, so an instance can have administrators who cannot sign in and still pass the guard. Owner decision needed: either the rule becomes "an administrator must have a password or a working federated sign-in" (and the creation and promotion paths are changed), or the guard counts only administrators who can sign in, or the current state is accepted and recorded as an accepted risk in [[accepted-risks]].
 
 > [!question] No test pins this.
-> No test asserts that the guard counts only administrators who can sign in. No test asserts that a password-less administrator can or cannot be created through `POST /admin/users`.
+> The guard counting only administrators who can sign in is tested. No test asserts that a password-less administrator can or cannot be created through `POST /admin/users`. (Added after verified_at: `TestLastAdministrator_CountsOnlyThoseWhoCanSignIn` (`backend/internal/domain/user/last_admin_usable_test.go`), `TestLastAdministrator_ASecondOneWhoCannotSignInDoesNotCount` (`backend/internal/server/last_admin_test.go`).)
 
 > [!question] No test pins this.
 > When no active administrator exists at all, the SQL refuses a disable, delete or demotion of any live target, including a staff account, because the count is over other administrators. The domain fake refuses only an administrator target. No test pins the zero-administrator case.
@@ -163,7 +163,7 @@ Several nearby guards were added in the single sign-on work (#818, #819). Each i
 - Do not add a factor or credential check to the guard in order to protect the last administrator from a second-factor reset. Recovery depends on enrolment staying reachable without a factor. (test: backend/internal/server/sole_admin_self_recovery_test.go#TestSoleAdministrator_CanSelfRecoverWithNoSecondFactor)
 - Do not add passwordless sign-in without the fourth case of the guard, in the same change. (spec: DESIGN.md, section "Passkeys (WebAuthn)")
 - Do not treat the domain fake store as the reference for the guard. Its refusal rule is narrower than the SQL. (src: backend/internal/domain/user/service_test.go#fakeUserStore)
-- Do not use the raw store methods `Store.Update`, `Store.SoftDelete` or `Store.Disable` to change a role, delete or disable a person. They bypass the guard and the key and connection revocation. The store interface comment says so. (src: backend/internal/domain/user/store.go#Store)
+- Do not add a store method that changes a role, deletes or disables a person without the guard: it would bypass the key and connection revocation too. (src: backend/internal/domain/user/store.go#Store)
 
 ## Sources
 

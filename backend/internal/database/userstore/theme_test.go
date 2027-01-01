@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -71,42 +70,16 @@ func TestTheme_DatabaseRefusesAnUnknownValue(t *testing.T) {
 func TestTheme_SetOnAMissingAccountIsNotFound(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
 
 	id := seedStaff(t, store)
-	require.NoError(t, store.SoftDelete(ctx, id))
+	testutil.SoftDeleteUser(t, tx, id)
 	err := store.SetTheme(ctx, id, user.ThemeDark)
 	require.True(t, errors.Is(err, user.ErrNotFound), "got %v", err)
 
 	err = store.SetTheme(ctx, uuid.New(), user.ThemeDark)
 	require.True(t, errors.Is(err, user.ErrNotFound), "got %v", err)
-}
-
-// The whole-row Update used by the admin edit does not carry the theme, so
-// saving a user page cannot put back an older choice.
-func TestTheme_AWholeRowUpdateLeavesItAlone(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
-	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
-	defer rollback()
-	store := userstore.New(q).WithKey(testAtRestKey())
-	ctx := context.Background()
-
-	id := seedStaff(t, store)
-	require.NoError(t, store.SetTheme(ctx, id, user.ThemeDark))
-
-	u, err := store.GetByID(ctx, id)
-	require.NoError(t, err)
-	u.DisplayName = "Renamed"
-	u.Theme = user.ThemeLight // a stale copy, as a read-modify-write would carry
-	u.UpdatedAt = time.Now().UTC()
-	require.NoError(t, store.Update(ctx, u))
-
-	got, err := store.GetByID(ctx, id)
-	require.NoError(t, err)
-	require.Equal(t, "Renamed", got.DisplayName)
-	require.Equal(t, user.ThemeDark, got.Theme, "an unrelated save undid the person's choice")
 }

@@ -28,8 +28,10 @@ type Entry struct {
 	CredentialID   *uuid.UUID `json:"credential_id,omitempty"`
 }
 
-// Store persists audit entries. Implementations must not return errors for
-// individual entry failures — log and continue rather than blocking the caller.
+// Store persists audit entries. Create returns the error, and the caller decides
+// what it means: a change whose trail is relied on writes the entry in its own
+// transaction and fails with it, while a best-effort writer's rule is to
+// "log and continue rather than blocking the caller".
 type Store interface {
 	Create(ctx context.Context, e Entry) error
 	ListByEntity(ctx context.Context, entityType string, entityID uuid.UUID, limit, offset int) ([]Entry, error)

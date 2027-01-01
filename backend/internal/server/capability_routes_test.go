@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 // The static half of the capability maps against the real router: every route
@@ -20,15 +21,15 @@ func TestCapability_EveryRouteHasACap(t *testing.T) {
 
 	var problems []string
 	for key := range routes {
-		if caps, ok := capability.RouteCaps[key]; !ok || len(caps) == 0 {
-			problems = append(problems, key+" is served and names no capability in capability.RouteCaps: add a line to capability/routes.go, "+
-				`"`+key+`": {capability.<Cap>}, with the capability of the table that says what the route lets a caller do (a new row of the table is a design change: DESIGN first)`)
+		if caps, ok := captest.RouteCaps[key]; !ok || len(caps) == 0 {
+			problems = append(problems, key+" is served and names no capability in captest.RouteCaps: add a line to capability/captest/routes.go, "+
+				`"`+key+`": {<Cap>}, with the capability of the table that says what the route lets a caller do (a new row of the table is a design change: DESIGN first)`)
 		}
 	}
-	for key := range capability.RouteCaps {
-		route, _ := capability.SplitKey(key)
+	for key := range captest.RouteCaps {
+		route, _ := captest.SplitKey(key)
 		if _, ok := routes[route]; !ok {
-			problems = append(problems, key+" is in capability.RouteCaps and the router does not serve "+route)
+			problems = append(problems, key+" is in captest.RouteCaps and the router does not serve "+route)
 		}
 	}
 	sort.Strings(problems)
@@ -56,8 +57,8 @@ func TestCapability_RoutesWithNoRowGetTheirs(t *testing.T) {
 	}
 	got := map[capability.Cap]int{}
 	total := 0
-	for key, caps := range capability.RouteCaps {
-		if _, variant := capability.SplitKey(key); variant != "" {
+	for key, caps := range captest.RouteCaps {
+		if _, variant := captest.SplitKey(key); variant != "" {
 			continue
 		}
 		if _, ok := want[caps[0]]; ok {
@@ -93,14 +94,14 @@ func TestCapability_RouteCapsAgreeWithRoutePolicy(t *testing.T) {
 	routes := walkRouter(t, routeOnlyServer(keys))
 
 	var problems []string
-	for key := range capability.RouteCaps {
-		route, _ := capability.SplitKey(key)
+	for key := range captest.RouteCaps {
+		route, _ := captest.SplitKey(key)
 		rule, ok := routePolicy[route]
 		if !ok {
-			problems = append(problems, key+" is in capability.RouteCaps and routePolicy has no row for "+route)
+			problems = append(problems, key+" is in captest.RouteCaps and routePolicy has no row for "+route)
 			continue
 		}
-		reach, ok := capability.ReachOf(key)
+		reach, ok := captest.ReachOf(key)
 		if !ok {
 			problems = append(problems, key+" has no door capability in the table")
 			continue
@@ -111,27 +112,27 @@ func TestCapability_RouteCapsAgreeWithRoutePolicy(t *testing.T) {
 		// wider than its route (ReachOf takes both doors, so it is, by construction
 		// and by TestReachOf) and to nothing narrower: a variant may be a session
 		// action on a route a key may call (a CC's, later).
-		_, variant := capability.SplitKey(key)
+		_, variant := captest.SplitKey(key)
 		isBase := variant == ""
 		switch rule.class {
 		case classPublic:
 			if isBase && !reach.Anonymous {
-				bad("the router asks no credential and the table gives a caller with none no door (%s)", capability.RouteCaps[key][0])
+				bad("the router asks no credential and the table gives a caller with none no door (%s)", captest.RouteCaps[key][0])
 			}
 		case classGuest:
 			if isBase && !reach.Guest {
-				bad("a guest-link route and the table gives a guest no door (%s)", capability.RouteCaps[key][0])
+				bad("a guest-link route and the table gives a guest no door (%s)", captest.RouteCaps[key][0])
 			}
 		case classSession:
 			if reach.Machine {
-				bad("routePolicy says session-only (every machine credential refused) and %s lets a machine credential through", capability.RouteCaps[key][0])
+				bad("routePolicy says session-only (every machine credential refused) and %s lets a machine credential through", captest.RouteCaps[key][0])
 			}
 			if isBase && !reach.Session {
-				bad("session-only, and %s lets no signed-in session through", capability.RouteCaps[key][0])
+				bad("session-only, and %s lets no signed-in session through", captest.RouteCaps[key][0])
 			}
 		case classMachine:
 			if isBase && !reach.Machine {
-				bad("routePolicy says a key or client may call it and %s lets no machine credential through", capability.RouteCaps[key][0])
+				bad("routePolicy says a key or client may call it and %s lets no machine credential through", captest.RouteCaps[key][0])
 			}
 		}
 		// The router answers a caller with no credential 401 (or, on a guest route,
@@ -144,7 +145,7 @@ func TestCapability_RouteCapsAgreeWithRoutePolicy(t *testing.T) {
 		// (requireSignedInOrGuestsEnabled): measured, not listed, and the cell must
 		// then be the gated one.
 		opensToGuests := probeRoute(t, routes[route], keys).anonymousWhenGuests
-		door := capability.RouteCaps[key][0]
+		door := captest.RouteCaps[key][0]
 		switch {
 		case rule.class != classPublic && !opensToGuests && reach.Anonymous:
 			bad("routePolicy asks a credential (%v) and %s lets a caller with none through", rule.class, door)
@@ -159,7 +160,7 @@ func TestCapability_RouteCapsAgreeWithRoutePolicy(t *testing.T) {
 		if len(ra.roles) == 0 {
 			continue
 		}
-		rules := capability.Rows()[capability.RouteCaps[key][0]]
+		rules := capability.Rows()[captest.RouteCaps[key][0]]
 		for _, rr := range []struct {
 			persona capability.Persona
 			role    string
@@ -167,7 +168,7 @@ func TestCapability_RouteCapsAgreeWithRoutePolicy(t *testing.T) {
 			c := rules[rr.persona].Cell
 			letsIn := c == capability.Yes || c == capability.Own || c == capability.InScope || c == capability.Gated || c == capability.SessionOnly
 			if letsIn && !containsString(ra.roles, rr.role) {
-				bad("%s lets a %s in and the router's role check (%v) does not", capability.RouteCaps[key][0], rr.persona, ra.roles)
+				bad("%s lets a %s in and the router's role check (%v) does not", captest.RouteCaps[key][0], rr.persona, ra.roles)
 			}
 		}
 	}
@@ -190,23 +191,23 @@ func containsString(s []string, v string) bool {
 // outlive its capability, and the same two maps name the same routes.
 func TestCapability_RoutePolicyAndRouteCapsNameTheSameRoutes(t *testing.T) {
 	base := map[string]bool{}
-	for key := range capability.RouteCaps {
-		route, _ := capability.SplitKey(key)
+	for key := range captest.RouteCaps {
+		route, _ := captest.SplitKey(key)
 		base[route] = true
 	}
 	for key := range routePolicy {
 		if !base[key] {
-			t.Errorf("%s has a row in routePolicy and none in capability.RouteCaps", key)
+			t.Errorf("%s has a row in routePolicy and none in captest.RouteCaps", key)
 		}
 	}
 	for key := range base {
 		if _, ok := routePolicy[key]; !ok {
-			t.Errorf("%s has an entry in capability.RouteCaps and none in routePolicy", key)
+			t.Errorf("%s has an entry in captest.RouteCaps and none in routePolicy", key)
 		}
 	}
 }
 
-// capability.ObjectChecked is derived from the key's path; the router decides it
+// captest.ObjectChecked is derived from the key's path; the router decides it
 // by mounting requireTicketAccess on the /tickets/{id} subtree. The two agree for
 // every route, both ways: a route under a ticket meets the check and a route that
 // meets the check is under a ticket, so the matrix's "out of reach is 404" rule
@@ -215,14 +216,14 @@ func TestCapability_ObjectCheckedIsWhatTheRouterDoes(t *testing.T) {
 	keys := map[string]probeKey{}
 	routes := walkRouter(t, routeOnlyServer(keys))
 	seen := 0
-	for key := range capability.RouteCaps {
-		route, _ := capability.SplitKey(key)
+	for key := range captest.RouteCaps {
+		route, _ := captest.SplitKey(key)
 		ra := probeRoute(t, routes[route], keys)
 		if ra.ticketAccess {
 			seen++
 		}
-		if got := capability.ObjectChecked(key); got != ra.ticketAccess {
-			t.Errorf("%s: capability.ObjectChecked says %v and the router mounts requireTicketAccess: %v", key, got, ra.ticketAccess)
+		if got := captest.ObjectChecked(key); got != ra.ticketAccess {
+			t.Errorf("%s: captest.ObjectChecked says %v and the router mounts requireTicketAccess: %v", key, got, ra.ticketAccess)
 		}
 	}
 	if seen < 40 {
@@ -267,15 +268,15 @@ func TestCapability_BaseDoorsAdmitWhatTheRouterAdmits(t *testing.T) {
 
 	var problems []string
 	listed := map[string]bool{}
-	for key := range capability.RouteCaps {
-		if _, variant := capability.SplitKey(key); variant != "" {
+	for key := range captest.RouteCaps {
+		if _, variant := captest.SplitKey(key); variant != "" {
 			continue
 		}
 		ra := probeRoute(t, routes[key], keys)
 		if len(ra.roles) == 0 {
 			continue // public or guest: the router asks for no role
 		}
-		door, _ := capability.Door(key)
+		door, _ := captest.Door(key)
 		rules := capability.Rows()[door]
 		cell := map[string]bool{}
 		for p, role := range roleOf {
@@ -311,7 +312,7 @@ func TestCapability_BaseDoorsAdmitWhatTheRouterAdmits(t *testing.T) {
 			problems = append(problems, fmt.Sprintf("%s is in narrowerThanRouter (%s) and %s admits every role the router does", key, why, door))
 		}
 
-		reach, _ := capability.ReachOf(key)
+		reach, _ := captest.ReachOf(key)
 		if machine := ra.apiKey || ra.oauth; reach.Machine != machine {
 			problems = append(problems, fmt.Sprintf("%s: the router lets a key or a client in: %v, and %s reaches a machine credential: %v", key, machine, door, reach.Machine))
 		}

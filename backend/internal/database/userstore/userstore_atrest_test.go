@@ -37,10 +37,18 @@ func atRestKey(t *testing.T) *atrest.Key {
 // createAccount makes a plain account with no factor and returns its id.
 func createAccount(t *testing.T, store *userstore.Store) uuid.UUID {
 	t.Helper()
+	return createWithTOTP(t, store, "")
+}
+
+// createWithTOTP makes a plain account holding secret as its authenticator
+// (none when empty).
+func createWithTOTP(t *testing.T, store *userstore.Store, secret string) uuid.UUID {
+	t.Helper()
 	id := uuid.New()
 	now := time.Now()
 	require.NoError(t, store.Create(context.Background(), user.User{
-		ID: id, Email: id.String() + "@test.local", DisplayName: "x", Role: user.RoleUser, CreatedAt: now, UpdatedAt: now,
+		ID: id, Email: id.String() + "@test.local", DisplayName: "x", Role: user.RoleUser,
+		MFASecret: secret, MFAEnabled: secret != "", CreatedAt: now, UpdatedAt: now,
 	}))
 	return id
 }
@@ -62,8 +70,7 @@ func TestUserStore_MFASecretSealedAndFingerprintOverPlaintext(t *testing.T) {
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(key)
 	const secret = "JBSWY3DPEHPK3PXP"
 
-	id := createAccount(t, store)
-	require.NoError(t, store.SetMFA(ctx, id, secret, true))
+	id := createWithTOTP(t, store, secret)
 	stored, fp := storedTOTP(t, db, id)
 	require.True(t, atrest.IsSealed(stored), "a TOTP secret is never stored in clear")
 	require.Equal(t, auth.TOTPFingerprint(secret), fp, "the fingerprint is over the plaintext")
@@ -74,17 +81,6 @@ func TestUserStore_MFASecretSealedAndFingerprintOverPlaintext(t *testing.T) {
 	got, err := store.GetByID(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, secret, got.MFASecret, "the store reveals the plaintext")
-
-	// Create takes the same path: a secret given at creation is sealed too.
-	created := uuid.New()
-	now := time.Now()
-	require.NoError(t, store.Create(ctx, user.User{
-		ID: created, Email: created.String() + "@test.local", DisplayName: "c", Role: user.RoleUser,
-		MFASecret: "CREATEDSECRET", MFAEnabled: true, CreatedAt: now, UpdatedAt: now,
-	}))
-	stored, fp = storedTOTP(t, db, created)
-	require.True(t, atrest.IsSealed(stored))
-	require.Equal(t, auth.TOTPFingerprint("CREATEDSECRET"), fp)
 }
 
 // Clearing a factor clears its fingerprint with it, and the CHECK refuses a
@@ -95,20 +91,12 @@ func TestUserStore_ClearsSetFingerprintEmpty(t *testing.T) {
 	ctx := context.Background()
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(atRestKey(t))
 
-	id := createAccount(t, store)
-	require.NoError(t, store.SetMFA(ctx, id, "CLEAREDBYRESET", true))
+	id := createWithTOTP(t, store, "CLEAREDBYRESET")
 	_, cerr := store.ClearFactors(ctx, id, nil, user.ConnReasonMFAReset)
 	require.NoError(t, cerr)
 	secret, fp := storedTOTP(t, db, id)
 	require.Empty(t, secret)
 	require.Empty(t, fp, "ClearFactors clears the fingerprint with the secret")
-
-	other := createAccount(t, store)
-	require.NoError(t, store.SetMFA(ctx, other, "DISABLEDBYSET", true))
-	require.NoError(t, store.SetMFA(ctx, other, "", false))
-	secret, fp = storedTOTP(t, db, other)
-	require.Empty(t, secret)
-	require.Empty(t, fp, "SetMFA with an empty secret clears the fingerprint")
 
 	_, err := db.SQL.Exec(`UPDATE users SET mfa_secret = 'NOFINGERPRINT' WHERE id = $1`, id)
 	require.Error(t, err, "a secret without its fingerprint is refused by the CHECK")
@@ -123,9 +111,7 @@ func TestUserStore_SwappedMFASecretsFailClosed(t *testing.T) {
 	ctx := context.Background()
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(atRestKey(t))
 
-	a, b := createAccount(t, store), createAccount(t, store)
-	require.NoError(t, store.SetMFA(ctx, a, "SECRET-OF-A", true))
-	require.NoError(t, store.SetMFA(ctx, b, "SECRET-OF-B", true))
+	a, b := createWithTOTP(t, store, "SECRET-OF-A"), createWithTOTP(t, store, "SECRET-OF-B")
 	sa, _ := storedTOTP(t, db, a)
 	sb, _ := storedTOTP(t, db, b)
 	_, err := db.SQL.Exec(`UPDATE users SET mfa_secret = CASE WHEN id = $1 THEN $3 ELSE $2 END WHERE id IN ($1, $4)`,
@@ -149,10 +135,12 @@ func TestUserStore_NoKeyRefusesToSealAndReadsSealedAsUnset(t *testing.T) {
 	keyed := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(atRestKey(t))
 	bare := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL)
 
-	id := createAccount(t, keyed)
-	require.NoError(t, keyed.SetMFA(ctx, id, "KEYED-SECRET", true))
+	id := createWithTOTP(t, keyed, "KEYED-SECRET")
 
-	require.Error(t, bare.SetMFA(ctx, id, "NO-KEY", true))
+	refused := uuid.New()
+	require.Error(t, bare.Create(ctx, user.User{
+		ID: refused, Email: refused.String() + "@test.local", DisplayName: "n", Role: user.RoleUser, MFASecret: "NO-KEY",
+	}))
 	stored, _ := storedTOTP(t, db, id)
 	require.True(t, atrest.IsSealed(stored), "a refused write leaves the sealed secret alone")
 

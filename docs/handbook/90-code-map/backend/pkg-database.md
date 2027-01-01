@@ -140,9 +140,7 @@ The embedded directory `backend/internal/database/migrations/` holds 184 files: 
 8. `SecretStore.Get` on a name with no row: returns an error wrapping the query's error. No test pins this. (src: backend/internal/database/secretstore.go#SecretStore.Get)
 
 > [!question] No test pins this. `TestSecretStore_UnknownName` pins the CHECK refusal on insert, not the read. (src: backend/internal/database/secretstore.go#SecretStore.Get)
-9. `InSnapshot` with a nil database runs without a transaction. No test pins this. (src: backend/internal/database/tx.go#InSnapshot)
-
-> [!question] No test pins this. Rule 9 is stated in the comment; the isolation level is not exercised in harness mode, as the comment says.
+9. `InSnapshot` with a nil database runs without a transaction. (src: backend/internal/database/tx.go#InSnapshot) (test: backend/internal/database/tx_snapshot_test.go#TestInSnapshot)
 
 ## Flows
 
