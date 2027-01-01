@@ -183,7 +183,7 @@ Who may add
 Addresses
 
 20. Every address is normalised first: `user.ValidateEmail` (ASCII, no display name, lower-cased), at most 254 octets, and not in a `.invalid` domain. A failure on any address refuses the whole add with `ErrCCInvalidAddress`. (src: backend/internal/domain/ticket/cc.go#normaliseCCAddress) (src: backend/internal/domain/user/user.go#ValidateEmail) (spec: DESIGN.md, section "Ticket CC recipients")
-21. The help desk's own sending address (from `SMTP_FROM`) is refused as a copy. It answers `400 bad_request`, and, unlike a malformed address, it is decided after the hourly unit is spent. (src: backend/internal/domain/ticket/cc.go#CheckCCAdd) (src: backend/internal/server/handler_ccs.go#Server.sendingAddress)
+21. The help desk's own sending address (the From address in force: `SMTP_FROM`, or the saved server's) is refused as a copy. It answers `400 bad_request`, and, unlike a malformed address, it is decided after the hourly unit is spent. (src: backend/internal/domain/ticket/cc.go#CheckCCAdd) (src: backend/internal/server/handler_ccs.go#Server.sendingAddress)
 22. The requester's own address is refused with `409 cc_is_requester`. (src: backend/internal/server/handler_ccs.go#ccAnswerErr) (test: backend/internal/server/handler_ccs_refusals_test.go#TestCCAdd_RefusalsOverHTTP)
 23. A service account's address is in the reserved `.invalid` domain, so rule 20 refuses it with `400 bad_request` on both sides, whoever adds it. `CheckCCAdd` also refuses a service-account holder (`CCRefusedService`, which answers the neutral `422`), but the wired holder lookup (`GetUserByEmail`) never returns a service account, so the code does not reach that branch. (src: backend/internal/domain/ticket/cc.go#CheckCCAdd) (src: backend/internal/domain/ticket/cc_service.go#Service.planCopy) (src: backend/internal/server/handler_ccs.go#Server.ccDeps) (src: backend/queries/users.sql:42) (src: backend/queries/auth.sql:104)
     > [!question] DESIGN gives a service account's address two answers: `400 bad_request`, because the address is in the `.invalid` domain, and `422 cc_address_unavailable` with words for staff, from its own bullet. The code answers `400 bad_request` on both sides. Owner to rule which answer the spec keeps.
@@ -498,8 +498,8 @@ step, titled "Copy recipients", sets `ticket_cc_enabled`, `guest_submission_enab
 System, General, Tickets (`frontend/src/pages/AfterUpgradePage.tsx#CopyRecipientsStep`, its keys in
 `COPY_KEYS`). The wizard's step writes nothing for `ticket_cc_attachments_enabled`.
 
-Environment: the help desk's own sending address is `SMTP_FROM`, which a copy may not be (rule 21).
-Email is on only when `SMTP_HOST` and `SMTP_FROM` are set (`backend/internal/config/config.go#Config.EmailEnabled`,
+Environment: the help desk's own sending address is the From address in force (`SMTP_FROM`, or the saved server's), which a copy may not be (rule 21).
+Email is on when a complete mail server is in force and the Send email switch is on (`backend/internal/domain/admin/smtp.go#EffectiveEmail.On`,
 and [[env-vars]]). `BASE_URL` is the base of the links in the notice.
 
 ## Events and audit

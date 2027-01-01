@@ -4,7 +4,7 @@ type: note
 area: operations
 owner_area: ops
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: c43e71efb1700cbf600935d12177da5c78c9ba94
 reviewed_by: ""
 code_sources:
   - backend/internal/config/**
@@ -209,25 +209,25 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 - Type string. Required (`required:"true"`). No default. (src: backend/internal/config/config.go#Config)
 - Read by `run` for the migrator, after `MigrateURL` rewrites a `postgres://` or `postgresql://` prefix to `pgx5://`, removes the `pool_*` parameters and leaves any other value alone, and then for the pool, named `go-help-desk`. The console commands name their pool `go-help-desk-cli`. (src: backend/cmd/server/main.go#run) (src: backend/internal/database/migrate.go#MigrateURL) (src: backend/cmd/server/secrets.go#secretsCommand)
 - Pool size: the server's main pool holds at most the larger of 4 and the number of CPUs (pgxpool's default), and `?pool_max_conns=20` in this URL changes that. The second pool, for the reads made inside a ticket change, holds 2 on top whatever the URL says. Keep the total over all servers below Postgres's `max_connections`. (src: backend/internal/database/db.go#New) (src: backend/cmd/server/main.go#run)
-- Compose sets it to the `db` service and does not read `.env` for it. (src: docker/docker-compose.yml:138)
+- Compose sets it to the `db` service and does not read `.env` for it. (src: docker/docker-compose.yml:106)
 - A value that does not parse as a URL stops the start with the whole URL in the error (scheme rewritten to `pgx5://` in the migration step's), password included. The two parse errors differ: the migration step's quotes the URL, the pool's masks the password. See Security notes. (src: backend/internal/database/migrate.go#migrateReport) (src: backend/cmd/server/main.go#run)
 
 ### HTTP_PORT
 
 - Type int. Default `8080`. (src: backend/internal/config/config.go#Config)
 - `run` listens on `:` followed by this port, with a read timeout of 15 seconds, a write timeout of 30 seconds and an idle timeout of 120 seconds. (src: backend/cmd/server/main.go#run)
-- Compose sets `HTTP_PORT: 8080` as a literal, so `docker/.env` cannot change it, and publishes `${HTTP_BIND:-8080}:8080`, so `HTTP_BIND` moves the host side. (src: docker/docker-compose.yml:156) (src: docker/docker-compose.yml:139)
+- Compose sets `HTTP_PORT: 8080` as a literal, so `docker/.env` cannot change it, and publishes `${HTTP_BIND:-8080}:8080`, so `HTTP_BIND` moves the host side. (src: docker/docker-compose.yml:104) (src: docker/docker-compose.yml:107)
 
 ### BASE_URL
 
-- Type string. Required. Compose default `http://localhost:8080`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:139)
+- Type string. Required. Compose default `http://localhost:8080`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:107)
 - It is the one origin a browser may sign in and write from: a request from another origin is refused (`403 origin_not_allowed`), and `.env.example` says to write it exactly as the address bar shows it, scheme, host and port. A value that starts with `https://` also sends HSTS on every response and marks the session cookie `Secure`. (src: backend/internal/server/server.go#New) (src: backend/internal/server/security_headers.go#securityHeaders) (src: backend/internal/domain/auth/sessionkeys.go#SecureCookies) (src: docker/.env.example#"It is also the ONLY origin browsers may sign in and write from") (doc: docs/upgrade-notes-1.3.0.md, section "First: `BASE_URL` must be exactly the address people type (From 1.2)")
 - Its other consumers: the passkey relying party, the MCP connections issuer, the webhook dispatcher, the registration and password-reset links in mail, the SAML service-provider URLs, the default OIDC callback `BASE_URL` + `/api/v1/auth/oidc/callback`, and `usableBaseURL`, which decides whether a fresh install starts with MCP connections on. The parse rules are in [[configuration-loading]]. (src: backend/cmd/server/main.go#run) (src: backend/internal/server/handler_setup.go#Server.handleSetup)
 - Feeds the security warnings `origin_refused`, `passkeys` and `mcp_connections_need_https`. (src: backend/internal/server/handler_admin_settings.go#securityWarnings)
 
 ### AUTH_RATE_LIMIT_PER_MINUTE
 
-- Type int. Default `10`. Compose default `10`. `0` turns off, a negative value stops the start (rule 6). (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (src: docker/docker-compose.yml:168)
+- Type int. Default `10`. Compose default `10`. `0` turns off, a negative value stops the start (rule 6). (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (src: docker/docker-compose.yml:116)
 - Built once by `New` into the `auth` limiter (`loginLimiter`) with a one-minute window. Every figure below is this limiter, and each key keeps its own count. (src: backend/internal/server/server.go#New)
 - The code paths that use it, with the keys they count under (the seven client-address keys use the connecting or forwarded address, an IPv6 address counted by its `/64`, `ticket.ClientPrefix`):
 
@@ -251,7 +251,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 ### OAUTH_RATE_LIMIT_PER_MINUTE
 
-- Type int. Default `600`. Compose default `600`. `Load` refuses a negative value; `0` turns the limit off. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:178) (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative)
+- Type int. Default `600`. Compose default `600`. `Load` refuses a negative value; `0` turns the limit off. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:126) (test: backend/internal/config/config_test.go#TestLoad_OAuthRateLimitPerMinuteRefusesNegative)
 - It is the figure of one limiter, `oauth-token`, which `POST /oauth/token` on the OAuth router (MCP connections, `handleConnectionToken`) checks before it spends a code or refresh token, keyed on the client address with an IPv6 address as its `/64`. Registration, authorization, revocation and the consent page have fixed budgets of their own. (src: backend/internal/server/connections.go#Server.buildOAuthLimiters) (src: backend/internal/server/oauth_token.go#Server.handleConnectionToken) (src: backend/internal/server/connections.go#Server.oauthLimitKey) (test: backend/internal/server/connections_test.go#TestOAuthLimiters_TokenFollowsConfig) (test: backend/internal/server/connections_test.go#TestOAuthLimitKey)
 - Over the budget the answer is `429 temporarily_unavailable` with `Retry-After`; a counter fault is `500 server_error`. (src: backend/internal/server/connections.go#oauthAllow) (test: backend/internal/server/connections_test.go#TestOAuthAllow)
 - `POST /api/v1/auth/oauth/token` (client credentials) does not use this figure and has no limiter of its own. (src: backend/internal/server/handler_oauth_token.go#Server.handleOAuthToken) (spec: DESIGN.md, section "OAuth token endpoint (C-09)")
@@ -259,14 +259,14 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 ### AUTH_THROTTLE_DELAY
 
-- Type duration, in `time.ParseDuration` syntax. Default `1s`. Compose default `1s`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:169)
+- Type duration, in `time.ParseDuration` syntax. Default `1s`. Compose default `1s`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:117)
 - A value of zero or less is refused unless `GHD_ALLOW_ZERO_AUTH_THROTTLE=1`. (src: backend/internal/config/config.go#Load) (test: backend/internal/config/config_test.go#TestLoad_AuthThrottleDelay)
 - `New` copies it to `loginThrottleDelay`; a sign-in, or a wrong current password, for a key that has spent its `AUTH_RATE_LIMIT_PER_MINUTE` budget waits this long before the password is checked, and the right password still works. (src: backend/internal/server/server.go#New) (src: backend/internal/server/respond.go#Server.tarpitIfExceeded)
 - The field comment says the budget caps the status code and that this delay is what limits throughput. (src: backend/internal/config/config.go#Config.AuthThrottleDelay)
 
 ### TRUSTED_PROXIES
 
-- Type comma-separated list of IP addresses and CIDR ranges. Default empty, which trusts no header. Compose default empty. (src: backend/internal/config/config.go#PrefixList) (src: docker/docker-compose.yml:172)
+- Type comma-separated list of IP addresses and CIDR ranges. Default empty, which trusts no header. Compose default empty. (src: backend/internal/config/config.go#PrefixList) (src: docker/docker-compose.yml:120)
 - Parsed by `PrefixList.Decode`: entries are trimmed, empty entries are skipped, a bare address is a single-address prefix, an IPv4-mapped address or range is its IPv4 form, a mapped range wider than `/96` is refused, other ranges are masked, and a bad entry stops the start naming it. (src: backend/internal/config/config.go#PrefixList.Decode) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies)
 - The client-address middleware is outermost on the main router and on the OAuth router. With no list it reports the connecting address and reads nothing else. When the connecting address is in the list it joins every `X-Forwarded-For` line, splits on commas, reads from the right, skips entries that are themselves listed, and takes the first that is not; an entry may carry a port or brackets; an entry that is not an address stops the walk and the connecting address wins. Only `X-Forwarded-For` is read. (src: backend/internal/server/server.go#Server.buildRouter) (src: backend/internal/server/oauth_server.go#Server.OAuthHandler) (src: backend/internal/middleware/ratelimit.go#ClientAddress) (src: backend/internal/middleware/ratelimit.go#clientFor) (test: backend/internal/middleware/clientaddress_test.go#TestClientAddress) (test: backend/internal/middleware/clientaddress_test.go#TestClientAddress_OnlyXForwardedFor) (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
 - With it empty and OAuth requests arriving from a private or loopback address while `BASE_URL` names a real host, the server sets a per-process flag that the security warning `trusted_proxies_unset` reports, and the connections start-up line says the limits count the connecting address. (src: backend/internal/server/connections.go#Server.noteUnlistedProxy) (src: backend/internal/server/connections.go#Server.LogConnectionsNotice) (test: backend/internal/server/connections_test.go#TestOAuthLimitKey_NoticesAnUnlistedProxy)
@@ -282,13 +282,13 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 ### ACTOR_RATE_LIMIT_PER_MINUTE
 
-- Type int. Default `300`. Compose default `300`. A negative value is refused; `0` turns it off. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:175) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_ActorRateLimitAndSetupToken)
+- Type int. Default `300`. Compose default `300`. A negative value is refused; `0` turns it off. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:123) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_NegativeActorRateLimitIsRefused) (test: backend/internal/config/trusted_proxies_test.go#TestLoad_ActorRateLimitAndSetupToken)
 - Read into the `actor` limiter, built by `New` with a one-minute window; a limit of `0` allows everything without a store call. DESIGN.md gives two buckets per account, `actor:user:<user id>:session` and `actor:user:<user id>:machine`, of this size each. (src: backend/internal/server/server.go#New) (spec: DESIGN.md, section "Rate limits and client addresses (C-05)")
 - Since 1.3.0. (doc: docs/upgrade-notes-1.3.0.md, section "Client addresses and rate limits (From 1.2; the variables are new)")
 
 ### SETUP_TOKEN
 
-- Type string. Default empty. Compose default empty. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:177)
+- Type string. Default empty. Compose default empty. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:125)
 - A value of 1 to 15 bytes is refused at start. (src: backend/internal/config/config.go#minSetupTokenLen) (test: backend/internal/config/config_test.go#TestLoad_SetupTokenMinimumLength)
 - When set, `POST /api/v1/setup` must carry the same value in `setup_token`. The `409 already_configured` check comes before the token check, so a configured instance answers 409 whatever token is sent. A missing or wrong value is `403 setup_token_invalid` with the message `the setup token is missing or wrong; it is the SETUP_TOKEN the server was started with`. Both values are hashed with SHA-256 and compared in constant time. `GET /api/v1/setup/status` returns `needed` and `token_required`. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/internal/server/handler_setup.go#setupTokenMatches) (src: backend/internal/server/handler_setup.go#Server.handleSetupStatus) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenRequiredWhenConfigured) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenMessageNamesTheSetting) (test: backend/internal/server/setup_atomic_test.go#TestSetup_TokenUnsetChangesNothing)
 - Unset, first-run setup is open to whoever reaches the port first. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (spec: DESIGN.md, section "First-run setup and signup links (C-16, C-17)")
@@ -298,7 +298,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 ### SESSION_SECRET
 
 - Type string. Required. No default. (src: backend/internal/config/config.go#Config)
-- Compose gives no default and fails with a message when it is unset, so `docker compose up` refuses to start. (src: docker/docker-compose.yml:149)
+- Compose gives no default and fails with a message when it is unset, so `docker compose up` refuses to start. (src: docker/docker-compose.yml:110)
 - Read first by `secretsKey`, which derives the at-rest key (`atrest.DeriveKey`) before any database access. A value shorter than 32 bytes fails there with `deriving secrets key: SESSION_SECRET must be at least 32 characters` (the message is `atrest.ErrSecretTooShort`) and the schema is left unmigrated. (src: backend/cmd/server/main.go#secretsKey) (src: backend/internal/atrest/atrest.go#DeriveKey) (src: backend/internal/atrest/atrest.go#deriveBytes) (test: backend/cmd/server/secrets_key_test.go#TestSecretsKey_MinimumLength) (test: backend/cmd/server/secrets_key_test.go#TestRun_ShortSessionSecretRefusesBeforeMigrating)
 - Read later to derive the two session cookie keys with HKDF-SHA256, no salt, the labels `ghd session hmac v1` and `ghd session encrypt v1`. `DeriveSessionKeys` has the same 32-byte minimum, with the same message in `ErrSessionSecretTooShort`, wrapped as `deriving session keys: ...`; a short secret never reaches it, because `secretsKey` refuses first. (src: backend/internal/domain/auth/sessionkeys.go#DeriveSessionKeys) (src: backend/internal/domain/auth/sessionkeys.go#ErrSessionSecretTooShort) (test: backend/internal/domain/auth/sessionkeys_test.go#TestDeriveSessionKeys_RejectsShortSecret)
 - After the migrations the start checks the key against the `secret_key_check` row (`atreststore.Open`). The start refuses and changes nothing when a stored value is sealed under another key (the message names both key ids and the `rotate-secrets` and `adopt-secrets-key` commands), and when the check row names this key but its canary does not open (the message says the row was changed or damaged and names `adopt-secrets-key`). When the row names another key (or is absent) and no stored value is sealed under another key, the row is written (INFO `secrets at rest: key check written`) or re-keyed (WARN `stored secrets key changed; no stored secrets were affected`). A changed `SESSION_SECRET` therefore stops the start only once a stored value is sealed under the old key. (src: backend/internal/database/atreststore/open.go#Open) (src: backend/internal/database/atreststore/open.go#mismatchError) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyRefusesAndWritesNothing) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyWithNothingSealedRekeysCanary)
@@ -312,7 +312,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 ### JWT_SECRET
 
-- Type string. Default empty. Compose default empty. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:152)
+- Type string. Default empty. Compose default empty. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:113)
 - An exact published example value (case and surrounding space ignored) is discarded and treated as unset, with the WARN `JWT_SECRET is an example value from the repository and was ignored; using a generated key instead`. A value of 32 bytes or more is used as it is. Otherwise a random 32-byte key is inserted into `instance_secrets` under `jwt_signing` if absent, read back, and encoded with `base64.RawStdEncoding`, so replicas share the first one stored; the start logs `jwt signing key: using generated key stored in the database (JWT_SECRET unset or under 32 bytes)`. (src: backend/cmd/server/jwtsecret.go#resolveJWTSecret) (src: backend/internal/domain/auth/jwtsecret.go#ResolveJWTSecret) (src: backend/cmd/server/main.go#run) (test: backend/cmd/server/jwtsecret_test.go#TestResolveJWTSecret_ExampleAndStoredKeyAgreeAcrossRestarts) (test: backend/internal/domain/auth/jwtsecret_test.go#TestResolveJWTSecret_GenerateAndStore)
 - Read after the migrations, then `cfg.JWTSecret` holds the effective key. It signs the OAuth client-credentials access tokens and verifies bearer tokens in `ProtectMCP` and on the main router. (src: backend/internal/server/handler_oauth_token.go#Server.grantClientCredentials) (src: backend/internal/server/server.go#Server.ProtectMCP) (src: backend/internal/server/server.go#Server.buildRouter)
 - A value of 32 bytes or more that is a placeholder but not an exact example is used, and is flagged by `insecure_secrets`; a shorter one is replaced, so it is not flagged. (src: backend/internal/config/insecure.go#Config.InsecureSecrets) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_LongPlaceholderJWTSecretIsFlagged) (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_ShortPlaceholderJWTSecretIsNotFlagged)
@@ -321,7 +321,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 ### SMTP_HOST
 
 - Type string. Default empty. (src: backend/internal/config/config.go#Config)
-- Email is on only when `SMTP_HOST` and `SMTP_FROM` are both set. When exactly one is set, `EmailStatus` says which is missing and flags a misconfiguration; start logs it at WARN, and at INFO otherwise. (src: backend/internal/config/config.go#Config.EmailEnabled) (src: backend/internal/config/config.go#Config.EmailStatus) (test: backend/internal/config/email_status_test.go#TestEmailStatus)
+- Setting `SMTP_HOST` or `SMTP_FROM` makes the environment the mail server, and a server saved on System → Email → Sending is then not used. Email is on only when both are set. When exactly one is set, `EmailStatus` says which is missing and flags a misconfiguration; start logs it at WARN, and at INFO otherwise. (src: backend/internal/config/config.go#Config.EmailEnabled) (src: backend/internal/config/config.go#Config.EmailStatus) (test: backend/internal/config/email_status_test.go#TestEmailStatus)
 - With email off, `NewEmailDispatcher` parses no templates. The security warning `email` reports `enabled` and names the missing variable in `missing`. (src: backend/internal/server/notify/email.go#NewEmailDispatcher) (src: backend/internal/server/handler_admin_settings.go#Server.emailStatus)
 - On a fresh install `POST /api/v1/setup` turns the two copy-recipient switches on only when email is enabled; see [[copy-recipients]]. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/internal/database/setupstore/setupstore.go#FirstAdmin)
 - The SMTP address is `SMTP_HOST:SMTP_PORT`. (src: backend/internal/server/notify/email.go#smtpOptionsFor)
@@ -330,7 +330,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 ### SMTP_PORT
 
-- Type int. Default `587`. Compose default `587`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:182)
+- Type int. Default `587`. Compose default `587`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:132)
 - Port `465` uses implicit TLS (TLS from the first byte, minimum TLS 1.2, the host name verified). Every other port starts in plain text and uses STARTTLS when the server offers it. (src: backend/internal/server/notify/email.go#usesImplicitTLS) (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestUsesImplicitTLS) (test: backend/internal/server/notify/smtp_tls_test.go#TestSMTPOptionsFor_PortDecidesImplicitTLS)
 - With no user and no password, plain SMTP is allowed only to a loopback, RFC 1918 (10/8, 172.16/12, 192.168/16) or fc00::/7 address, judged on the address the connection reached; any other address needs STARTTLS. (src: backend/internal/server/notify/email.go#isPrivateIP) (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestIsPrivateIP) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_PublicServerWithoutSTARTTLSSaysWhy)
 - One delivery has a 20-second dial timeout and a 20-second deadline over the whole exchange. (src: backend/internal/server/notify/email.go#smtpTimeout) (test: backend/internal/server/notify/smtp_timeout_test.go#TestSendMailWithTimeout_GivesUpOnASilentServer)
@@ -340,40 +340,40 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 - Type string. Default empty. When set, the server sends `AUTH PLAIN` after the session is encrypted, and the send fails with `SMTP server does not offer AUTH but a user name is set` when the server does not advertise `AUTH`. With no user, no `AUTH` is sent. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_UserSetButNoAUTHFails) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_NoUserNoAUTHDelivers)
 - On a port other than 465, when the server does not offer STARTTLS, a set `SMTP_USER` refuses the send at any address, private or not, with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_TLSRule)
 
-> [!question] `docker/.env.example` has this comment block under the SMTP settings: "Both SMTP_HOST and SMTP_FROM are needed; without them email is off." "TLS: port 465 uses TLS from the first byte; any other port uses STARTTLS." "With SMTP_PASSWORD set, TLS is required and a send fails if the server does not offer it. Without a password, plain SMTP is allowed only to a loopback, private (10/8, 172.16/12, 192.168/16) or fc00::/7 address." The code refuses a send over plain SMTP to a private address when `SMTP_USER` is set and `SMTP_PASSWORD` is empty (the case "user only, private, no STARTTLS" in `TestSendMail_TLSRule`).
+> [!question] `docker/.env.example` has this comment block under the SMTP settings: "Both SMTP_HOST and SMTP_FROM are needed here. Without them, set up email on System → Email → Sending instead." "TLS: port 465 uses TLS from the first byte; any other port uses STARTTLS." "With SMTP_PASSWORD set, TLS is required and a send fails if the server does not offer it. Without a password, plain SMTP is allowed only to a loopback, private (10/8, 172.16/12, 192.168/16) or fc00::/7 address." The code refuses a send over plain SMTP to a private address when `SMTP_USER` is set and `SMTP_PASSWORD` is empty (the case "user only, private, no STARTTLS" in `TestSendMail_TLSRule`).
 
 ### SMTP_PASSWORD
 
-- Type string. Default empty. (src: backend/internal/server/notify/email.go#smtpOptionsFor)
+- Type string. Default empty. A password saved on the screen is used only when the environment sets no server; the environment's password is never stored. (src: backend/internal/domain/admin/smtp.go#EffectiveSMTP) (src: backend/internal/server/notify/email.go#smtpOptionsFor)
 - On a port other than 465, when the server does not offer STARTTLS, a set password refuses the send with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`, so the password is never sent in clear text. The password is used only when `SMTP_USER` is set, because `AUTH` is attempted only then. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_PasswordWithoutSTARTTLSSaysWhy)
 
 ### SMTP_FROM
 
 - Type string. Default empty. The sender, parsed with `net/mail` by `validateSendAddresses` before each send; an unparsable value fails the send with `invalid sender address`. (src: backend/internal/server/notify/email.go#validateSendAddresses)
 - Part of the email-on rule (see `SMTP_HOST`). (src: backend/internal/config/config.go#Config.EmailEnabled)
-- The help desk's own sending address, taken from this value, may not be added as a copy recipient; see [[copy-recipients]]. (src: backend/internal/server/handler_ccs.go#Server.sendingAddress) (src: backend/internal/domain/ticket/cc.go#CheckCCAdd)
+- The help desk's own sending address, taken from this value, may not be added as a copy recipient; see [[copy-recipients]]. (src: backend/internal/server/handler_ccs.go#Server.senderAddress) (src: backend/internal/domain/ticket/cc.go#CheckCCAdd)
 
 ### SLA_ENABLED
 
-- Type bool, parsed by `strconv.ParseBool`. Default `false`. Compose default `false`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:187)
+- Type bool, parsed by `strconv.ParseBool`. Default `false`. Compose default `false`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:137)
 - When `true`, `run` writes the `sla_enabled` setting to true at every start, and a failure to write stops the start (`pre-enabling SLA tracking`). It never writes false. (src: backend/cmd/server/main.go#run) (Added after verified_at: `TestRun_StartEffects` (`backend/cmd/server/start_effects_test.go`).)
 - The feature is then governed by the setting, which an administrator turns on and off; the setting is read live. A test pins that the setting alone enables the sweep, with the variable unset. (test: backend/cmd/server/sla_wiring_test.go#TestSLAFullyActivatesFromTheDBSettingAloneNoEnvVar) (spec: DESIGN.md, section "SLA Tracking (v1)")
 
 ### ATTACHMENT_DIR
 
-- Type string. Default `/data/attachments`. Not set by Compose; the `attachments` bind mount `./data/attachments` is mounted at that path. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:190)
+- Type string. Default `/data/attachments`. Not set by Compose; the `attachments` bind mount `./data/attachments` is mounted at that path. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:140)
 - At start `run` calls `CheckAttachmentDir`, which makes the directory and its `tickets` subdirectory if absent and writes and removes a probe file in each; an empty value is refused with `ATTACHMENT_DIR is empty`. A failure is a WARN and uploads are refused until it passes; the check repeats on each upload and on each security-warnings read. (src: backend/cmd/server/main.go#run) (src: backend/internal/server/attachment_storage.go#CheckAttachmentDir) (src: backend/internal/server/handler_attachments.go#attachSubdir) (test: backend/internal/server/handler_attachments_storage_test.go#TestAttachmentStorage_RecoversWithoutARestart) (test: backend/internal/server/handler_attachments_storage_test.go#TestAttachmentStorage_ProbeCoversTheTicketsDirectory) (test: backend/internal/server/handler_attachments_storage_test.go#TestAttachmentStorage_EmptyDirIsUnwritable)
 - The site logo files are also stored under it, in a `site` subdirectory. (src: backend/internal/server/handler_logo.go#logoSubdir)
-- Compose's `attachments-init` service fixes the owner of the bind mount to uid 100 and gid 101 before `app` starts. (src: docker/docker-compose.yml:60) (src: docker/docker-compose.yml:97)
+- Compose's `attachments-init` service fixes the owner of the bind mount to uid 100 and gid 101 before `app` starts. (src: docker/docker-compose.yml:60) (src: docker/docker-compose.yml:72)
 - Feeds the security warning `attachment_storage`, probed on each read. (src: backend/internal/server/handler_admin_settings.go#Server.handleGetSecurityWarnings)
 
 ### CLAMAV_ADDR
 
-- Type string, `tcp://host:port` or `unix:///path/to/socket`. Default empty. Compose default empty. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:179) (src: backend/internal/antivirus/antivirus.go#New)
+- Type string, `tcp://host:port` or `unix:///path/to/socket`. Default empty. Compose default empty. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:129) (src: backend/internal/antivirus/antivirus.go#New)
 - Used when the `attachment_scan_address` setting is empty, holds a stored value that is not a JSON string, or has no row; the setting wins when set. A saved address that cannot be read is an error, not "empty": the upload is refused `500 internal_error` instead of being stored unscanned. (src: backend/internal/server/server.go#Server.scanner) (src: backend/internal/server/server.go#Server.scannerAt) (src: backend/internal/domain/admin/service.go#Service.ReadAttachmentScanAddress)
 - With an address from either source, the scan policy defaults to `required` unless an administrator saved one, and `required` refuses what the scanner cannot scan; with no address it defaults to `off`. (src: backend/internal/domain/admin/service.go#Service.AttachmentScanPolicy) (src: backend/internal/domain/attachment/scanpolicy.go#ScanPolicyRequired)
 - At start, when neither is set, a WARN says attachment scanning is off and names `CLAMAV_ADDR` only. On arm64 the line adds a note about emulation. (src: backend/cmd/server/main.go#emitScanWarning) (test: backend/cmd/server/scanwarning_test.go#TestScanningOffWarning)
-- Setting it needs `COMPOSE_PROFILES=antivirus` for the `clamav` service to run. (src: docker/docker-compose.yml:39)
+- Setting it needs `COMPOSE_PROFILES=antivirus` for the `clamav` service to run. (src: docker/docker-compose.yml:33)
 
 ### APP_ENV
 
@@ -383,7 +383,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 ### LOG_LEVEL
 
-- Type text that `slog.Level.UnmarshalText` parses: `debug`, `info`, `warn` or `error`, in any letter case, with an optional offset (standard library behaviour). Default `info`. Compose default `info`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:188)
+- Type text that `slog.Level.UnmarshalText` parses: `debug`, `info`, `warn` or `error`, in any letter case, with an optional offset (standard library behaviour). Default `info`. Compose default `info`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:138)
 - Text that does not parse logs the WARN `invalid LOG_LEVEL, defaulting to info` to the default text handler on standard error and falls back to `info`. (src: backend/cmd/server/main.go#run)
 - The JSON handler then writes to standard output at that level. (src: backend/cmd/server/main.go#run)
 
