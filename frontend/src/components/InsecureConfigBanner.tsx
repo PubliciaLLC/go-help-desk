@@ -171,8 +171,8 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   }
   if (insecure.length > 0) {
     // #891: SESSION_SECRET also seals the stored secrets, so changing it needs
-    // `server rotate-secrets`, not only a restart. The other values keep the
-    // old sentence.
+    // `server rotate-secrets`, not only a restart. JWT_SECRET signs only OAuth
+    // access tokens, so changing it signs nobody out.
     const sessionSecret = insecure.includes('SESSION_SECRET')
     const others = insecure.filter((s) => s !== 'SESSION_SECRET')
     notices.push({
@@ -202,14 +202,14 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
                 </a>
               </p>
               {others.length > 0 && (
-                <p className="mt-1">Changing {others.join(' and ')} signs everyone out once.</p>
+                <p className="mt-1">Changing {others.join(' and ')} only makes OAuth clients fetch new access tokens; nobody is signed out.</p>
               )}
             </>
           ) : (
             <p className="mt-1">
               Anyone can forge sessions or API tokens for this instance. Generate real values with{' '}
               <code className={CODE}>openssl rand -base64 32</code> and restart. Changing{' '}
-              {insecure.length === 1 ? 'it' : 'them'} signs everyone out once.
+              {insecure.join(' and ')} only makes OAuth clients fetch new access tokens; nobody is signed out.
             </p>
           )}
         </>

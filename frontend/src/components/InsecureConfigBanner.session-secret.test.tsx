@@ -9,6 +9,9 @@ import { InsecureConfigBanner } from './InsecureConfigBanner'
 // `server rotate-secrets` has run with the old value. The notice must say so
 // and link to the steps. Other insecure values (JWT_SECRET) keep their old text.
 
+// JWT_SECRET signs only OAuth2 access tokens (middleware BearerAuth); sessions
+// and the sealed secrets use SESSION_SECRET. So changing it signs nobody out.
+const JWT_SENTENCE = 'Changing JWT_SECRET only makes OAuth clients fetch new access tokens; nobody is signed out.'
 const STEPS = 'https://gohelpdesk.org/docs/getting-started#change-session-secret'
 
 function mockWarnings(insecure: string[]) {
@@ -64,7 +67,8 @@ describe('the insecure SESSION_SECRET notice (#891)', () => {
     const text = bar.textContent ?? ''
     expect(text).toMatch(/SESSION_SECRET and JWT_SECRET are set/)
     expect(text).toContain('server rotate-secrets')
-    expect(text).toContain('Changing JWT_SECRET signs everyone out once.')
+    expect(text).toContain(JWT_SENTENCE)
+    expect(text).not.toContain('signs everyone out')
     expect(within(bar).queryByRole('link', { name: STEPS })).not.toBeNull()
   })
 
@@ -74,7 +78,8 @@ describe('the insecure SESSION_SECRET notice (#891)', () => {
 
     const bar = await openDetails()
     const text = bar.textContent ?? ''
-    expect(text).toContain('Changing it signs everyone out once.')
+    expect(text).toContain(JWT_SENTENCE)
+    expect(text).not.toContain('signs everyone out')
     expect(text).not.toContain('rotate-secrets')
     expect(within(bar).queryByRole('link', { name: STEPS })).toBeNull()
   })
