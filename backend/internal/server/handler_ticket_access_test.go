@@ -517,6 +517,18 @@ func TestTicketSubtree_RefusesStaffOutsideTheirScope(t *testing.T) {
 	res.Body.Close()
 	require.Equal(t, http.StatusNotFound, res.StatusCode, "precondition: out of scope")
 
+	// The history route answers with the body a ticket that does not exist gets.
+	missing := uuid.NewString()
+	refusal := func(id string) string {
+		res := h.do(t, http.MethodGet, "/api/v1/tickets/"+id+"/history", nil)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusNotFound, res.StatusCode)
+		b, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		return strings.ReplaceAll(string(b), id, "ID")
+	}
+	require.Equal(t, refusal(missing), refusal(outOfScope.ID.String()))
+
 	for _, path := range []string{"/replies", "/history", "/audit", "/tags", "/links", "/custom-fields"} {
 		t.Run(path, func(t *testing.T) {
 			res := h.do(t, http.MethodGet, base+path, nil)
