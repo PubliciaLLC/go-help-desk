@@ -534,6 +534,12 @@ func TestPlanSMTPSave(t *testing.T) {
 		{name: "a sender with a comment is refused", cur: cur, in: admin.SMTPSettings{Host: "mail.a.test", Port: 587, From: "help@a.test (x)", Security: admin.SecurityAuto}, wantCode: "invalid_smtp_from"},
 		{name: "unreadable stored password, same host, no key: keep", cur: admin.StoredSMTP{Host: "mail.a.test", Port: 587, From: "help@a.test", PasswordStored: true, PasswordUnreadable: true}, in: in, wantHost: "mail.a.test", wantKeep: true},
 		{name: "empty stored, changed host, no key: nothing to refuse", cur: admin.StoredSMTP{}, in: admin.SMTPSettings{Host: "mail.b.test", Port: 587, From: "help@a.test", Security: admin.SecurityAuto}, wantHost: "mail.b.test", wantKeep: true},
+		// The address is answered before Rule P, so these are not "password" errors.
+		{name: "changed host with port 0: the port, not the password (address first)", cur: cur, in: admin.SMTPSettings{Host: "mail.b.test", Port: 0, From: "help@a.test", Security: admin.SecurityAuto}, wantCode: "invalid_smtp_port"},
+		{name: "changed host with port 65536: the port, not the password", cur: cur, in: admin.SMTPSettings{Host: "mail.b.test", Port: 65536, From: "help@a.test", Security: admin.SecurityAuto}, wantCode: "invalid_smtp_port"},
+		{name: "changed host, bad host: the host, not the password", cur: cur, in: admin.SMTPSettings{Host: "bad host", Port: 587, From: "help@a.test", Security: admin.SecurityAuto}, wantCode: "invalid_smtp_host"},
+		{name: "empty host with a stored password: the host, not the password", cur: cur, in: admin.SMTPSettings{Host: "", Port: 587, From: "help@a.test", Security: admin.SecurityAuto}, wantCode: "invalid_smtp_host"},
+		{name: "a bad port with a valid changed host and a typed password: the port", cur: cur, in: admin.SMTPSettings{Host: "mail.b.test", Port: -1, From: "help@a.test", Security: admin.SecurityAuto}, pw: secp("new"), wantCode: "invalid_smtp_port"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

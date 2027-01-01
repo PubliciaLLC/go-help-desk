@@ -231,17 +231,29 @@ func fieldErr(field, code, msg string) error {
 	return &SMTPFieldError{Field: field, Code: code, Message: msg}
 }
 
+// checkSMTPAddress is the host and port rule. PlanSMTPSave runs it before Rule P,
+// so a bad address is answered under its own field and not under Password.
+func checkSMTPAddress(host string, port int) error {
+	if _, _, err := checkSMTPHost(host); err != nil {
+		return err
+	}
+	if port < 1 || port > 65535 {
+		return fieldErr("port", "invalid_smtp_port", "The port must be between 1 and 65535.")
+	}
+	return nil
+}
+
 // ValidateSMTP checks a configuration before it is saved. hasPassword says
 // whether a password is in effect (typed now, or kept), which the no-encryption
 // rule needs. The first failing field wins, in the order the screen shows them.
 // The configuration's own Password is not read here.
 func ValidateSMTP(c SMTPConfig, hasPassword bool) error {
+	if err := checkSMTPAddress(c.Host, c.Port); err != nil {
+		return err
+	}
 	lit, isLiteral, err := checkSMTPHost(c.Host)
 	if err != nil {
 		return err
-	}
-	if c.Port < 1 || c.Port > 65535 {
-		return fieldErr("port", "invalid_smtp_port", "The port must be between 1 and 65535.")
 	}
 	if _, err := CanonicalSMTPFrom(c.From); err != nil {
 		return err
@@ -595,14 +607,17 @@ type SMTPWrite struct {
 // calls it with the stored state read under its lock, so the decision and the
 // write see the same rows.
 func PlanSMTPSave(cur StoredSMTP, s SMTPSettings, password *SMTPSecret) (SMTPWrite, error) {
+	norm := SMTPSettings{
+		Host: asciiLower(strings.TrimSpace(s.Host)), Port: s.Port, User: s.User,
+		From: strings.TrimSpace(s.From), Security: s.Security,
+	}
+	if err := checkSMTPAddress(norm.Host, norm.Port); err != nil {
+		return SMTPWrite{}, err
+	}
 	if password != nil {
 		if err := ValidateSMTPPassword(password.Reveal()); err != nil {
 			return SMTPWrite{}, err
 		}
-	}
-	norm := SMTPSettings{
-		Host: asciiLower(strings.TrimSpace(s.Host)), Port: s.Port, User: s.User,
-		From: strings.TrimSpace(s.From), Security: s.Security,
 	}
 	from, err := CanonicalSMTPFrom(norm.From)
 	if err != nil {
