@@ -1711,8 +1711,9 @@ type emailStatus struct {
 	// or SMTP_FROM). None: both. Settings: none. Never null.
 	Missing []string `json:"missing"`
 	// SignupWithoutEmail and GuestSubmissionWithoutEmail say a feature that
-	// sends email is on although email is not configured. Refused when
-	// turning it on; reported for installs that already had it on.
+	// sends email is on while email is off (no mail will be sent: the switch is
+	// off, or no complete configuration is set). Refused when turning it on;
+	// reported for installs that already had it on. Follows enabled.
 	SignupWithoutEmail          bool `json:"signup_without_email"`
 	GuestSubmissionWithoutEmail bool `json:"guest_submission_without_email"`
 	// Failing is true while email rows are retrying after an error or gave up
@@ -1913,8 +1914,10 @@ func (s *Server) passkeyStatus(ctx context.Context) passkeyStatus {
 }
 
 // emailStatus reports the one rule (On) and where its configuration came from.
-// A failed read is an error for the whole route: a guessed "off" would tell the
-// importer that importing is safe.
+// A failed read is an error for the whole route, and the handler answers 500.
+// That is not a stop by itself: a 500 is not "enabled:false", and a caller
+// that reads the body must refuse on any non-2xx status, as the importer does,
+// or a guessed off would let it import. The 500 is what keeps a guess out.
 func (s *Server) emailStatus(ctx context.Context) (emailStatus, error) {
 	eff, _, err := s.effectiveEmail(ctx)
 	if err != nil {

@@ -9252,6 +9252,17 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '500':
+          description: >-
+            The outgoing-mail settings could not be read, so the email object cannot be
+            told. The whole route answers 500 and nothing is reported, not even the other
+            warnings. This is not "email is off": enabled is not false here. A client that
+            reads the body must refuse on any non-2xx status (the HESK importer does), or
+            a guessed off would let it import.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/post-upgrade:
     get:
       operationId: getPostUpgrade
@@ -13303,8 +13314,11 @@ paths:
         nowhere else: the request carries no recipient, and a field that looks like one
         (to, recipient, email) is refused with 400 unknown_field. The subject starts with "[Test] ". Sent during the request. At most
         5 per 10 minutes per administrator (429 rate_limited with Retry-After). An invalid
-        draft is 400 invalid_template; email not set up is 503 email_not_configured; a
-        failure of the mail relay is 502 send_failed with the relay's message. The audit
+        draft is 400 invalid_template; email not set up is 503 email_not_configured (the text
+        says "email is not set up"); a failure of the mail relay is 502 send_failed with the
+        relay's message. The test uses the configuration, not the Send email switch: with the
+        switch off it still sends, so it answers as it would with the switch on. A failed read of
+        the outgoing-mail settings is 500 and nothing is sent. The audit
         entry (email_template_test_sent) names the template, never the address. A draft with
         an HTML part is sent as multipart/alternative, text first.
       tags: ['Admin: Email templates']
@@ -13362,8 +13376,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '500':
+          description: The outgoing-mail settings could not be read. Nothing is sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          description: email_not_configured.
+          description: email_not_configured (email is not set up).
           content:
             application/json:
               schema:
@@ -13379,7 +13399,9 @@ paths:
         deliveries are not included. The send steps run again when the mail goes, so staff
         access, copies and guest links are those of that moment; mail to a signed-in
         requester goes to the address it was queued with. With email off it is refused 503
-        email_not_configured and nothing changes. When anything was queued, the audit entry
+        email_not_configured (the text says "email is off") and nothing changes. A failed read
+        of the outgoing-mail settings is 500 and nothing changes either: requeueing while the
+        state is unknown could settle rows as sent. When anything was queued, the audit entry
         failed_email_requeued records the count.
       tags: ['Admin: Email templates']
       x-ghd-handler: handleResendFailedEmail
@@ -13401,8 +13423,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '500':
+          description: The outgoing-mail settings could not be read. Nothing is requeued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
-          description: email_not_configured.
+          description: email_not_configured (email is off). Nothing is requeued.
           content:
             application/json:
               schema:
