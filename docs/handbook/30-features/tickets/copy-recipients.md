@@ -17,6 +17,8 @@ code_sources:
   - backend/internal/domain/ticket/visibility.go
   - backend/internal/domain/ticket/requester_view.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/reply.go
   - backend/internal/domain/ticket/filter.go
   - backend/internal/domain/ticket/create_rules.go
   - backend/internal/domain/audit/audit.go

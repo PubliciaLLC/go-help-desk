@@ -19,6 +19,7 @@ code_sources:
   - backend/internal/domain/attachment/detect.go
   - backend/internal/domain/attachment/hash.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/attachments.go
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/server/handler_attachments.go
   - backend/internal/server/reputation.go

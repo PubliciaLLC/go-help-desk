@@ -16,6 +16,7 @@ code_sources:
   - backend/internal/server/notify/format_jira.go
   - backend/internal/server/notify/testdata/chat_golden/**
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
   - backend/internal/server/credentials_audit.go
   - backend/internal/database/authstore/authstore.go
   - backend/internal/database/migrations/000088_webhook_message_layouts.up.sql

@@ -9,6 +9,9 @@ reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/reply.go
+  - backend/internal/domain/ticket/status.go
+  - backend/internal/domain/ticket/attachments.go
   - backend/internal/server/handler_closed_readonly_test.go
   - backend/internal/server/handler_closed_mcp_test.go
 design_sections:

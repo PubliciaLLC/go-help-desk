@@ -11,6 +11,7 @@ code_sources:
   - backend/internal/domain/auth/session.go
   - backend/internal/server/routes.go
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
   - backend/internal/server/handler_admin_settings.go
 design_sections:
   - Fresh proof for actions that make credentials (C-02)

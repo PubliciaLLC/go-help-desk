@@ -16,6 +16,8 @@ code_sources:
   - backend/internal/server/doors.go
   - backend/internal/domain/ticket/create_rules.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/update.go
   - backend/queries/categories.sql
   - backend/queries/tickets.sql
   - frontend/src/pages/admin/CategoriesPage.tsx

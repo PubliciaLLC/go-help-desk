@@ -9,6 +9,13 @@ reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/reply.go
+  - backend/internal/domain/ticket/status.go
+  - backend/internal/domain/ticket/assignment.go
+  - backend/internal/domain/ticket/links.go
+  - backend/internal/domain/ticket/statuses.go
+  - backend/internal/domain/ticket/update.go
   - backend/internal/domain/ticket/create_rules.go
   - backend/internal/domain/capability/caps.go
   - backend/internal/domain/capability/tools.go

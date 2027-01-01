@@ -18,6 +18,7 @@ code_sources:
   - backend/internal/domain/viewer/viewer.go
   - backend/internal/domain/attachment/**
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/attachments.go
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/requester_view.go
   - backend/internal/domain/admin/settings.go
