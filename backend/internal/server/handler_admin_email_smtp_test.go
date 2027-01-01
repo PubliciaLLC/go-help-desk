@@ -1127,3 +1127,30 @@ func TestPatchSettings_SMTPKeysAreReadonly(t *testing.T) {
 		require.Equal(t, "readonly_setting", settingsErrorCode(t, b), key)
 	}
 }
+
+// TestPutSMTP_CredentialReplacedIsTrueOnlyForAChange: an empty password with
+// nothing saved replaces nothing; clearing a saved password does.
+func TestPutSMTP_CredentialReplacedIsTrueOnlyForAChange(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	save := func(password any) {
+		body := map[string]any{"host": "mail.example.test", "port": 587, "from": "help@example.test", "security": "auto"}
+		if password != nil {
+			body["password"] = password
+		}
+		res := h.doAsAdminSession(t, http.MethodPut, smtpPath, body)
+		require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
+	}
+	save("")
+	changed := actionsOfSMTP(smtpSettingAudit(t, h), "email_smtp_changed")
+	require.Len(t, changed, 1)
+	require.Equal(t, false, changed[0].After["credential_replaced"], "an empty password with nothing saved replaces nothing")
+
+	save("pw-one")
+	save("")
+	changed = actionsOfSMTP(smtpSettingAudit(t, h), "email_smtp_changed")
+	require.Len(t, changed, 3)
+	require.Equal(t, true, changed[0].After["credential_replaced"], "clearing a saved password replaces it")
+	require.Equal(t, true, changed[1].After["credential_replaced"], "setting a password replaces it")
+	require.Equal(t, false, changed[2].After["credential_replaced"])
+}
