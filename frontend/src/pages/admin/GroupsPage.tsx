@@ -345,16 +345,18 @@ export function GroupsPage() {
           <CardContent className="space-y-3">
             <div className="flex flex-col gap-3 sm:flex-row">
               <div className="min-w-0 flex-1 space-y-1">
-                <Label className="text-xs">Name</Label>
+                <Label htmlFor="new-group-name" className="text-xs">Name</Label>
                 <Input
+                  id="new-group-name"
                   placeholder="e.g. Tier 1 Support"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                 />
               </div>
               <div className="min-w-0 flex-1 space-y-1">
-                <Label className="text-xs">Description (optional)</Label>
+                <Label htmlFor="new-group-description" className="text-xs">Description (optional)</Label>
                 <Input
+                  id="new-group-description"
                   placeholder="e.g. First-line help desk staff"
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}

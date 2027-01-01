@@ -19,6 +19,7 @@ export function AllowedDomainsSection({ draft }: { draft: SettingsDraft }) {
           Who may register when self-service sign-up is on, and who may sign in through SAML or OIDC. One domain per line (e.g. <span className="font-mono">company.com</span>). Leave it empty to allow any address (for self-service sign-up, open registration must also be on). Administrators marked exempt on their user page are not limited by this list.
         </div>
         <textarea
+          aria-label="Allowed email domains"
           rows={3}
           className="w-full max-w-xs rounded border border-border-strong bg-background p-2 font-mono text-sm"
           placeholder={'company.com\nexample.org'}
