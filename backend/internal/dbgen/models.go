@@ -66,6 +66,8 @@ type AuditLog struct {
 	Via            sql.NullString        `json:"via"`
 	CredentialKind sql.NullString        `json:"credential_kind"`
 	CredentialID   uuid.NullUUID         `json:"credential_id"`
+	ActorRole      sql.NullString        `json:"actor_role"`
+	NamedRoles     pqtype.NullRawMessage `json:"named_roles"`
 }
 
 type CannedResponse struct {
@@ -464,12 +466,13 @@ type TicketReply struct {
 }
 
 type TicketStatusHistory struct {
-	ID              uuid.UUID     `json:"id"`
-	TicketID        uuid.UUID     `json:"ticket_id"`
-	FromStatusID    uuid.NullUUID `json:"from_status_id"`
-	ToStatusID      uuid.UUID     `json:"to_status_id"`
-	ChangedByUserID uuid.NullUUID `json:"changed_by_user_id"`
-	CreatedAt       time.Time     `json:"created_at"`
+	ID              uuid.UUID      `json:"id"`
+	TicketID        uuid.UUID      `json:"ticket_id"`
+	FromStatusID    uuid.NullUUID  `json:"from_status_id"`
+	ToStatusID      uuid.UUID      `json:"to_status_id"`
+	ChangedByUserID uuid.NullUUID  `json:"changed_by_user_id"`
+	CreatedAt       time.Time      `json:"created_at"`
+	ChangedByRole   sql.NullString `json:"changed_by_role"`
 }
 
 type TicketTag struct {

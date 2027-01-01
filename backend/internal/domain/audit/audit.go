@@ -26,7 +26,24 @@ type Entry struct {
 	Via            string     `json:"via,omitempty"`
 	CredentialKind string     `json:"credential_kind,omitempty"`
 	CredentialID   *uuid.UUID `json:"credential_id,omitempty"`
+
+	// ActorRole is the role ActorID held when the entry was written, stamped by
+	// the database (migration 000098) and never sent by a caller. The one
+	// exception is an administrator changing their own role, whose entries carry
+	// the role they held before the change, set by userstore. "" is no actor, or
+	// an entry written before the stamp existed.
+	//
+	// NamedRoles is the role of each person the diff names under UserIDKeys, at
+	// the write, keyed by user id. Also stamped by the database. Neither field is
+	// part of what a client sees; both are read only by the masked views.
+	ActorRole  string            `json:"-"`
+	NamedRoles map[string]string `json:"-"`
 }
+
+// UserIDKeys are the diff keys whose values are user ids, and so name a person.
+// The database stamps their roles into named_roles (migration 000098, which
+// names the same three keys). A test pins the two lists together.
+var UserIDKeys = []string{"assignee_user_id", "follower_user_id", "reporter_user_id"}
 
 // Store persists audit entries. Create returns the error, and the caller decides
 // what it means: a change whose trail is relied on writes the entry in its own

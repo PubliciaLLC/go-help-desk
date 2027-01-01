@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	migration091Up   = "migrations/000091_audit_actor_role.up.sql"
-	migration091Down = "migrations/000091_audit_actor_role.down.sql"
+	migration091Up   = "migrations/000098_audit_actor_role.up.sql"
+	migration091Down = "migrations/000098_audit_actor_role.down.sql"
 )
 
 // Migration 000091 stamps every audit row with the role its actor and named

@@ -530,7 +530,15 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 	// The role the account already holds changes nothing: the statement says so
 	// (role_changed), and then nothing of the connections is swept either.
 	var changed bool
-	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonRoleChange,
+	// An administrator changing their own role acted as the role they held before
+	// the change. The entries of this change carry that role, set below from the
+	// row the statement returned; every other change leaves the stamp to the
+	// database (owner decision Q3).
+	var selfRole *string
+	if actorID != nil && *actorID == id {
+		selfRole = new(string)
+	}
+	return s.lifecycleWriteAs(ctx, id, actorID, selfRole, user.ConnReasonRoleChange,
 		func(q *dbgen.Queries) (int64, int64, error) {
 			row, err := q.SetUserRoleUnlessLastAdmin(ctx, dbgen.SetUserRoleUnlessLastAdminParams{
 				ID: id, Role: role, KeepScopes: keepScopes, CanSignIn: idArray(canSignIn),
@@ -538,13 +546,16 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 			if err != nil {
 				return 0, 0, err
 			}
+			if selfRole != nil {
+				*selfRole = row.RoleBefore
+			}
 			changed = row.RoleChanged
 			if changed {
 				// Written after the statement, in its transaction. It takes no lock
 				// of its own: the role before and the copy-row count are read by the
 				// statement itself, from the snapshot it began with (see
 				// queries/users.sql), so the lock order is the one it always was.
-				if err := s.writeRoleChanged(ctx, q, id, actorID, row.RoleBefore, role, row.GrantedRows, row.ExemptBefore); err != nil {
+				if err := s.writeRoleChanged(ctx, q, id, actorID, stampedAs(selfRole), row.RoleBefore, role, row.GrantedRows, row.ExemptBefore); err != nil {
 					return 0, 0, err
 				}
 			}
@@ -561,6 +572,15 @@ func (s *Store) SetRoleUnlessLastAdmin(ctx context.Context, id uuid.UUID, role s
 			}
 			return q.DeleteUserConnections(ctx, id)
 		})
+}
+
+// stampedAs is the actor role an entry is written with: the value of role, or ""
+// (left to the database) when role is nil.
+func stampedAs(role *string) string {
+	if role == nil {
+		return ""
+	}
+	return *role
 }
 
 // idArray is ids, never NULL: `x <> ALL(NULL)` is NULL, and the guarded
@@ -605,7 +625,7 @@ func (s *Store) SetDomainExemption(ctx context.Context, id uuid.UUID, exempt boo
 // their tier with it (T4). Counts only: no address is written. A crossing of the
 // staff line moves every such row (their base tier is never reply_notes); a
 // move between staff and administrator moves none.
-func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.UUID, actorID *uuid.UUID, before, after string, granted int64, exemptBefore bool) error {
+func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.UUID, actorID *uuid.UUID, actorRole string, before, after string, granted int64, exemptBefore bool) error {
 	var widened, narrowed int64
 	switch fromStaffLine, toStaffLine := staffLine(before), staffLine(after); {
 	case !fromStaffLine && toStaffLine:
@@ -622,7 +642,7 @@ func (s *Store) writeRoleChanged(ctx context.Context, q *dbgen.Queries, id uuid.
 		afterKeys["domain_exempt"] = false
 	}
 	if err := auditstore.New(q).Create(ctx, audit.Entry{
-		ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
+		ID: uuid.New(), ActorID: actorID, ActorRole: actorRole, EntityType: "user", EntityID: id,
 		Action: "user.role_changed",
 		Before: beforeKeys,
 		After:  afterKeys,
@@ -659,6 +679,16 @@ func (s *Store) sweepConnections(ctx context.Context, id uuid.UUID) func(q *dbge
 func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string,
 	first func(q *dbgen.Queries) (keys, connections int64, err error),
 	sweepKeys, sweepConnections func(q *dbgen.Queries) (int64, error)) (bool, int64, error) {
+	return s.lifecycleWriteAs(ctx, id, actorID, nil, reason, first, sweepKeys, sweepConnections)
+}
+
+// lifecycleWriteAs is lifecycleWrite with the actor's role for its entries. A
+// non-nil actorRole is read when the entries are written, after first has run,
+// so first may set it (the self role change does). The nil value, and "", leave
+// the stamp to the database.
+func (s *Store) lifecycleWriteAs(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, actorRole *string, reason string,
+	first func(q *dbgen.Queries) (keys, connections int64, err error),
+	sweepKeys, sweepConnections func(q *dbgen.Queries) (int64, error)) (bool, int64, error) {
 	var revoked int64
 	err := dbretry.Do(ctx, s.retryPause, func() error {
 		revoked = 0
@@ -681,7 +711,7 @@ func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.
 			conns += m
 			if keys > 0 {
 				if err := auditstore.New(q).Create(ctx, audit.Entry{
-					ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id,
+					ID: uuid.New(), ActorID: actorID, ActorRole: stampedAs(actorRole), EntityType: "user", EntityID: id,
 					Action: "api_keys_revoked",
 					After:  map[string]any{"keys_revoked": keys, "key_revocation_reason": reason},
 				}); err != nil {
@@ -689,7 +719,9 @@ func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.
 				}
 			}
 			if conns > 0 {
-				if err := auditstore.New(q).Create(ctx, connection.UserRevokedEntry(time.Now(), actorID, id, conns, reason)); err != nil {
+				e := connection.UserRevokedEntry(time.Now(), actorID, id, conns, reason)
+				e.ActorRole = stampedAs(actorRole)
+				if err := auditstore.New(q).Create(ctx, e); err != nil {
 					return fmt.Errorf("writing the connection revocation entry: %w", err)
 				}
 			}

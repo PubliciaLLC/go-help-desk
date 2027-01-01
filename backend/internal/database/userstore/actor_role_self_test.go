@@ -39,7 +39,7 @@ func TestSetRole_SelfDemotionStampsTheRoleBefore(t *testing.T) {
 	other := f.person(user.RoleAdmin)
 	f.key(f.admin, "groups:read")
 
-	applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, f.admin.ID, "user", nil, &f.admin.ID)
+	applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, f.admin.ID, "user", nil, []uuid.UUID{other.ID}, &f.admin.ID)
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -64,7 +64,7 @@ func TestSetRole_SelfDemotionStampsTheRoleBefore(t *testing.T) {
 	// Control: another administrator changing a person's role is stamped with
 	// the changer's role by the trigger, as every other entry is.
 	target := f.person(user.RoleStaff)
-	applied, _, err = f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, &other.ID)
+	applied, _, err = f.store.SetRoleUnlessLastAdmin(f.ctx, target.ID, "user", nil, []uuid.UUID{f.admin.ID, other.ID}, &other.ID)
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.Equal(t, []sql.NullString{{String: "admin", Valid: true}}, stampOfEntries(t, f, target.ID, "user.role_changed"))

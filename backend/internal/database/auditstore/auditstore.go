@@ -52,6 +52,7 @@ func (s *Store) Create(ctx context.Context, e audit.Entry) error {
 	via, kind, cid := provenanceColumns(p)
 	return s.q.CreateAuditEntry(ctx, dbgen.CreateAuditEntryParams{
 		ID:             e.ID,
+		ActorRole:      sql.NullString{String: e.ActorRole, Valid: e.ActorRole != ""},
 		ActorID:        database.NullUUID(e.ActorID),
 		EntityType:     e.EntityType,
 		EntityID:       e.EntityID,
@@ -102,6 +103,8 @@ func entryOf(r dbgen.AuditLog) audit.Entry {
 		Via:            r.Via.String,
 		CredentialKind: r.CredentialKind.String,
 		CredentialID:   database.UUIDPtr(r.CredentialID),
+		ActorRole:      r.ActorRole.String,
+		NamedRoles:     namedRolesOf(r.NamedRoles),
 	}
 }
 
@@ -343,6 +346,18 @@ func marshalMap(m map[string]any) (pqtype.NullRawMessage, error) {
 		return pqtype.NullRawMessage{}, err
 	}
 	return pqtype.NullRawMessage{RawMessage: b, Valid: true}, nil
+}
+
+// namedRolesOf is the named_roles stamp as a map, nil when the row has none. The
+// trigger writes it, so it is always well-formed JSON; a decode failure reads as
+// none.
+func namedRolesOf(n pqtype.NullRawMessage) map[string]string {
+	if !n.Valid {
+		return nil
+	}
+	var m map[string]string
+	_ = json.Unmarshal(n.RawMessage, &m)
+	return m
 }
 
 func unmarshalMap(n pqtype.NullRawMessage) map[string]any {
