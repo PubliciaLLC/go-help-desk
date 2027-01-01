@@ -170,7 +170,7 @@ func TestAdminClearsDomainExemption_Guards(t *testing.T) {
 	ssoAdmin := func(t *testing.T, h *harness, email string) user.User {
 		t.Helper()
 		u, err := h.userSvc.Create(context.Background(), user.CreateUserInput{
-			Email: email, DisplayName: "SSO Admin", Role: user.RoleAdmin, SAMLSubject: "sub-" + email,
+			Email: email, DisplayName: "SSO Admin", Role: user.RoleAdmin, SAMLSubject: "sub-" + email, SAMLProvider: testIDP,
 		})
 		require.NoError(t, err)
 		setExempt(t, h, u.ID, true)

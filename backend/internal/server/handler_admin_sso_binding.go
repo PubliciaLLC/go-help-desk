@@ -1,12 +1,16 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -21,7 +25,9 @@ import (
 //
 // Session only (a key that could clear a binding could hand an account to
 // whoever signs in next) and it asks for a fresh proof, like every route that
-// changes how someone signs in. Audited by the service as sso_binding_cleared.
+// changes how someone signs in. A link at a provider that is not in use asks
+// more: the local proof that clearing all of that provider's links asks
+// (authmw.LocalProofOrRefuse). Audited by the service as sso_binding_cleared.
 // 204 whether or not a subject was there; 404 for an account that does not exist
 // or is deleted; 400 for an administrator whose only way in is the binding.
 func (s *Server) handleAdminClearSSOBinding(w http.ResponseWriter, r *http.Request) {
@@ -35,11 +41,42 @@ func (s *Server) handleAdminClearSSOBinding(w http.ResponseWriter, r *http.Reque
 		Error(w, http.StatusUnauthorized, "unauthorized", "sign in first")
 		return
 	}
+	target, err := s.users.GetByIDAdmin(r.Context(), id)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	elsewhere, err := s.linkedElsewhere(r.Context(), target)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if elsewhere && !authmw.LocalProofOrRefuse(w, r, time.Now) {
+		return
+	}
 	if _, err := s.users.ClearSSOBinding(r.Context(), id, &actor.UserID); err != nil {
 		handleError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// linkedElsewhere reports whether u holds a link at a provider that is not in
+// use. "In use" is what clearSSOLinks refuses to clear: the loaded SAML
+// provider, and OIDC's saved issuer or loaded one. With SAML not loaded no SAML
+// link counts as in use.
+func (s *Server) linkedElsewhere(ctx context.Context, u user.User) (bool, error) {
+	if u.SAMLSubject != "" && u.SAMLProvider != s.samlProviderNow() {
+		return true, nil
+	}
+	if u.OIDCSubject == "" {
+		return false, nil
+	}
+	cfg, err := s.adminSvc.OIDCSettings(ctx)
+	if err != nil {
+		return false, err
+	}
+	return u.OIDCProvider != cfg.IssuerURL && u.OIDCProvider != s.oidcProviderNow(), nil
 }
 
 // DELETE /api/v1/admin/saml/links?provider=<entity ID>
@@ -59,7 +96,7 @@ func (s *Server) handleClearSAMLLinks(w http.ResponseWriter, r *http.Request) {
 	// Held to the end: no save may bring the provider back meanwhile.
 	s.samlReloadMu.Lock()
 	defer s.samlReloadMu.Unlock()
-	c, err := s.storedSAMLSettings(r.Context())
+	c, err := s.readSAMLSettings(r.Context()) // not "no SAML saved" on a failed read
 	if err != nil {
 		handleError(w, err)
 		return
@@ -93,7 +130,12 @@ func (s *Server) handleClearOIDCLinks(w http.ResponseWriter, r *http.Request) {
 }
 
 func linksProviderNamed(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.Query().Get("provider") == "" {
+	provider := r.URL.Query().Get("provider")
+	if !database.StorableText(provider) {
+		Error(w, http.StatusBadRequest, "bad_request", "provider must be valid UTF-8 with no NUL character")
+		return false
+	}
+	if provider == "" {
 		Error(w, http.StatusBadRequest, "bad_request", "provider is required: the identity provider whose links to clear")
 		return false
 	}

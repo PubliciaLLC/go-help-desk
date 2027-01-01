@@ -302,6 +302,21 @@ func (s *Store) ClearSSOLinks(ctx context.Context, protocol, provider string, ac
 	return out, nil
 }
 
+// ListSSOLinksNotKept: see the ListSAMLLinksNotKept query.
+func (s *Store) ListSSOLinksNotKept(ctx context.Context, protocol, from, to string) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	var err error
+	if protocol == "oidc" {
+		ids, err = s.q.ListOIDCLinksNotKept(ctx, dbgen.ListOIDCLinksNotKeptParams{OldProvider: from, NewProvider: to})
+	} else {
+		ids, err = s.q.ListSAMLLinksNotKept(ctx, dbgen.ListSAMLLinksNotKeptParams{OldProvider: from, NewProvider: to})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listing the links a rename leaves: %w", err)
+	}
+	return ids, nil
+}
+
 func (s *Store) ListSSOLinks(ctx context.Context) ([]user.SSOLinks, error) {
 	rows, err := s.q.ListSSOLinks(ctx)
 	if err != nil {

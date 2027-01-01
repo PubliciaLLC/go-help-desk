@@ -20,6 +20,7 @@ func TestMigration093_OneSAMLSubjectPerLiveAccount(t *testing.T) {
 	tx, err := db.SQL.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
+	execMigrationFile(t, ctx, tx, down096, nil) // its rows predate the provider
 	execMigrationFile(t, ctx, tx, "migrations/000093_saml_subject_unique.down.sql", nil)
 
 	seed := func(role, subject string, age int, deleted bool) uuid.UUID {

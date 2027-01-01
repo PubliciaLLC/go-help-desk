@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/stretchr/testify/require"
 )
@@ -60,6 +61,32 @@ func TestSSOLink_BelongsToItsProvider(t *testing.T) {
 				_, err := signIn(svcWith(u), "https://new.test", "linked@example.com")
 				require.ErrorIs(t, err, user.ErrAccountLinkRefused)
 			})
+		})
+	}
+}
+
+// keep_links_from moves a link only when its subject is free at the new name.
+// One that stays behind is not a way in afterwards.
+func TestStrandedAdmins_ALinkThatStaysIsNoWayIn(t *testing.T) {
+	for _, proto := range []string{"saml", "oidc"} {
+		t.Run(proto, func(t *testing.T) {
+			u := seedUser("sole@example.com", "Sole", user.RoleAdmin)
+			u.PasswordHash = ""
+			p := user.SSOProviders{OIDC: "https://new.test", OIDCKept: "https://old.test"}
+			if proto == "saml" {
+				u.SAMLProvider, u.SAMLSubject = "https://old.test", "subject"
+				p = user.SSOProviders{SAML: "https://new.test", SAMLKept: "https://old.test"}
+			} else {
+				u.OIDCProvider, u.OIDCSubject = "https://old.test", "subject"
+			}
+			require.Empty(t, user.StrandedAdmins([]user.User{u}, p, nil), "its link moves with the save")
+
+			if proto == "saml" {
+				p.SAMLStays = []uuid.UUID{u.ID}
+			} else {
+				p.OIDCStays = []uuid.UUID{u.ID}
+			}
+			require.Len(t, user.StrandedAdmins([]user.User{u}, p, nil), 1)
 		})
 	}
 }

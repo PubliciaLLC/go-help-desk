@@ -55,7 +55,7 @@ func newRelinkEnv(t *testing.T) (*relinkEnv, func()) {
 
 func setSAMLSubject(t *testing.T, h *harness, id uuid.UUID, subject string) {
 	t.Helper()
-	_, err := h.tx.ExecContext(context.Background(), `UPDATE users SET saml_provider = $3, saml_subject = $2 WHERE id = $1`, id, subject, h.srv.SSOProvidersForTest().SAML)
+	_, err := h.tx.ExecContext(context.Background(), `UPDATE users SET saml_provider = $3, saml_subject = $2 WHERE id = $1`, id, subject, orTestIDP(h.srv.SSOProvidersForTest().SAML))
 	require.NoError(t, err)
 }
 

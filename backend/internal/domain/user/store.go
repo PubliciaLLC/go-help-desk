@@ -192,6 +192,9 @@ type Store interface {
 	// administrators with no password, which it returns, and writes the audit
 	// entries in the same transaction.
 	ClearSSOLinks(ctx context.Context, protocol, provider string, actorID *uuid.UUID) (ClearedLinks, error)
+	// ListSSOLinksNotKept is whose link of protocol at from would stay there if
+	// from were renamed to, because to already has the subject.
+	ListSSOLinksNotKept(ctx context.Context, protocol, from, to string) ([]uuid.UUID, error)
 	// ListSSOLinks counts the linked people by protocol and provider.
 	ListSSOLinks(ctx context.Context) ([]SSOLinks, error)
 	// Update, SoftDelete and Disable below do NOT delete the account's API keys

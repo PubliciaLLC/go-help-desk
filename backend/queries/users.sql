@@ -1129,10 +1129,16 @@ RETURNING (old.saml_subject <> '')::boolean AS had_saml, (old.oidc_subject <> ''
 
 -- name: NameSAMLProvider :execrows
 -- Gives the links made under a metadata source (migration 000095) the entity ID
--- that source turned out to hold. Run whenever SAML loads; it matches nothing
--- after the first time.
-UPDATE users SET saml_provider = sqlc.arg('entity_id')
-WHERE saml_subject <> '' AND saml_provider = sqlc.arg('source');
+-- that source turned out to hold. Run whenever SAML loads; it finds nothing to
+-- change after the first time, except a live link whose subject another live
+-- account already holds at the entity ID. That one keeps the source's name, so
+-- it is listed with the other links and can be cleared.
+UPDATE users u SET saml_provider = sqlc.arg('entity_id')
+WHERE u.saml_subject <> '' AND u.saml_provider = sqlc.arg('source')
+  AND (u.deleted_at IS NOT NULL
+       OR NOT EXISTS (SELECT 1 FROM users o
+                      WHERE o.saml_provider = sqlc.arg('entity_id') AND o.saml_subject = u.saml_subject
+                        AND o.deleted_at IS NULL));
 
 -- name: ClearSAMLLinks :many
 -- An administrator unlinks everybody linked at a provider that is no longer used.
@@ -1190,6 +1196,21 @@ UPDATE users u SET oidc_provider = sqlc.arg('new_provider')
 WHERE u.oidc_subject <> '' AND u.oidc_provider = sqlc.arg('old_provider')
   AND NOT EXISTS (SELECT 1 FROM users o
                   WHERE o.oidc_provider = sqlc.arg('new_provider') AND o.oidc_subject = u.oidc_subject);
+
+-- name: ListSAMLLinksNotKept :many
+-- Whose link KeepSAMLLinks would leave at the old name. The condition is its
+-- NOT EXISTS turned round; change the two together.
+SELECT u.id FROM users u
+WHERE u.saml_subject <> '' AND u.saml_provider = sqlc.arg('old_provider')
+  AND EXISTS (SELECT 1 FROM users o
+              WHERE o.saml_provider = sqlc.arg('new_provider') AND o.saml_subject = u.saml_subject);
+
+-- name: ListOIDCLinksNotKept :many
+-- ListSAMLLinksNotKept for KeepOIDCLinks.
+SELECT u.id FROM users u
+WHERE u.oidc_subject <> '' AND u.oidc_provider = sqlc.arg('old_provider')
+  AND EXISTS (SELECT 1 FROM users o
+              WHERE o.oidc_provider = sqlc.arg('new_provider') AND o.oidc_subject = u.oidc_subject);
 
 -- name: ReleaseDeletedUserEmail :many
 -- Frees an address held by a deleted account, so a new account can have it:

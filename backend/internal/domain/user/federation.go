@@ -454,6 +454,11 @@ type SSOLinks struct {
 	Accounts int    `json:"accounts"`
 }
 
+// ListSSOLinksNotKept: see Store.
+func (s *Service) ListSSOLinksNotKept(ctx context.Context, protocol, from, to string) ([]uuid.UUID, error) {
+	return s.store.ListSSOLinksNotKept(ctx, protocol, from, to)
+}
+
 // ListSSOLinks counts the linked people by protocol and provider.
 func (s *Service) ListSSOLinks(ctx context.Context) ([]SSOLinks, error) {
 	return s.store.ListSSOLinks(ctx)

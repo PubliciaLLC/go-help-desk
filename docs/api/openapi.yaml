@@ -12760,7 +12760,11 @@ paths:
         put it back. Asks for a fresh proof of identity (x-ghd-step-up: always): a session
         whose last proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed. POST /me/reauth, or signing in
-        again, gives it a new one.
+        again, gives it a new one. When a link to be cleared is at an identity provider
+        that is not in use, it also asks what DELETE /admin/saml/links asks: a password,
+        passkey or authenticator code given on this server in the last two minutes,
+        never a single sign-on; that 403 reauth_required carries the response header
+        X-Reauth-Proof: local.
       tags: ['Admin: Users']
       x-ghd-handler: handleAdminClearSSOBinding
       security:
@@ -12782,6 +12786,14 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
+          headers:
+            X-Reauth-Proof:
+              description: >-
+                "local" when only a password, passkey or authenticator code given here
+                will do (a link at a provider that is not in use).
+              schema:
+                type: string
+                enum: [local]
           description: >-
             The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed). A machine credential is refused before

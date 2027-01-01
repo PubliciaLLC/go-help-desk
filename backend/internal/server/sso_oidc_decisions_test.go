@@ -648,7 +648,7 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 	ctx := context.Background()
 
 	bound, err := h.userSvc.Create(ctx, user.CreateUserInput{
-		Email: "bound@test.local", DisplayName: "Bound", Role: user.RoleStaff, OIDCSubject: "the-oidc-subject",
+		Email: "bound@test.local", DisplayName: "Bound", Role: user.RoleStaff, OIDCSubject: "the-oidc-subject", OIDCProvider: testIDP,
 	})
 	require.NoError(t, err)
 	path := ssoBindingURL(bound.ID)
@@ -721,7 +721,7 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 
 	t.Run("both providers' bindings go, and the entry says so", func(t *testing.T) {
 		both, err := h.userSvc.Create(ctx, user.CreateUserInput{
-			Email: "both@test.local", DisplayName: "Both", Role: user.RoleUser, SAMLSubject: "saml-b", OIDCSubject: "oidc-b",
+			Email: "both@test.local", DisplayName: "Both", Role: user.RoleUser, SAMLSubject: "saml-b", OIDCSubject: "oidc-b", SAMLProvider: testIDP, OIDCProvider: testIDP,
 		})
 		require.NoError(t, err)
 		res, body := adminSession(t, h).send(t, http.MethodDelete, ssoBindingURL(both.ID), nil)
@@ -737,7 +737,7 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 
 	t.Run("an administrator whose only way in is the binding is refused", func(t *testing.T) {
 		only, err := h.userSvc.Create(ctx, user.CreateUserInput{
-			Email: "sso-only-admin@test.local", DisplayName: "SSO Only", Role: user.RoleAdmin, OIDCSubject: "oidc-only-admin",
+			Email: "sso-only-admin@test.local", DisplayName: "SSO Only", Role: user.RoleAdmin, OIDCSubject: "oidc-only-admin", OIDCProvider: testIDP,
 		})
 		require.NoError(t, err)
 		res, body := adminSession(t, h).send(t, http.MethodDelete, ssoBindingURL(only.ID), nil)
@@ -749,7 +749,7 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 
 	t.Run("an administrator with a password can have the binding cleared", func(t *testing.T) {
 		withPw, err := h.userSvc.Create(ctx, user.CreateUserInput{
-			Email: "pw-admin@test.local", DisplayName: "PW Admin", Role: user.RoleAdmin, Password: "password", OIDCSubject: "oidc-pw-admin",
+			Email: "pw-admin@test.local", DisplayName: "PW Admin", Role: user.RoleAdmin, Password: "password", OIDCSubject: "oidc-pw-admin", OIDCProvider: testIDP,
 		})
 		require.NoError(t, err)
 		res, body := adminSession(t, h).send(t, http.MethodDelete, ssoBindingURL(withPw.ID), nil)

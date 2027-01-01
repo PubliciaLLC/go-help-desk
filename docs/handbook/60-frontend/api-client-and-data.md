@@ -43,6 +43,7 @@ Out: the server routes the modules call ([[route-map]], [[api-conventions]], [[e
 
 - **Rotating call**: a request whose answer replaces the session cookie (a password change, a second-factor check, a passkey step, an enrolment step). The comment in `client.ts` says the server deletes the old session row before it answers such a call, so a request already on its way with the old cookie can get `401`. This note does not trace the server side; see [[sessions-and-jwt]].
 - **Proof call**: a request that is the proof itself (`/me/reauth`, the second-factor verify, the passkey finish). It never opens the re-authentication dialog, because it would wait on itself.
+- A refusal that only a password, passkey or authenticator code will answer is marked by the server with `X-Reauth-Proof: local`; the client asks for such a proof then, as it does for a call flagged `_localProof`.
 - **Step-up**: the server refuses a sensitive change with `403 reauth_required` until the person proves who they are again. See [[glossary#Fresh proof]].
 - **Rotation counter**: two module variables in `client.ts`. `rotations` counts the rotating calls that have settled; `inFlight` counts those still on their way. Each request records `rotations` on its own config (`_proofsAtSend`) when it is sent.
 - **Proof counter**: a third module variable, `proofs`, which counts the "Confirm it's you" dialogs answered with a proof in this tab. It rises once per answered dialog; the rotating calls that make the proof raise `rotations` separately.

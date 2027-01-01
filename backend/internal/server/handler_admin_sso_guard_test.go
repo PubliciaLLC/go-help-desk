@@ -648,7 +648,7 @@ func TestSaveOIDCConfig_RefusesAConfigThatOnlyLooksComplete(t *testing.T) {
 		Email:       "field-complete-oidc-admin@test.local",
 		DisplayName: "OIDC Admin",
 		Role:        user.RoleAdmin,
-		OIDCSubject: "field-complete-oidc-admin-sub",
+		OIDCSubject: "field-complete-oidc-admin-sub", OIDCProvider: testIDP,
 	})
 	require.NoError(t, err)
 

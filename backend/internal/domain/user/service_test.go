@@ -1143,6 +1143,10 @@ func TestService_GetByIDs(t *testing.T) {
 
 func (f *fakeUserStore) NameSAMLProvider(context.Context, string, string) error { return nil }
 
+func (f *fakeUserStore) ListSSOLinksNotKept(context.Context, string, string, string) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
 func (f *fakeUserStore) ClearSSOLinks(context.Context, string, string, *uuid.UUID) (user.ClearedLinks, error) {
 	return user.ClearedLinks{}, nil
 }

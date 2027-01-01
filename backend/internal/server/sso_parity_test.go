@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -127,10 +128,10 @@ var ssoDrivers = []ssoDriver{
 			return samlParityIdP{h: h, idp: samlIdPFor(t, h)}
 		},
 		bindOwn: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
-			in.SAMLProvider, in.SAMLSubject = p.SAML, s
+			in.SAMLProvider, in.SAMLSubject = orTestIDP(p.SAML), s
 		},
 		bindOther: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
-			in.OIDCProvider, in.OIDCSubject = p.OIDC, s
+			in.OIDCProvider, in.OIDCSubject = orTestIDP(p.OIDC), s
 		},
 		own:            func(u user.User) string { return u.SAMLSubject },
 		other:          func(u user.User) string { return u.OIDCSubject },
@@ -144,10 +145,10 @@ var ssoDrivers = []ssoDriver{
 			return oidcParityIdP{oh: newOIDCHarnessOn(t, h)}
 		},
 		bindOwn: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
-			in.OIDCProvider, in.OIDCSubject = p.OIDC, s
+			in.OIDCProvider, in.OIDCSubject = orTestIDP(p.OIDC), s
 		},
 		bindOther: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
-			in.SAMLProvider, in.SAMLSubject = p.SAML, s
+			in.SAMLProvider, in.SAMLSubject = orTestIDP(p.SAML), s
 		},
 		own:            func(u user.User) string { return u.OIDCSubject },
 		other:          func(u user.User) string { return u.SAMLSubject },
@@ -157,6 +158,10 @@ var ssoDrivers = []ssoDriver{
 		logsRefusals:   true,
 	},
 }
+
+// orTestIDP is the loaded provider's name, or testIDP for a protocol that is not
+// loaded: a link always names a provider.
+func orTestIDP(provider string) string { return cmp.Or(provider, testIDP) }
 
 type oidcParityIdP struct{ oh *oidcHarness }
 

@@ -183,7 +183,8 @@ func TestAdminUsers_AuthTypeFollowsTheSubjectsPresent(t *testing.T) {
 			require.NoError(t, err)
 			_, err = h.tx.ExecContext(ctx,
 				`UPDATE users SET password_hash = CASE WHEN $2 THEN password_hash ELSE '' END,
-				                  saml_subject = $3, oidc_subject = $4 WHERE id = $1`,
+				                  saml_subject = $3, oidc_subject = $4,
+				                  saml_provider = 'https://idp.test', oidc_provider = 'https://idp.test' WHERE id = $1`,
 				u.ID, tc.password, tc.saml, tc.oidc)
 			require.NoError(t, err)
 

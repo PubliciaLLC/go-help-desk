@@ -36,11 +36,15 @@ var ErrExemptNeedsAdmin = fmt.Errorf("%w: only an administrator can be exempt fr
 type SSOProviders struct {
 	SAML, OIDC         string
 	SAMLKept, OIDCKept string
+	// SAMLStays and OIDCStays are the accounts whose link at the kept name will
+	// not move, because the new name already has their subject.
+	SAMLStays, OIDCStays []uuid.UUID
 }
 
-// usable is whether a link (subject at provider) signs in through now.
-func usable(subject, provider, now, kept string) bool {
-	return subject != "" && now != "" && (provider == now || (kept != "" && provider == kept))
+// usable is whether a link (subject at provider) signs in through now. moves is
+// false for a link that a rename leaves at the kept name.
+func usable(subject, provider, now, kept string, moves bool) bool {
+	return subject != "" && now != "" && (provider == now || (kept != "" && provider == kept && moves))
 }
 
 // StrandedAdmins reports which of the given active administrators would have
@@ -78,8 +82,8 @@ func StrandedAdmins(admins []User, p SSOProviders, domains []string) []User {
 	for _, u := range admins {
 		hasPassword := u.PasswordHash != ""
 		admitted := AdmitsDomain(u, u.Email, domains)
-		hasSAML := usable(u.SAMLSubject, u.SAMLProvider, p.SAML, p.SAMLKept) && admitted
-		hasOIDC := usable(u.OIDCSubject, u.OIDCProvider, p.OIDC, p.OIDCKept) && admitted
+		hasSAML := usable(u.SAMLSubject, u.SAMLProvider, p.SAML, p.SAMLKept, !slices.Contains(p.SAMLStays, u.ID)) && admitted
+		hasOIDC := usable(u.OIDCSubject, u.OIDCProvider, p.OIDC, p.OIDCKept, !slices.Contains(p.OIDCStays, u.ID)) && admitted
 		if !hasPassword && !hasSAML && !hasOIDC {
 			stranded = append(stranded, u)
 		}
