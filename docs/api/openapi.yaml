@@ -2689,7 +2689,7 @@ paths:
                     type: string
                     enum: [ok]
         '503':
-          description: Stored secrets wait for `server rotate-secrets`. Every other route answers the maintenance page, or 503 `maintenance` under /api/ and /mcp, with a Retry-After of 30 seconds.
+          description: Stored secrets wait for `server rotate-secrets`. Every other route answers the maintenance page, or 503 `maintenance` under /api/ and /mcp, with a Retry-After of 30 seconds. Under /oauth/ and /.well-known/ the answer is 503 `temporarily_unavailable`.
           content:
             application/json:
               schema:

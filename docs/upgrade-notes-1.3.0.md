@@ -705,6 +705,8 @@ These affect scripts and integrations that call the API. Eight can make a reques
 
   Do not copy the value by eye from `docker/.env` or the env file, and do not trust the raw line in them. The text there may differ from the value the process holds: a quoted value keeps its quotes, and Compose and the shell interpolate `$` in some places but not others. The file from the running process is the value. Check that `~/ghd-old-secret.txt` is non-empty and at least 32 bytes before you continue. Keep it until the rotation is confirmed, then delete it with `rm -f ~/ghd-old-secret.txt`; it is the key to the stored secrets, so do not leave it in a shared or backed-up place.
 
+  **Before you change `SESSION_SECRET`: do it outside working hours, and ask everyone to save their work first.** A tab that is open when the server starts waiting shows the maintenance screen at once, so text typed into a ticket reply or a note that has not been sent is lost. Pages that hold a one-time token (the guest ticket, verify email, reset password) keep their page, but a reload of the page loses the token as before.
+
   Procedure, with Docker Compose (the app service of `docker/docker-compose.yml`):
 
   ```sh

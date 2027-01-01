@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { healthState, maintenance } from '@/lib/maintenance'
+import { healthState, holdsToken, maintenance } from '@/lib/maintenance'
 
 // What the router shows when a page's guard, its code or its render failed. A
 // reload, not a retry in place: after an upgrade the page's own file can be gone
@@ -10,6 +10,7 @@ export function RouteError() {
   // #873: a page that failed to load during maintenance (its lazy chunk answered
   // the maintenance page) shows the maintenance state, not this error.
   useEffect(() => {
+    if (holdsToken()) return
     void healthState().then((state) => { if (state === 'maintenance') maintenance.enter() })
   }, [])
   return (

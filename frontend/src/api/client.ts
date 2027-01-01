@@ -149,9 +149,9 @@ api.interceptors.response.use(
     const wasRotation = config?._rotates === true
     settleRotation(config)
 
-    // The server is waiting for a secrets rotation (#873): every open tab shows
-    // the maintenance screen and never sends the person to sign in, which the
-    // server would refuse the same way.
+    // The server is waiting for a secrets rotation (#873): an open tab shows
+    // the maintenance screen, except a page that holds a one-time token (holdsToken),
+    // and never sends the person to sign in, which the server would refuse the same way.
     if (err.response?.status === 503 && extractErrorCode(err) === 'maintenance') {
       maintenance.enter()
       return Promise.reject(err)

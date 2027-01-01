@@ -5,7 +5,7 @@ import { router } from './router'
 import { ThemeController } from './components/theme/ThemeController'
 import { ReauthDialog } from './components/ReauthDialog'
 import { MaintenanceScreen } from './components/MaintenanceScreen'
-import { maintenance } from './lib/maintenance'
+import { holdsToken, maintenance } from './lib/maintenance'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -18,7 +18,8 @@ const queryClient = new QueryClient({
 
 export default function App() {
   // #873: while the server waits for a secrets rotation, nothing else is shown.
-  const inMaintenance = useSyncExternalStore(maintenance.subscribe, maintenance.isActive)
+  // A page that holds a one-time token in memory keeps it (lib/maintenance.ts).
+  const inMaintenance = useSyncExternalStore(maintenance.subscribe, maintenance.isActive) && !holdsToken()
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeController />

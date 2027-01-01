@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { healthState } from '@/lib/maintenance'
 
 // "Maintenance in progress" (#873): what an open tab shows while the server
@@ -34,9 +35,12 @@ export function MaintenanceScreen() {
         return
       }
       // Still down: the next check is twice as far off, up to the longest wait.
-      // The first answer is announced; later ones are not, to spare screen readers.
+      // Only a server that says maintenance is announced, and only the first time,
+      // to spare screen readers; an unreachable server is not "still in maintenance".
       delay = Math.min(delay * 2, LONGEST_WAIT_MS)
-      setNote((n) => n || `Still in maintenance. Checking again in ${delay / 1000} seconds.`)
+      if (state === 'maintenance') {
+        setNote((n) => n || `Still in maintenance. Checking again in ${delay / 1000} seconds.`)
+      }
       timer = setTimeout(check, delay)
     }
 
@@ -58,6 +62,7 @@ export function MaintenanceScreen() {
           This page reloads by itself when the help desk is ready. You may need to sign in again.
         </p>
         <p role="status" aria-live="polite" className="sr-only">{note}</p>
+        <Button onClick={() => window.location.reload()}>Check again</Button>
       </main>
     </div>
   )

@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MaintenanceScreen } from './MaintenanceScreen'
 
 // #873: the open tab's full-screen state while the server waits for a secrets
-// rotation. It says what the server's own page says, polls /health, and reloads
-// once /health says ok. It never sends anyone to sign in.
+// rotation. It says what the server's own page says, polls /health, reloads
+// once /health says ok, and offers a button to check again.
 
 const original = window.location
 let reload: ReturnType<typeof vi.fn>
-let health: Array<{ status: number; body: unknown }>
+let health: Array<{ status: number; body: unknown } | 'down'>
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -21,6 +21,7 @@ beforeEach(() => {
   health = []
   vi.stubGlobal('fetch', vi.fn(async () => {
     const next = health.shift() ?? { status: 503, body: { status: 'maintenance' } }
+    if (next === 'down') throw new TypeError('offline')
     return new Response(JSON.stringify(next.body), { status: next.status })
   }))
 })
@@ -40,23 +41,32 @@ describe('MaintenanceScreen', () => {
     expect(screen.getByText(/You may need to sign in again/)).toBeTruthy()
   })
 
-  it('has no link to sign in and no button that leaves the page', () => {
+  it('has no link to sign in, and its only button checks again', () => {
     render(<MaintenanceScreen />)
     expect(screen.queryByRole('link')).toBeNull()
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Check again'])
   })
 
-  it('checks /health after 15 seconds, and again after 30 and 60 while it is still down', async () => {
+  it('reloads the page when the person asks to check again', () => {
     render(<MaintenanceScreen />)
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks /health after 15 seconds, then 30, then 60, and never more often than 60 while it is down', async () => {
+    render(<MaintenanceScreen />)
+    const checks = () => vi.mocked(fetch).mock.calls.length
     await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
-    expect(fetch).toHaveBeenCalledTimes(0)
+    expect(checks()).toBe(0)
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(checks()).toBe(1)
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(checks()).toBe(2)
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    expect(fetch).toHaveBeenCalledTimes(3)
-    expect(fetch).toHaveBeenCalledWith('/health', { cache: 'no-store', credentials: 'omit' })
+    expect(checks()).toBe(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(checks()).toBe(4)
+    expect(fetch).toHaveBeenCalledWith('/health', expect.objectContaining({ cache: 'no-store', credentials: 'omit' }))
   })
 
   it('reloads the page once /health says ok', async () => {
@@ -68,7 +78,24 @@ describe('MaintenanceScreen', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('announces the wait politely once, after the first check', async () => {
+  it('does not reload while the server is unreachable, and keeps checking', async () => {
+    health = ['down', 'down']
+    render(<MaintenanceScreen />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(reload).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch).mock.calls.length).toBe(2)
+  })
+
+  it('does not say "still in maintenance" when the server is unreachable', async () => {
+    health = ['down']
+    render(<MaintenanceScreen />)
+    const live = screen.getByRole('status')
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(live.textContent).toBe('')
+  })
+
+  it('announces the wait politely once, after the first answer that says maintenance', async () => {
     render(<MaintenanceScreen />)
     const live = screen.getByRole('status')
     expect(live.textContent).toBe('')
