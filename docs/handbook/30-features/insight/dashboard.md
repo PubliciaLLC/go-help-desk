@@ -60,7 +60,7 @@ See also [[copy-reach]] for what a copy recipient sees at each copy reach.
 |---|---|---|
 | `tickets` | reads only: visibility columns (`reporter_user_id`, `assignee_user_id`, `assignee_group_id`, `category_id`, `type_id`), `status_id`, `created_at`, `resolved_at`, `closed_at`, `last_reopened_at`, `updated_at` | [[data-tickets#tickets]] |
 | `statuses` | reads: the list of statuses, to build the "open" set for attention rows, and the Closed and Resolved system statuses in SQL | [[data-tickets#statuses]] |
-| `ticket_replies` | reads (through the list query) for `awaiting_reply`: the newest public reply that is not a copy recipient's (`internal` false, `by_cc` false), ordered by `created_at` then `id` descending, and its author | [[data-tickets#ticket_replies]] |
+| `ticket_replies` | reads (through the list query) for `awaiting_reply`: the newest public reply (`internal` false), ordered by `created_at` then `id` descending, its copy flag (`by_cc`) and its author | [[data-tickets#ticket_replies]] |
 | `users` | reads (through the list query) the role of a reply's author | [[data-identity-and-sessions#users]] |
 | `ticket_ccs` | not read: the store reads a caller's copied ticket ids (`ListCopiedTicketIDs`, which takes the user id and a `guest_tickets` flag) only for a request that takes copies (rule 21), which the dashboard never makes | [[data-tickets#ticket_ccs]] |
 | `sla_records`, `sla_policies` | reads (through the list query's SLA lateral) for the `sla_*` cells and the SLA reasons | [[data-sla#sla_records]], [[data-sla#sla_policies]] |
@@ -110,7 +110,7 @@ The dashboard writes nothing. Migration `000068` adds one index, `tickets_done_a
 21. The dashboard never counts a ticket the caller is only copied on. No cell, attention filter or trend filter sets `Relation` or `Copies`, so `filterParams` binds `exclude_reported` false and an empty `copied_ticket_ids`, and the requester arm of the visibility block reduces to the caller's own reported tickets. The store reads the caller's copied ticket ids only when `Filter.TakesCopied` holds, which needs `Filter.Copies` (the viewer's `CopyReach`, set only by the list door for a requester) to reach something and `relation` of `cc` or `all`; the read (`ListCopiedTicketIDs`) leaves out a guest's tickets unless the reach is every ticket. Staff and administrators do not use either parameter. (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams) (src: backend/internal/domain/ticket/filter.go#Filter.TakesCopied) (src: backend/internal/domain/ticket/filter.go#Filter.TakesReported) (src: backend/queries/ticket_ccs.sql:75) (src: backend/queries/tickets.sql:413) (spec: DESIGN.md, section "Ticket CC recipients")
 
     > [!question] No test pins this.
-22. The `awaiting_my_reply` cell reads the newest public reply that is not a copy recipient's (`NOT r.by_cc`), so a copy's reply neither answers for the help desk nor leaves it to answer. The clause is in both the list query and the count query, which the drift test holds equal. (src: backend/queries/tickets.sql:508) (test: backend/internal/database/ticketstore_cc_reply_test.go#TestListFiltered_AwaitingReply_CopyRepliesDoNotCount) (test: backend/internal/database/ticketstore/dashboard_sql_test.go#TestSQL_DashboardQueriesShareTheListRule)
+22. The `awaiting_my_reply` cell reads the newest public reply. A copy recipient's (`by_cc`) is the requester's side whatever the author's role, so it leaves the ticket awaiting the help desk. The clause is in both the list query and the count query, which the drift test holds equal. (src: backend/queries/tickets.sql:511) (Added after verified_at: `TestListFiltered_AwaitingReply_CopyRepliesCountAsTheRequesters` (`backend/internal/database/ticketstore_cc_reply_test.go`) and `TestAwaitingReply_ACopysReplyCounts` (`backend/internal/server/handler_cc_awaiting_reply_test.go`).) (test: backend/internal/database/ticketstore/dashboard_sql_test.go#TestSQL_DashboardQueriesShareTheListRule)
 
 ### Needs attention
 
@@ -197,7 +197,7 @@ The dashboard writes nothing. Migration `000068` adds one index, `tickets_done_a
 17. A requester who is copied on someone else's ticket: the `my_tickets` count does not include it, though `GET /tickets?relation=cc` lists it while a copy reaches that ticket (the copy switch is on and the guest position admits it). (src: backend/internal/database/ticketstore/ticketstore.go#Store.filterParams)
 
     > [!question] No test pins this.
-18. A copy recipient who replies last on a ticket the requester wrote last: the ticket still counts as awaiting the help desk. (test: backend/internal/database/ticketstore_cc_reply_test.go#TestListFiltered_AwaitingReply_CopyRepliesDoNotCount)
+18. A copy recipient who replies after the help desk: the ticket counts as awaiting the help desk again. A copy's internal note changes nothing. (src: backend/queries/tickets.sql:511) (Added after verified_at: `TestListFiltered_AwaitingReply_CopyRepliesCountAsTheRequesters` (`backend/internal/database/ticketstore_cc_reply_test.go`) and `TestAwaitingReply_ACopysReplyCounts` (`backend/internal/server/handler_cc_awaiting_reply_test.go`).)
 19. A staff member who belongs to an archived group: `my_groups` still counts that group's tickets, and under scope enforcement its scope rows still admit tickets, because the two queries `filterParams` reads the caller's groups and scope through do not read `groups.active`. See [[groups-and-scope]]. (src: backend/queries/groups.sql:51) (src: backend/queries/tickets.sql:265)
 
     > [!question] No test pins this.
@@ -286,7 +286,7 @@ Not applicable: the dashboard reads only. It raises no event and writes no audit
 ## Security notes
 
 - **One visibility rule.** Every count, row and trend day is computed from `TicketVisibility`, and every count and row also through `ResolveQueue` and the list query's `WHERE`; the trend carries a copy of the visibility block. The SQL drift test fails the build when any copy of the block differs from the list's in anything but comments and whitespace. See [[viewer-layer]] and [[adr-0013-viewer-layer]].
-- **Copies.** A requester's dashboard never reaches a ticket they are only copied on (rule 21), and a copy recipient's reply does not move the `awaiting_my_reply` count (rule 22). See [[copy-recipients]].
+- **Copies.** A requester's dashboard never reaches a ticket they are only copied on (rule 21), and a copy recipient's public reply counts for `awaiting_my_reply` as the requester's does (rule 22). See [[copy-recipients]].
 - **Requesters.** A requester gets one count over their own tickets and nothing else; the `awaiting_reply` filter that would disclose author roles is staff-only (see [[ticket-list-views-and-filters]]), and no requester cell sets it.
 - **Reopen instant.** `last_reopened_at` is not on the ticket object; it is sent only as `since` on a `reopened` row, and only to staff and administrators.
 - **Time zone input.** `tz` is limited to 64 bytes of a fixed character set before it reaches Postgres, and Postgres receives it as a bind parameter.
@@ -297,7 +297,7 @@ Not applicable: the dashboard reads only. It raises no event and writes no audit
 - `backend/internal/domain/dashboard/cells_test.go#TestCells`: keys and order per role and SLA toggle; each cell's scope, filter and queue match DESIGN's parameter strings.
 - `backend/internal/domain/dashboard/attention_test.go#TestPickAttention`, `#TestAttentionConstants`: order, de-duplication, limit, `Since`, constants.
 - `backend/internal/database/ticketstore/dashboard_sql_test.go#TestSQL_DashboardQueriesShareTheListRule`: count query and every visibility block equal the list's (no database).
-- `backend/internal/database/ticketstore_count_test.go#TestCountFiltered_AgreesWithTheList`, `ticketstore_awaiting_test.go#TestListFiltered_ReopenedAfter`, `ticketstore_cc_reply_test.go#TestListFiltered_AwaitingReply_CopyRepliesDoNotCount`.
+- `backend/internal/database/ticketstore_count_test.go#TestCountFiltered_AgreesWithTheList`, `ticketstore_awaiting_test.go#TestListFiltered_ReopenedAfter`, and the copy-reply tests named in edge case 18.
 - `backend/internal/database/ticketstore_volume_test.go`: `TestVolumeByDay_ThirtyDaysOldestFirstWithZeros`, `TestVolumeByDay_CountsLocalDays`, `TestVolumeByDay_ResolvedIsTheCurrentResolution`, `TestVolumeByDay_VisibilityIsTheLists`, `TestVolumeByDay_CreatedSumEqualsTheCreatedRangeCount`, `TestVolumeByDay_UnknownZone`, `TestVolumeByDay_ResolvedArmCanUseItsIndex`.
 - `backend/internal/database/migration_000068_done_at_index_test.go#TestMigration068_TicketsDoneAtIndex`.
 - `backend/internal/server/handler_dashboard_test.go`: the twelve `TestDashboard_*` functions (keys and nulls per role, counts equal the list, scope enforcement, Available setting, SLA off, attention rows and `since`, reopened `since`, Resolved and Closed, limit five, `tz`, unknown zone, `tickets:read`).
