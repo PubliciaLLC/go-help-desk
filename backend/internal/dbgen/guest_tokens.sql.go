@@ -190,7 +190,7 @@ type GetTicketByGuestTokenRow struct {
 // Closed tickets are NOT excluded (#349): closing stops rotating the link
 // instead of revoking it, so the last link sent keeps reading the archive until
 // it expires. Whether a link may WRITE is decided by the caller from the
-// ticket's status (ticket.Service.TicketForGuestWrite), so the one query serves
+// ticket's status (ticket.Service.GuestLinkForWrite), so the one query serves
 // both and the write refusal is the same "not found" as any bad link.
 // A revoked token (its CC was converted to an account) resolves to nothing,
 // the same as a missing one.

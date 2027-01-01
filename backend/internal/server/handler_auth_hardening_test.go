@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // A session that has passed the password but not the second factor should
@@ -22,7 +23,7 @@ func TestHalfAuthenticatedSession_CannotReadReferenceData(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	s := &session{h: h}
 	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
@@ -71,7 +72,7 @@ func TestMFALock_IsDurable(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	s := &session{h: h}
 	res, _ := s.send(t, http.MethodPost, "/api/v1/auth/local/login",
@@ -90,8 +91,7 @@ func TestMFALock_IsDurable(t *testing.T) {
 
 	// The lock is a column, so it is still there for anything reading the row —
 	// a restarted process, or another replica.
-	_, until, err := h.userStore.GetMFALock(ctx, h.staffID)
-	require.NoError(t, err)
+	_, until := testutil.UserMFALock(t, h.dbtx, h.staffID)
 	require.True(t, until != nil && time.Now().Before(*until),
 		"the lock must live in the database, not in the process that recorded it")
 
@@ -115,7 +115,7 @@ func TestMFALock_ClearedOnSuccess(t *testing.T) {
 
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyMFAEnforcedRoles, []byte(`["staff","admin"]`)))
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	u, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)
@@ -133,8 +133,7 @@ func TestMFALock_ClearedOnSuccess(t *testing.T) {
 	res, body := s.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	_, until, err := h.userStore.GetMFALock(ctx, h.staffID)
-	require.NoError(t, err)
+	_, until := testutil.UserMFALock(t, h.dbtx, h.staffID)
 	require.True(t, until == nil || !time.Now().Before(*until),
 		"prior failures must be forgotten after a correct code")
 
@@ -157,7 +156,7 @@ func TestAdminResetMFA(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	before, err := h.userSvc.GetByID(ctx, h.staffID)
 	require.NoError(t, err)

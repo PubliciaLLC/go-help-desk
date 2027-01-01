@@ -70,31 +70,6 @@ func TestEmailPreferences_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	require.Equal(t, got.EmailNotifyGroup, again.EmailNotifyGroup)
 }
 
-// The whole-row Update used by the admin edit does not carry the switches, so
-// saving an unrelated change cannot turn a person's choice back on.
-func TestEmailPreferences_AWholeRowUpdateLeavesThemAlone(t *testing.T) {
-	db, closeDB := testutil.NewDB(t)
-	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
-	defer rollback()
-	store := userstore.New(q).WithKey(testAtRestKey())
-	ctx := context.Background()
-
-	id := seedStaff(t, store)
-	off := false
-	require.NoError(t, store.SetEmailPreferences(ctx, id, user.EmailPreferencesPatch{Assigned: &off}))
-
-	u, err := store.GetByID(ctx, id)
-	require.NoError(t, err)
-	u.DisplayName = "Renamed"
-	u.EmailNotifyAssigned = true // a stale copy, as a read-modify-write would carry
-	require.NoError(t, store.Update(ctx, u))
-
-	got, err := store.GetByID(ctx, id)
-	require.NoError(t, err)
-	require.False(t, got.EmailNotifyAssigned, "an unrelated save undid the person's choice")
-}
-
 // The SLA-alerts switch (#670), the fourth, is on for a new account like the
 // other three, and a patch changes it alone.
 func TestEmailPreferences_SLADefaultsToOnAndPatchesAlone(t *testing.T) {

@@ -24,14 +24,7 @@ type fakeSLAStore struct {
 	// candidates is what ListBreachCandidates returns.
 	candidates []uuid.UUID
 
-	// stampErr, when set, is returned by StampBreaches — used to prove a
-	// door no longer depends on it at all (#228: RecordFirstResponse/
-	// RecordResolved fold their own breach decision into SetFirstResponse/
-	// SetResolved, so StampBreaches failing must not touch them).
-	stampErr error
-
 	setFirstResponseCalls            int
-	setResolvedCalls                 int
 	setResolvedAndFirstResponseCalls int
 	stampCalls                       int
 	listRecordsByIDsCalls            int
@@ -106,10 +99,10 @@ func (f *fakeSLAStore) find(recordID uuid.UUID) (sla.Record, error) {
 	return sla.Record{}, sla.ErrRecordSuperseded
 }
 
-// SetFirstResponse and SetResolved apply the same semantics the real,
+// SetFirstResponse and SetResolvedAndFirstResponse apply the same semantics the real,
 // #228-folded queries do: only a currently-nil fact (and, atomically with
 // it, a currently-nil breach column) is written, and nothing else on the
-// record changes — in particular, a concurrent StampBreaches call is never
+// record changes — in particular, a concurrent breach stamp is never
 // clobbered by these (see TestSweepBreaches for the sweep, which writes only
 // the stamps it decides), and the breach decision is made from
 // THIS call's own elapsed/target arguments, landing in the same assignment as
@@ -127,23 +120,6 @@ func (f *fakeSLAStore) SetFirstResponse(_ context.Context, recordID uuid.UUID, a
 		r.ResponseElapsedAtMetSeconds = &elapsedSeconds
 		if elapsedSeconds >= responseTargetSeconds && r.ResponseBreachedAt == nil {
 			r.ResponseBreachedAt = &at
-		}
-	}
-	f.records[r.TicketID] = r
-	return nil
-}
-
-func (f *fakeSLAStore) SetResolved(_ context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds int64) error {
-	f.setResolvedCalls++
-	r, err := f.find(recordID)
-	if err != nil {
-		return err
-	}
-	if r.ResolvedAt == nil {
-		r.ResolvedAt = &at
-		r.ResolutionElapsedAtMetSeconds = &elapsedSeconds
-		if elapsedSeconds >= resolutionTargetSeconds && r.ResolutionBreachedAt == nil {
-			r.ResolutionBreachedAt = &at
 		}
 	}
 	f.records[r.TicketID] = r
@@ -205,27 +181,6 @@ func (f *fakeSLAStore) ListRecordsForTicket(_ context.Context, ticketID uuid.UUI
 		return []sla.Record{r}, nil
 	}
 	return nil, nil
-}
-
-// StampBreaches applies the same COALESCE semantics the real query does:
-// only a currently-nil column is set, and nothing else on the record changes.
-func (f *fakeSLAStore) StampBreaches(_ context.Context, recordID uuid.UUID, response, resolution *time.Time) error {
-	f.stampCalls++
-	if f.stampErr != nil {
-		return f.stampErr
-	}
-	r, err := f.find(recordID)
-	if err != nil {
-		return err
-	}
-	if r.ResponseBreachedAt == nil {
-		r.ResponseBreachedAt = response
-	}
-	if r.ResolutionBreachedAt == nil {
-		r.ResolutionBreachedAt = resolution
-	}
-	f.records[r.TicketID] = r
-	return nil
 }
 
 // fakeTickets is an in-memory sla.TicketGetter.
@@ -490,7 +445,7 @@ type swallowProbeStore struct {
 	record    sla.Record
 	hasRecord bool
 	getErr    error
-	setErr    error // returned by SetFirstResponse / SetResolved, independent of getErr
+	setErr    error // returned by the record-time writes, independent of getErr
 	updates   int
 	// policy is returned by GetPolicy unconditionally (this fake has exactly
 	// one ticket in play). Left zero-valued, both targets are 0 minutes, so
@@ -520,7 +475,7 @@ func (f *swallowProbeStore) GetRecord(_ context.Context, _ uuid.UUID) (sla.Recor
 	return f.record, nil
 }
 
-// SetFirstResponse and SetResolved apply the same "only write a NULL column,
+// SetFirstResponse and SetResolvedAndFirstResponse apply the same "only write a NULL column,
 // atomically with its breach stamp" rule the real #228-folded queries do,
 // keyed off hasRecord the same way GetRecord's ErrNoRecord is: a ticket with
 // no record is a silent no-op.
@@ -537,24 +492,6 @@ func (f *swallowProbeStore) SetFirstResponse(_ context.Context, _ uuid.UUID, at 
 		f.record.ResponseElapsedAtMetSeconds = &elapsedSeconds
 		if elapsedSeconds >= responseTargetSeconds && f.record.ResponseBreachedAt == nil {
 			f.record.ResponseBreachedAt = &at
-		}
-	}
-	return nil
-}
-
-func (f *swallowProbeStore) SetResolved(_ context.Context, _ uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds int64) error {
-	if f.setErr != nil {
-		return f.setErr
-	}
-	if !f.hasRecord {
-		return nil
-	}
-	f.updates++
-	if f.record.ResolvedAt == nil {
-		f.record.ResolvedAt = &at
-		f.record.ResolutionElapsedAtMetSeconds = &elapsedSeconds
-		if elapsedSeconds >= resolutionTargetSeconds && f.record.ResolutionBreachedAt == nil {
-			f.record.ResolutionBreachedAt = &at
 		}
 	}
 	return nil
@@ -599,16 +536,6 @@ func (f *swallowProbeStore) ListRecordsByTicketIDs(context.Context, []uuid.UUID)
 func (f *swallowProbeStore) ListRecordsForTicket(context.Context, uuid.UUID) ([]sla.Record, error) {
 	return nil, nil
 }
-func (f *swallowProbeStore) StampBreaches(_ context.Context, _ uuid.UUID, response, resolution *time.Time) error {
-	f.updates++
-	if f.record.ResponseBreachedAt == nil {
-		f.record.ResponseBreachedAt = response
-	}
-	if f.record.ResolutionBreachedAt == nil {
-		f.record.ResolutionBreachedAt = resolution
-	}
-	return nil
-}
 
 // A transient database failure used to be indistinguishable from "this ticket
 // has no SLA", so it was swallowed and the first-response timestamp was lost
@@ -643,7 +570,7 @@ func TestRecordFirstResponse_NoRecordIsNotAnError(t *testing.T) {
 // #219 and #220 changed this test's shape: a resolution with no prior reply
 // now ALSO backfills first_response_at. #233 folds that backfill and the
 // resolution fact into ONE store write (SetResolvedAndFirstResponse), not two
-// separate SetResolved/SetFirstResponse calls — see
+// separate resolution and first-response calls — see
 // TestRecordResolved_FoldsIntoOneStoreCall for the regression that pins this.
 // RecordResolved itself still short-circuits when the record is already
 // resolved (checked in the service, before touching the store again at all)
@@ -683,7 +610,7 @@ func TestRecordResolved(t *testing.T) {
 
 // TestRecordResolved_FoldsIntoOneStoreCall pins #233 directly: RecordResolved
 // must issue exactly ONE store call (SetResolvedAndFirstResponse), never the
-// old two-call SetResolved-then-SetFirstResponse sequence, so a failure
+// old two-call sequence, so a failure
 // between two separate writes is not just handled but structurally
 // impossible — there is no "between" for a crash or a dropped connection to
 // land in.
@@ -699,81 +626,33 @@ func TestRecordResolved_FoldsIntoOneStoreCall(t *testing.T) {
 
 	require.Equal(t, 1, store.setResolvedAndFirstResponseCalls,
 		"RecordResolved must fold both facts into the one combined store call")
-	require.Zero(t, store.setResolvedCalls,
-		"RecordResolved must not call the old two-statement SetResolved any more (#233)")
 	require.Zero(t, store.setFirstResponseCalls,
 		"RecordResolved must not call the old two-statement SetFirstResponse any more (#233)")
 }
 
-// TestSetResolved_ConcurrentCallsLeaveNoStrayBreachStamp pins #228 directly
-// against the store contract both RecordResolved callers rely on: two
-// "near-simultaneous" calls — modelled here as two sequential calls racing
-// the same COALESCE, exactly as two real overlapping transactions would —
-// must not leave a breach stamp that disagrees with whichever call's write
-// actually landed.
-//
-// Before #228, the fact write (SetResolved) and the breach decision
-// (StampBreaches, decided from a separately-read record) were two
-// statements. The LOSING call here would still have read a pre-write record
-// showing "not yet resolved," computed ITS OWN (later, breaching) elapsed
-// reading, and called StampBreaches with that reading — landing a stray
-// resolution_breached_at next to the WINNING call's genuinely on-time
-// resolved_at, a stamp nothing could ever clear afterward. Folding the
-// breach decision into the same statement as the fact write means a losing
-// call's statement finds resolved_at already NOT NULL and changes nothing at
-// all, including the breach column.
-func TestSetResolved_ConcurrentCallsLeaveNoStrayBreachStamp(t *testing.T) {
-	store := newFakeSLAStore()
-	ticketID := uuid.New()
-	store.records[ticketID] = sla.Record{TicketID: ticketID}
-	const resolutionTargetSeconds = int64(3600) // one hour
-
-	onTimeAt := time.Now()
-	// The "on time" call: comfortably under target.
-	require.NoError(t, store.SetResolved(context.Background(), ticketID, onTimeAt, 1800, resolutionTargetSeconds))
-
-	// The "losing" near-simultaneous call: a different (later) instant with
-	// an elapsed reading that WOULD have breached, had it been the one to
-	// land.
-	lateAt := onTimeAt.Add(time.Hour)
-	require.NoError(t, store.SetResolved(context.Background(), ticketID, lateAt, 5000, resolutionTargetSeconds))
-
-	rec := store.records[ticketID]
-	require.True(t, rec.ResolvedAt.Equal(onTimeAt), "the first call's write wins the COALESCE race")
-	require.Equal(t, int64(1800), *rec.ResolutionElapsedAtMetSeconds, "the winning call's own elapsed reading, not the loser's")
-	require.Nil(t, rec.ResolutionBreachedAt,
-		"the losing call's own breaching elapsed must never land a stray stamp once its write lost the race")
-}
-
-// TestRecordFirstResponse_StampBreachesFailureDoesNotLoseTheLateSignal pins
-// the other half of #228: before this fix, a late response's breach stamp
-// was written by a THIRD, separate StampBreaches statement after the fact
-// write — a failure there lost the signal permanently, since
-// ListSLABreachCandidates excludes a ticket once first_response_at is set, so
-// nothing would ever revisit it. RecordFirstResponse no longer calls
-// StampBreaches at all: the breach decision is folded into SetFirstResponse's
-// own statement. This is proven here by making StampBreaches always fail and
-// showing the late-response signal still lands correctly.
-func TestRecordFirstResponse_StampBreachesFailureDoesNotLoseTheLateSignal(t *testing.T) {
+// TestRecordFirstResponse_LateResponseIsStampedByTheFactWrite pins the other
+// half of #228: a late response's breach stamp was once a separate statement
+// after the fact write, and a failure there lost the signal permanently, since
+// ListSLABreachCandidates excludes a ticket once first_response_at is set. The
+// breach decision is part of SetFirstResponse's own statement.
+func TestRecordFirstResponse_LateResponseIsStampedByTheFactWrite(t *testing.T) {
 	store := newFakeSLAStore()
 	policyID := uuid.New()
 	ticketID := uuid.New()
 	store.policies[policyID] = sla.Policy{ID: policyID, ResponseTargetMin: 30, ResolutionTargetMin: 1000}
 	store.records[ticketID] = sla.Record{TicketID: ticketID, PolicyID: policyID}
-	store.stampErr = errors.New("StampBreaches unavailable")
 
 	createdAt := time.Now().Add(-2 * time.Hour)
 	respondedAt := createdAt.Add(60 * time.Minute) // 60 > 30-minute target: late
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: createdAt}
 
 	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.RecordFirstResponse(context.Background(), tk, respondedAt),
-		"a StampBreaches failure must not surface here at all: this door no longer calls it")
+	require.NoError(t, svc.RecordFirstResponse(context.Background(), tk, respondedAt))
 
 	rec := store.records[ticketID]
 	require.NotNil(t, rec.ResponseBreachedAt, "the late response must still be stamped, folded into SetFirstResponse's own write")
 	require.True(t, rec.ResponseBreachedAt.Equal(respondedAt))
-	require.Zero(t, store.stampCalls, "RecordFirstResponse must not call StampBreaches at all")
+	require.Zero(t, store.stampCalls, "RecordFirstResponse must not stamp in a second write")
 }
 
 // TestRecordResolved_LateResolutionEntirelyBetweenSweepTicksStillStamped pins

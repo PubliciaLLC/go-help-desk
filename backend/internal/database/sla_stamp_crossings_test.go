@@ -11,6 +11,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // StampSLACrossings against real Postgres (#670). It is the one statement the
@@ -133,7 +134,7 @@ func TestStampSLACrossings_AColumnAlreadySetIsNotSetAgain(t *testing.T) {
 
 	t.Run("a stamp already set keeps its instant", func(t *testing.T) {
 		f := newStampFx(t)
-		require.NoError(t, f.ss.StampBreaches(f.ctx, f.rec.ID, &first, nil))
+		testutil.MarkSLABreached(t, f.tx, f.rec.ID, &first, nil)
 		got, err := f.stamp(t, f.rec.ID, ticket.SLAStampRequest{ResponseBreach: true, ResolutionBreach: true})
 		require.NoError(t, err)
 		require.Equal(t, ticket.SLAStamped{ResolutionBreach: true}, got, "only the column that was still NULL")
@@ -155,7 +156,7 @@ func TestStampSLACrossings_AColumnAlreadySetIsNotSetAgain(t *testing.T) {
 
 	t.Run("a breach stamped earlier blocks an at-risk stamp of that target", func(t *testing.T) {
 		f := newStampFx(t)
-		require.NoError(t, f.ss.StampBreaches(f.ctx, f.rec.ID, &first, &first))
+		testutil.MarkSLABreached(t, f.tx, f.rec.ID, &first, &first)
 		got, err := f.stamp(t, f.rec.ID, ticket.SLAStampRequest{ResponseAtRisk: true, ResolutionAtRisk: true})
 		require.NoError(t, err)
 		require.Equal(t, ticket.SLAStamped{}, got, "at risk never alerts once the same target has breached")
@@ -166,7 +167,7 @@ func TestStampSLACrossings_AColumnAlreadySetIsNotSetAgain(t *testing.T) {
 
 	t.Run("a breach of one target does not block the other target's at-risk stamp", func(t *testing.T) {
 		f := newStampFx(t)
-		require.NoError(t, f.ss.StampBreaches(f.ctx, f.rec.ID, &first, nil))
+		testutil.MarkSLABreached(t, f.tx, f.rec.ID, &first, nil)
 		got, err := f.stamp(t, f.rec.ID, ticket.SLAStampRequest{ResponseAtRisk: true, ResolutionAtRisk: true})
 		require.NoError(t, err)
 		require.Equal(t, ticket.SLAStamped{ResolutionAtRisk: true}, got)
@@ -195,7 +196,7 @@ func TestStampSLACrossings_AMetTargetIsNotStamped(t *testing.T) {
 
 	t.Run("a resolution met before the stamp", func(t *testing.T) {
 		f := newStampFx(t)
-		require.NoError(t, f.ss.SetResolved(f.ctx, f.rec.ID, f.now.Add(-2*time.Hour), 60, 7200))
+		testutil.MarkSLAResolved(t, f.tx, f.rec.ID, f.now.Add(-2*time.Hour), 60)
 		got, err := f.stamp(t, f.rec.ID, ticket.SLAStampRequest{ResolutionBreach: true, ResolutionAtRisk: true})
 		require.NoError(t, err)
 		require.Equal(t, ticket.SLAStamped{}, got)

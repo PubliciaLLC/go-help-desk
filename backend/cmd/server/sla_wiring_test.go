@@ -382,21 +382,6 @@ func (s *tinySLAStore) find(recordID uuid.UUID) (sla.Record, error) {
 	}
 	return sla.Record{}, sla.ErrRecordSuperseded
 }
-func (s *tinySLAStore) SetResolved(_ context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds int64) error {
-	r, err := s.find(recordID)
-	if err != nil {
-		return err
-	}
-	if r.ResolvedAt == nil {
-		r.ResolvedAt = &at
-		r.ResolutionElapsedAtMetSeconds = &elapsedSeconds
-		if elapsedSeconds > resolutionTargetSeconds && r.ResolutionBreachedAt == nil {
-			r.ResolutionBreachedAt = &at
-		}
-	}
-	s.records[r.TicketID] = r
-	return nil
-}
 func (s *tinySLAStore) SetFirstResponse(_ context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, responseTargetSeconds int64) error {
 	r, err := s.find(recordID)
 	if err != nil {
@@ -442,20 +427,6 @@ func (s *tinySLAStore) ListRecordsForTicket(context.Context, uuid.UUID) ([]sla.R
 }
 func (s *tinySLAStore) ListBreachCandidates(context.Context, time.Time) ([]uuid.UUID, error) {
 	return nil, nil
-}
-func (s *tinySLAStore) StampBreaches(_ context.Context, recordID uuid.UUID, response, resolution *time.Time) error {
-	r, err := s.find(recordID)
-	if err != nil {
-		return err
-	}
-	if r.ResponseBreachedAt == nil {
-		r.ResponseBreachedAt = response
-	}
-	if r.ResolutionBreachedAt == nil {
-		r.ResolutionBreachedAt = resolution
-	}
-	s.records[r.TicketID] = r
-	return nil
 }
 
 // TestSLAToggleOff_StillStampsALateBreachAtRecordTime pins #236. The comment

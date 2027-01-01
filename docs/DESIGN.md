@@ -558,7 +558,7 @@ Admin row is the default, `off`:
 reply/upload lifecycle check (`lifecycleAllowsReply`, which asks `closedRefusal`)
 and the same refusal on the locked row, inside the transaction that writes
 (`refuseRequesterOnClosed`), are the requester's closed-ticket rule; guest writes
-resolve through `TicketForGuestWrite`. Every way out of Closed —
+resolve through `GuestLinkForWrite`. Every way out of Closed —
 `Reopen`, `UpdateStatus`, `Resolve`, `ResolveAsDuplicate`, so the reopen
 endpoint, the status route, resolve, duplicate-of with auto-resolve and MCP
 `update_ticket_status` — asks one predicate, `ticket.CanForceReopen(policy,
@@ -1842,7 +1842,7 @@ Every key is distinct, so a cell's label and link are looked up by its key alone
 **Awaiting reply: the new list filter.** "Awaiting my reply" needs a fact the list could not express. `awaiting_reply=true` is an ordinary filter of `GET /tickets` (see **List filters**), parsed by `ticket.ParseListFilter` into `Filter.AwaitingReply bool` (`true` or `false`; any other value is `400` "invalid awaiting_reply"), **allowed to staff and administrators only** (a requester sending it is `403`, below), and ANDed like every other. A ticket matches when:
 
 1. its status is not the Resolved or Closed system status (by kind and name, `IS DISTINCT FROM` as `exclude_closed` does), and
-2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a signed-in CC's reply has their `user`-role account as author and is the requester's side too). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
+2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a signed-in CC's reply has their `user`-role account as author and is the requester's side too). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUserUnlessLastAdmin`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
 
 ```sql
 AND (NOT sqlc.arg(awaiting_reply)::bool OR (
@@ -2682,7 +2682,7 @@ until this ships.
   light, dark or device". The answer is the `/me` view as saved. `updated_at` is
   not touched: the account did not change. Not audited: it is a display
   preference and changes nothing anyone else sees. `PATCH /admin/users/{id}` does not read the field, and the
-  administrator's whole-row `UpdateUser` does not write the column, so an
+  administrator's edit does not write the column, so an
   administrator saving a user page cannot put back an older choice.
 
 #### Which theme a page uses (precedence)
@@ -12200,8 +12200,8 @@ anything, so it announces nothing: S-4.) The
 `staff.*` events are not produced by domain code at all: the worker makes them
 (Staff email).
 
-Still announcing nothing: `DeleteAttachment`, which has no route and no
-production caller, so there is no removal to announce. A change of requester (#857) announces nothing either: no event, no webhook and no mail (*Changing the requester*, under Filing on behalf of a requester).
+There is no route or method that removes a single attachment, so there is no
+removal to announce. A change of requester (#857) announces nothing either: no event, no webhook and no mail (*Changing the requester*, under Filing on behalf of a requester).
 
 #### Consumers
 
@@ -13856,7 +13856,7 @@ that too (see *One notification per ticket per pass*). `sla.at_risk`: the
 sweep has just stamped that one or both targets reached 80% while still
 outstanding and not breached, and stamped no breach. Both are raised
 **only by the sweep**. A late first response or resolution that stamps its own
-breach (`SetSLAFirstResponse`, `SetSLAResolved`, `SetSLAResolvedAndFirstResponse`)
+breach (`SetSLAFirstResponse`, `SetSLAResolvedAndFirstResponse`)
 sends nothing: somebody has just acted on the ticket, and the target it stamps
 is met, so the sweep never evaluates it again. Each event carries in `Payload`
 `targets` (a list of `response` and/or `resolution`, in that order: the
@@ -13957,8 +13957,8 @@ finds the record unstamped and announces what is still fresh; once committed,
 the stamps are there and the record never announces those crossings again.
 The sweep's stamp is not audited, as it was not before.
 
-**The stamp statement says what it newly set.** `StampSLACrossings` replaces
-`StampSLABreaches` on the sweep's path. It locks the current record
+**The stamp statement says what it newly set.** `StampSLACrossings` is the
+sweep's one write. It locks the current record
 (`FOR UPDATE`, addressed by record id with `superseded_at IS NULL`, as since
 #623), sets each of the four stamp columns it is given only where that column
 is still NULL **and** its target is still outstanding (`first_response_at` /
@@ -13966,10 +13966,7 @@ is still NULL **and** its target is still outstanding (`first_response_at` /
 NULL), and returns, per column, whether **this** statement set it (NULL before,
 set after). Only a column this statement set, and whose crossing the Go
 decision found fresh, is announced; the event is chosen from those after the
-statement, inside the same transaction. `StampSLABreaches`
-reported rows affected, which is 1 even when every column was already set, so
-its caller could not tell what it had stamped. It is kept, deprecated, with no
-production caller. No record row means the record was superseded: nothing is
+statement, inside the same transaction. No record row means the record was superseded: nothing is
 written and nothing is raised, and the next pass evaluates its replacement.
 
 - **Two sweeps at once** (every replica runs one): both may decide the same

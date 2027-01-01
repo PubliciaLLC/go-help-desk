@@ -53,7 +53,7 @@ The package owns SLA tracking: the policies that set response and resolution tar
 | `Service.CreatePolicy`, `GetPolicy`, `UpdatePolicy`, `DeletePolicy`, `ListPolicies` | methods | Policy management. (src: backend/internal/domain/sla/service.go#Service.CreatePolicy) |
 | `ErrValidation` | var | A policy failed validation, so the handler can answer 400 and not 500. (src: backend/internal/domain/sla/service.go#ErrValidation) |
 | `ErrNoRecord`, `ErrPolicyInUse`, `ErrUnknownCategory`, `ErrRecordSuperseded`, `ErrNotFound` | vars | Store-level refusals. `ErrRecordSuperseded` is `ticket.ErrSLARecordSuperseded`, so the sweep, which stamps through a `ticket.Store`, and the record writes treat a lost race alike. (src: backend/internal/domain/sla/store.go#ErrPolicyInUse) (src: backend/internal/domain/sla/store.go#ErrRecordSuperseded) |
-| `Store` | interface | Persistence of policies and records. The writes are addressed by record id (`SetFirstResponse`, `SetResolved`, `SetResolvedAndFirstResponse`, `StampBreaches`). (src: backend/internal/domain/sla/store.go#Store) |
+| `Store` | interface | Persistence of policies and records. The writes are addressed by record id (`SetFirstResponse`, `SetResolvedAndFirstResponse`). (src: backend/internal/domain/sla/store.go#Store) |
 
 `EvaluateBreaches` and the package-level `Elapsed` no longer exist: #738 removed them after the sweep stopped calling them, and `Record.Elapsed` and `ElapsedFrom` carry the arithmetic.
 

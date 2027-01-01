@@ -42,8 +42,8 @@ func TestListMailableMembers_LeavesOutWhoCannotBeMailed(t *testing.T) {
 
 	_, err := tx.ExecContext(ctx, `UPDATE users SET service_account = TRUE WHERE id = $1`, bot)
 	require.NoError(t, err)
-	require.NoError(t, users.Disable(ctx, disabled))
-	require.NoError(t, users.SoftDelete(ctx, deleted))
+	testutil.DisableUser(t, tx, disabled)
+	testutil.SoftDeleteUser(t, tx, deleted)
 
 	g := group.Group{ID: uuid.New(), Name: "Desk " + uuid.NewString()}
 	require.NoError(t, groups.Create(ctx, g))

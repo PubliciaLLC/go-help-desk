@@ -247,7 +247,7 @@ func TestOIDCProviderChanged_RefusedWhenNoAdministratorCouldSignIn(t *testing.T)
 
 	u, err := oh.userSvc.GetByOIDCSubject(ctx, from, "sole-sub")
 	require.NoError(t, err)
-	code, err := totp.GenerateCode(setTOTP(t, ctx, oh.userStore, u.ID), time.Now())
+	code, err := totp.GenerateCode(setTOTP(t, ctx, oh.dbtx, u.ID), time.Now())
 	require.NoError(t, err)
 	res, raw := sess.send(t, http.MethodPost, "/api/v1/auth/local/mfa/verify", map[string]any{"code": code})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", raw)

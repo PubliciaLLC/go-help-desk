@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 type historyRow struct {
@@ -97,7 +98,7 @@ func TestStatusHistory_DeletedAccountIsMaskedAsDeletedAccount(t *testing.T) {
 				require.NoError(t, h.adminSvc.SetString(ctx, admin.KeyAuditMaskRequesterNames, setting))
 				id := createTicketVia(t, h, tc.do(h))
 				deletedID := tc.id(h)
-				require.NoError(t, h.userStore.SoftDelete(ctx, uuid.MustParse(deletedID)))
+				testutil.SoftDeleteUser(t, h.dbtx, uuid.MustParse(deletedID))
 
 				var seen bool
 				for _, r := range statusHistoryAsAdmin(t, h, id) {
@@ -161,7 +162,7 @@ func TestAudit_DeletedAccountReadsDeletedAccountInBothViews(t *testing.T) {
 			h, cleanup := newHarness(t)
 			defer cleanup()
 			id := createTicketVia(t, h, tc.do(h))
-			require.NoError(t, h.userStore.SoftDelete(context.Background(), tc.id(h)))
+			testutil.SoftDeleteUser(t, h.dbtx, tc.id(h))
 
 			for _, view := range []string{"admin", "ticket"} {
 				e := maskEntryFor(t, maskEntriesFor(t, h, view, id), "created")

@@ -257,7 +257,7 @@ func TestStore_SessionWithoutAUserSaves(t *testing.T) {
 // afterwards. Deciding it in the lookup removes the window instead of
 // narrowing it.
 func TestStore_DisabledUsersSessionDoesNotLoad(t *testing.T) {
-	st, q, _, cleanup := newStoreWithLifetime(t, 3600)
+	st, q, tx, cleanup := newStoreWithLifetime(t, 3600)
 	defer cleanup()
 
 	id := seedUser(t, q)
@@ -267,7 +267,7 @@ func TestStore_DisabledUsersSessionDoesNotLoad(t *testing.T) {
 
 	// Disable directly — no session deletion, which is exactly the state the
 	// login race leaves behind.
-	require.NoError(t, q.DisableUser(context.Background(), id))
+	testutil.DisableUser(t, tx, id)
 
 	require.True(t, load(t, st, value).IsNew,
 		"a disabled user's session must not load, even though nothing deleted it")
@@ -276,7 +276,7 @@ func TestStore_DisabledUsersSessionDoesNotLoad(t *testing.T) {
 // Soft-deleted users the same way. The row survives (sessions cascade on hard
 // delete only), so the lookup has to exclude it.
 func TestStore_SoftDeletedUsersSessionDoesNotLoad(t *testing.T) {
-	st, q, _, cleanup := newStoreWithLifetime(t, 3600)
+	st, q, tx, cleanup := newStoreWithLifetime(t, 3600)
 	defer cleanup()
 
 	id := seedUser(t, q)
@@ -284,7 +284,7 @@ func TestStore_SoftDeletedUsersSessionDoesNotLoad(t *testing.T) {
 
 	require.False(t, load(t, st, value).IsNew)
 
-	require.NoError(t, q.SoftDeleteUser(context.Background(), id))
+	testutil.SoftDeleteUser(t, tx, id)
 
 	require.True(t, load(t, st, value).IsNew,
 		"a soft-deleted user's session must not load")
@@ -311,13 +311,13 @@ func TestStore_ServiceUsersSessionDoesNotLoad(t *testing.T) {
 // Re-enabling restores it — a lookup that refused every session with a user
 // would pass the two tests above.
 func TestStore_ReEnabledUsersSessionLoadsAgain(t *testing.T) {
-	st, q, _, cleanup := newStoreWithLifetime(t, 3600)
+	st, q, tx, cleanup := newStoreWithLifetime(t, 3600)
 	defer cleanup()
 
 	id := seedUser(t, q)
 	value := saveNew(t, st, id)
 
-	require.NoError(t, q.DisableUser(context.Background(), id))
+	testutil.DisableUser(t, tx, id)
 	require.True(t, load(t, st, value).IsNew)
 
 	require.NoError(t, q.EnableUser(context.Background(), id))

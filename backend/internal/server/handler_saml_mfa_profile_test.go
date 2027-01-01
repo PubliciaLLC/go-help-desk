@@ -67,7 +67,7 @@ func (f *fakeIdP) assertionMaker() saml.AssertionMaker {
 
 func enrollTOTPFor(t *testing.T, h *harness, id uuid.UUID) {
 	t.Helper()
-	enrollMFA(t, context.Background(), h.userStore, id)
+	enrollMFA(t, context.Background(), h.dbtx, id)
 }
 
 func addKeyFor(t *testing.T, h *harness, id uuid.UUID) { addKey(t, h, id) }

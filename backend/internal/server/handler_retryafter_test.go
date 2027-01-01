@@ -73,7 +73,7 @@ func TestRetryAfter_IsTheTimeLeftOnTheSecondFactorLock(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 	sd := auth.SessionData{UserID: h.staffID, Role: user.RoleStaff, MFAPassed: true, FactorVerified: true}
 	s := &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}
 	for i := range user.MFAMaxFailedAttempts {

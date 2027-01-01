@@ -79,7 +79,7 @@ func TestIssueGuestLink_ConcurrentSendsLeaveOneWorkingLink(t *testing.T) {
 
 		working := 0
 		for _, tok := range tokens {
-			if _, err := svc.TicketForGuestToken(ctx, tok); err == nil {
+			if _, err := svc.GuestLinkForToken(ctx, tok); err == nil {
 				working++
 			}
 		}

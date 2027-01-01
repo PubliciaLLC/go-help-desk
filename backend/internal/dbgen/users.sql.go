@@ -80,9 +80,8 @@ type AdminSetPasswordRow struct {
 	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
-// Returns a row only when an account matched, for the same reason as ClearMFA
-// above: a nonexistent id reported success (204, no error) and still wrote an
-// audit entry. Ends the account's MCP connections in the same statement.
+// Returns a row only when an account matched: a nonexistent id otherwise
+// reports success (204, no error) and still writes an audit entry. Ends the account's MCP connections in the same statement.
 // Sets must_change_password: a password an administrator chose is known to the
 // administrator, so the account must change it at its next sign-in.
 func (q *Queries) AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error) {
@@ -303,49 +302,11 @@ type ClearFactorsRow struct {
 // secret this statement removes, and a kept lock refuses the re-enrolment the
 // reset exists for (S-34).
 //
-// Works on a disabled or deleted account, like ClearMFA before it.
+// Works on a disabled or deleted account, like the authenticator-only reset before it.
 func (q *Queries) ClearFactors(ctx context.Context, userID uuid.UUID) (ClearFactorsRow, error) {
 	row := q.db.QueryRowContext(ctx, clearFactors, userID)
 	var i ClearFactorsRow
 	err := row.Scan(&i.UsersCleared, &i.PasskeysRemoved, &i.ConnectionsRevoked)
-	return i, err
-}
-
-const clearMFA = `-- name: ClearMFA :one
-WITH upd AS (
-    UPDATE users SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
-    WHERE users.id = $1
-    RETURNING users.id
-), ended AS (
-    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
-    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
-), connections AS (
-    -- MCP connections: see DisableUserUnlessLastAdmin.
-    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
-), pending AS (
-    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
-)
-SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd
-`
-
-type ClearMFARow struct {
-	ID                 uuid.UUID `json:"id"`
-	ConnectionsRevoked int64     `json:"connections_revoked"`
-}
-
-// :execrows, not :exec: an UPDATE matching zero rows still reports no error,
-// so a nonexistent id looked like a successful clear. Service.ResetMFA writes
-// an audit entry once this returns without error, and #306's own adversarial
-// review caught that: a nonexistent target got a permanent, falsely-attributed
-// audit row for an account that never existed. The caller checks rows
-// affected and reports ErrNotFound when it is zero.
-//
-// Ends the account's MCP connections like the other recovery statements,
-// and returns how many, with no row when nothing matched.
-func (q *Queries) ClearMFA(ctx context.Context, id uuid.UUID) (ClearMFARow, error) {
-	row := q.db.QueryRowContext(ctx, clearMFA, id)
-	var i ClearMFARow
-	err := row.Scan(&i.ID, &i.ConnectionsRevoked)
 	return i, err
 }
 
@@ -592,17 +553,6 @@ func (q *Queries) CountSearchUsersAdmin(ctx context.Context, arg CountSearchUser
 	return count, err
 }
 
-const countUsers = `-- name: CountUsers :one
-SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account
-`
-
-func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countUsers)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countUsersWithOldPasswordHash = `-- name: CountUsersWithOldPasswordHash :one
 SELECT count(*) FROM users
 WHERE deleted_at IS NULL AND NOT disabled AND NOT service_account AND role <> 'admin'
@@ -699,15 +649,6 @@ func (q *Queries) DeleteUserConnections(ctx context.Context, userID uuid.UUID) (
 	var connections_revoked int64
 	err := row.Scan(&connections_revoked)
 	return connections_revoked, err
-}
-
-const disableUser = `-- name: DisableUser :exec
-UPDATE users SET disabled = TRUE, updated_at = now() WHERE id = $1
-`
-
-func (q *Queries) DisableUser(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, disableUser, id)
-	return err
 }
 
 const disableUserUnlessLastAdmin = `-- name: DisableUserUnlessLastAdmin :one
@@ -863,34 +804,6 @@ func (q *Queries) EmailIsTaken(ctx context.Context, lower string) (bool, error) 
 	return exists, err
 }
 
-const enableMFAIfStillEnrolled = `-- name: EnableMFAIfStillEnrolled :one
-UPDATE users
-SET mfa_enabled = TRUE, updated_at = now()
-WHERE id = $1 AND mfa_secret <> '' AND deleted_at IS NULL
-RETURNING id
-`
-
-// Turns MFA on using whatever secret the row still holds, and reports whether
-// it applied.
-//
-// The flag and nothing else. ConfirmMFAEnrollment used to read the row,
-// validate a code against the secret it found, and then write that same
-// secret back alongside the flag — a read-modify-write with a TOTP validation
-// in the middle of it. An administrator's "reset MFA" committing in that
-// window was undone: the cleared secret came back and MFA was re-enabled with
-// the authenticator the reset existed to revoke.
-//
-// Writing only the flag removes the carried copy. The `mfa_secret <> ”` test
-// is what makes the reset win: once the secret is cleared there is nothing to
-// enable, no row comes back, and the caller reports that enrolment was
-// reset rather than silently turning MFA on against an empty secret.
-func (q *Queries) EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRowContext(ctx, enableMFAIfStillEnrolled, id)
-	var id_2 uuid.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
 const enableUser = `-- name: EnableUser :exec
 UPDATE users SET disabled = FALSE, updated_at = now() WHERE id = $1 AND deleted_at IS NULL
 `
@@ -898,22 +811,6 @@ UPDATE users SET disabled = FALSE, updated_at = now() WHERE id = $1 AND deleted_
 func (q *Queries) EnableUser(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.ExecContext(ctx, enableUser, id)
 	return err
-}
-
-const getMFALock = `-- name: GetMFALock :one
-SELECT mfa_failed_attempts, mfa_locked_until FROM users WHERE id = $1
-`
-
-type GetMFALockRow struct {
-	MfaFailedAttempts int32        `json:"mfa_failed_attempts"`
-	MfaLockedUntil    sql.NullTime `json:"mfa_locked_until"`
-}
-
-func (q *Queries) GetMFALock(ctx context.Context, id uuid.UUID) (GetMFALockRow, error) {
-	row := q.db.QueryRowContext(ctx, getMFALock, id)
-	var i GetMFALockRow
-	err := row.Scan(&i.MfaFailedAttempts, &i.MfaLockedUntil)
-	return i, err
 }
 
 const getServiceAccountNameByEmail = `-- name: GetServiceAccountNameByEmail :one
@@ -2077,43 +1974,6 @@ func (q *Queries) NameSAMLProvider(ctx context.Context, arg NameSAMLProviderPara
 	return result.RowsAffected()
 }
 
-const recordMFAFailure = `-- name: RecordMFAFailure :one
-UPDATE users
-SET mfa_failed_attempts = mfa_failed_attempts + 1,
-    mfa_locked_until = CASE
-        WHEN mfa_failed_attempts + 1 >= $2::int
-        THEN now() + make_interval(secs => $3::int)
-        ELSE mfa_locked_until
-    END,
-    updated_at = now()
-WHERE id = $1
-RETURNING mfa_failed_attempts, mfa_locked_until
-`
-
-type RecordMFAFailureParams struct {
-	ID          uuid.UUID `json:"id"`
-	MaxAttempts int32     `json:"max_attempts"`
-	LockSeconds int32     `json:"lock_seconds"`
-}
-
-type RecordMFAFailureRow struct {
-	MfaFailedAttempts int32        `json:"mfa_failed_attempts"`
-	MfaLockedUntil    sql.NullTime `json:"mfa_locked_until"`
-}
-
-// Counts a failed TOTP attempt and locks the account once the threshold is
-// reached. Returns the resulting lock time so the caller can refuse
-// immediately without a second round trip.
-//
-// The count and the lock are set in one statement so concurrent attempts
-// cannot both read "4 failures" and both decide they are allowed.
-func (q *Queries) RecordMFAFailure(ctx context.Context, arg RecordMFAFailureParams) (RecordMFAFailureRow, error) {
-	row := q.db.QueryRowContext(ctx, recordMFAFailure, arg.ID, arg.MaxAttempts, arg.LockSeconds)
-	var i RecordMFAFailureRow
-	err := row.Scan(&i.MfaFailedAttempts, &i.MfaLockedUntil)
-	return i, err
-}
-
 const rehashUserPassword = `-- name: RehashUserPassword :execrows
 UPDATE users
 SET password_hash = $3
@@ -2406,15 +2266,6 @@ func (q *Queries) RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubje
 	return i, err
 }
 
-const restoreUser = `-- name: RestoreUser :exec
-UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1
-`
-
-func (q *Queries) RestoreUser(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, restoreUser, id)
-	return err
-}
-
 const revokeAPIKeysOutsideScopes = `-- name: RevokeAPIKeysOutsideScopes :execrows
 DELETE FROM api_keys k
 WHERE k.user_id = $1
@@ -2606,8 +2457,8 @@ type SetUserEmailPreferencesParams struct {
 
 // The person's staff-email switches (#441, and the SLA-alerts switch of #670),
 // each changed only when given.
-// Narrow for the reason UpdateUserProfile is: UpdateUser writes a whole row
-// from an earlier read, and must not be the way a choice made a moment ago is
+// Narrow for the reason UpdateUserProfile is: a whole-row write carries an
+// earlier read, and must not be the way a choice made a moment ago is
 // put back. updated_at is left alone; the account itself did not change.
 func (q *Queries) SetUserEmailPreferences(ctx context.Context, arg SetUserEmailPreferencesParams) error {
 	_, err := q.db.ExecContext(ctx, setUserEmailPreferences,
@@ -2841,7 +2692,7 @@ type SetUserRoleUnlessLastAdminRow struct {
 
 // The same guard for a role change. See DisableUserUnlessLastAdmin.
 //
-// A separate statement from UpdateUser because a role change is a different
+// A separate statement from the other user edits because a role change is a different
 // operation from renaming somebody: it revokes sessions, it is refused to
 // machine credentials, and it is the one that can leave an instance with no
 // administrator.
@@ -2896,23 +2747,14 @@ type SetUserThemeParams struct {
 }
 
 // The person's own appearance choice (#709): light, dark or device.
-// Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
-// row from an earlier read. updated_at is left alone; the account did not change.
+// Narrow for the reason SetUserEmailPreferences is: a whole-row write carries
+// an earlier read. updated_at is left alone; the account did not change.
 func (q *Queries) SetUserTheme(ctx context.Context, arg SetUserThemeParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setUserTheme, arg.Theme, arg.ID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const softDeleteUser = `-- name: SoftDeleteUser :exec
-UPDATE users SET deleted_at = now() WHERE id = $1
-`
-
-func (q *Queries) SoftDeleteUser(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, softDeleteUser, id)
-	return err
 }
 
 const softDeleteUserUnlessLastAdmin = `-- name: SoftDeleteUserUnlessLastAdmin :one
@@ -3050,60 +2892,6 @@ func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockU
 	return i, err
 }
 
-const updateUser = `-- name: UpdateUser :exec
-UPDATE users
-SET email = $2, display_name = $3, role = $4, password_hash = $5,
-    mfa_secret = $6,
-    mfa_enabled = $7,
-    saml_subject = $8,
-    oidc_subject = $9,
-    updated_at = $10,
-    mfa_fp = $11,
-    saml_provider = $12,
-    oidc_provider = $13
-WHERE id = $1 AND deleted_at IS NULL
-`
-
-type UpdateUserParams struct {
-	ID           uuid.UUID `json:"id"`
-	Email        string    `json:"email"`
-	DisplayName  string    `json:"display_name"`
-	Role         string    `json:"role"`
-	PasswordHash string    `json:"password_hash"`
-	MfaSecret    string    `json:"mfa_secret"`
-	MfaEnabled   bool      `json:"mfa_enabled"`
-	SamlSubject  string    `json:"saml_subject"`
-	OidcSubject  string    `json:"oidc_subject"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	MfaFp        string    `json:"mfa_fp"`
-	SamlProvider string    `json:"saml_provider"`
-	OidcProvider string    `json:"oidc_provider"`
-}
-
-// Writes role among the rest and deletes no API key (C-03) and no MCP
-// connection: a role change goes through SetUserRoleUnlessLastAdmin, which
-// does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
-// the server calls them for a person's account, and one that did would leave
-// the connections standing.
-func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
-	_, err := q.db.ExecContext(ctx, updateUser,
-		arg.ID,
-		arg.Email,
-		arg.DisplayName,
-		arg.Role,
-		arg.PasswordHash,
-		arg.MfaSecret,
-		arg.MfaEnabled,
-		arg.SamlSubject,
-		arg.OidcSubject,
-		arg.UpdatedAt,
-		arg.MfaFp,
-		arg.SamlProvider,
-		arg.OidcProvider,
-	)
-	return err
-}
-
 const updateUserProfile = `-- name: UpdateUserProfile :execrows
 WITH renamed AS (
     UPDATE oauth_clients SET name = $3 WHERE user_id = $1
@@ -3121,7 +2909,7 @@ type UpdateUserProfileParams struct {
 
 // The parts of a user an administrator edits: the address and the name.
 //
-// Its own statement because UpdateUser writes the WHOLE row from a struct
+// Its own statement because a whole-row write from a struct
 // read earlier in the request — role, password hash, MFA secret, federated
 // subjects — so anything that changed in between was silently written back.
 // Measured: read a user for a rename, have them change their password, let
