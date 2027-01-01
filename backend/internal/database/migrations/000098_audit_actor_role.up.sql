@@ -25,6 +25,10 @@ ALTER TABLE audit_log
     ADD COLUMN IF NOT EXISTS actor_role  TEXT NULL,
     ADD COLUMN IF NOT EXISTS named_roles JSONB NULL,
     ADD COLUMN IF NOT EXISTS roles_filled BOOLEAN NOT NULL DEFAULT false;
+-- The default is false only for the rows that exist now (PostgreSQL stores it as
+-- a missing value for them). A new row is filled from the start, so a writer that
+-- skips the trigger still meets the CHECK below.
+ALTER TABLE audit_log ALTER COLUMN roles_filled SET DEFAULT true;
 ALTER TABLE ticket_status_history
     ADD COLUMN IF NOT EXISTS changed_by_role TEXT NULL;
 
@@ -119,12 +123,14 @@ CREATE TRIGGER users_role_change_stamp_trg
 
 -- Dropped first so a rerun is a no-op rather than an error (the test runs up twice).
 -- NOT VALID: checked on every new and changed row, not on the rows the fill has
--- yet to reach. The fill validates them when it finishes.
+-- yet to reach. An unfilled row may lack its actor's role (a role change may
+-- still stamp its named ids first); a filled one may not. The fill validates
+-- them when it finishes.
 ALTER TABLE audit_log
     DROP CONSTRAINT IF EXISTS audit_log_actor_role_check,
     DROP CONSTRAINT IF EXISTS audit_log_actor_role_present,
     ADD CONSTRAINT audit_log_actor_role_check CHECK (actor_role IS NULL OR actor_role IN ('admin', 'staff', 'user')) NOT VALID,
-    ADD CONSTRAINT audit_log_actor_role_present CHECK (actor_id IS NULL OR actor_role IS NOT NULL) NOT VALID;
+    ADD CONSTRAINT audit_log_actor_role_present CHECK (actor_id IS NULL OR actor_role IS NOT NULL OR NOT roles_filled) NOT VALID;
 ALTER TABLE ticket_status_history
     DROP CONSTRAINT IF EXISTS ticket_status_history_changed_by_role_check,
     DROP CONSTRAINT IF EXISTS ticket_status_history_changed_by_role_present,
