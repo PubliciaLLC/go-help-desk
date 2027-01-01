@@ -15,53 +15,19 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// refuseIfOrphaning is the settings-level counterpart to ErrLastAdmin for
-// #300: it runs before an OIDC or SAML settings write and decides whether
-// that write may proceed, given what SAML's and OIDC's reachability will be
-// immediately afterward.
+// refuseIfOrphaning runs before an OIDC or SAML settings write (#300). It refuses
+// only when every active administrator would be left unable to sign in; if only
+// some would, it allows the write and returns a warning naming them
+// (TestSaveOIDCConfig_RefusesWhenItWouldOrphanTheInstance,
+// TestSaveOIDCConfig_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded).
 //
-// ErrLastAdmin (and the *UnlessLastAdmin statements) refuse to disable,
-// demote or delete the sole administrator, because each of those removes an
-// administrator while leaving the count wrong. Switching off the identity
-// provider a passwordless administrator depends on is the same class of
-// mistake reached through a door that guard does not watch: it removes their
-// ABILITY to authenticate while leaving the row, the role and the count
-// untouched, so every existing guard passes.
+// Every route that changes SSO reachability must call it: both SSO PUT endpoints
+// and the settings PATCH. domains is the allowed-domain list the decision is made
+// under: the stored one, or the one the PATCH body carries.
 //
-// Refuses only the unrecoverable case — every active administrator left with
-// no way to authenticate — matching ErrLastAdmin's own severity, per #300's
-// option 3. A change that strands only SOME administrators, with at least one
-// other still able to sign in and fix things, is allowed rather than refused,
-// and reported back as a warning naming who is affected (#300's option 2):
-// the operator may be migrating providers deliberately, and a hard refusal
-// there would be the same unrecoverable-lockout shape this guard exists to
-// prevent, just imposed on somebody else's account instead of avoided.
-//
-// Called from every route that can change SAML/OIDC reachability: the two
-// dedicated PUT endpoints (with the providers computed by
-// actually building the middleware/provider against the candidate config —
-// see buildSAMLMiddleware/buildOIDCProvider in server.go — so the decision
-// reflects what will really happen rather than an optimistic guess) and the
-// generic PATCH /admin/settings endpoint (see ssoSettingsWarning in
-// handler_admin_settings.go; samlProviderOf there says who a changed
-// configuration would trust).
-//
-// Not the same kind of guard as the *UnlessLastAdmin statements: those decide
-// and write a single row in one UPDATE, atomic against a concurrent guard of
-// the same kind. This reads the active-administrator list, decides, and only
-// then writes the setting — a real, if narrow, race against a concurrent user
-// mutation (an administrator being demoted or disabled) or a second
-// concurrent settings change. Accepted rather than closed: this is a
-// deliberate, infrequent action taken from the admin settings page, not a
-// path an unauthenticated attacker can drive the way the user-mutation races
-// were driven — see DisableUnlessLastAdmin's own comment — and closing it
-// would need a transaction spanning the users and settings tables, which
-// nothing else in this codebase does today. Revisit if that changes.
-//
-// domains is the allowed-domain list the decision is made under: a subject is a
-// way in only while the list admits the account (user.StrandedAdmins). The two
-// dedicated PUT endpoints pass the stored list; the PATCH passes the one its body
-// carries, when it carries one.
+// Not atomic with the setting write, unlike the *UnlessLastAdmin statements: a
+// narrow race accepted for an infrequent administrator action, since closing it
+// needs a transaction across the users and settings tables. Revisit if that changes.
 func (s *Server) refuseIfOrphaning(ctx context.Context, p user.SSOProviders, domains []string) (warning string, err error) {
 	admins, err := s.users.ListActiveAdmins(ctx)
 	if err != nil {
@@ -96,18 +62,12 @@ func (s *Server) refuseIfOrphaning(ctx context.Context, p user.SSOProviders, dom
 	), nil
 }
 
-// domainListGuard is the guard for a non-empty allowed-domain list, at the two
-// doors that can make one bite: saving it, and clearing an administrator's
-// exemption from it (admins is the active administrators as they will be
-// afterwards). The list applies to every SSO sign-in, so it can take single
-// sign-on from a non-exempt administrator.
-//
-// It refuses (user.ErrWouldOrphanInstance, 400) only when no active
-// administrator would be able to sign in afterwards, and otherwise answers a
-// warning naming the administrators the list excludes. An empty list is
-// unrestricted, answers nothing and is never refused. Not atomic with the write,
-// as refuseIfOrphaning is not: the race is accepted for the same reasons, and the
-// way back is `server unlock`.
+// domainListGuard guards a non-empty allowed-domain list when it is saved and when
+// an administrator's exemption is cleared (admins is the list as it will be). It
+// returns user.ErrWouldOrphanInstance only when no active administrator could sign
+// in, else a warning naming those excluded; an empty list is never refused. Not
+// atomic with the write (as refuseIfOrphaning); `server unlock` is the way back
+// (TestPatchSettings_AllowedDomainsRefusedWhenEveryAdministratorIsStranded).
 func domainListGuard(admins []user.User, p user.SSOProviders, domains []string) (string, error) {
 	if len(domains) == 0 {
 		return "", nil
@@ -292,14 +252,10 @@ func (s *Server) otherProviderWarning(ctx context.Context, protocol, before, now
 // oidcReachableNow reports whether an OIDC provider is loaded.
 func (s *Server) oidcReachableNow() bool { return s.oidcProviderNow() != "" }
 
-// samlFieldsLookConfigured is the field-only completeness check: samlProviderOf
-// asks it before building, and "the fields are all present" alone is never read
-// as "the provider answered" (#300's review).
-//
-// samlFieldsLookConfigured takes no enabled flag, unlike its OIDC
-// counterpart — SAML reachability has never depended on one; see
-// buildSAMLMiddleware's own comment on why #304's attempt to give it one was
-// reverted before merge.
+// samlFieldsLookConfigured is the field-only completeness check samlProviderOf
+// makes before building; present fields never mean "the provider answered" (#300).
+// It takes no enabled flag: SAML reachability does not depend on one (see
+// buildSAMLMiddleware; #304's attempt was reverted).
 func samlFieldsLookConfigured(c samlSettings) bool {
 	return (c.MetadataURL != "" || c.MetadataXML != "") && c.CertPEM != "" && c.KeyPEM != ""
 }
@@ -392,23 +348,12 @@ func oidcConfigComplete(cfg auth.OIDCConfig) bool {
 	return cfg.IssuerURL != "" && cfg.ClientID != "" && cfg.ClientSecret != ""
 }
 
-// errIncompleteOIDCConfig refuses persisting cfg.Enabled=true alongside a
-// blank issuer URL, client ID or client secret — flagged by review on #304:
-// buildOIDCProvider's own fail-safe for exactly this shape (enabled but
-// incomplete) reports reachability as "whatever the CURRENTLY LIVE provider
-// already says", mirroring InitOIDC's long-standing behavior of leaving a
-// working provider running over a bad edit. That is the right call for the
-// live process, which still has the old provider to fall back on — but the
-// row being persisted has no such fallback: at the next restart there is no
-// existing provider for InitOIDC to keep, so it comes up with no OIDC at
-// all. A save that only looked safe because the OLD, unrelated config was
-// still live at the moment of saving is exactly the gap #300 exists to
-// close, so this is refused outright rather than merely reachability-checked
-// — a config buildOIDCProvider itself will not load is not one worth
-// persisting. Checked before #300's own stranding guard runs, in both
-// handleSaveOIDCConfig and ssoSettingsWarning (the generic settings PATCH
-// reaches oidc_enabled and the other OIDC keys independently of each other,
-// so it needs the identical check).
+// errIncompleteOIDCConfig refuses saving Enabled=true with a blank issuer URL,
+// client ID or secret (#304). The live provider would keep running over such a
+// save, but after a restart there would be no OIDC at all. Both
+// handleSaveOIDCConfig and ssoSettingsWarning must check it, before the stranding
+// guard (TestSaveOIDCConfig_RefusesEnabledButIncompleteConfig,
+// TestUpdateSettings_RefusesEnabledButIncompleteOIDCConfig).
 var errIncompleteOIDCConfig = fmt.Errorf(
 	"%w: enable OIDC only with an issuer URL, a client id and a client secret", user.ErrValidation)
 
