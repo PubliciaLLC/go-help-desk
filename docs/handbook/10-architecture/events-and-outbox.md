@@ -281,7 +281,7 @@ sequenceDiagram
 One ticket change: the rows and the change commit together, and a failed commit is reported
 as an unknown outcome. (src: backend/internal/database/txrunner/txrunner.go#Runner.runOnce)
 
-**A change of requester raises no event (#857).** It writes no webhook delivery, no outbox row and no mail. Its only record is the `requester_changed` audit entry, written in the same transaction.
+**A change of requester raises an event only when it asks to mail the new requester (#857, #1124).** Without that it writes no webhook delivery, no outbox row and no mail; its record is the `requester_changed` audit entry, written in the same transaction. With it, one internal `ticket.requester_changed` event is queued in the same transaction, and the worker makes one mail of it, for the new requester. No webhook row is written.
 
 ## Interfaces
 
@@ -311,7 +311,7 @@ described in [[notifications-and-email]] and [[copy-recipients]].
 
 ## Events and audit
 
-- Event names (26, the `EventType` constants): the seventeen kinds in rule 3, plus `ticket.cc_added`, `guest.link_resent`,
+- Event names (27, the `EventType` constants): the seventeen kinds in rule 3, plus `ticket.cc_added`, `ticket.requester_changed` (#1124, internal), `guest.link_resent`,
   `registration.verify`, `password.reset_requested` and the worker-made
   `staff.assigned`, `staff.requester_replied`, `staff.reopened`, `staff.sla_breached` and
   `staff.sla_at_risk`. (src: backend/internal/domain/notification/notification.go#EventType)

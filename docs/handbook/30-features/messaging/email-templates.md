@@ -99,8 +99,8 @@ The 27 editable content templates and the two shells, by row name (the registry 
 
 The required link of rows 1 to 26 is `TicketURL`; row 27 requires `VerifyURL` and row 28 requires `ResetURL`. The 28 content templates are rows 1 to 28: 11 requester, 15 staff (9 ticket mails and 6 SLA alerts), 2 account. The two shells are the last two rows. The shipped default body of every content template is listed under "Shipped default bodies" below.
 
-1. The registry holds 28 content templates and two shells, the header and the footer, so the editor's list has 29 entries. The embedded files and the registry match one to one, and a registry entry with no embedded file stops the build of the registry with a panic. (src: backend/internal/server/notify/templates.go#Templates) (test: backend/internal/server/notify/templates_test.go#TestRegistry_HasTwentySevenContentTemplatesAndTwoShells) (test: backend/internal/server/notify/templates_test.go#TestRegistry_MatchesTheEmbeddedFiles) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups)
-2. The groups are requester (10 templates), staff (15: nine ticket mails and six SLA alerts), account (2: verification and password reset), and shared (the header and footer), in that order in the editor. (src: backend/internal/server/notify/templates.go#contentDefs) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups) (test: backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned)
+1. The registry holds 28 content templates and two shells, the header and the footer, so the editor's list has 30 entries. The embedded files and the registry match one to one, and a registry entry with no embedded file stops the build of the registry with a panic. (src: backend/internal/server/notify/templates.go#Templates) (test: backend/internal/server/notify/templates_test.go#TestRegistry_HasTwentySevenContentTemplatesAndTwoShells) (test: backend/internal/server/notify/templates_test.go#TestRegistry_MatchesTheEmbeddedFiles) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups) (the two tests are now named TestRegistry_HasTwentyEightContentTemplatesAndTwoShells and TestEmailTemplates_ListHasAllThirtyInGroups; the citations keep the names they had at verified_at)
+2. The groups are requester (11 templates), staff (15: nine ticket mails and six SLA alerts), account (2: verification and password reset), and shared (the header and footer), in that order in the editor. (src: backend/internal/server/notify/templates.go#contentDefs) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups) (test: backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned)
 3. A template may print only the variables its registry entry lists. Requester and staff ticket mails may print `TrackingNumber` and `TicketURL`. SLA mails add `SLAStatus`. Verification prints `VerifyURL`, reset prints `ResetURL`, and the shells print `SiteName`. The registry and a test pin the sets; a template's data is a string-only map, so no ticket field can reach it. (src: backend/internal/server/notify/templates.go#Variable) (src: backend/internal/server/notify/templates.go#TemplateDef) (test: backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned) (test: backend/internal/server/notify/templates_test.go#TestRegistry_TheViewBuiltPerEventHasExactlyTheAllowedKeys)
 4. The editor shows each variable with the description below, and the live check, the preview and the test send use the sample value below. The save-time check uses base `https://help.example.com` and prefix `GHD`; the preview and the test send use `BASE_URL` and the configured ticket prefix. A sample link carries no live credential, so a test mail cannot be a way in. (src: backend/internal/server/notify/templates.go#SampleVars) (src: backend/internal/server/notify/templates.go#varTicket) (test: backend/internal/server/notify/templates_test.go#TestSampleVars_AreSafeToMail) (test: backend/internal/server/notify/staff_sla_test.go#TestSampleVars_SLAStatusIsOneOfTheEight)
 
@@ -152,6 +152,7 @@ Which mail uses which template, and what it is given
     | `ticket.resolved` | `ticket_resolved` |
     | `ticket.reopened` | `ticket_reopened` |
     | `guest.link_resent` | `guest_link` |
+    | `ticket.requester_changed` | `ticket_requester_changed`, to the new requester only, once (#1124) |
     | `ticket.cc_added` | `ticket_cc_added_notice_guest` when the event notifies the requester and the requester is a guest; `ticket_cc_added_notice` when it notifies the requester; otherwise `ticket_cc_added`, the mail to the copy |
     | `staff.assigned`, `staff.requester_replied`, `staff.reopened`, `staff.sla_breached`, `staff.sla_at_risk` | `staff_assigned`, `staff_requester_replied`, `staff_reopened`, `staff_sla_breached`, `staff_sla_at_risk`, with `_group` added when the staff reason is the group switch and `_follow` when it is the follow switch |
     | a signup (`SendVerificationEmail`) | `email_verification` |
@@ -341,7 +342,7 @@ Response shapes (JSON, snake_case):
 
 | Route | Success | Fields |
 |---|---|---|
-| list | `200`, an array of 29 | `name`, `label`, `group`, `shell`, `customised`, `has_html`, `broken`, `updated_at` (null when there is no row), `updated_by_name` (empty when there is no row or the account cannot be looked up) |
+| list | `200`, an array of 30 | `name`, `label`, `group`, `shell`, `customised`, `has_html`, `broken`, `updated_at` (null when there is no row), `updated_by_name` (empty when there is no row or the account cannot be looked up) |
 | get and save | `200`, one object | the list fields plus `subject`, `body`, `default_subject`, `default_body`, `html`, `required`, `variables` (each `name` and `description`), `broken_reason` (omitted unless broken), `max_body_bytes` (8192), `max_subject_bytes` (200), `max_html_bytes` (65536). With no row, `subject` and `body` equal the defaults and `html` is empty. There is no `default_html`. |
 | revert | `204`, no body | |
 | preview | `200` | `valid`, `errors` (each `field`, `line`, `col`, `message`), and `subject`, `body`, `html` when valid, or `preview_error` (rule 27) |
@@ -478,6 +479,17 @@ Open it here:
 {{.TicketURL}}
 
 Any link you were sent before this one no longer works.
+```
+
+`ticket_requester_changed`
+
+```text
+The help desk has moved a ticket to you. You are now its requester.
+
+Ticket: {{.TrackingNumber}}
+
+View it here:
+{{.TicketURL}}
 ```
 
 `ticket_cc_added`
@@ -751,7 +763,7 @@ This link expires in 30 minutes and can be used once. After you choose a new pas
 - `backend/internal/server/notify/html_validate_test.go#TestValidateHTML_Table`: the HTML allow list.
 - `backend/internal/server/notify/email_html_test.go#TestHTML_TheMailIsMultipartAlternativeTextFirst`: the part order.
 - `backend/internal/server/notify/cc_mail_test.go#TestCCMail_EveryCopyMailEndsWithTheNotice`: the copy notice on every copy mail.
-- `backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned`: the variables of all 29 entries.
+- `backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned`: the variables of all 30 entries.
 
 ## Rebuild checklist
 
