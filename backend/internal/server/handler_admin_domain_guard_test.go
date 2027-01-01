@@ -101,11 +101,12 @@ func TestPatchSettings_SSOGuardCountsTheDomainList(t *testing.T) {
 	oh, cleanup := newOIDCHarness(t)
 	defer cleanup()
 	ctx := context.Background()
+	samlIdPFor(t, oh.harness)
 	_, err := oh.userSvc.Create(ctx, user.CreateUserInput{
-		Email: "saml-only@other.example", DisplayName: "SAML Only", Role: user.RoleAdmin, SAMLSubject: "saml-only-sub",
+		Email: "saml-only@other.example", DisplayName: "SAML Only", Role: user.RoleAdmin,
+		SAMLSubject: "saml-only-sub", SAMLProvider: oh.srv.SSOProvidersForTest().SAML,
 	})
 	require.NoError(t, err)
-	require.NoError(t, oh.adminSvc.SetSAMLConfig(ctx, "https://idp.test/metadata", validSAMLCert, validSAMLKey))
 	require.NoError(t, oh.adminSvc.SetRaw(ctx, admin.KeyAllowedEmailDomains, []byte(`["corp.example"]`)))
 
 	sess := &session{h: oh.harness}

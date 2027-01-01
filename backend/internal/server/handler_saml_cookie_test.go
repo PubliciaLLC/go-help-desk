@@ -126,6 +126,8 @@ func (sh *samlHarness) libraryCookie(t *testing.T, email string) *http.Cookie {
 		return saml.Attribute{Name: name, Values: []saml.AttributeValue{{Value: value}}}
 	}
 	sess, err := sh.codec.New(&saml.Assertion{
+		// The provider that is loaded, as a genuine assertion names it.
+		Issuer:  saml.Issuer{Value: sh.srv.SSOProvidersForTest().SAML},
 		Subject: &saml.Subject{NameID: &saml.NameID{Value: "sso-" + email}},
 		AttributeStatements: []saml.AttributeStatement{{
 			Attributes: []saml.Attribute{attr("email", email), attr("displayName", "SSO Person")},

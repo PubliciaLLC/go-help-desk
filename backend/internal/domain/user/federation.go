@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"crypto/md5" // a name, not a protection
 	"errors"
 	"fmt"
 	"time"
@@ -53,6 +54,14 @@ func (p idp) subjectOf(u User) string {
 	return u.OIDCSubject
 }
 
+// providerOf is which identity provider p's subject on u belongs to.
+func (p idp) providerOf(u User) string {
+	if p == idpSAML {
+		return u.SAMLProvider
+	}
+	return u.OIDCProvider
+}
+
 func (p idp) otherSubjectOf(u User) string {
 	if p == idpSAML {
 		return u.OIDCSubject
@@ -76,6 +85,10 @@ func (p idp) otherSubjectOf(u User) string {
 //     ErrAccountLinkRefused, "this account cannot be linked", the one answer
 //     for both providers. Clearing the binding is an administrator's action
 //     (Service.ClearSSOBinding), never an identity provider's.
+//
+// A link of p made with another identity provider counts: after a change of
+// provider an administrator clears it (ClearSSOBinding, ClearSSOLinks) before the
+// new one may link the account.
 //
 // The guarded writes ask the same things again at the write
 // (AdoptUserByOIDCSubject, LinkLocalUserToSAMLSubject); a test runs one table of
@@ -233,6 +246,7 @@ type PendingSAMLRelink struct {
 	UserID      uuid.UUID `json:"user_id"`      // the administrator the address matched
 	OldSubject  string    `json:"old_subject"`  // the subject the account held when the prompt was made
 	NewSubject  string    `json:"new_subject"`  // the NameID that arrived
+	Provider    string    `json:"provider"`     // who issued both
 	DisplayName string    `json:"display_name"` // from the assertion, as RelinkSAMLSubject writes it
 	Until       time.Time `json:"until"`        // the prompt dies here
 }
@@ -294,7 +308,7 @@ func (s *Service) ConfirmSAMLRelink(ctx context.Context, p PendingSAMLRelink, si
 	case !AdmitsDomain(u, u.Email, allowedDomains):
 		return User{}, ErrDomainNotAllowed
 	}
-	relinked, ok, err := s.store.RelinkSAMLSubjectFrom(ctx, p.UserID, p.OldSubject, p.NewSubject, p.DisplayName)
+	relinked, ok, err := s.store.RelinkSAMLSubjectFrom(ctx, p.UserID, p.Provider, p.OldSubject, p.NewSubject, p.DisplayName)
 	if err != nil {
 		return User{}, err
 	}
@@ -403,4 +417,61 @@ func (s *Service) ClearSSOBinding(ctx context.Context, id uuid.UUID, actorID *uu
 		})
 	}
 	return cleared, nil
+}
+
+// ClearedLinks is what ClearSSOLinks did: how many accounts it unlinked, and the
+// administrators it left linked because they have no password.
+type ClearedLinks struct {
+	Cleared int
+	Kept    []User
+}
+
+// ClearSSOLinks unlinks every account linked at one identity provider of protocol
+// ("saml" or "oidc"), so that each next sign-in is a first one. The caller has
+// checked that it is not the provider in use.
+//
+// Only that link goes: a link of the other protocol, and everything else about the
+// account, stays, and no session ends (as ClearSSOBinding). An administrator with
+// no password keeps theirs, for ClearSSOBinding's reason: an administrator is never
+// linked, so they could not come back. Give them a password first.
+//
+// Audited in the same transaction: sso_binding_cleared on each account, and one
+// sso_links_cleared with the number.
+func (s *Service) ClearSSOLinks(ctx context.Context, protocol, provider string, actorID *uuid.UUID) (ClearedLinks, error) {
+	if protocol != "saml" && protocol != "oidc" {
+		return ClearedLinks{}, fmt.Errorf("%w: unknown protocol %q", ErrValidation, protocol)
+	}
+	if provider == "" {
+		return ClearedLinks{}, fmt.Errorf("%w: name the provider whose links to clear", ErrValidation)
+	}
+	return s.store.ClearSSOLinks(context.WithoutCancel(ctx), protocol, provider, actorID)
+}
+
+// SSOLinks is how many people are linked at one identity provider.
+type SSOLinks struct {
+	Protocol string `json:"-"` // "saml" or "oidc"
+	Provider string `json:"provider"`
+	Accounts int    `json:"accounts"`
+}
+
+// ListSSOLinks counts the linked people by protocol and provider.
+func (s *Service) ListSSOLinks(ctx context.Context) ([]SSOLinks, error) {
+	return s.store.ListSSOLinks(ctx)
+}
+
+// SAMLMetadataSource is the name migration 000095 gave the SAML links that existed
+// before a link recorded its provider: where the metadata came from, because the
+// entity ID is inside it. The migration builds the same strings; pasted XML wins
+// over a URL, as it does when SAML loads.
+func SAMLMetadataSource(metadataURL, metadataXML string) string {
+	if metadataXML != "" {
+		return fmt.Sprintf("metadata-xml:%x", md5.Sum([]byte(metadataXML)))
+	}
+	return "metadata-url:" + metadataURL
+}
+
+// NameSAMLProvider replaces that name with the entity ID, once the metadata from
+// source has been loaded and says what it is.
+func (s *Service) NameSAMLProvider(ctx context.Context, source, entityID string) error {
+	return s.store.NameSAMLProvider(ctx, source, entityID)
 }

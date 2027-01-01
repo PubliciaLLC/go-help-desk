@@ -351,7 +351,29 @@ export interface SAMLConfig {
   // An administrator has said that the provider, as configured now, refuses
   // unsigned sign-in requests. Absent from a server that predates it.
   idp_requires_signed?: boolean
+  /** The entity ID of the provider that is loaded, or empty. */
+  provider?: string
+  links?: SSOLinks[]
 }
+
+/** How many accounts are linked at one identity provider. */
+export interface SSOLinks {
+  provider: string
+  accounts: number
+}
+
+/**
+ * Clears every link to an identity provider that is no longer in use. Asks for a
+ * password, a passkey or an authenticator code every time. `kept` names the
+ * administrators left linked because they have no password.
+ */
+export async function clearSSOLinks(protocol: 'saml' | 'oidc', provider: string): Promise<{ cleared: number; kept: string[] }> {
+  const res = await api.delete<{ cleared: number; kept: string[] }>(`/admin/${seg(protocol)}/links`, { params: { provider }, _localProof: true })
+  return res.data
+}
+
+// A save that keeps a renamed provider's links asks as clearing them does.
+const keepLinksProof = (input: { keep_links_from?: string }) => (input.keep_links_from ? [{ _localProof: true }] : [])
 
 export async function getSAMLConfig(): Promise<SAMLConfig> {
   const res = await api.get<SAMLConfig>('/admin/saml')
@@ -380,8 +402,9 @@ export async function saveSAMLConfig(input: {
   key_pem?: string
   regenerate_cert?: boolean
   idp_requires_signed?: boolean
+  keep_links_from?: string
 }): Promise<{ warning?: string }> {
-  const res = await api.put<{ warning?: string }>('/admin/saml', input)
+  const res = await api.put<{ warning?: string }>('/admin/saml', input, ...keepLinksProof(input))
   return res.data ?? {}
 }
 
@@ -398,6 +421,7 @@ export interface OIDCConfig {
   configured: boolean
   /** A provider built from the saved settings is loaded. Absent from a server that predates it. */
   live?: boolean
+  links?: SSOLinks[]
 }
 
 export async function getOIDCConfig(): Promise<OIDCConfig> {
@@ -410,8 +434,10 @@ export async function saveOIDCConfig(input: {
   issuer_url: string
   client_id: string
   client_secret: string
+  // The provider being replaced, when it is the same one under a new name.
+  keep_links_from?: string
 }): Promise<{ warning?: string }> {
-  const res = await api.put<{ warning?: string }>('/admin/oidc', input)
+  const res = await api.put<{ warning?: string }>('/admin/oidc', input, ...keepLinksProof(input))
   return res.data ?? {}
 }
 

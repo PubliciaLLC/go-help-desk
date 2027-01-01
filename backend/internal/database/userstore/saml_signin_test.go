@@ -100,7 +100,7 @@ func (e *samlEnv) count(t *testing.T, query string, args ...any) (n int) {
 }
 
 func (e *samlEnv) signIn(subject, email, name string) (user.User, error) {
-	return e.svc.UpsertSAMLUser(e.ctx, subject, email, name, nil)
+	return e.svc.UpsertSAMLUser(e.ctx, testIDP, subject, email, name, nil)
 }
 
 func (e *samlEnv) row(t *testing.T, id uuid.UUID) user.User {
@@ -318,7 +318,7 @@ func TestSAMLSignIn_DeletedSAMLAccountRespectsTheDomainAllowlist(t *testing.T) {
 	require.NoError(t, e.svc.SoftDelete(e.ctx, old.ID, nil))
 	before := e.row(t, old.ID)
 
-	_, err = e.svc.UpsertSAMLUser(e.ctx, "domain-subject-2", addr, "Gone Person", []string{"other.example"})
+	_, err = e.svc.UpsertSAMLUser(e.ctx, testIDP, "domain-subject-2", addr, "Gone Person", []string{"other.example"})
 	require.ErrorIs(t, err, user.ErrDomainNotAllowed)
 	require.Equal(t, before, e.row(t, old.ID))
 }
@@ -333,11 +333,11 @@ func TestSAMLSignIn_RelinkRespectsTheDomainAllowlist(t *testing.T) {
 	require.NoError(t, err)
 	before := e.row(t, first.ID)
 
-	_, err = e.svc.UpsertSAMLUser(e.ctx, "rd-2", addr, "Person", []string{"other.example"})
+	_, err = e.svc.UpsertSAMLUser(e.ctx, testIDP, "rd-2", addr, "Person", []string{"other.example"})
 	require.ErrorIs(t, err, user.ErrDomainNotAllowed)
 	require.Equal(t, before, e.row(t, first.ID), "the old subject is kept")
 
-	got, err := e.svc.UpsertSAMLUser(e.ctx, "rd-2", addr, "Person", []string{"example.com"})
+	got, err := e.svc.UpsertSAMLUser(e.ctx, testIDP, "rd-2", addr, "Person", []string{"example.com"})
 	require.NoError(t, err, "an address on the list is relinked as before")
 	require.Equal(t, first.ID, got.ID)
 }
@@ -365,7 +365,7 @@ func TestSAMLSignIn_KnownSubjectRespectsTheDomainAllowlist(t *testing.T) {
 			require.NoError(t, err)
 			before := e.row(t, first.ID)
 
-			_, err = e.svc.UpsertSAMLUser(e.ctx, "kd-1", tc.sent(addr), "Renamed", tc.domains)
+			_, err = e.svc.UpsertSAMLUser(e.ctx, testIDP, "kd-1", tc.sent(addr), "Renamed", tc.domains)
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 				require.Equal(t, before, e.row(t, first.ID), "a refusal writes nothing")
@@ -541,7 +541,7 @@ func TestSAMLSignIn_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 	t.Run("a live SAML-created row is relinked, not duplicated", func(t *testing.T) {
 		e := newSAMLEnv(t)
 		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'legacy@example.com', 'Legacy', 'staff', 'dead-transient')`, id)
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_provider, saml_subject) VALUES ($1, 'legacy@example.com', 'Legacy', 'staff', $2, 'dead-transient')`, id, testIDP)
 
 		got, err := e.signIn("persistent-legacy", "Legacy@Example.COM", "Legacy")
 		require.NoError(t, err)
@@ -554,7 +554,7 @@ func TestSAMLSignIn_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 	t.Run("a deleted SAML-created row gives up its address", func(t *testing.T) {
 		e := newSAMLEnv(t)
 		id := uuid.New()
-		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject, deleted_at) VALUES ($1, 'legacy2@example.com', 'Legacy', 'user', 'old', now())`, id)
+		e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_provider, saml_subject, deleted_at) VALUES ($1, 'legacy2@example.com', 'Legacy', 'user', $2, 'old', now())`, id, testIDP)
 
 		got, err := e.signIn("persistent-legacy2", "LEGACY2@example.com", "Legacy")
 		require.NoError(t, err)
@@ -593,7 +593,7 @@ func TestSAMLSignIn_AddressInOtherCapitalsIsTheSameAddress(t *testing.T) {
 func TestSAMLSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *testing.T) {
 	e := newCommittedSAMLEnv(t) // a unique violation aborts a rolled-back transaction
 	mover := e.localWithRole(t, uniqueAddr("mover"), user.RoleUser)
-	e.exec(t, `UPDATE users SET saml_subject = 'persistent-mover' WHERE id = $1`, mover.ID)
+	e.exec(t, `UPDATE users SET saml_provider = 'https://idp.test', saml_subject = 'persistent-mover' WHERE id = $1`, mover.ID)
 	held := uniqueAddr("held")
 	e.localWithRole(t, held, user.RoleAdmin)
 
@@ -607,7 +607,7 @@ func TestSAMLSignIn_KnownSubjectOntoAnotherAccountsAddressInOtherCapitals(t *tes
 func TestSAMLSignIn_KnownSubjectAddressInOtherCapitalsIsNoChange(t *testing.T) {
 	e := newCommittedSAMLEnv(t)
 	live := uuid.New()
-	e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_subject) VALUES ($1, 'pm@example.com', 'Pm', 'user', 'dead-transient')`, live)
+	e.exec(t, `INSERT INTO users (id, email, display_name, role, saml_provider, saml_subject) VALUES ($1, 'pm@example.com', 'Pm', 'user', $2, 'dead-transient')`, live, testIDP)
 	for i := range 3 {
 		got, err := e.signIn("persistent-pm", "Pm@Example.com", "Pm")
 		require.NoError(t, err, "sign-in %d", i+1)
@@ -635,7 +635,7 @@ func TestSAMLSignIn_AddressIsValidatedBeforeTheAllowlist(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSAMLEnv(t)
-			_, err := e.svc.UpsertSAMLUser(e.ctx, "subject-"+uuid.NewString(), tc.email, "Person", tc.domains)
+			_, err := e.svc.UpsertSAMLUser(e.ctx, testIDP, "subject-"+uuid.NewString(), tc.email, "Person", tc.domains)
 			if tc.want == nil {
 				require.NoError(t, err)
 				return

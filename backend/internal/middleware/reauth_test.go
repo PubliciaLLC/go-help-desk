@@ -124,3 +124,30 @@ func TestAuthMiddleware_SharesItsSchemeConstantsAndRefusalText(t *testing.T) {
 	require.Equal(t, 1, strings.Count(src, "this action requires a signed-in session"),
 		"the machine-credential refusal is written once, by writeSessionRequired")
 }
+
+// RequireLocalProof asks for a proof given here and just now.
+func TestRequireLocalProof(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		actor *Actor
+		want  int
+	}{
+		{"just now, here", &Actor{ProvedAt: noon}, 200},
+		{"exactly the window", &Actor{ProvedAt: noon.Add(-auth.LocalProofWindow)}, 200},
+		{"recent, but for an earlier action", &Actor{ProvedAt: noon.Add(-auth.LocalProofWindow - time.Second)}, 403},
+		{"the identity provider's word", &Actor{ProvedAt: noon, ProvedBySSO: true}, 403},
+		{"never", &Actor{}, 403},
+		{"a machine credential", &Actor{Machine: true, ProvedAt: noon}, 403},
+		{"nobody", nil, 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodDelete, "/", nil)
+			if tc.actor != nil {
+				r = setActor(r, tc.actor)
+			}
+			w := httptest.NewRecorder()
+			RequireLocalProof(fixedClock())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })).ServeHTTP(w, r)
+			require.Equal(t, tc.want, w.Code)
+		})
+	}
+}

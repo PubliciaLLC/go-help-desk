@@ -44,8 +44,8 @@ func TestLastAdministrator_CountsOnlyThoseWhoCanSignIn(t *testing.T) {
 				store.seed(tc.target)
 				store.seed(tc.other)
 				svc := user.NewService(store, testCeiling)
-				svc.SetSSOReach(func(context.Context) (bool, bool, []string, error) {
-					return tc.samlUp, tc.oidcUp, tc.domains, nil
+				svc.SetSSOReach(func(context.Context) (user.SSOProviders, []string, error) {
+					return providersUp(tc.samlUp, tc.oidcUp), tc.domains, nil
 				})
 
 				check := svc.CheckNotLastAdmin(context.Background(), tc.target.ID)
@@ -75,7 +75,7 @@ func TestLastAdministrator_OthersDoNotDependOnTheSSOSettings(t *testing.T) {
 			store.seed(root)
 			store.seed(person)
 			svc := user.NewService(store, testCeiling)
-			svc.SetSSOReach(func(context.Context) (bool, bool, []string, error) { return false, false, nil, fault })
+			svc.SetSSOReach(func(context.Context) (user.SSOProviders, []string, error) { return user.SSOProviders{}, nil, fault })
 
 			require.NoError(t, remove(svc, person.ID))
 			require.ErrorIs(t, remove(svc, root.ID), fault, "for an administrator a failed read is a fault, not a guess")

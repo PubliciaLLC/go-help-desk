@@ -80,6 +80,28 @@ describe('the dialog', () => {
     expect(within(dialog).getByText(/This change needs you to prove who you are again\. It's been more than 15 minutes since you last did\./)).toBeTruthy()
   })
 
+  it('for an action that needs a proof given here, does not offer single sign-on', async () => {
+    me = { reauth_methods: ['password', 'sso'], reauth_sso: 'oidc' }
+    renderWithQuery(<ReauthDialog />)
+    act(() => { void reauth.request({ local: true }) })
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByLabelText('Password')).toBeTruthy()
+    expect(within(dialog).getByText(/asks every time/)).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: /identity provider/ })).toBeNull()
+
+    // The next one is an ordinary one again.
+    act(() => reauth.settle(false))
+    act(() => { void reauth.request() })
+    expect(await screen.findByRole('button', { name: /identity provider/ })).toBeTruthy()
+  })
+
+  it('says what to set up when single sign-on is all the account has', async () => {
+    me = { reauth_methods: ['sso'], reauth_sso: 'oidc' }
+    renderWithQuery(<ReauthDialog />)
+    act(() => { void reauth.request({ local: true }) })
+    expect(await screen.findByText(/Set up a passkey or an authenticator app/)).toBeTruthy()
+  })
+
   it('reads the methods from GET /me when it opens, not from what it knew at sign-in', async () => {
     me = { reauth_methods: ['totp'] }
     const { dialog } = await open()

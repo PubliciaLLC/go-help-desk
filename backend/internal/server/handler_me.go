@@ -429,7 +429,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		// would accept that password (samlOn, read above). Where it would not
 		// (SAML is required for this role) the password is no more a proof here
 		// than at POST /me/reauth, and the earlier one is carried.
-		ProvedAt: provedByPassword(u, samlOn, prev.ProvedAt, time.Now()),
+		ProvedAt:    provedByPassword(u, samlOn, prev.ProvedAt, time.Now()),
+		ProvedBySSO: prev.ProvedBySSO && !user.IsLocalAuthAllowed(u, samlOn),
 		// Carried: the proof of the factor the session holds is not lost by
 		// changing the password (the restriction reads it at load).
 		ProvedWith: prev.ProvedWith,

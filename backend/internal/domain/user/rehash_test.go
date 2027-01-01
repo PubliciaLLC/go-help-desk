@@ -128,7 +128,7 @@ func TestVerifyPassword_EveryFailurePathSpendsTheSameWork(t *testing.T) {
 	// An account that signs in only through SSO stores no password at all (the
 	// column is NOT NULL DEFAULT ''), and a damaged row is not a bcrypt hash.
 	// bcrypt refuses both before any hashing (#476).
-	store.seed(user.User{ID: uuid.New(), Email: "sso@example.com", DisplayName: "SSO", Role: user.RoleUser, OIDCSubject: "sub-1"})
+	store.seed(user.User{ID: uuid.New(), Email: "sso@example.com", DisplayName: "SSO", Role: user.RoleUser, OIDCSubject: "sub-1", OIDCProvider: testIDP})
 	store.seed(user.User{ID: uuid.New(), Email: "bad@example.com", DisplayName: "Bad", Role: user.RoleUser, PasswordHash: "not-a-bcrypt-hash"})
 
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(target))
@@ -165,7 +165,7 @@ func TestVerifyPassword_EveryFailurePathSpendsTheSameWork(t *testing.T) {
 // stored one.
 func TestVerifyPassword_NoPasswordAccountRefusesTheDummyPassword(t *testing.T) {
 	store := newFakeUserStore()
-	store.seed(user.User{ID: uuid.New(), Email: "sso@example.com", DisplayName: "SSO", Role: user.RoleUser, OIDCSubject: "sub-1"})
+	store.seed(user.User{ID: uuid.New(), Email: "sso@example.com", DisplayName: "SSO", Role: user.RoleUser, OIDCSubject: "sub-1", OIDCProvider: testIDP})
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(4))
 
 	got, err := svc.VerifyPassword(context.Background(), "sso@example.com", user.DummyPassword)

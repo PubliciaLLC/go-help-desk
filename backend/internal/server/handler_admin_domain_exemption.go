@@ -112,7 +112,7 @@ func (s *Server) clearingExemptionWarning(r *http.Request, id uuid.UUID) (string
 	if self == nil {
 		return "", nil // disabled: not one of the active administrators, so not a way in either
 	}
-	warning, err := domainListGuard(after, s.samlReachableNow(), s.oidcReachableNow(), domains)
+	warning, err := domainListGuard(after, s.ssoProvidersNow(), domains)
 	if err != nil {
 		return "", err
 	}

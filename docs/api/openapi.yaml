@@ -242,8 +242,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [enabled, issuer_url, client_id, client_secret, redirect_url, configured, live]
+                required: [enabled, issuer_url, client_id, client_secret, redirect_url, configured, live, links]
                 properties:
+                  links:
+                    type: array
+                    description: >-
+                      How many accounts are linked at each identity provider (its issuer URL).
+                      Only links at the provider in use sign anyone in.
+                    items:
+                      type: object
+                      required: [provider, accounts]
+                      properties:
+                        provider: {type: string}
+                        accounts: {type: integer}
                   enabled: {type: boolean}
                   issuer_url: {type: string}
                   client_id: {type: string}
@@ -335,11 +346,21 @@ paths:
                 client_secret:
                   type: string
                   description: The client secret. Empty or omitted keeps the stored secret.
+                keep_links_from:
+                  type: string
+                  description: >-
+                    The former name of this same identity provider (its issuer URL), as
+                    listed in links. Accounts linked there stay linked. Refused with bad_request
+                    when the configuration being saved does not load. A non-empty value asks for
+                    what DELETE .../links asks: a password, passkey or authenticator code given
+                    on this server in the last two minutes, not single sign-on (403
+                    reauth_required), in a signed-in session only.
       responses:
         '200':
           description: >-
             Saved. The body is {ok: true} when nothing needs reporting, or {ok: true,
-            warning} when saving would strand some administrators.
+            warning} when saving would strand some administrators, or accounts are
+            linked to another identity provider than the one saved.
           content:
             application/json:
               schema:
@@ -384,6 +405,75 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/admin/oidc/links:
+    delete:
+      operationId: clearOIDCLinks
+      summary: Clear every link to an earlier OIDC provider.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Unlinks every
+        account linked at one OIDC identity provider that is no longer in use, so that each
+        next sign-in is a first one. An account linked at an earlier provider is refused with
+        account_link_refused until its link is cleared, here or one at a time with DELETE
+        /admin/users/{id}/sso-binding. The provider in use is the saved issuer,
+        whether or not OIDC is on, and is refused with 409 provider_in_use. An administrator
+        with no password is never linked again, so theirs is left and their address is in
+        kept. Nothing else about an account changes and no session ends. Recorded in the
+        audit log, as sso_binding_cleared on each account and one sso_links_cleared with the
+        number. Session only: an API key or OAuth client is refused with 403. Asks for a
+        fresh proof of identity every time (x-ghd-step-up: always): a password, a passkey or
+        an authenticator code given on this server in the last two minutes, otherwise 403
+        reauth_required and nothing is changed. A sign-in through an identity provider does
+        not count.
+      tags: ['Admin: Single sign-on']
+      x-ghd-handler: handleClearOIDCLinks
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          description: The earlier provider, as listed in links (its issuer URL).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cleared. cleared is 0 when nobody was linked there.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cleared, kept]
+                properties:
+                  cleared:
+                    type: integer
+                    description: How many accounts were unlinked.
+                  kept:
+                    type: array
+                    description: The addresses of administrators left linked, because they have no password.
+                    items: {type: string}
+        '400':
+          description: "bad_request: provider is missing or empty."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            Refused in the JSON envelope: forbidden (role), mfa_required (second factor not
+            passed), insufficient_scope or session_required (an API key), or
+            reauth_required (no password, passkey or authenticator code in the last two minutes).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: "provider_in_use: the provider is the saved one."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/saml:
     get:
       operationId: getSAMLConfig
@@ -408,8 +498,22 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [configured, live, metadata_url, metadata_xml, cert_pem, cert_not_after, cert_generated, sp_metadata_url, sp_acs_url, idp_requires_signed]
+                required: [configured, live, metadata_url, metadata_xml, cert_pem, cert_not_after, cert_generated, sp_metadata_url, sp_acs_url, idp_requires_signed, links, provider]
                 properties:
+                  links:
+                    type: array
+                    description: >-
+                      How many accounts are linked at each identity provider (its entity ID).
+                      Only links at the provider in use sign anyone in.
+                    items:
+                      type: object
+                      required: [provider, accounts]
+                      properties:
+                        provider: {type: string}
+                        accounts: {type: integer}
+                  provider:
+                    type: string
+                    description: The entity ID of the identity provider that is loaded. Empty when none is.
                   idp_requires_signed:
                     type: boolean
                     description: >-
@@ -580,6 +684,15 @@ paths:
                   description: >-
                     Records or withdraws the confirmation that the identity provider requires
                     signed requests. Refused with bad_request together with any other field.
+                keep_links_from:
+                  type: string
+                  description: >-
+                    The former name of this same identity provider (its entity ID), as
+                    listed in links. Accounts linked there stay linked. Refused with bad_request
+                    when the configuration being saved does not load. A non-empty value asks for
+                    what DELETE .../links asks: a password, passkey or authenticator code given
+                    on this server in the last two minutes, not single sign-on (403
+                    reauth_required), in a signed-in session only.
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -587,8 +700,9 @@ paths:
           description: >-
             Saved, with a warning. The body is {warning}: the stored metadata URL
             could not be loaded (a save that does not send metadata_url), the save would strand some
-            administrators (who are named in the warning), or saml_enabled is on and
-            the save leaves SAML not loaded (staff and users cannot sign in).
+            administrators (who are named in the warning), saml_enabled is on and
+            the save leaves SAML not loaded (staff and users cannot sign in), or accounts
+            are linked to another identity provider than the one saved.
           content:
             application/json:
               schema:
@@ -641,6 +755,75 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/admin/saml/links:
+    delete:
+      operationId: clearSAMLLinks
+      summary: Clear every link to an earlier SAML provider.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Unlinks every
+        account linked at one SAML identity provider that is no longer in use, so that each
+        next sign-in is a first one. An account linked at an earlier provider is refused with
+        account_link_refused until its link is cleared, here or one at a time with DELETE
+        /admin/users/{id}/sso-binding. The provider in use is refused with 409 provider_in_use, and any
+        while the saved configuration is not running with 409 provider_unknown. An administrator
+        with no password is never linked again, so theirs is left and their address is in
+        kept. Nothing else about an account changes and no session ends. Recorded in the
+        audit log, as sso_binding_cleared on each account and one sso_links_cleared with the
+        number. Session only: an API key or OAuth client is refused with 403. Asks for a
+        fresh proof of identity every time (x-ghd-step-up: always): a password, a passkey or
+        an authenticator code given on this server in the last two minutes, otherwise 403
+        reauth_required and nothing is changed. A sign-in through an identity provider does
+        not count.
+      tags: ['Admin: Single sign-on']
+      x-ghd-handler: handleClearSAMLLinks
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          description: The earlier provider, as listed in links (its entity ID).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cleared. cleared is 0 when nobody was linked there.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cleared, kept]
+                properties:
+                  cleared:
+                    type: integer
+                    description: How many accounts were unlinked.
+                  kept:
+                    type: array
+                    description: The addresses of administrators left linked, because they have no password.
+                    items: {type: string}
+        '400':
+          description: "bad_request: provider is missing or empty."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            Refused in the JSON envelope: forbidden (role), mfa_required (second factor not
+            passed), insufficient_scope or session_required (an API key), or
+            reauth_required (no password, passkey or authenticator code in the last two minutes).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: "provider_in_use: the provider is the one in use. provider_unknown: the saved SAML configuration is not the one running."
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/auth/forgot-password:
     post:
       operationId: forgotPassword

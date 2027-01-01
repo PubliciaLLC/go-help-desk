@@ -109,7 +109,7 @@ func TestSAMLSignIn_LocalAccountsThatAreNotLinked(t *testing.T) {
 		}, nil, user.ErrEmailTaken},
 		{"staff bound to an OIDC identity", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET oidc_subject = 'oidc-x' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET oidc_provider = 'https://idp.test', oidc_subject = 'oidc-x' WHERE id = $1`, u.ID)
 			return u.ID
 		}, nil, user.ErrAccountLinkRefused},
 		{"staff whose domain is not allowed", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
@@ -123,7 +123,7 @@ func TestSAMLSignIn_LocalAccountsThatAreNotLinked(t *testing.T) {
 			id := tc.setup(t, e, addr)
 			before := e.row(t, id)
 
-			_, err := e.svc.UpsertSAMLUser(e.ctx, "nl-subject-"+uuid.NewString(), addr, "Someone", tc.domains)
+			_, err := e.svc.UpsertSAMLUser(e.ctx, testIDP, "nl-subject-"+uuid.NewString(), addr, "Someone", tc.domains)
 			require.ErrorIs(t, err, tc.want)
 
 			require.Equal(t, before, e.row(t, id), "a refusal writes nothing")
@@ -217,12 +217,12 @@ func TestSAMLSignIn_LinkReasksTheRulesAtTheWrite(t *testing.T) {
 		}, nil},
 		{"already has a SAML subject", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET saml_subject = 'taken' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET saml_provider = 'https://idp.test', saml_subject = 'taken' WHERE id = $1`, u.ID)
 			return u.ID
 		}, nil},
 		{"has an OIDC subject", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET oidc_subject = 'oidc-y' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET oidc_provider = 'https://idp.test', oidc_subject = 'oidc-y' WHERE id = $1`, u.ID)
 			return u.ID
 		}, nil},
 		{"no longer holds the address", func(t *testing.T, e *samlEnv, addr string) uuid.UUID {
@@ -240,7 +240,7 @@ func TestSAMLSignIn_LinkReasksTheRulesAtTheWrite(t *testing.T) {
 				asked = tc.email(addr)
 			}
 
-			_, ok, err := e.store.LinkSAMLSubject(e.ctx, id, asked, "reask-subject", "New Name")
+			_, ok, err := e.store.LinkSAMLSubject(e.ctx, id, asked, testIDP, "reask-subject", "New Name")
 			require.NoError(t, err)
 			require.False(t, ok)
 			require.Equal(t, before, e.row(t, id))
@@ -252,7 +252,7 @@ func TestSAMLSignIn_LinkReasksTheRulesAtTheWrite(t *testing.T) {
 		addr := uniqueAddr("reask-ok")
 		u := e.localWithRole(t, addr, user.RoleStaff)
 
-		got, ok, err := e.store.LinkSAMLSubject(e.ctx, u.ID, strings.ToUpper(addr), "reask-subject", "")
+		got, ok, err := e.store.LinkSAMLSubject(e.ctx, u.ID, strings.ToUpper(addr), testIDP, "reask-subject", "")
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, "reask-subject", got.SAMLSubject)

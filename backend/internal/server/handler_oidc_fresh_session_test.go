@@ -28,7 +28,7 @@ func TestOIDCCallback_DoesNotInheritTheBrowsersPreviousSessionFlags(t *testing.T
 		Email:       "federated@test.local",
 		DisplayName: "Federated",
 		Role:        user.RoleUser,
-		OIDCSubject: "federated-sub",
+		OIDCSubject: "federated-sub", OIDCProvider: oh.idp.issuer(),
 	})
 	require.NoError(t, err)
 
@@ -78,5 +78,7 @@ func TestOIDCCallback_DoesNotInheritTheBrowsersPreviousSessionFlags(t *testing.T
 		Role:       user.RoleUser,
 		MFAPassed:  true,
 		ProvedWith: "sso",
+		// Set on every single sign-on session, with or without a proof.
+		ProvedBySSO: true,
 	}, sd, "the session must be built fresh, carrying nothing from the one it replaced")
 }

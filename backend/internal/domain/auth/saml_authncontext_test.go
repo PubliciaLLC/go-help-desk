@@ -223,7 +223,8 @@ func TestHandoverCodec_CarriesTheAuthnContextClasses(t *testing.T) {
 // Every attribute a provider sends under the reserved prefix is dropped, so the
 // next carrier added cannot forget to.
 func TestHandoverCodec_DropsEveryProviderGhdAttribute(t *testing.T) {
-	a := &saml.Assertion{AttributeStatements: []saml.AttributeStatement{{Attributes: []saml.Attribute{
+	a := &saml.Assertion{Issuer: saml.Issuer{Value: "https://idp.test"}, AttributeStatements: []saml.AttributeStatement{{Attributes: []saml.Attribute{
+		{Name: "ghd:provider", Values: []saml.AttributeValue{{Value: "https://other.test"}}},
 		{Name: "ghd:anything", Values: []saml.AttributeValue{{Value: "x"}}},
 		{Name: "n", FriendlyName: "ghd:other", Values: []saml.AttributeValue{{Value: "y"}}},
 		{Name: "mail", Values: []saml.AttributeValue{{Value: "a@b"}}},
@@ -234,9 +235,13 @@ func TestHandoverCodec_DropsEveryProviderGhdAttribute(t *testing.T) {
 	}
 	attrs := sess.(samlsp.JWTSessionClaims).Attributes
 	for k := range attrs {
-		if len(k) >= 4 && k[:4] == "ghd:" {
+		if len(k) >= 4 && k[:4] == "ghd:" && k != samlProviderAttr {
 			t.Errorf("attribute %q survived", k)
 		}
+	}
+	// Ours, from the assertion's issuer, whatever the provider sent under the name.
+	if got := SAMLProvider(attrs); got != "https://idp.test" {
+		t.Errorf("SAMLProvider = %q", got)
 	}
 	if got := attrs["mail"]; len(got) != 1 {
 		t.Errorf("an ordinary attribute was lost: %v", attrs)
