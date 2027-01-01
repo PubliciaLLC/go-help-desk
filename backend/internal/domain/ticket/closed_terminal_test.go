@@ -98,8 +98,16 @@ func TestClosedIsTerminal_ARequesterReplyDoesNotReopenIt(t *testing.T) {
 	h := newHarness(t)
 	seeded := h.seedClosed()
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "still broken", ticket.TextFormatPlain, false, true, "r@example.test",
-		ticket.Actor{UserID: seeded.ReporterUserID, Role: user.RoleUser}, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "still broken",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "r@example.test",
+		Actor:                ticket.Actor{UserID: seeded.ReporterUserID, Role: user.RoleUser},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.ErrorIs(t, err, ticket.ErrClosed)
 	stored, _ := h.store.GetByID(context.Background(), seeded.ID)
@@ -137,8 +145,16 @@ func TestClosedIsTerminal_AReplyRacingTheCloseIsRefusedAndReopensNothing(t *test
 	seeded := h.seedResolved(reporter) // would reopen: Resolved, inside the window
 	closeBetweenCheckAndWrite(h, seeded.ID)
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "still broken", ticket.TextFormatPlain, false, true, "r@example.test",
-		ticket.Actor{UserID: &reporter, Role: user.RoleUser}, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "still broken",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "r@example.test",
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.ErrorIs(t, err, ticket.ErrClosed, "the reply lost the race to the close")
 	require.Empty(t, h.store.replies[seeded.ID], "and must not have been written")
@@ -152,8 +168,14 @@ func TestClosedIsTerminal_ARequesterReplyRacingTheCloseOnAnOpenTicketIsRefused(t
 	seeded := h.seedOpen() // not Resolved: nothing to reopen, only a reply to land
 	closeBetweenCheckAndWrite(h, seeded.ID)
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "hello", ticket.TextFormatPlain, false, false, "",
-		ticket.Actor{UserID: seeded.ReporterUserID, Role: user.RoleUser}, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "hello",
+		Format:               ticket.TextFormatPlain,
+		Actor:                ticket.Actor{UserID: seeded.ReporterUserID, Role: user.RoleUser},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.ErrorIs(t, err, ticket.ErrClosed)
 	require.Empty(t, h.store.replies[seeded.ID])
@@ -164,7 +186,13 @@ func TestClosedIsTerminal_AGuestReplyRacingTheCloseIsRefused(t *testing.T) {
 	tk, _ := guestTicket(t, h)
 	closeBetweenCheckAndWrite(h, tk.ID)
 
-	_, err := h.svc.AddGuestReply(context.Background(), tk.ID, "late", ticket.TextFormatPlain, 7, h.newStatus.ID)
+	_, err := h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "late",
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.ErrorIs(t, err, ticket.ErrClosed, "the handler maps this to the generic 404")
 	require.Empty(t, h.store.replies[tk.ID])
@@ -200,7 +228,15 @@ func TestClosedIsTerminal_StaffReplyAndAttachmentOnAClosedTicketStand(t *testing
 	seeded := h.seedClosed()
 	staff := ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "for the record", ticket.TextFormatPlain, true, false, "", staff, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "for the record",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	require.NoError(t, h.svc.CreateAttachment(context.Background(),
 		ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "fix.txt"}, staff, 7))
@@ -214,7 +250,14 @@ func TestRequesterWrites_OnAnOpenTicketStillLand(t *testing.T) {
 	seeded := h.seedOpen()
 	a := ticket.Actor{UserID: seeded.ReporterUserID, Role: user.RoleUser}
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "hello", ticket.TextFormatPlain, false, false, "", a, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "hello",
+		Format:               ticket.TextFormatPlain,
+		Actor:                a,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	require.NoError(t, h.svc.CreateAttachment(context.Background(),
 		ticket.Attachment{ID: uuid.New(), TicketID: seeded.ID, Filename: "a.txt"}, a, 7))
@@ -230,9 +273,24 @@ func TestClosedIsTerminal_StaffKeepTheirOtherActions(t *testing.T) {
 	t.Run("reply and internal note", func(t *testing.T) {
 		h := newHarness(t)
 		seeded := h.seedClosed()
-		_, err := h.svc.AddReply(context.Background(), seeded.ID, "for the record", ticket.TextFormatPlain, false, false, "", staff, 7, h.newStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "for the record",
+			Format:               ticket.TextFormatPlain,
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
-		_, err = h.svc.AddReply(context.Background(), seeded.ID, "note", ticket.TextFormatPlain, true, false, "", staff, 7, h.newStatus.ID)
+		_, err = h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "note",
+			Format:               ticket.TextFormatPlain,
+			Internal:             true,
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 		stored, _ := h.store.GetByID(context.Background(), seeded.ID)
 		require.Equal(t, h.closedStatus.ID, stored.StatusID, "and the reply does not reopen it")

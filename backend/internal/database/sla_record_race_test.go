@@ -281,7 +281,12 @@ func TestSLARecordRace_EveryDoorLeavesARestartedRecordAlone(t *testing.T) {
 		run  func(t *testing.T, f *changePriorityFx, svc *ticket.Service)
 	}{
 		{"AddReply", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
-			_, err := svc.AddReply(f.ctx, f.tk.ID, "on it", ticket.TextFormatPlain, false, false, "", f.staff, 0, uuid.Nil)
+			_, err := svc.AddReply(f.ctx, ticket.ReplyInput{
+				TicketID: f.tk.ID,
+				Body:     "on it",
+				Format:   ticket.TextFormatPlain,
+				Actor:    f.staff,
+			})
 			require.NoError(t, err)
 		}},
 		{"UpdateStatus to Resolved", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {

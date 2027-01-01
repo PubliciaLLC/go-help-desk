@@ -38,8 +38,14 @@ func TestLockedInsert_ResolvedPastWindowRefused_Reply(t *testing.T) {
 	seeded := h.seedResolved(reporter)
 	lapseBetweenCheckAndInsert(h, seeded.ID)
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "still broken", ticket.TextFormatPlain, false, false, "",
-		ticket.Actor{UserID: &reporter, Role: user.RoleUser}, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "still broken",
+		Format:               ticket.TextFormatPlain,
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.ErrorIs(t, err, ticket.ErrReopenWindowClosed)
 	require.Empty(t, h.store.replies[seeded.ID], "no reply for a ticket past its window")
@@ -99,8 +105,14 @@ func TestLockedInsert_StaffUnaffected(t *testing.T) {
 	lapseBetweenCheckAndInsert(h, seeded.ID)
 	staff := ticket.Actor{UserID: ptr(uuid.New()), Role: user.RoleStaff}
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "for the record", ticket.TextFormatPlain, false, false, "",
-		staff, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "for the record",
+		Format:               ticket.TextFormatPlain,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	require.NoError(t, h.svc.CreateAttachment(context.Background(),

@@ -377,10 +377,9 @@ type Store interface {
 	DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]DeletedGrant, error)
 	// EndSessions ends every session of the person: it adds one to the
 	// account's security epoch (so a session minted afterwards from an older
-	// one is dead too) and deletes the rows. With from set, only while the
-	// account's epoch is still *from; ok false when it is not (or there is no
-	// such account), and nothing changes. Returns the new epoch.
-	EndSessions(ctx context.Context, userID uuid.UUID, from *int64) (epoch int64, ok bool, err error)
+	// one is dead too) and deletes the rows. Returns the new epoch, or zero
+	// when there is no such account, which is not an error.
+	EndSessions(ctx context.Context, userID uuid.UUID) (epoch int64, err error)
 	// LockAccountsForConnectionEnd takes every account's row, the lock an
 	// approval takes, and must run first in the transaction of an org-wide
 	// delete (DeleteGrantsForClient, DeleteAllGrants), before any read that

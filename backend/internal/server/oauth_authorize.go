@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -43,23 +42,14 @@ func (s *Server) handleConnectionAuthorize(w http.ResponseWriter, r *http.Reques
 	h.Set("Cache-Control", "no-store")
 	h.Set("Pragma", "no-cache")
 
-	on, err := s.connectionsState(ctx)
+	allow, ok, err := s.openConnections(ctx)
 	if err != nil {
 		// A fault is the server's: JSON, no redirect, no cookie.
 		oauthConnectionsFault(ctx, w, err)
 		return
 	}
-	if !on {
+	if !ok {
 		http.Redirect(w, r, connectPage(connection.PageUnavailable), http.StatusFound)
-		return
-	}
-	allow, err := s.redirectAllowList(ctx)
-	if errors.Is(err, errAllowListUnusable) {
-		http.Redirect(w, r, connectPage(connection.PageUnavailable), http.StatusFound)
-		return
-	}
-	if err != nil {
-		oauthConnectionsFault(ctx, w, err)
 		return
 	}
 

@@ -272,7 +272,18 @@ func (s *Server) AddReply(ctx context.Context, v viewer.Viewer, t ticket.Ticket,
 	if err != nil {
 		return ticket.ReplyResult{}, err
 	}
-	reply, err := s.tickets.AddReplyClaimed(ctx, claim, t.ID, r.Body, r.Format, r.Internal, shaped.Notify, reporterEmail, actor, reopenDays, reopenStatusID)
+	reply, err := s.tickets.AddReply(ctx, ticket.ReplyInput{
+		Claim:                claim,
+		TicketID:             t.ID,
+		Body:                 r.Body,
+		Format:               r.Format,
+		Internal:             r.Internal,
+		NotifyCustomer:       shaped.Notify,
+		ReporterEmail:        reporterEmail,
+		Actor:                actor,
+		ReopenWindowDays:     reopenDays,
+		ReopenTargetStatusID: reopenStatusID,
+	})
 	if err != nil {
 		// As in the create door: what the request that holds the key made is the
 		// answer.
