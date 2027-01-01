@@ -119,7 +119,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
 
 ### Routes that always ask
 
-9. Twenty-two routes ask every time: `DELETE /admin/saml/links`, `DELETE /admin/oidc/links` and `DELETE /admin/users/{id}/sso-binding`, wrapped in `RequireLocalProof` (rule 9a), and nineteen wrapped in `RequireRecentAuth` in `routes.go`:
+9. Twenty-six routes ask every time: `DELETE /admin/saml/links`, `DELETE /admin/oidc/links` and `DELETE /admin/users/{id}/sso-binding`, wrapped in `RequireLocalProof` (rule 9a), and nineteen wrapped in `RequireRecentAuth` in `routes.go`:
    `POST /admin/users`, `POST /admin/users/{id}/password`,
    `DELETE /admin/users/{id}/passkeys/{credId}`,
    `PUT /admin/users/{id}/domain-exemption`,
@@ -132,7 +132,7 @@ See also [[saml-admin-relink]] for the administrator relink of a new SAML NameID
    `POST /me/api-keys` (all under `/api/v1`). Counted by grep of `RequireRecentAuth` in
    `routes.go` (21 matches, two of them comments). `TestRoutes_AlwaysAskForAFreshProof`
    probes twenty-one of them with a stale session, the three link clears (rule 9a) included. The other one is `POST /connect/approve`, which `TestConsent_StaleProofAsks` probes. The administrator's deletes of connections are not among them: they ask for no fresh proof. (src: backend/internal/server/routes.go#Server.adminRouter) (src: backend/internal/server/routes.go#Server.meRouter) (src: backend/internal/server/routes.go#Server.connectRouter) (spec: DESIGN.md, section "Fresh proof for actions that make credentials (C-02)") (test: backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof) (test: backend/internal/server/handler_connect_test.go#TestConsent_StaleProofAsks)
-10. The route-policy table (`routePolicy` in `route_policy_test.go`) holds 22 `always` rows and 3
+10. The route-policy table (`routePolicy` in `route_policy_test.go`) holds 26 `always` rows and 3
     `conditional` rows, pinned by a count test. The router walk probes every route with
     a session whose proof is 30 minutes old (twice `RecentAuthWindow`); it fails an
     `always` row whose route does not refuse that session with `403 reauth_required`,
@@ -380,8 +380,8 @@ their own entries; see [[audit]].
 
 - `backend/internal/middleware/reauth_test.go#TestRecentAuth_Window`: the window's edges and the clock skew (DB-free).
 - `backend/internal/middleware/reauth_test.go#TestRequireRecentAuth_Refusals`: the three refusals, from the middleware and the function (DB-free).
-- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 22 always, 3 conditional (DB-free).
-- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: twenty-one of the twenty-two always-ask routes refuse a stale session; the other has its own test (rule 9).
+- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 26 always, 3 conditional (DB-free).
+- `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: twenty-five of the twenty-six always-ask routes refuse a stale session; the other has its own test (rule 9).
 - `backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt`: enrolment is not a proof.
 - `backend/internal/server/stepup_sso_test.go#TestOIDCReauth_FreshAuthTimeProves`: a fresh provider time proves.
 - `backend/internal/server/signin_policy_fault_test.go#TestReauth_AnUnreadableSAMLSwitchIs500`: an unreadable `saml_enabled` at `POST /me/reauth` is `500 internal_error` and writes no session.

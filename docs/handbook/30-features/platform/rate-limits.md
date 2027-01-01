@@ -111,6 +111,7 @@ the stored count of a key reads one more than its budget on the first refusal (D
 | `guest-refusal` | `guest-refusal:<ticket id>` | 20 (`guestRefusalsPerHour`), 1 hour | `POST /api/v1/guest/attachments` | `429 rate_limited` | `TestGuestUploadLimits_RefusedAttemptsHaveTheirOwnBudget` |
 | `on-behalf` | `on-behalf:<user id of the caller>` | 40 (`onBehalfMailPerHour`), 1 hour | `POST /api/v1/tickets` and MCP `create_ticket` with `reporter_email`; `PUT /api/v1/tickets/{id}/requester` with `reporter_email`; `POST /api/v1/tickets/{id}/follow-up` and MCP `create_follow_up` by staff of a closed ticket that holds a guest address | REST `429 rate_limited`; MCP refusal sentence | `TestCreateTicket_OnBehalf_TypedAddressIsCappedPerHour`, `TestMCPCreateTicket_ReporterEmailIsCappedWithRESTsBudget`, `TestFollowUp_StaffFollowUpOfAGuestTicketSpendsTheOnBehalfBudget`, `TestChangeRequester_TypedAddressSpendsOnBehalfUnit` |
 | `template-test` | `template-test:<administrator id>` | 5, 10 minutes | `POST /api/v1/admin/email-templates/{name}/test` | `429 rate_limited` | `TestEmailTemplates_TestSendIsLimitedToFiveEveryTenMinutes` |
+| `smtp-test` | `smtp-test:<administrator id>` | 5, 10 minutes | `POST /api/v1/admin/email/smtp/test` | `429 rate_limited` | `TestSMTPTest_LimitedToFive` |
 | `actor` | `actor:user:<user id>:session`, `actor:user:<user id>:machine` | `ACTOR_RATE_LIMIT_PER_MINUTE` (default 300), 1 minute each | every authenticated write on `/api` and every `/mcp` POST, by fully signed-in callers | `429 rate_limited` | `TestActorLimit_RefusesThe301stWriteInAMinute` |
 | `oauth-register` | `oauth-register:<oauth addr>:<first 16 hex of sha256 of the trimmed, lower-cased client name>` | 20, 1 hour; given back only when no row was certainly created (a refusal, a validation error or identical metadata); an unknown insert outcome keeps the charge | `POST /oauth/register` | `429 temporarily_unavailable` (OAuth shape) | `TestRegister_Limits` |
 | `oauth-register-addr` | `oauth-register-addr:<oauth addr>` | 200, 1 hour; given back on the same terms as `oauth-register` | `POST /oauth/register` | `429 temporarily_unavailable` | `TestRegister_Limits` |
@@ -272,6 +273,7 @@ How `ClientAddress` picks the address every address-keyed limit reads.
 | POST | `/api/v1/tickets/{id}/replies` | (src: docs/api/openapi.yaml#addReply) | `cc-reply` (a signed-in copy) |
 | POST | `/api/v1/tickets/{id}/follow-up` | (src: docs/api/openapi.yaml#createFollowUp) | `on-behalf` (staff, guest-address ticket) |
 | POST | `/api/v1/admin/email-templates/{name}/test` | (src: docs/api/openapi.yaml#testEmailTemplate) | `template-test` |
+| POST | `/api/v1/admin/email/smtp/test` | (src: docs/api/openapi.yaml#testSMTP) | `smtp-test` |
 | POST | `/api/v1/connect/request` | (src: docs/api/openapi.yaml#connectRequest) | `connect-page` |
 | POST | `/api/v1/connect/deny` | (src: docs/api/openapi.yaml#connectDeny) | `connect-page` |
 | POST | `/oauth/register` | (src: docs/api/openapi.yaml#oauthRegister) | `oauth-register`, `oauth-register-addr` |
