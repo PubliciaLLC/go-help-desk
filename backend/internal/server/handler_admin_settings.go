@@ -1617,7 +1617,7 @@ type emailStatus struct {
 	// BrokenTemplates are edited email templates that no longer work with this
 	// release (#158). A mail that uses one fails; reverting it clears the entry.
 	BrokenTemplates []brokenTemplate `json:"broken_templates"`
-	// FailedCount is the ticket mail that was given up on and can be sent
+	// FailedCount is the ticket and welcome mail that was given up on and can be sent
 	// again. Unlike Failing it is not limited to the last day.
 	FailedCount int `json:"failed_count"`
 }
