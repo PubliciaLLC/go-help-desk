@@ -97,6 +97,10 @@ type StatusHistoryEntry struct {
 	ChangedByUserID *uuid.UUID `json:"changed_by_user_id"`
 	ChangedByName   string     `json:"changed_by_name"`
 	CreatedAt       time.Time  `json:"created_at"`
+
+	// ChangedByRole is the changer's role when the transition was written
+	// (migration 000098). Read only by the status timeline's mask, never sent.
+	ChangedByRole string `json:"-"`
 }
 
 // LinkType describes the relationship between two tickets.

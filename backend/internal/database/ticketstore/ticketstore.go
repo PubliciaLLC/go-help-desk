@@ -590,6 +590,7 @@ func (s *Store) ListStatusHistory(ctx context.Context, ticketID uuid.UUID) ([]ti
 			ChangedByUserID: database.UUIDPtr(r.ChangedByUserID),
 			ChangedByName:   r.ChangedByName,
 			CreatedAt:       r.CreatedAt,
+			ChangedByRole:   r.ChangedByRole.String,
 		}
 	}
 	return out, nil

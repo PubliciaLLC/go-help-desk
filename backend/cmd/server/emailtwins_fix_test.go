@@ -503,6 +503,13 @@ func TestEmailTwinsRetire_DryRunThenConfirm(t *testing.T) {
 // caught here.
 func TestEmailTwinsRetire_LeavesWhatTheWebDeleteLeaves(t *testing.T) {
 	db := emailTwinsFixture(t, 89)
+	// The web delete below runs the current code, which writes the actor_role
+	// column that migration 000098 adds. At 89 the column does not exist yet, so
+	// it is added here, with no stamp: the stamp is not part of what this test
+	// compares, and a production server never runs the web delete before its
+	// migrations.
+	_, err := db.Exec(`ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS actor_role TEXT`)
+	require.NoError(t, err)
 	root := insertTwin(t, db, "root@example.com", "admin", "", false, 90)
 	web := insertTwin(t, db, "web@example.com", "staff", "", false, 10)
 	cli := insertTwin(t, db, "cli@example.com", "staff", "", false, 10)

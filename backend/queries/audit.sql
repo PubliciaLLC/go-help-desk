@@ -2,9 +2,12 @@
 -- via, credential_kind and credential_id are where the write came from (see
 -- audit.Provenance). All NULL when the write carried none, and NULL together or
 -- not at all for the credential (audit_log_credential_pair_check).
-INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
+-- actor_role is set only by the one writer that must pass it (an administrator
+-- changing their own role, see userstore). Otherwise the stamp trigger (migration
+-- 000098) fills it from the actor's role at the insert.
+INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid);
+        sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid, sqlc.narg(actor_role)::text);
 
 -- name: ListAuditByEntity :many
 SELECT * FROM audit_log

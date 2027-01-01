@@ -13,6 +13,7 @@ SELECT
     s_to.name                  AS to_status_name,
     s_to.color                 AS to_status_color,
     h.changed_by_user_id,
+    h.changed_by_role,
     COALESCE(u.display_name, '') AS changed_by_name,
     h.created_at
 FROM ticket_status_history h
