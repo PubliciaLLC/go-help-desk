@@ -199,8 +199,10 @@ func (s *Server) handlePutSMTP(w http.ResponseWriter, r *http.Request) {
 	actor := authmw.GetActor(r).UserID
 	build := func(before admin.StoredSMTP, after admin.SMTPWrite) audit.Entry {
 		return smtpAudit(actor, "email_smtp_changed", smtpStateAudit(before), map[string]any{
-			"smtp_security":       string(after.Settings.Security),
-			"credential_replaced": after.Password != nil,
+			"smtp_security": string(after.Settings.Security),
+			// A password is replaced when one is set, or a saved one is cleared. An
+			// empty password with nothing saved replaces nothing.
+			"credential_replaced": after.Password != nil && (after.Password.IsSet() || before.PasswordStored),
 		})
 	}
 	if err := s.adminSvc.SetSMTP(r.Context(), in.settings(), in.secret(), build); err != nil {
@@ -262,6 +264,22 @@ func (s *Server) handlePutSending(w http.ResponseWriter, r *http.Request) {
 	s.writeSMTPView(w, r)
 }
 
+// plainRecipient is the one bare address a test message goes to. A form the
+// message builder would refuse later (a quoted local part, a second address, a
+// line break, more than 254 characters) is refused here, before any budget is
+// spent or any audit entry is written.
+func plainRecipient(s string) (string, bool) {
+	addr, err := mail.ParseAddress(s)
+	if err != nil || len(addr.Address) > 254 {
+		return "", false
+	}
+	again, err := mail.ParseAddress(addr.Address)
+	if err != nil || again.Address != addr.Address {
+		return "", false
+	}
+	return addr.Address, true
+}
+
 // smtpTestBody is one test send. Draft, when given, is the server to test in
 // place of the saved one; it is refused while the environment claims SMTP.
 type smtpTestBody struct {
@@ -299,8 +317,8 @@ func (s *Server) handleTestSMTP(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	to, err := mail.ParseAddress(in.To)
-	if err != nil {
+	to, ok := plainRecipient(in.To)
+	if !ok {
 		Error(w, http.StatusBadRequest, "bad_request", "to must be one email address")
 		return
 	}
@@ -363,7 +381,7 @@ func (s *Server) handleTestSMTP(w http.ResponseWriter, r *http.Request) {
 	if !allowOrRefuse(r.Context(), w, s.smtpTestLimiter, actor.UserID.String()) {
 		return
 	}
-	res := s.templateMailer.SendSMTPTest(r.Context(), cfg, to.Address)
+	res := s.templateMailer.SendSMTPTest(r.Context(), cfg, to)
 	// Best effort, like the template test: the entry names the kind of server
 	// and the step, never the address or the server.
 	if s.auditStore != nil {
