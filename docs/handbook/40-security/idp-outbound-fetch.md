@@ -176,7 +176,7 @@ Not applicable: no MCP tool configures single sign-on.
 
 ### UI
 
-The Authentication settings page (System, Authentication) holds the SAML and OIDC forms; the warnings bar is `frontend/src/components/InsecureConfigBanner.tsx`. See [[fe-components]].
+The Authentication settings (System, Authentication) hold the SAML and OIDC forms, on their own SAML and OIDC tabs; the warnings bar is `frontend/src/components/InsecureConfigBanner.tsx`. See [[fe-components]].
 
 ## Configuration
 

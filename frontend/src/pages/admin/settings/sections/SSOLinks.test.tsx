@@ -85,13 +85,13 @@ it('OIDC: a renamed provider keeps its links only when the administrator says so
   await userEvent.clear(issuer)
   await userEvent.type(issuer, 'https://next.test')
   const keep = screen.getByRole('checkbox', { name: /under a new name.*7 accounts/ })
-  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save OIDC config' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
   expect(put.mock.calls[0][1]).not.toHaveProperty('keep_links_from')
   expect(await screen.findByText(/another identity provider: 7/)).toBeTruthy()
 
   await userEvent.click(keep)
-  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save OIDC config' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
   expect(put.mock.calls[1][1]).toMatchObject({ issuer_url: 'https://next.test', keep_links_from: 'https://now.test' })
   // Keeping links asks for a proof given here; an ordinary save does not.

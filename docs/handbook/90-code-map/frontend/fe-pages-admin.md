@@ -43,7 +43,7 @@ The 99 test files hold 941 `it` and `test` call sites counted by `grep`; 33 of t
 - Allowed, and all that non-test code in the folder uses: `@/components/ui`, `@/components/admin`, `@/components/Layout`, `@/components/LinkTabs` (through `SettingsTabs`), `@/components/AuditDiff` and `@/components/AuditProvenance`; `@/api/admin`, `@/api/client`, `@/api/types`, `@/api/settingsPolicy`, `@/api/connections` and (a type only) `@/api/passkeys`; a handful of `@/lib/*` helpers; `@/store/auth` (two reads, see rule 2); `@/hooks/useLinkedRow`; `@tanstack/react-query`, `@tanstack/react-router`, `@dnd-kit/*`, `@radix-ui/react-dialog` and `lucide-react`. (src: frontend/src/pages/admin/UserDetailPage.tsx#UserDetailPage)
 - No page here calls the HTTP client directly: a search of the 64 non-test files for `api.get`, `api.post`, `api.put`, `api.patch`, `api.delete`, `axios` and `fetch(` finds only a `refetch()` call in `IconSection.tsx`.
 - Forbidden: a page here does not import a top-level page (`frontend/src/pages/*.tsx`). A search of the non-test imports finds only `@/pages/admin/...` paths. Not checked by a tool.
-- Used from outside the folder by `frontend/src/router.tsx` (the 23 pages) and by the after-upgrade wizard page, which imports `GuestPositionGroup` and `guestPosition` from here (see "Who calls it").
+- Used from outside the folder by `frontend/src/router.tsx` (the 29 pages) and by the after-upgrade wizard page, which imports `GuestPositionGroup` and `guestPosition` from here (see "Who calls it").
 
 ## Files
 
@@ -74,7 +74,7 @@ The 99 test files hold 941 `it` and `test` call sites counted by `grep`; 33 of t
 | `AdminAuditPage.tsx` | `/admin/audit` | The administrator's audit log: filters, a table and a pager. Calls `listAdminAudit` and `listUsersPage`. |
 | `RoutingPage.tsx` | `/admin/routing` | The catch-all group and the round-robin staff list. Calls `getSettings`, `updateSettings`, `listGroups` and `listAssignableStaff`. It keeps its own draft and does not use `useSettingsDraft`. |
 
-The nine settings pages are routes of their own and are listed with their sections below. The page at `/admin/email-templates` and the page at `/admin/settings` are redirect routes, not files (see rule 1).
+The fifteen settings routes are pages of their own and are listed with their sections below. The page at `/admin/email-templates` and the page at `/admin/settings` are redirect routes, not files (see rule 1).
 
 ### Page notes
 
@@ -95,7 +95,7 @@ The nine settings pages are routes of their own and are listed with their sectio
 
 ### The settings pages
 
-Nine pages, each at its own route, all in `frontend/src/pages/admin/settings`. Title, description and tabs are in [[settings-shell-and-drafts]]; the sections in the order each page draws them, which `settings-pages.test.tsx` holds as the `h2` list of each page, are:
+Fifteen routes, each a page of its own, all in `frontend/src/pages/admin/settings` (the six Authentication tabs are one file, `AuthenticationSettingsPage.tsx`). Title, description and tabs are in [[settings-shell-and-drafts]]; the sections in the order each page draws them, which `settings-pages.test.tsx` holds as the `h2` list of each page, are:
 
 | Route | Page file | Sections (`h2`) |
 |---|---|---|
@@ -106,12 +106,17 @@ Nine pages, each at its own route, all in `frontend/src/pages/admin/settings`. T
 | `/admin/settings/email/templates` | `EmailTemplatesSettingsPage.tsx` | Email templates (no draft, no save bar) |
 | `/admin/settings/attachments` | `AttachmentSettingsPage.tsx` | Uploads, File size, Malware scanning, Reputation lookup |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage.tsx` | Submissions |
-| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | SAML, OIDC / OpenID Connect, Allowed email domains, Multi-factor authentication, Passwords, Trusted networks, API keys, Registration, AI assistants (MCP), AI assistant connections, Connected apps across the help desk |
+| `/admin/settings/authentication` | `AuthenticationSettingsPage.tsx` | General: Allowed email domains, Multi-factor authentication, Passwords, Trusted networks, Registration |
+| `/admin/settings/authentication/saml` | `AuthenticationSettingsPage.tsx` | SAML (`SAMLSettingsPage`) |
+| `/admin/settings/authentication/oidc` | `AuthenticationSettingsPage.tsx` | OIDC / OpenID Connect (`OIDCSettingsPage`) |
+| `/admin/settings/authentication/api` | `AuthenticationSettingsPage.tsx` | API keys (`APISettingsPage`) |
+| `/admin/settings/authentication/mcp` | `AuthenticationSettingsPage.tsx` | AI assistants (MCP), AI assistant connections (`MCPSettingsPage`) |
+| `/admin/settings/authentication/connected-apps` | `AuthenticationSettingsPage.tsx` | Connected apps across the help desk (`ConnectedAppsPage`, no draft) |
 | `/admin/settings/privacy` | `PrivacySettingsPage.tsx` | Ticket visibility, Available queue, Audit log, Privacy |
 
 (src: frontend/src/pages/admin/settings/settings-pages.test.tsx#PAGES) (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Features has one tab, SLA") (test: frontend/src/pages/admin/settings/settings-pages.test.tsx#"Templates holds the template list under the h2")
 
-Every page except Email templates calls `useSettingsDraft` and `useLeaveGuard` and draws a `SaveBar`. The Available queue section is `frontend/src/components/admin/AvailableQueueSection.tsx` and has its own save; the File size section is `frontend/src/components/admin/AttachmentSizeLimitSection.tsx`, fed by `AttachmentSizeSection.tsx`. The Authentication page sends its save bar through `useConnectionsSwitchOff` and so can ask a question before it saves.
+Every page except Email templates, Email sending and Connected apps calls `useSettingsDraft` and `useLeaveGuard` and draws a `SaveBar`. The Available queue section is `frontend/src/components/admin/AvailableQueueSection.tsx` and has its own save; the File size section is `frontend/src/components/admin/AttachmentSizeLimitSection.tsx`, fed by `AttachmentSizeSection.tsx`. The Authentication page sends its save bar through `useConnectionsSwitchOff` and so can ask a question before it saves.
 
 ### The settings sections
 
@@ -161,7 +166,7 @@ One row for each file in `frontend/src/pages/admin/settings/sections` that draws
 | `SettingsPageShell` | function | The layout, heading, description, tab bar and save warning around a page. (src: frontend/src/pages/admin/settings/SettingsPageShell.tsx#SettingsPageShell) |
 | `SettingsTabs` | function | The tab bar of a page that has more than one address; after #594 a wrapper over the shared `LinkTabs` in `frontend/src/components/LinkTabs.tsx`. (src: frontend/src/pages/admin/settings/SettingsTabs.tsx#SettingsTabs) |
 | `useLeaveGuard` | function | The "Leave without saving?" dialog. (src: frontend/src/pages/admin/settings/useLeaveGuard.tsx#useLeaveGuard) |
-| `useConnectionsSwitchOff` | function | The "Also disconnect all N connections?" question. (src: frontend/src/pages/admin/settings/ConnectionsSwitchOff.tsx#useConnectionsSwitchOff) |
+| `useConnectionsSwitchOff` | function | The "Also disconnect all N connections?" question; only the AI / MCP tab (`MCPSettingsPage`) uses it. (src: frontend/src/pages/admin/settings/ConnectionsSwitchOff.tsx#useConnectionsSwitchOff) |
 | `Toggle`, `SettingRow`, `SaveBar`, `StepUpLock`, `EmailStatusNote` | functions | The shared controls. (src: frontend/src/pages/admin/settings/primitives.tsx#SettingRow) (src: frontend/src/pages/admin/settings/primitives.tsx#StepUpLock) |
 | `GuestPosition`, `guestPositionOf`, `guestLinksAllowed`, `guestPositionWrites` | type and functions | The guest position and the two keys behind it. (src: frontend/src/pages/admin/settings/guestPosition.ts#guestPositionWrites) |
 | `GuestPositionGroup` | function | The three-radio group. (src: frontend/src/pages/admin/settings/GuestPositionGroup.tsx#GuestPositionGroup) |
@@ -169,7 +174,7 @@ One row for each file in `frontend/src/pages/admin/settings/sections` that draws
 
 ## Rules
 
-1. Every administrator page route in the router has `beforeLoad: requireAdmin`, which sends anyone who is not an administrator to `/dashboard`: the 23 page routes of this folder. The two redirect routes, `/admin/settings` (to `/admin/settings/general`) and `/admin/email-templates` (to `/admin/settings/email/templates`, keeping the query), check nothing; the page they land on does. (src: frontend/src/router.tsx#requireAdmin) (test: frontend/src/router.settings-pages.test.tsx#"does not look at who is signed in: the page they land on does")
+1. Every administrator page route in the router has `beforeLoad: requireAdmin`, which sends anyone who is not an administrator to `/dashboard`: the 29 page routes of this folder. The two redirect routes, `/admin/settings` (to `/admin/settings/general`) and `/admin/email-templates` (to `/admin/settings/email/templates`, keeping the query), check nothing; the page they land on does. (src: frontend/src/router.tsx#requireAdmin) (test: frontend/src/router.settings-pages.test.tsx#"does not look at who is signed in: the page they land on does")
 2. No page in the folder reads the signed-in person's role. The only two reads of `@/store/auth` are `UserDetailPage.tsx`, which compares the signed-in user's id with the page's id (`isOwnAccount`), and `APIKeysPage.tsx`, which reads `api_key_max_lifetime_years`. (src: frontend/src/pages/admin/UserDetailPage.tsx#UserDetailPage) (src: frontend/src/pages/admin/APIKeysPage.tsx#APIKeysPage)
 3. A settings page edits a draft and saves one `PATCH` of what changed. A key's value is the first of four layers that has it: the operator's edits, the keys a save in flight carries, what an earlier save wrote when the fresh settings could not be fetched, and the settings as last fetched. An edit equal to the value under it is not a change. `dirty` is true when the patch a save would send is not empty, and is false while a save is pending. A second click on Save while one is in flight is ignored. The "Saved" flag fades after 2.5 seconds on one timer: a second save restarts it, and leaving the page clears it. (src: frontend/src/pages/admin/settings/useSettingsDraft.ts#useSettingsDraft) (test: frontend/src/pages/admin/settings/useSettingsDraft.test.tsx#"ignores a second Save while one is in flight, and loses nothing") (test: frontend/src/pages/admin/settings/useSettingsDraft.test.tsx#"is cleared when the hook unmounts")
 4. `buildSettingsPatch` sends a key only when it differs from the dump (a key absent from the dump is always sent, and with no dump every key is sent). A key ending `_set` is never sent. A guest attachment limit above the page's per-file limit is sent held to it. A cleared write-only key is sent as an empty string and wins over a typed one; a typed one is sent trimmed; a blank typed one is not sent. (src: frontend/src/pages/admin/settings/buildSettingsPatch.ts#buildSettingsPatch) (test: frontend/src/pages/admin/settings/buildSettingsPatch.test.ts#"a cleared secret wins over a typed one")
@@ -214,7 +219,7 @@ One row for each file in `frontend/src/pages/admin/settings/sections` that draws
 
 ## Who calls it
 
-- `frontend/src/router.tsx` mounts each of the 23 pages, each with `requireAdmin`; the two redirect routes check nothing themselves (see [[fe-pages]] for the table). (src: frontend/src/router.tsx#requireAdmin)
+- `frontend/src/router.tsx` mounts each of the 29 pages, each with `requireAdmin`; the two redirect routes check nothing themselves (see [[fe-pages]] for the table). (src: frontend/src/router.tsx#requireAdmin)
 - `frontend/src/pages/AfterUpgradePage.tsx` imports `GuestPositionGroup` and `guestPositionOf` and `guestLinksAllowed`, so the wizard reads and writes the guest pair the same way as the Guest Access page. (src: frontend/src/pages/AfterUpgradePage.tsx#AfterUpgradePage)
 - The pages call `frontend/src/api/admin.ts` and the other API modules ([[fe-api]]).
 
@@ -229,7 +234,7 @@ Counted by script (see "Counts"): 99 test files under the folder, 941 `it` and `
 - Of `CannedResponsesPage.tsx`, `StatusesPage.tsx` and `TagsPage.tsx`, unit tests (`admin-load-errors.test.tsx`, `create-collapsed.test.tsx`) import the first and the third, and `StatusesPage.test.tsx` imports the second. The Statuses page is also opened by `frontend/e2e/axe-theme.spec.ts` ("admin: statuses"), and the Tags and Canned Responses pages are opened by `frontend/e2e/mobile-layout.spec.ts` and linked from `frontend/e2e/admin-nav-sections.spec.ts`.
 - Settings, helpers: in `settings/`, ten files: `buildSettingsPatch.test.ts`, `ConnectionsSwitchOff.test.tsx`, `EmailTemplatesTab.preview-safety.test.ts`, `guestPosition.test.ts`, `GuestPositionGroup.test.tsx`, `primitives.test.tsx`, `settings-mfa-holders.test.tsx`, `settings-pages.test.tsx` (each page's sections, what each page saves, the leave guard), `settings-step-up.test.tsx` and `useSettingsDraft.test.tsx` (the draft layers). The email template editor is tested by `frontend/src/pages/admin/EmailTemplatesPage.test.tsx`, which has no page of that name beside it.
 - Settings, sections: in `settings/sections/`, nine files: `ConnectedAppsOrgSection.test.tsx`, `IconSection.test.tsx`, `MCPConnectionsSection.test.tsx`, `MCPSection.test.tsx`, `OIDCSettingsSection.test.tsx` (nine call sites: the https note, the redirect URL, the not-running line and the MFA profile select), `SSOMFAClaimWarning.test.tsx` (the paragraph and the two sections that carry it), `staff-email-mirror.test.ts`, `SubmissionsSection.positions.test.tsx` and `TicketsSection.cc.test.tsx`. The other sections are tested from the top of the folder by behaviour-named files: `settings-*.test.tsx`, `saml-*.test.tsx`, `attachment-security-settings.test.tsx`, `guest-attachments-setting.test.tsx`, `password-grace-settings.test.tsx`, `home-screen-name.test.tsx`, `logo-uploader.test.tsx`, `scanner-status.test.tsx`, `sla-policy-form.test.tsx` and `cti-choice-settings.test.tsx`.
-- Router guards for these pages: `frontend/src/router.settings-pages.test.tsx` (the nine settings pages and the two old addresses), `frontend/src/router.audit-guard.test.tsx`, `frontend/src/router.webhooks-guard.test.tsx` and `frontend/src/router.email-templates-guard.test.tsx`. Of the other administrator pages, only `/admin/users` is compared, through the audit guard test. A search of the router tests finds no guard test for `/admin/users/$id`, `/admin/groups`, `/admin/roles`, `/admin/categories`, `/admin/statuses`, `/admin/tags`, `/admin/canned-responses`, `/admin/custom-fields`, `/admin/api-keys`, `/admin/oauth-clients` and `/admin/routing`.
+- Router guards for these pages: `frontend/src/router.settings-pages.test.tsx` (the fifteen settings routes and the two old addresses), `frontend/src/router.audit-guard.test.tsx`, `frontend/src/router.webhooks-guard.test.tsx` and `frontend/src/router.email-templates-guard.test.tsx`. Of the other administrator pages, only `/admin/users` is compared, through the audit guard test. A search of the router tests finds no guard test for `/admin/users/$id`, `/admin/groups`, `/admin/roles`, `/admin/categories`, `/admin/statuses`, `/admin/tags`, `/admin/canned-responses`, `/admin/custom-fields`, `/admin/api-keys`, `/admin/oauth-clients` and `/admin/routing`.
 - Playwright specs that open administrator pages (from a search for `/admin/` in `frontend/e2e`): `admin-nav-sections.spec.ts`, `after-upgrade.spec.ts`, `axe-theme.spec.ts`, `branding-icon.spec.ts`, `categories-archive.spec.ts`, `connected-apps.spec.ts`, `cti-choice.spec.ts`, `cti-description.spec.ts`, `custom-fields.spec.ts`, `email-templates.spec.ts`, `mobile-layout.spec.ts`, `saml-server-problem.spec.ts` and `saml-settings.spec.ts`. These are described in [[end-to-end-and-csp-tests]].
 
 ## Chapters it serves
@@ -252,7 +257,7 @@ Counted by script (see "Counts"): 99 test files under the folder, 941 `it` and `
 - [ ] Tests named
 - [ ] Chapters linked
 - [ ] Each settings page's keys are listed in the sections table and in [[settings-keys]] (C4)
-- [ ] Twenty-three page routes guarded with `requireAdmin`; the two old addresses redirect without a check
+- [ ] Twenty-nine page routes guarded with `requireAdmin`; the two old addresses redirect without a check
 - [ ] A settings page edits a draft, saves only what changed, and asks before it is left dirty
 - [ ] Archive and restore on groups, with the `group_in_use` route to "Archive instead", and archived groups kept out of the catalogue and routing pickers
 

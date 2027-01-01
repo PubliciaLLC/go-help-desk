@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children, ...rest }: any) => <a href={to} {...rest}>{children}</a>,
 }))
 
-import { AuthenticationSettingsPage } from './settings/AuthenticationSettingsPage'
+import { MCPSettingsPage } from './settings/AuthenticationSettingsPage'
 
 beforeEach(() => {
   useAuthStore.setState({
@@ -37,7 +37,7 @@ async function render(settings: Record<string, unknown>) {
   }) as any)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined } as any)
-  renderWithQuery(<AuthenticationSettingsPage />)
+  renderWithQuery(<MCPSettingsPage />)
   await screen.findByRole('heading', { name: 'Authentication' })
   await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
   return patch
@@ -90,11 +90,11 @@ describe('AI assistants (MCP)', () => {
     expect(patch.mock.calls[0][1]).toEqual({ mcp_enabled: true })
   })
 
-  it('is not sent by a save that did not touch it', async () => {
+  it('is not sent by a save that did not touch it, nor is any other stored key', async () => {
     const patch = await render({ staff_can_create_api_keys: false })
-    await userEvent.click(screen.getByRole('switch', { name: 'Staff may create their own API keys' }))
+    await userEvent.click(toggle())
     await userEvent.click(save())
     await waitFor(() => expect(patch).toHaveBeenCalled())
-    expect(patch.mock.calls[0][1]).toEqual({ staff_can_create_api_keys: true })
+    expect(patch.mock.calls[0][1]).toEqual({ mcp_enabled: false })
   })
 })

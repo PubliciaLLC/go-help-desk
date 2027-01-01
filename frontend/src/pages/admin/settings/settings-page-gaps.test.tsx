@@ -14,7 +14,7 @@ import { EmailSettingsPage } from './EmailSettingsPage'
 import { EmailTemplatesSettingsPage } from './EmailTemplatesSettingsPage'
 import { AttachmentSettingsPage } from './AttachmentSettingsPage'
 import { GuestAccessSettingsPage } from './GuestAccessSettingsPage'
-import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
+import { AuthenticationSettingsPage, OIDCSettingsPage } from './AuthenticationSettingsPage'
 import { PrivacySettingsPage } from './PrivacySettingsPage'
 
 const EMAIL = 'The email staff receive about tickets, the wording of every email this help desk sends, and the server that sends it.'
@@ -27,6 +27,7 @@ const PAGES: [string, () => React.JSX.Element, string][] = [
   ['/admin/settings/attachments', AttachmentSettingsPage, 'What can be uploaded, how large it may be, and how uploads are checked.'],
   ['/admin/settings/guest-access', GuestAccessSettingsPage, 'Tickets from people without an account.'],
   ['/admin/settings/authentication', AuthenticationSettingsPage, 'How people sign in, who may create API keys, and whether AI assistants may connect.'],
+  ['/admin/settings/authentication/oidc', OIDCSettingsPage, 'How people sign in, who may create API keys, and whether AI assistants may connect.'],
   ['/admin/settings/privacy', PrivacySettingsPage, 'Who sees which tickets, and what the audit trail shows and keeps.'],
 ]
 
@@ -83,7 +84,6 @@ describe('settings pages', () => {
   // draft, so what is typed in them does not hold the page.
   it.each([
     ['the icon colour', '/admin/settings/branding', () => screen.findByLabelText('Home screen background colour, hex')],
-    ['the OIDC client ID', '/admin/settings/authentication', () => screen.findByPlaceholderText('your-client-id')],
   ])('typing in %s gives no leave prompt', async (_name, path, field) => {
     const router = renderAt(path)
     const box = await field()
@@ -94,6 +94,19 @@ describe('settings pages', () => {
 
     expect(await screen.findByText('Dashboard stub')).toBeTruthy()
     expect(screen.queryByText('Leave without saving?')).toBeNull()
+  })
+
+  // Reversed by #885: the OIDC form is a tab of its own, and typed text in it
+  // now counts as unsaved (see sso-form-guard.test.tsx). The icon colour stays above.
+  it('typing in the OIDC client ID asks before the page is left', async () => {
+    const router = renderAt('/admin/settings/authentication/oidc')
+    const box = await screen.findByPlaceholderText('your-client-id')
+    fireEvent.change(box, { target: { value: 'new-client' } })
+
+    // Not awaited: a blocked navigation does not settle until the dialog is answered.
+    void router.navigate({ to: '/dashboard' })
+
+    expect(await screen.findByText('Leave without saving?')).toBeTruthy()
   })
 })
 

@@ -88,7 +88,7 @@ describe('Exempting an administrator from the allowed-domain list', () => {
     mockApi()
     renderWithQuery(<UserDetailPage />)
     await screen.findByRole('checkbox', { name: LABEL })
-    const link = screen.getByRole('link', { name: 'Admin → System → Authentication → Allowed email domains' })
+    const link = screen.getByRole('link', { name: 'Admin → System → Authentication → General → Allowed email domains' })
     expect(link.getAttribute('href')).toBe('/admin/settings/authentication')
     expect(screen.queryByText(/Settings → Authentication → Allowed domains/)).toBeNull()
   })

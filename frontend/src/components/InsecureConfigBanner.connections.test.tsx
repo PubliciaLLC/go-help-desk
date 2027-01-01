@@ -31,7 +31,7 @@ describe('mcp_connections_need_https', () => {
     expect(text).toMatch(/no path/)
     expect(text).toMatch(/cannot connect/)
     expect(text).toMatch(/already made are refused/)
-    const link = Array.from(region.querySelectorAll('a')).find((a) => a.getAttribute('href') === '/admin/settings/authentication')
+    const link = Array.from(region.querySelectorAll('a')).find((a) => a.getAttribute('href') === '/admin/settings/authentication/mcp')
     expect(link).toBeTruthy()
   })
 

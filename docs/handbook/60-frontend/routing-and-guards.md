@@ -226,6 +226,11 @@ Every route, its guard and its page component. The guard column is the `beforeLo
 | `/admin/settings/attachments` | `requireAdmin` | `adminSettingsAttachmentRoute` | `frontend/src/pages/admin/settings/AttachmentSettingsPage.tsx` |
 | `/admin/settings/guest-access` | `requireAdmin` | `adminSettingsGuestAccessRoute` | `frontend/src/pages/admin/settings/GuestAccessSettingsPage.tsx` |
 | `/admin/settings/authentication` | `requireAdmin` | `adminSettingsAuthenticationRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/saml` | `requireAdmin` | `adminSettingsAuthenticationSAMLRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/oidc` | `requireAdmin` | `adminSettingsAuthenticationOIDCRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/api` | `requireAdmin` | `adminSettingsAuthenticationAPIRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/mcp` | `requireAdmin` | `adminSettingsAuthenticationMCPRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
+| `/admin/settings/authentication/connected-apps` | `requireAdmin` | `adminSettingsAuthenticationConnectedAppsRoute` | `frontend/src/pages/admin/settings/AuthenticationSettingsPage.tsx` |
 | `/admin/settings/privacy` | `requireAdmin` | `adminSettingsPrivacyRoute` | `frontend/src/pages/admin/settings/PrivacySettingsPage.tsx` |
 | `/admin/settings` | redirect to `/admin/settings/general` | `adminSettingsRoute` | none |
 | `/admin/audit` | `requireAdmin` | `adminAuditRoute` | `frontend/src/pages/admin/AdminAuditPage.tsx` |
@@ -295,7 +300,7 @@ Not applicable: the router raises no events and writes no audit entries.
 - [x] C11 Facts stated in the note.
 - [x] Feature-specific: the 44-route table with guards, the three guard helpers, the dashboard order, the three storage keys with every writer, reader and clearer, the 15-minute return-to rule and its safety checks, the public path list, the guest page outside the guards with its copy-link round trip, and the redirect allow-list rules.
 
-To rebuild: create the root route with `RootShell` and the 44 flat routes of the table; write `requireAuth`, `requireAdmin` and `requireStaff` as in rules 3 to 5, and `dashboardGuard` in the order of rule 6; give the ten routes of rule 13 no `beforeLoad`; write `returnTo.ts` with the two keys, the 15-minute limit and `safeReturnPath` (rules 14 to 17 and 27); write `publicPaths.ts` with the eleven paths and mount the corner switch in the root shell. The proof is the nine `router.*.test.tsx` files, `returnTo.test.ts`, `redirectAllowList.test.ts` and `RootShell.test.tsx`, which exercise each rule above.
+To rebuild: create the root route with `RootShell` and the 50 flat routes of the table; write `requireAuth`, `requireAdmin` and `requireStaff` as in rules 3 to 5, and `dashboardGuard` in the order of rule 6; give the ten routes of rule 13 no `beforeLoad`; write `returnTo.ts` with the two keys, the 15-minute limit and `safeReturnPath` (rules 14 to 17 and 27); write `publicPaths.ts` with the eleven paths and mount the corner switch in the root shell. The proof is the nine `router.*.test.tsx` files, `returnTo.test.ts`, `redirectAllowList.test.ts` and `RootShell.test.tsx`, which exercise each rule above.
 
 ## Open questions
 

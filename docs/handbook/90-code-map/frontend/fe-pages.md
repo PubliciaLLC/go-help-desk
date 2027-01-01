@@ -118,6 +118,11 @@ The router defines 44 routes (`grep -c` of `^const .*Route = createRoute` in `fr
 | `/admin/settings/attachments` | `AttachmentSettingsPage` | `requireAdmin` |
 | `/admin/settings/guest-access` | `GuestAccessSettingsPage` | `requireAdmin` |
 | `/admin/settings/authentication` | `AuthenticationSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/saml` | `SAMLSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/oidc` | `OIDCSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/api` | `APISettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/mcp` | `MCPSettingsPage` | `requireAdmin` |
+| `/admin/settings/authentication/connected-apps` | `ConnectedAppsPage` | `requireAdmin` |
 | `/admin/settings/privacy` | `PrivacySettingsPage` | `requireAdmin` |
 | `/admin/settings` | none (it redirects) | redirects with `replace` to `/admin/settings/general` |
 | `/admin/audit` | `AdminAuditPage` | `requireAdmin` |
@@ -138,7 +143,7 @@ The router defines 44 routes (`grep -c` of `^const .*Route = createRoute` in `fr
 | `/reset-password` | `ResetPasswordPage` | none (public) |
 | `/` | none (it redirects) | asks `GET /setup/status`; redirects to `/setup` when setup is needed, else to `/dashboard` |
 
-By guard, counted by script in the router: 23 routes use `requireAdmin` (all the administrator pages), 4 use `requireAuth`, 1 uses `requireStaff`, `/dashboard` uses `dashboardGuard`, `/after-upgrade`, `/setup` and `/` have their own guards, 2 redirect routes have a guard that only redirects, and 10 have none. That is 23 + 4 + 1 + 1 + 1 + 1 + 1 + 2 + 10 = 44. Five routes also parse their search string in `validateSearch`: `/reports`, `/tickets`, `/admin/audit`, `/admin/custom-fields` and `/mfa-cleanup`. All 44 routes have the root route as their parent, and the root route's component is `RootShell`. (src: frontend/src/router.tsx#router) (src: frontend/src/components/theme/RootShell.tsx#RootShell)
+By guard, counted by script in the router: 29 routes use `requireAdmin` (all the administrator pages), 4 use `requireAuth`, 1 uses `requireStaff`, `/dashboard` uses `dashboardGuard`, `/after-upgrade`, `/setup` and `/` have their own guards, 2 redirect routes have a guard that only redirects, and 10 have none. That is 23 + 4 + 1 + 1 + 1 + 1 + 1 + 2 + 10 = 44. Five routes also parse their search string in `validateSearch`: `/reports`, `/tickets`, `/admin/audit`, `/admin/custom-fields` and `/mfa-cleanup`. All 44 routes have the root route as their parent, and the root route's component is `RootShell`. (src: frontend/src/router.tsx#router) (src: frontend/src/components/theme/RootShell.tsx#RootShell)
 
 The pages that show the corner appearance switch are the eleven in (src: frontend/src/lib/publicPaths.ts#PUBLIC_PATHS): `/login`, `/setup`, `/signup`, `/verify-email`, `/forgot-password`, `/reset-password`, `/submit`, `/track`, `/g`, `/connect` and `/mfa-cleanup`. The list is "public" in the sense of "no sidebar", not "no session": `/connect` decides for itself whether it needs one, and `/mfa-cleanup` is for a signed-in, restricted session. `/setup` has a guard in the router and is in that list too. `/after-upgrade` draws no sidebar and is not in the list, so it shows no switch. (test: frontend/src/components/theme/RootShell.test.tsx#"lists the pages that have no sidebar") (src: frontend/src/components/theme/RootShell.tsx#RootShell)
 
