@@ -1056,7 +1056,7 @@ What you will notice: a code used once cannot be used again within its 30-second
 
 ### Change a Ticket's Requester (#857)
 
-Staff and administrators can now change who a ticket is for, from the Requester line on the ticket page or by `PUT /api/v1/tickets/{id}/requester`. The change works in any status, mails nobody, and is audited as `requester_changed`. A requester may not make it. Nothing about existing tickets changes until someone makes a change. When one does, a guest's link for the old address stops working at once, and the new requester is told only by a public reply sent with Notify customer on. The API body is in the OpenAPI reference.
+Staff and administrators can now change who a ticket is for, from the Requester line on the ticket page or by `PUT /api/v1/tickets/{id}/requester`. The change works in any status and mails nobody unless the dialog's **Notify the new requester** box is ticked (#1124): then only the new requester is mailed the tracking number and a link, and only while email is on (and, for a guest, while guest submission is on). It is audited as `requester_changed`, with `notified` saying whether a mail was queued. A requester may not make it. Nothing about existing tickets changes until someone makes a change. When one does, a guest's link for the old address stops working at once, and otherwise the new requester is told only by a public reply sent with Notify customer on. The API body is in the OpenAPI reference.
 
 ### Staff and Administrators Can File a Ticket for a Requester (#444)
 
@@ -1205,7 +1205,7 @@ Under **Admin → System → Branding** an administrator can upload one square i
 
 ### Administrators Can Edit the Wording of the Emails (#158)
 
-Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 27 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
+Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 28 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
 
 - **Still no ticket content.** A template may hold only words, `{{.Name}}` for a value the template has, and `{{if .Name}}...{{else}}...{{end}}`. The ticket emails can print the tracking number and the ticket link, the six SLA alert emails (#670) also a status phrase (`SLAStatus`, one of eight fixed phrases such as "Response breached; resolution at risk", never text anyone typed), the verification and reset emails their link, the header and footer the help desk's name. Anything else is refused with its line and column. Each mail must print its link outside any `if`, because a guest's link is replaced each time.
 - **Limits:** body 8 KiB, subject 200 bytes on one line.

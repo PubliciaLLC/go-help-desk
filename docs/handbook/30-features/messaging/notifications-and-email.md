@@ -309,7 +309,7 @@ Events that queue mail: `ticket.created`, `ticket.replied`, `ticket.status_chang
 | Guest link requested | The typed address, once matched at send time: `guest_link` | A copy's own link, when the address is an email-only copy's | None |
 | Signup verification, password reset | The account address: `email_verification`, `password_reset` | None | None |
 
-The mail registry holds 27 content templates: ten for requesters and copies, nine for staff, six for SLA alerts and two for accounts, besides the shared header and footer (src: backend/internal/server/notify/templates.go#contentDefs). A copy's mail about a change reuses the change's own template (Rule 17).
+The mail registry holds 28 content templates: eleven for requesters and copies, nine for staff, six for SLA alerts and two for accounts, besides the shared header and footer (src: backend/internal/server/notify/templates.go#contentDefs). A copy's mail about a change reuses the change's own template (Rule 17).
 
 Audit:
 

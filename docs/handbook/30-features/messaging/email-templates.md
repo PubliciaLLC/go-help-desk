@@ -27,7 +27,7 @@ aliases: [mail templates, email editor]
 ---
 # Email templates
 
-An administrator edits the wording of the help desk's mail under **Admin → System → Email → Templates**. The editor holds 27 content templates, plus a shared header and footer that wrap every mail. Each template can also have an HTML part. A template gets no ticket content: its variables are a tracking number, server-built links, a fixed SLA status phrase, and the site name. Edits are checked on save, and a stored edit that stops working fails the mail that needs it rather than falling back silently.
+An administrator edits the wording of the help desk's mail under **Admin → System → Email → Templates**. The editor holds 28 content templates, plus a shared header and footer that wrap every mail. Each template can also have an HTML part. A template gets no ticket content: its variables are a tracking number, server-built links, a fixed SLA status phrase, and the site name. Edits are checked on save, and a stored edit that stops working fails the mail that needs it rather than falling back silently.
 
 **Spec:** `DESIGN.md`, section "Notifications (v1)", under "Editable email templates" and "The HTML part" (#158). This note maps the spec to the code and states what a rebuilder needs. DESIGN.md wins on conflict. The rules for when each mail is sent and to whom are in [[notifications-and-email]]. The copy-recipient mails and their notice are in [[copy-recipients]]. The text of the three copy templates and the notice that follows them are described here only as far as the editor and the size check touch them.
 
@@ -39,7 +39,7 @@ Out: when a mail is sent and to whom ([[notifications-and-email]]), the SLA aler
 
 ## Concepts
 
-- **Content template**: one of the 27 mails, each with a subject and a body. The subject is itself a template.
+- **Content template**: one of the 28 mails, each with a subject and a body. The subject is itself a template.
 - **Shell**: the header or footer. It has no subject and no required link. Its one variable is the site name. Its default is empty.
 - **Override**: an edited row in `email_template_overrides`. With no row, the shipped text is used.
 - **Shipped text**: the default subject (a string in the registry) and the default body (the embedded file of the same name).
@@ -73,32 +73,33 @@ The 27 editable content templates and the two shells, by row name (the registry 
 | 5 | `ticket_resolved` | Ticket resolved (guest) | requester | `We have resolved ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
 | 6 | `ticket_reopened` | Ticket reopened (guest) | requester | `We have reopened ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
 | 7 | `guest_link` | New guest link | requester | `Your link to ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 8 | `ticket_cc_added` | Copied on a ticket | requester | `You have been copied on ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 9 | `ticket_cc_added_notice` | Copy recipient added | requester | `A copy recipient was added to ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 10 | `ticket_cc_added_notice_guest` | Copy recipient added (guest) | requester | `A copy recipient was added to ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 11 | `staff_assigned` | Assigned to you | staff | `A ticket is assigned to you: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 12 | `staff_assigned_group` | Assigned to your group | staff | `A ticket is assigned to your group: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 13 | `staff_assigned_follow` | Assigned, a ticket you follow | staff | `A ticket you follow is assigned: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 14 | `staff_requester_replied` | Requester replied | staff | `The requester replied on ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 15 | `staff_requester_replied_group` | Requester replied, your group | staff | `The requester replied on a ticket assigned to your group: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 16 | `staff_requester_replied_follow` | Requester replied, a ticket you follow | staff | `The requester replied on a ticket you follow: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 17 | `staff_reopened` | Reopened, assigned to you | staff | `A ticket assigned to you was reopened: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 18 | `staff_reopened_group` | Reopened, your group | staff | `A ticket assigned to your group was reopened: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 19 | `staff_reopened_follow` | Reopened, a ticket you follow | staff | `A ticket you follow was reopened: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
-| 20 | `staff_sla_breached` | SLA breached, assigned to you | staff | `slaSubject` (assigned to you) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
-| 21 | `staff_sla_breached_group` | SLA breached, your group | staff | `slaSubject` (assigned to your group) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
-| 22 | `staff_sla_breached_follow` | SLA breached, a ticket you follow | staff | `slaSubject` (you follow) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
-| 23 | `staff_sla_at_risk` | SLA at risk, assigned to you | staff | `slaSubject` (assigned to you) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
-| 24 | `staff_sla_at_risk_group` | SLA at risk, your group | staff | `slaSubject` (assigned to your group) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
-| 25 | `staff_sla_at_risk_follow` | SLA at risk, a ticket you follow | staff | `slaSubject` (you follow) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
-| 26 | `email_verification` | Verify your email address | account | literal: `Verify your email address` | `VerifyURL` |
-| 27 | `password_reset` | Reset your password | account | literal: `Reset your password` | `ResetURL` |
+| 8 | `ticket_requester_changed` | Ticket moved to you | requester | literal: `A ticket has been moved to you` + tracking number | `TrackingNumber`, `TicketURL` |
+| 9 | `ticket_cc_added` | Copied on a ticket | requester | `You have been copied on ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 10 | `ticket_cc_added_notice` | Copy recipient added | requester | `A copy recipient was added to ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 11 | `ticket_cc_added_notice_guest` | Copy recipient added (guest) | requester | `A copy recipient was added to ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 12 | `staff_assigned` | Assigned to you | staff | `A ticket is assigned to you: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 13 | `staff_assigned_group` | Assigned to your group | staff | `A ticket is assigned to your group: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 14 | `staff_assigned_follow` | Assigned, a ticket you follow | staff | `A ticket you follow is assigned: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 15 | `staff_requester_replied` | Requester replied | staff | `The requester replied on ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 16 | `staff_requester_replied_group` | Requester replied, your group | staff | `The requester replied on a ticket assigned to your group: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 17 | `staff_requester_replied_follow` | Requester replied, a ticket you follow | staff | `The requester replied on a ticket you follow: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 18 | `staff_reopened` | Reopened, assigned to you | staff | `A ticket assigned to you was reopened: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 19 | `staff_reopened_group` | Reopened, your group | staff | `A ticket assigned to your group was reopened: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 20 | `staff_reopened_follow` | Reopened, a ticket you follow | staff | `A ticket you follow was reopened: ` + `subjectRef` | `TrackingNumber`, `TicketURL` |
+| 21 | `staff_sla_breached` | SLA breached, assigned to you | staff | `slaSubject` (assigned to you) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
+| 22 | `staff_sla_breached_group` | SLA breached, your group | staff | `slaSubject` (assigned to your group) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
+| 23 | `staff_sla_breached_follow` | SLA breached, a ticket you follow | staff | `slaSubject` (you follow) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
+| 24 | `staff_sla_at_risk` | SLA at risk, assigned to you | staff | `slaSubject` (assigned to you) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
+| 25 | `staff_sla_at_risk_group` | SLA at risk, your group | staff | `slaSubject` (assigned to your group) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
+| 26 | `staff_sla_at_risk_follow` | SLA at risk, a ticket you follow | staff | `slaSubject` (you follow) | `TrackingNumber`, `TicketURL`, `SLAStatus` |
+| 27 | `email_verification` | Verify your email address | account | literal: `Verify your email address` | `VerifyURL` |
+| 28 | `password_reset` | Reset your password | account | literal: `Reset your password` | `ResetURL` |
 | shell | `_header` | Header | shared | none (a shell has no subject) | `SiteName` |
 | shell | `_footer` | Footer | shared | none (a shell has no subject) | `SiteName` |
 
-The required link of rows 1 to 25 is `TicketURL`; row 26 requires `VerifyURL` and row 27 requires `ResetURL`. The 27 content templates are rows 1 to 27: 10 requester, 15 staff (9 ticket mails and 6 SLA alerts), 2 account. The two shells are the last two rows. The shipped default body of every content template is listed under "Shipped default bodies" below.
+The required link of rows 1 to 26 is `TicketURL`; row 27 requires `VerifyURL` and row 28 requires `ResetURL`. The 28 content templates are rows 1 to 28: 11 requester, 15 staff (9 ticket mails and 6 SLA alerts), 2 account. The two shells are the last two rows. The shipped default body of every content template is listed under "Shipped default bodies" below.
 
-1. The registry holds 27 content templates and two shells, the header and the footer, so the editor's list has 29 entries. The embedded files and the registry match one to one, and a registry entry with no embedded file stops the build of the registry with a panic. (src: backend/internal/server/notify/templates.go#Templates) (test: backend/internal/server/notify/templates_test.go#TestRegistry_HasTwentySevenContentTemplatesAndTwoShells) (test: backend/internal/server/notify/templates_test.go#TestRegistry_MatchesTheEmbeddedFiles) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups)
+1. The registry holds 28 content templates and two shells, the header and the footer, so the editor's list has 29 entries. The embedded files and the registry match one to one, and a registry entry with no embedded file stops the build of the registry with a panic. (src: backend/internal/server/notify/templates.go#Templates) (test: backend/internal/server/notify/templates_test.go#TestRegistry_HasTwentySevenContentTemplatesAndTwoShells) (test: backend/internal/server/notify/templates_test.go#TestRegistry_MatchesTheEmbeddedFiles) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups)
 2. The groups are requester (10 templates), staff (15: nine ticket mails and six SLA alerts), account (2: verification and password reset), and shared (the header and footer), in that order in the editor. (src: backend/internal/server/notify/templates.go#contentDefs) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups) (test: backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned)
 3. A template may print only the variables its registry entry lists. Requester and staff ticket mails may print `TrackingNumber` and `TicketURL`. SLA mails add `SLAStatus`. Verification prints `VerifyURL`, reset prints `ResetURL`, and the shells print `SiteName`. The registry and a test pin the sets; a template's data is a string-only map, so no ticket field can reach it. (src: backend/internal/server/notify/templates.go#Variable) (src: backend/internal/server/notify/templates.go#TemplateDef) (test: backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned) (test: backend/internal/server/notify/templates_test.go#TestRegistry_TheViewBuiltPerEventHasExactlyTheAllowedKeys)
 4. The editor shows each variable with the description below, and the live check, the preview and the test send use the sample value below. The save-time check uses base `https://help.example.com` and prefix `GHD`; the preview and the test send use `BASE_URL` and the configured ticket prefix. A sample link carries no live credential, so a test mail cannot be a way in. (src: backend/internal/server/notify/templates.go#SampleVars) (src: backend/internal/server/notify/templates.go#varTicket) (test: backend/internal/server/notify/templates_test.go#TestSampleVars_AreSafeToMail) (test: backend/internal/server/notify/staff_sla_test.go#TestSampleVars_SLAStatusIsOneOfTheEight)
@@ -765,7 +766,7 @@ This link expires in 30 minutes and can be used once. After you choose a new pas
 - [ ] C9 related ADRs: [[adr-0019-settings-one-table]] for where settings live; the template rows are not settings.
 - [ ] C10 open questions flagged below.
 - [ ] C11 every fact a rebuilder needs is stated above, including the template table above Rule 1 (variables, default subjects and groups), the shipped default bodies, the refusal messages (rule 9), the HTML allow lists (rules 45 to 47) and the size measure (rule 51).
-- [ ] Feature-specific: template variables list (the template table above Rule 1 and rule 4); the 27 content templates (the template table above Rule 1); the preview and test-send behaviour (Rules 27 to 31, 66 and 67); the copy templates and notice (Rules 57 to 63, and [[copy-recipients]]).
+- [ ] Feature-specific: template variables list (the template table above Rule 1 and rule 4); the 28 content templates (the template table above Rule 1); the preview and test-send behaviour (Rules 27 to 31, 66 and 67); the copy templates and notice (Rules 57 to 63, and [[copy-recipients]]).
 
 ## Open questions
 
