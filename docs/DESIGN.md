@@ -1226,10 +1226,9 @@ they attempt answers `403` (owner default, R0 Q1).
   whether one exists: an open residual), change status, add CCs or remove
   anyone but themselves. A CC's public reply **is the requester replying** for
   everything that asks (D16): staff are mailed "Requester replied"
-  (`FromRequester`), it reopens a Resolved ticket inside the window, and it
-  never counts as the first staff response for SLA. `awaiting_reply` is the
-  exception: it skips a copy's reply, which neither answers for the help desk
-  nor leaves it something to answer. **Every write a requester has asks for the
+  (`FromRequester`), it reopens a Resolved ticket inside the window,
+  `awaiting_reply` reads it as the requester's side, and it never counts as
+  the first staff response for SLA. **Every write a requester has asks for the
   requester party, not for the `user` role**: a site that checks only the role
   would hand a CC a privilege, so a test calls every write a requester can
   reach as a CC and expects a refusal for each one not listed above.
@@ -1575,7 +1574,7 @@ A `q` or `requester` that is not valid UTF-8 or holds a NUL is `400 bad_request`
 | `source_channel` | `web`, `api`, `mcp`, `guest` or `phone` (repeatable) | staff and admin |
 | `sla` | `breached` or `at_risk`, the same buckets the list's indicator shows. `400` while SLA tracking is off, so an empty list is never mistaken for "nothing is breached" | staff and admin |
 | `held_by` | who personally holds the ticket, relative to the caller: `nobody` (no assignee user), `me` (the caller is the assignee user) or `others` (an assignee user who is not the caller). One value. Applies on every queue; it is how the three filters of **My Group's Tickets** are sent (see **Ticket list views**) | staff and admin |
-| `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message, not counting a copy recipient's reply, is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
+| `awaiting_reply` | `true` or `false` (absent and `false` are the same): the ticket is not Resolved or Closed and the newest public message is the requester's side, so it is waiting for the help desk. It reads the current role of the newest public reply's author, which a requester is never sent, so a requester sending it is `403` (see **Awaiting reply: the new list filter** under **Dashboard**, #675) | staff and admin |
 | `relation` | `all`, `mine` or `cc` (absent means `mine`): the tickets the caller is the requester of, a linked CC of, or both (#696, see Ticket CC recipients → Where a signed-in CC finds the ticket). Any other value is `400`. `cc` and `all` add only the CC tickets the caller's copy reaches (`ticket_cc_enabled` on, not in Off, and a guest's ticket only in Guest submission); where no copy reaches (the switch off, or Off), every value answers the caller's own tickets | requesters in a signed-in session; `400` from staff and administrators for any value, `403 session_required` for `all` or `cc` from an API key or OAuth client |
 
 **A requester may filter or sort only on what they are sent.** A requester's tickets go through the allowed list (see **What a requester sees of a ticket**). Filtering or sorting on a field they are never sent would read it: narrowing `updated_after` step by step would show the minute staff last touched a ticket. So a filter outside the list above's "everyone" rows is `403 forbidden` ("<param> is not available to requesters"), and a test holds each rule to the allowed list.
@@ -1843,7 +1842,7 @@ Every key is distinct, so a cell's label and link are looked up by its key alone
 **Awaiting reply: the new list filter.** "Awaiting my reply" needs a fact the list could not express. `awaiting_reply=true` is an ordinary filter of `GET /tickets` (see **List filters**), parsed by `ticket.ParseListFilter` into `Filter.AwaitingReply bool` (`true` or `false`; any other value is `400` "invalid awaiting_reply"), **allowed to staff and administrators only** (a requester sending it is `403`, below), and ANDed like every other. A ticket matches when:
 
 1. its status is not the Resolved or Closed system status (by kind and name, `IS DISTINCT FROM` as `exclude_closed` does), and
-2. the newest public message on it, not counting a copy recipient's reply, is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false` and `by_cc = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author, `author_id IS NULL`, is a guest reply, see `ticket.Reply.AuthorID`). A reply a copy recipient wrote, through a link or signed in (`by_cc`), is skipped: a copy does not answer for the help desk, nor does it leave it to answer. The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
+2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a signed-in CC's reply has their `user`-role account as author and is the requester's side too). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
 
 ```sql
 AND (NOT sqlc.arg(awaiting_reply)::bool OR (
@@ -1851,7 +1850,7 @@ AND (NOT sqlc.arg(awaiting_reply)::bool OR (
   AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
   AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
                     FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                    WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
+                    WHERE r.ticket_id = t.id AND NOT r.internal
                     ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
 ```
 
