@@ -58,18 +58,11 @@ const (
 	jpegQuality      = 85
 )
 
-// transferTimeout is how long a body of n bytes may take to arrive or to
-// leave, on the attachment routes alone (set on the connection in place of the
-// server-wide 15s read and 30s write deadlines). The rule is five minutes per
-// 25 MiB, never less: 25 MiB moves in five minutes, roughly 700 kbit/s, so a
-// slow hotel connection still finishes and a stalled one is still closed.
-//
-// The multiply comes before the divide, and the divide is by the anchor
-// second, so the result is exact at every whole MiB. There is no bytes-per-
-// second constant: (25 << 20) / 300 truncates, and 25 MiB would come out at
-// 5 minutes and 0.0003 seconds. n is not multiplied by five minutes first
-// because 100 MiB times five minutes is about 3e19 nanoseconds, which
-// overflows time.Duration.
+// transferTimeout is how long a body of n bytes may take to arrive or leave on the
+// attachment routes: five minutes per 25 MiB, never less (about 700 kbit/s).
+// Multiply by time.Second before dividing, so whole MiB come out exact; do not
+// multiply n by five minutes first, which overflows time.Duration
+// (TestTransferTimeout).
 func transferTimeout(n int64) time.Duration {
 	return max(5*time.Minute, time.Duration(n)*time.Second/transferAnchorBytes*300)
 }
@@ -92,47 +85,18 @@ var imageExt = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".bmp": true,
 }
 
-// compressImage decodes any supported raster image and re-encodes it: a JPEG as
-// JPEG (quality 85), anything else as whichever of JPEG and PNG is smaller.
-// Returns the bytes and the chosen extension (".jpg" or ".png").
-// maxImagePixels caps how large a decoded raster may be.
-//
-// The byte-size limit is not a memory limit. Compressed formats expand: a
-// 169 KB PNG of uniform colour decodes to 12000×12000 — 142 MB of heap — and a
-// 949 KB one reaches 30000×30000 and 859 MB. Under a 25 MB upload limit a
-// single request could ask for roughly 20 GB, and requests run concurrently, so
-// one authenticated user could take the process down by uploading to their own
-// ticket. These caps are independent of the upload limit (a setting, #673): a
-// higher byte limit does not loosen them.
-//
-// 25 megapixels is above a 24 MP camera and a 5K display, and far below what it
-// takes to exhaust a server. A phone set to 48 or 50 MP is above it and is
-// refused, so the refusal has to say what to do.
+// maxImagePixels caps a decoded raster (compressImage uses it): a small compressed
+// file can decode to hundreds of MB, so the byte limit is no memory limit. It is
+// independent of the upload limit (#673). 25 MP is above a 24 MP camera and a 5K
+// display; 48 MP phones are refused, so the refusal must say what to do
+// (TestCompressImage_RefusesADecompressionBomb).
 const maxImagePixels = 25 << 20
 
-// maxDecodedBytes is the real budget, and the pixel cap above is the second
-// half of it.
-//
-// Counting pixels alone was wrong, and wrong in the direction that matters: it
-// assumed four bytes each. A 16-bit RGBA PNG decodes to EIGHT, so a 5120x5120
-// image — 26.2 megapixels, which passes the pixel cap — is 210 MB decoded, and
-// both encoders then run on it. Measured: one such file is 214 KB on the wire
-// and left 403 MB live on the heap, and five concurrent uploads of it reached
-// 1,990 MB. A reporting-role user uploading to their own ticket could do it,
-// which makes a 214 KB request a way to have the help desk killed for running
-// out of memory.
-//
-// 100 MB is what 25 megapixels was always meant to cost. Both caps are kept
-// because they bound different things: this one bounds the pixel buffer, and
-// the pixel count still bounds the per-pixel work the encoders do on a cheap
-// format — a 100-megapixel greyscale image is only 100 MB but is not something
-// a help desk receives.
-//
-// It counts the decoded image, not what is done with it afterwards. The code
-// that works on the image has to stay inside the same figure: the site icon
-// scales a decoded image of up to 4096 x 4096, and draw.CatmullRom would add a
-// work buffer as large as that image, so siteicon.MasterFrom shrinks a big
-// source in a first step that needs none (test: LargestAcceptedImage).
+// maxDecodedBytes is the decoded-memory budget; keep it as well as the pixel cap,
+// which assumed four bytes a pixel (16-bit RGBA is eight) and still bounds
+// per-pixel work. Code working on the image must stay inside this figure, so
+// siteicon.MasterFrom shrinks a big source first (test: LargestAcceptedImage;
+// TestDecodedSizeWithin_CountsBytesAndNotJustPixels).
 const maxDecodedBytes = 100 << 20
 
 // bytesPerPixel is how much heap one pixel of this colour model costs once
@@ -179,23 +143,10 @@ func decodedSizeWithin(data []byte, maxPixels, maxBytes int64) error {
 			cfg.Width, cfg.Height, float64(px)/1e6, float64(maxPixels)/1e6)
 	}
 
-	// JPEG is asked directly, because its decoder allocates far more than the
-	// picture it produces and the colour model says nothing about it — and a
-	// JPEG this cannot read is REFUSED rather than fallen back on.
-	//
-	// The fallback was the hole. It took the colour model's number whenever
-	// the header could not be parsed, which is the number that does not know
-	// about progressive coefficients or RGB conversion — so anything that
-	// made the parser give up got the budget the parser exists to replace.
-	// Eight bytes of malformed tail did it: a real 5120x5120 progressive
-	// image estimated at 75 MB, accepted, and decoded to 375 MB.
-	//
-	// Every real JPEG parses. A JPEG this cannot read is one somebody built
-	// to be unreadable, and "I cannot tell how much memory this needs" is not
-	// a reason to allow it — it is the reason to refuse it. That is the
-	// difference between failing open and failing closed, and it is worth
-	// more than any single thing the parser knows: a future gap in it becomes
-	// a refusal rather than a way through.
+	// JPEG is asked directly: its decoder allocates far more than the colour model
+	// says. A JPEG this cannot parse is REFUSED. Do not fall back to the colour model:
+	// that let eight bytes of malformed tail buy an unchecked decode. Every real JPEG
+	// parses, so fail closed.
 	need := px * bytesPerPixel(cfg.ColorModel)
 	switch format {
 	case "jpeg":
@@ -206,30 +157,10 @@ func decodedSizeWithin(data []byte, maxPixels, maxBytes int64) error {
 		}
 		need = b
 	case "png":
-		// A grayscale PNG carrying a tRNS chunk decodes four times wider than
-		// its colour model says, and DecodeConfig cannot tell you so.
-		//
-		// The reason is an ordering detail in image/png: DecodeConfig returns
-		// as soon as it reaches IDAT, and for a non-paletted image the colour
-		// model it reports comes from IHDR's colour type alone. There is no
-		// branch in it for transparency. But parsetRNS sets useTransparent,
-		// and readImagePass reads that flag and builds an NRGBA instead of a
-		// Gray, or an NRGBA64 instead of a Gray16.
-		//
-		// Measured, 5120x5120: 8-bit grayscale estimated at 25 MB and cost
-		// 100 MB; 16-bit estimated at 50 MB and cost 200 MB, which is twice
-		// the whole per-request budget on one upload. Both compress to almost
-		// nothing, because the pixels can all be the same value.
-		//
-		// Only grayscale moves. Truecolor allocates 4 or 8 bytes either way —
-		// RGBA without the chunk, NRGBA with it — and paletted stays one byte
-		// per pixel whatever its palette holds.
-		//
-		// Walking only as far as IDAT is safe here, unlike the equivalent
-		// question in JPEG, where a marker after the scan still counted. Go's
-		// decoder enforces chunk order: for a grayscale image tRNS is only
-		// accepted at dsSeenIHDR, so one placed after the pixel data is a
-		// chunkOrderError and the file does not decode at all.
+		// A grayscale PNG with a tRNS chunk decodes four times wider than DecodeConfig's
+		// colour model says: it stops at IDAT and ignores transparency, while the decoder
+		// builds NRGBA or NRGBA64. Only grayscale moves; truecolor and paletted cost the
+		// same either way (TestDecodedSizeWithin_CountsBytesAndNotJustPixels).
 		if pngUsesTransparency(data) {
 			switch cfg.ColorModel {
 			case color.GrayModel:
@@ -246,22 +177,10 @@ func decodedSizeWithin(data []byte, maxPixels, maxBytes int64) error {
 	return nil
 }
 
-// pngUsesTransparency reports whether the decoder will treat this PNG as
-// carrying transparency — a tRNS chunk before the pixel data.
-//
-// It answers TRUE when the chunk stream cannot be walked, which is the
-// fail-closed direction: an unreadable stream is budgeted as though the
-// expensive thing were there rather than as though it were not. That is the
-// same rule the JPEG header follows, arrived at differently — a JPEG that
-// cannot be read is refused outright, but here refusing would throw out
-// files that decode perfectly well, so the conservative estimate does the
-// job instead.
-//
-// Walking only as far as IDAT is safe, unlike the equivalent question in
-// JPEG where a marker after the scan still counted. image/png enforces chunk
-// order: for a grayscale image tRNS is accepted only at dsSeenIHDR, so one
-// placed after the pixel data is a chunkOrderError and the file does not
-// decode at all.
+// pngUsesTransparency reports a tRNS chunk before the pixel data. It answers TRUE
+// for a chunk stream it cannot walk, to fail closed without refusing files that
+// decode fine. Stopping at IDAT is safe, unlike in JPEG: image/png enforces chunk
+// order, so a later tRNS is a decode error.
 func pngUsesTransparency(data []byte) bool {
 	const sig = 8 // \x89PNG\r\n\x1a\n
 	if len(data) < sig {
@@ -289,32 +208,11 @@ func pngUsesTransparency(data []byte) bool {
 	}
 }
 
-// jpegDecodeBytes is what image/jpeg will allocate for this file, read out of
-// its own header. The second return is false for anything that is not a JPEG
-// with a frame header this understands.
-//
-// A budget built from the colour model alone was wrong for JPEG, and wrong in
-// the direction that matters. Two shapes get nowhere near their estimate:
-//
-//   - A progressive JPEG holds every DCT coefficient in memory until the
-//     image is reconstructed — 256 bytes per 8x8 block per component, which
-//     for 4:4:4 is twelve bytes a pixel on top of the three the picture
-//     needs.
-//   - A CMYK JPEG decodes into a YCbCr image, a separate black plane, and
-//     then a third CMYK image, so it costs roughly eight bytes a pixel where
-//     the colour model says four.
-//
-// Measured, both pass the pixel cap exactly at 5120x5120 and then allocate
-// four to six times the ceiling: a 308 KB progressive file leaves 375 MB
-// live, and a 615 KB progressive CMYK one leaves 600 MB. That is the same
-// denial of service the byte budget was written to close, arriving through a
-// file type this application accepts by default and any signed-in reporter
-// can upload.
-//
-// The arithmetic is the decoder's own, which is why it is worth reading the
-// header rather than applying a blanket surcharge: a blanket one large enough
-// to be safe for 4:4:4 would refuse ordinary 4:2:0 photographs, and this
-// matches every fixture measured to the megabyte.
+// jpegDecodeBytes is what image/jpeg will allocate, from the file's header; false
+// if it has no frame header this understands. The colour model is not enough:
+// progressive JPEGs hold every coefficient and CMYK builds extra images, up to six
+// times the ceiling. Keep the decoder's own arithmetic; a blanket surcharge would
+// refuse ordinary 4:2:0 photos.
 func jpegDecodeBytes(data []byte) (int64, bool) {
 	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
 		return 0, false
@@ -341,17 +239,9 @@ func jpegDecodeBytes(data []byte) (int64, bool) {
 			continue
 		}
 		marker := data[i+1]
-		// Markers that carry no length: padding, the standalone ones, and a
-		// stuffed zero.
-		//
-		// The zero matters. Go's decoder treats FF 00 outside a scan as
-		// extraneous and skips it; this used to read the next two bytes as a
-		// segment length, overrun the buffer, and give up — throwing away a
-		// frame header it had already parsed correctly. Eight bytes of tail
-		// were enough to do it. That is fixed at the other end too, by
-		// refusing a JPEG this cannot read rather than falling back, but a
-		// parser that agrees with the decoder is better than one that only
-		// fails safely when it disagrees.
+		// Markers with no length: padding, the standalone ones and a stuffed zero. Go's
+		// decoder skips FF 00 outside a scan; reading a length after it overran the buffer
+		// and lost a parsed frame header. Agree with the decoder.
 		if marker == 0x00 || marker == 0xFF || marker == 0x01 || marker == 0xD8 ||
 			(marker >= 0xD0 && marker <= 0xD7) {
 			i += 2
@@ -366,20 +256,10 @@ func jpegDecodeBytes(data []byte) (int64, bool) {
 			return 0, false
 		}
 
-		// Start of scan. Skip its header and then the compressed data after
-		// it, and keep going — do NOT stop here.
-		//
-		// Stopping at the scan was the obvious reading and it was wrong. Go's
-		// decoder keeps reading markers until end-of-image and decides
-		// whether the file is RGB at the very end, so an Adobe marker placed
-		// AFTER the scan data still flips it — and a parser that stopped at
-		// the scan never saw it. Measured: the same 5120x5120 image with its
-		// Adobe marker moved to just before end-of-image was estimated at
-		// 37 MB, sailed through the budget, and decoded to 137 MB. The whole
-		// value of this estimate is that the number means something.
-		//
-		// DecodeConfig stops at the scan too, so the colour-model fallback
-		// would not have caught it either.
+		// Start of scan: skip the header and compressed data and keep going. Do NOT stop
+		// here: Go's decoder reads markers to end-of-image, so an Adobe marker after the
+		// scan still turns the file into RGB and changes what it costs. DecodeConfig stops
+		// at the scan too, so the colour model would not catch it.
 		if marker == 0xDA {
 			i += 2 + segLen
 			for i+1 < len(data) {
@@ -463,20 +343,10 @@ func jpegDecodeBytes(data []byte) (int64, bool) {
 		}
 	}
 
-	// A whole second image, at full resolution, whenever the decoder converts
-	// rather than returning the planes it already has.
-	//
-	// Four components is the CMYK case: applyBlack builds a CMYK image beside
-	// the planes and the black plane. Three components does it too whenever
-	// the file says it is RGB rather than YCbCr, which was missed the first
-	// time and is not a rare shape — cjpeg -rgb writes one, and so does
-	// anything Adobe tags with transform 0. Measured, a 6 MB RGB 4:4:4 file
-	// estimated at 75 MB and left 175 MB live.
-	//
-	// The test for RGB is the decoder's own, because guessing it wrong in
-	// either direction is expensive: assume every three-component file
-	// converts and an ordinary 24-megapixel 4:2:0 photograph goes from 34 MB
-	// to 130 MB and is refused.
+	// A second full-resolution image whenever the decoder converts: CMYK (four
+	// components), and three components marked as RGB (cjpeg -rgb, Adobe transform 0).
+	// Use the decoder's own RGB test: assuming every three-component file converts
+	// would refuse ordinary 24 MP photographs.
 	if len(comps) == 4 || jpegIsRGB(jfif, adobeTransformValid, adobeTransform, ids) {
 		total += width * height * 4
 	}
@@ -510,23 +380,16 @@ func isJPEGFrameHeader(m byte) bool {
 	return m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8
 }
 
-// imageWork bounds how many images are decoded and re-encoded at once.
-//
-// The size check above bounds ONE request. Nothing bounds how many arrive
-// together, and the handler has no other concurrency limit — the rate limiter
-// covers login, signup and guest resend, not uploads. Five requests each
-// legitimately inside the budget still add up, so the budget has to be a
-// budget for the process, not for a request: four slots of at most
-// maxDecodedBytes each, so about 400 MB of decoded pixels at the worst, plus
-// what the encoders allocate, and
-// whoever takes a slot must stay inside its figure (see maxDecodedBytes).
-//
-// A package-level value rather than a field on Server, deliberately and
-// against the usual rule: what this protects is the machine's memory. Two
-// Servers in one test process share one heap, and a limiter each would not
-// bound it.
+// imageWork bounds how many images are decoded at once: four slots of at most
+// maxDecodedBytes, about 400 MB plus encoder allocations. A slot holder must stay
+// inside that figure. Package-level on purpose, against the usual rule: it protects
+// the process's memory, which two Servers share
+// (TestImageDecoders_ShareOneLimit, TestWithImageSlot_ReleasesOnPanic).
 var imageWork = make(chan struct{}, 4)
 
+// compressImage re-encodes a supported raster image, returning the bytes and the
+// extension: a JPEG stays JPEG (quality 85), anything else becomes the smaller of
+// JPEG and PNG (TestCompressImage_AJPEGStaysAJPEG).
 func compressImage(data []byte, ext string) ([]byte, string, error) {
 	// Before the decode, never after.
 	if err := decodedSizeWithin(data, maxImagePixels, maxDecodedBytes); err != nil {
@@ -554,21 +417,10 @@ func compressImage(data []byte, ext string) ([]byte, string, error) {
 		img = orientedImage{Image: img, orientation: o}
 	}
 
-	// JPEG is only a candidate for an image with nothing transparent in it.
-	//
-	// JPEG has no alpha channel, so encoding a transparent image to it does
-	// not compress the transparency — it deletes it, replacing every
-	// see-through pixel with opaque black. Measured: a 313 KB PNG with a
-	// fully transparent half came back 37 KB, "smaller", and every pixel that
-	// had been invisible was black. The file kept its .png name, so the
-	// person who uploaded a logo or an annotated screenshot got back a
-	// different picture under the name they chose, with nothing said.
-	//
-	// Smaller is the wrong question when the two candidates are not the same
-	// image. Every type the standard library decodes answers Opaque; an
-	// unknown one is assumed to have transparency, because the cost of being
-	// wrong that way is a larger file and the cost of being wrong the other
-	// way is a destroyed one.
+	// JPEG is a candidate only for an opaque image: it has no alpha channel and turns
+	// see-through pixels black, under the name the person chose. A type that does not
+	// answer Opaque is assumed transparent, the cheaper mistake
+	// (TestUpload_ATransparentImageKeepsItsTransparency).
 	opaque := false
 	if o, ok := img.(interface{ Opaque() bool }); ok {
 		opaque = o.Opaque()
@@ -699,31 +551,12 @@ func tooLargeMessage(maxBytes int64) string {
 	return fmt.Sprintf("file exceeds %d MB limit", maxBytes>>20)
 }
 
-// storeUploadedAttachment is the multipart handling, validation, scanning and
-// storage shared by an authenticated upload and a guest one — everything
-// past authorisation, which is the only place the two callers differ.
-//
-// This body can be as large as maxBytes (up to 100 MB) and the server-wide
-// read deadline assumes a body is a JSON document. See transferTimeout.
-//
-// Best effort: SetReadDeadline fails on a connection that does not
-// support one, which in this codebase means a test using an unusual
-// transport. Failing the upload over it would be worse than keeping the
-// shorter deadline.
-//
-// maxBytes is the per-file limit for this caller: attachmentMaxBytes for an
-// authenticated user, the lower of that and the guest setting for a guest
-// (#445). It is a parameter rather than read here so the instance-wide maximum
-// stays the one place a limit can be raised.
-//
-// guestCap, when above zero, is the guest per-ticket file cap, enforced inside
-// the insert's transaction (#445) so uploads racing for the last slot cannot all
-// get in. Zero for everyone else.
-//
-// actor is who is uploading, for the last check before the row is written: a
-// guest is Actor{Role: RoleUser} with a nil UserID, which is also how a close
-// that wins the race is answered (the generic 404 for a guest, 409 for a
-// signed-in reporter).
+// storeUploadedAttachment is everything past authorisation for both an
+// authenticated and a guest upload. It extends the read deadline (transferTimeout),
+// best effort. maxBytes is this caller's per-file limit; guestCap above zero is the
+// guest per-ticket cap, enforced inside the insert's transaction (#445). actor is
+// rechecked before the row is written: a close that wins is 404 for a guest, 409
+// for a reporter (TestUpload_AGuestUploadLosingTheRaceToTheCloseIsTheGenericNotFound).
 func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor, maxBytes int64, guestCap, reopenDays int) {
 	// Before the body is read: a directory that cannot be written to would
 	// otherwise be discovered after the file was parsed, scanned and hashed,
@@ -773,19 +606,10 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 	defer func() { release() }()
 
-	// Cap the body before parsing it, not after.
-	//
-	// ParseMultipartForm's argument is a MEMORY limit, not a body limit:
-	// everything past it spills to a temp file with no ceiling, so a 120 MB
-	// body was read to completion and written to disk in full before the
-	// handler answered 413. Any authenticated user could run several at once
-	// and fill the container's writable layer. MaxBytesReader stops the read
-	// at the limit instead, which is what the logo handler already does.
-	//
-	// The extra megabyte is for the multipart framing — boundaries, part
-	// headers, the field name — so that a file of exactly maxBytes is
-	// refused by the size check below, with the message about the size, and
-	// not by the reader with a parse error.
+	// Cap the body before parsing: ParseMultipartForm's argument is a memory limit, and
+	// the rest spills to disk without one. The extra megabyte is multipart framing, so
+	// a file of exactly maxBytes is refused by the size check with its own message
+	// (TestUpload_AnOversizedBodyIsRefusedWithoutBeingSwallowed).
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
 
 	if err := r.ParseMultipartForm(multipartMemoryBytes); err != nil {
@@ -816,83 +640,39 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 
 	origName := header.Filename
 
-	// The filename has to be something the database can hold, before anything
-	// else happens to it.
-	//
-	// It is stored in a TEXT column, and Postgres is stricter about that than
-	// Go is. It rejects bytes that are not valid UTF-8, and it also rejects a
-	// NUL — which *is* valid UTF-8, so utf8.ValidString alone was not enough;
-	// the first version of this check let "a\x00b.txt" through and it 500'd at
-	// the insert exactly as before.
-	//
-	// Both arrive the same way. A multipart filename is raw bytes off the wire
-	// with no encoding declared, and the RFC 5987 form (filename*=UTF-8'') is
-	// percent-decoded by the MIME parser, which is how a NUL gets past a
-	// parser that would otherwise refuse a raw control character.
-	//
-	// Without this, the bad name travelled the whole handler — extension
-	// checked, content scanned, file written to disk — and failed at the
-	// insert, returning 500 db_error. That blames the server for a malformed
-	// request. See #169.
-	//
-	// This is not the only place a string can reach Postgres in a state it
-	// refuses: a NUL inside a JSON string survives Go's decoder and 500s the
-	// same way on ticket creation. That is a wider problem than attachments
-	// and is not fixed here.
+	// The filename must be storable in a Postgres TEXT column: valid UTF-8 and no NUL
+	// (NUL is valid UTF-8, and filename*= can smuggle one in). Check before any work,
+	// or it fails at the insert with a 500 (#169,
+	// TestUpload_RefusesAFilenameThatIsNotText, TestUpload_RefusesANULInTheFilename).
 	if !utf8.ValidString(origName) || strings.ContainsRune(origName, 0) {
 		Error(w, http.StatusBadRequest, "invalid_filename",
 			"filename must be valid UTF-8 and contain no NUL")
 		return
 	}
 
-	// And no character whose job is to make the name display as something
-	// other than what it is.
-	//
-	// Three families, all accepted before this and all stored verbatim:
-	// C0 and C1 control characters, including ESC — so a name carrying a
-	// terminal escape sequence coloured or moved the cursor in any log or
-	// shell that printed it, and CR LF split it across lines; and the bidi
-	// overrides, where U+202E turns "invoice<U+202E>txt.pdf" into
-	// "invoicefdp.txt" on screen, which is the oldest trick there is for
-	// making an executable look like a document.
-	//
-	// The download header already strips ASCII controls, so this is not about
-	// the header. It is about every other place the name is shown — the
-	// ticket page, a log line, the entry name inside a quarantine archive —
-	// none of which can sanitise a name they were handed as truth.
+	// No character that makes the name display as something else: C0/C1 controls
+	// (terminal escapes, CR LF) and bidi overrides, which make an executable look like
+	// a document. The download header strips ASCII controls, but the ticket page, logs
+	// and archive entry names cannot sanitise (TestDeceptiveRune).
 	if i := strings.IndexFunc(origName, deceptiveRune); i >= 0 {
 		Error(w, http.StatusBadRequest, "invalid_filename",
 			"filename contains a control or text-direction character")
 		return
 	}
 
-	// And it has to be a length something downstream can hold.
-	//
-	// Nothing bounded this before, and the multipart reader allows a 10 MB
-	// part header, so a filename of any length reached storage. A ZIP entry
-	// name is a 16-bit field: over 65,535 bytes the writer we wrap with
-	// silently truncates the length rather than refusing, which produced an
-	// archive no tool could open — accepted with a 201 and written to disk,
-	// so the ticket carried a file nobody could ever read back.
-	//
-	// 255 bytes is the limit almost every filesystem the download lands on
-	// imposes anyway, so this refuses at the door what the reader's own
-	// machine would refuse at the end.
+	// Bound the length: a ZIP entry name is a 16-bit field and the writer silently
+	// truncates past it, producing an unreadable archive. 255 bytes is what most
+	// filesystems accept (TestUpload_RefusesAFilenameNoArchiveCouldHold).
 	if len(origName) > maxFilenameBytes {
 		Error(w, http.StatusBadRequest, "invalid_filename",
 			fmt.Sprintf("filename must be %d bytes or fewer", maxFilenameBytes))
 		return
 	}
 
-	// What this instance accepts is the operator's setting, not a map in this
-	// file, and it is read per upload rather than once at startup — the defect
-	// the scanner address had, where a saved value was never consulted again.
-	//
-	// Checked here on the claimed extension: after the filename is known to be
-	// storable, and before the body is read, the content is detected or the
-	// scanner is asked. A type this instance does not take is refused as a
-	// type, rather than later as a bad image or as malware, and a refusal
-	// costs nothing.
+	// The accepted types are the operator's setting, read per upload. Checked on the
+	// claimed extension before the body is read or scanned, so a refused type is
+	// refused as a type and costs nothing
+	// (TestUpload_TheTypeIsRefusedBeforeTheContentIsLookedAt).
 	ext := strings.ToLower(filepath.Ext(origName))
 	allowed := s.adminSvc.AllowedTypes(r.Context())
 	if !allowed[ext] {
@@ -915,20 +695,10 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	// What the bytes actually are, and what they hash to.
-	//
-	// Both are taken here, on the upload exactly as it arrived: before
-	// recompression rewrites an image and before a wrap puts it inside an
-	// archive. They answer the same question — what did this person send us —
-	// which is what identifies a sample to an analyst and what a
-	// chain-of-custody record has to state. For a recompressed image the
-	// stored file's hash is therefore not this hash, which is a fact the UI
-	// has to say rather than leave to be discovered.
-	//
-	// This replaced magicOK, which checked a hard-coded signature per
-	// extension and ended in `default: return true`. That was not a text
-	// special case but a default, so every extension without an entry — .txt
-	// and .log then, anything an operator adds now — was never looked at.
+	// Detect and hash the upload as it arrived, before recompression or wrapping: it
+	// identifies what the person sent, so a recompressed image's stored hash differs
+	// and the UI has to say so (TestUpload_HashAndTypeAreOfTheBytesAsUploaded). Do not
+	// go back to per-extension signature checks, whose default passed everything.
 	detectedExt, detectedMime := attachment.Detect(data)
 	sha := attachment.SHA256(data)
 
@@ -940,21 +710,10 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	// are told instead of the upload being rejected.
 	mismatch := attachment.IsMismatch(ext, detectedExt, detectedMime)
 
-	// And judged only where we can judge.
-	//
-	// The same reasoning that stops containment firing on an operator-added
-	// extension applies to the flag, and the flag is the half staff actually
-	// read. On an instance that added .htm, every genuine HTML page was
-	// recorded as a contradiction and shown as "Content looks like HTML, not
-	// a .htm file" — a false sentence about an ordinary file, which is the
-	// failure this whole rule exists to avoid. The detector spells the format
-	// .html; the operator spelled it .htm; nobody lied.
-	//
-	// nil rather than false: "no contradiction" is also a claim, and we cannot
-	// make it either. What we can say is what the content is, and
-	// detected_mime carries that — a row with a detected type and no verdict
-	// is legible as "we looked and could not judge", which is the truth, and
-	// is distinguishable from a row that predates detection and has neither.
+	// Judge a contradiction only for shipped extensions (see shippedExt): on an
+	// operator-added one such as .htm it would be a false sentence about an ordinary
+	// file. nil, not false, because "no contradiction" is a claim too; detected_mime
+	// still records the content (TestUpload_RecordsWhetherTheContentMatchedTheName).
 	var judged *bool
 	if shippedExt(ext) {
 		judged = &mismatch
@@ -970,15 +729,10 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	// The stored mime_type is data about what the file claims to be, not a
-	// decision about how it is served: every download is octet-stream with an
-	// attachment disposition (#165 step 1). Once an operator can allow .exe,
-	// the built-in map has no answer for the extension, so the content
-	// detector answers instead — and octet-stream stands in when it cannot
-	// place the bytes either. A blank type column is not an answer.
-	//
-	// It describes the file as stored, which is why the wrap below overwrites
-	// it: detected_mime keeps the answer for the bytes that arrived.
+	// mime_type records what the file claims to be; it does not decide how it is served
+	// (every download is an octet-stream attachment, #165). For operator-added types
+	// the detector answers, else octet-stream, never blank. The wrap below overwrites
+	// it; detected_mime keeps the arriving bytes' answer.
 	mime, known := allowedExt[ext]
 	if !known {
 		mime = detectedMime
@@ -991,18 +745,11 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	storedExt := ext
 	switch {
 	case virusName != "":
-		// Quarantine: the operator chose to keep a file the scanner
-		// identified, so it is stored wrapped rather than refused.
-		//
-		// Unlike the tier below this one carries a password, and the password
-		// is published — it protects nothing and is not meant to. Its only
-		// jobs are that the stored bytes are not directly double-clickable,
-		// and that an on-access scanner, on our storage or the downloader's,
-		// does not eat the sample out from under the ticket a day later.
-		//
-		// Wrapped here, on the way in, rather than at download time. The
-		// alternative leaves live malware sitting in the attachment directory
-		// of a deployment that very likely runs host AV over it.
+		// Quarantine: the operator chose to keep an identified file, so wrap it. The
+		// password is published and protects nothing; it stops double-clicking and an
+		// on-access scanner eating the sample. Wrap on the way in, or live malware sits in
+		// the attachment directory
+		// (TestUpload_QuarantineStoresTheSampleWrappedAndSaysWhatItIs).
 		archive, err := attachment.Wrap(data, origName, attachment.QuarantinePassword)
 		if err != nil {
 			Error(w, http.StatusInternalServerError, "storage_error",
@@ -1020,47 +767,12 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		mime = "application/zip"
 
 	case mismatch && shippedExt(ext) && !attachment.IsTextExtension(ext) && !allowed[detectedExt]:
-		// A file whose content contradicts its name, where the name claims a
-		// binary format and the content is not something this instance
-		// accepts. What happens to it is the operator's decision, and the
-		// default is a refusal with the same status, code and message 1.2.0
-		// refused with. Not the same *set* of files, though: DESIGN.md has
-		// the measured table of what an upgrade moves in each direction.
-		//
-		// Two conditions keep ordinary files out of this arm, and both are
-		// load-bearing.
-		//
-		// A claimed text extension never reaches here at all. Wrapping
-		// contains a file by taking away the name that decides how it opens,
-		// and a file named .log already opens in a text editor whatever is
-		// inside it — so there is nothing to contain, only something to say.
-		// Refusing one was the regression that made a NUL-padded crash log, a
-		// UTF-16 .txt and a gzipped rotated log all answer 415 on an instance
-		// that had changed no setting. Such a file is still flagged and still
-		// recorded; it is simply stored under its own name.
-		//
-		// The operator's own allowlist is the judgement for everything else,
-		// so there is no second list to keep correct — a mismatch of an
-		// accepted type falls past this arm untouched by the setting.
-		//
-		// That lookup is the detector's extension against a list of the
-		// operator's spellings, which are two vocabularies, and the answer
-		// differs where they disagree: an instance allowing .pdf and .htm
-		// contains genuine HTML named report.pdf, where one allowing .pdf and
-		// .html only flags it. Both operators allowed HTML; one spelled it
-		// the way the detector does. Deliberate, and not a synonym table for
-		// the same reason shippedExt is not one — but the reason it is
-		// tolerable here is the direction of the error. A file only reaches
-		// this line by already lying about its name, so the strict answer is
-		// containment of something that was lying, not a refusal of an
-		// ordinary file. DESIGN.md names it under "Accepted there means the
-		// detector's spelling".
-		//
-		// Reached only after the quarantine arm above has had its say. A file
-		// the scanner identified is governed by attachment_infected_handling
-		// and never by this setting: "the scanner named this" and "the
-		// content is not what the name says" are different claims, and an
-		// operator may reasonably keep one and refuse the other.
+		// Content contradicts a binary name and is not an accepted type: refused by default,
+		// wrapped if the operator chose (DESIGN.md, "Accepted there means the detector's
+		// spelling"). A claimed text extension never reaches here. Do not refuse one: its
+		// name already decides how it opens (TestUpload_AClaimedTextExtensionIsNeverRefusedOrWrapped).
+		// Infected files are decided above, never by this setting
+		// (TestUpload_AnInfectedMismatchIsQuarantinedWhateverTheMismatchSettingSays).
 		if s.adminSvc.MismatchHandling(r.Context()) != admin.MismatchHandlingWrap {
 			// The same 415 as before this feature existed, verbatim, so an
 			// operator who was relying on that response still gets it.
@@ -1074,17 +786,10 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 			return
 		}
 
-		// Wrapped rather than refused, because the operator asked for it.
-		// Refusing closes off the case a help desk is otherwise good at: the
-		// suspicious file a user reported is exactly the file a ticket is
-		// about. Flagging it alone would be too quiet — it still lands on
-		// someone's disk named report.pdf. The archive name is the warning,
-		// and unlike our UI it survives being forwarded or saved to a share.
-		//
-		// No password, unlike an infected file. That password stops an
-		// on-access scanner eating a known sample; this file is not known-bad,
-		// we could not identify it, and blinding the recipient's antivirus
-		// over a wrong extension would be the wrong trade.
+		// Wrapped, not refused, because the operator asked: a suspicious file is what the
+		// ticket is about, and the archive name is a warning that survives forwarding. No
+		// password, unlike an infected file: this one is not known bad, and blinding the
+		// recipient's antivirus over a wrong extension is the wrong trade.
 		archive, err := attachment.Wrap(data, origName, "")
 		if err != nil {
 			Error(w, http.StatusInternalServerError, "storage_error",
@@ -1242,18 +947,10 @@ func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/v1/tickets/{id}/attachments/{attachId}/reputation
 //
-// Re-checks one file's verdict because a person asked, rather than because a
-// page was rendered. Somebody looking at a quarantined sample and wondering
-// whether the world has caught up since is exactly who should be able to find
-// out, and an operator who set the automatic interval to "never" to save quota
-// did not mean "nobody may ever ask".
-//
-// Staff only, at the route, for the reason the lazy lookup checks the role
-// before spending one: a reporting customer refreshing their own ticket must
-// not cost the operator a third party's allowance. Everything else — the
-// weekly floor, the refusal on a detection, the budget — belongs to
-// reputation.Service, which is where the same rules already govern the
-// automatic half.
+// Re-checks one verdict because a person asked, even with automatic re-checking
+// off. Staff only at the route, so a reporter cannot spend the operator's allowance
+// (TestRecheckReputation_ACustomerCannotSpendTheAllowance). The floor, final
+// verdicts and budget belong to reputation.Service.
 func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *http.Request) {
 	ticketID := ticketIDFrom(r)
 	attID, err := uuid.Parse(chi.URLParam(r, "attachId"))
@@ -1342,14 +1039,10 @@ func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *htt
 			}
 
 		default:
-			// The reason goes to the operator's log and not to the caller;
-			// nothing here carries an API key — see reputationServices.
-			// WARN is for something the operator has to fix — a rejected key,
-			// a provider that is down. A refusal we made ourselves is not
-			// that: a spent allowance, or a request that ran out of the time
-			// budget before this provider's turn, are both the system working
-			// as configured, and logging them at WARN buries the one line
-			// that is worth reading.
+			// The reason goes to the operator's log, not the caller, and carries no API key.
+			// WARN is for what the operator must fix; our own refusals (allowance spent, out of
+			// time budget) are the system working as configured
+			// (TestAddReputation_DoesNotWarnOnceThePageAllowanceIsSpent).
 			level := slog.LevelWarn
 			if errors.Is(err, reputation.ErrRateLimited) ||
 				errors.Is(err, reputation.ErrQuotaExceeded) ||
@@ -1371,15 +1064,10 @@ func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *htt
 		// At least one answer changed hands, so the page is rebuilt below.
 
 	case final == len(svcs):
-		// Two verdicts are final and they are opposites, so one sentence
-		// cannot serve both: telling a person that a file NSRL has on file is
-		// "already identified as malicious" is false, alarming, and about the
-		// one verdict here they are entitled to find reassuring.
-		//
-		// The CODE stays the same for both. To a client this is one outcome —
-		// the verdict cannot change, so the control is not armed — and
-		// splitting it would make every caller learn a second code to handle
-		// identically.
+		// Two opposite verdicts are final, so each needs its own sentence: never call a
+		// file NSRL knows "malicious". The code stays the same, since a client treats them
+		// alike (TestRecheckReputation_ADetectionsRefusalStillSaysMalicious,
+		// TestRecheckReputation_AKnownVerdictIsNotReChecked).
 		msg := "this file is already identified as malicious; engines do not un-flag a file, " +
 			"so re-checking it would tell nobody anything"
 		if lastState == reputation.Known {
@@ -1475,47 +1163,11 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Refuse to answer a request that wants to render this.
-	//
-	// The headers below tell a browser to save the file, and a browser obeys
-	// them for a navigation. It does not obey them for a subresource: put an
-	// uploaded image behind <img src>, or behind a CSS url(), and it renders
-	// on this origin no matter what Content-Type and Content-Disposition say.
-	// Nothing here or in the frontend was stopping that; what stood in its
-	// place was a test that reads our own source and hopes nobody writes an
-	// <img>. Two rounds of adversarial review walked past that test five
-	// different ways — a CSS background, an aliased import, createElement, an
-	// innerHTML string, a tag name split over two lines — and each one was a
-	// pattern a regular expression missed rather than a hole in the argument.
-	// A check that has to keep up with how code can be written is a check
-	// that loses.
-	//
-	// So ask the browser instead. Sec-Fetch-Dest says what the response is
-	// going to be used for, the browser fills it in and page script cannot
-	// forge it — a fetch() that sets the header itself has it dropped.
-	//
-	// Two values have to be allowed. "empty" is a script fetch and, less
-	// obviously, an <a download> click: the HTML spec gives a hyperlink being
-	// downloaded an empty destination, so the app's own download link arrives
-	// as "empty" with mode "navigate". "document" is a plain <a href> with no
-	// download attribute, or the URL typed into the address bar. Every
-	// rendering context is something else.
-	//
-	// Allow list, not a block list: a destination nobody has invented yet
-	// should be refused rather than served.
-	//
-	// Absent is allowed. Every command-line client sends nothing, and so do
-	// browsers older than Chrome 80, Firefox 90 and Safari 16.4 — and for
-	// those browsers this check simply does not apply. That is a gap, not a
-	// reason the gap is harmless: Safari 16.3 renders an <img> like anything
-	// else. Refusing an absent header would break curl and every older client
-	// instead, which is worse, so the check protects what it can reach.
-	//
-	// And it only stops a request the browser makes for a rendering context.
-	// Page script can fetch the bytes itself — Sec-Fetch-Dest: empty, which
-	// has to be allowed — and render them without asking again. Nothing on
-	// the server can tell that apart from a download. What stops that is not
-	// writing it, which is what the frontend test is for.
+	// Refuse a request that wants to render this: browsers ignore the download headers
+	// for <img src> and CSS url(). Allow only an empty Sec-Fetch-Dest (fetch, <a
+	// download>), "document", or none (curl and older browsers, a known gap). Keep it an
+	// allow list. It cannot stop script that fetches the bytes and renders them
+	// (TestAttachmentDownload_RefusesToBeRendered; DESIGN.md, #165).
 	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" && dest != "empty" {
 		Error(w, http.StatusForbidden, "not_downloadable",
 			"attachments can only be downloaded, not rendered in the page")
@@ -1536,38 +1188,15 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 	}
 	defer f.Close()
 
-	// Every attachment is served as an unknown blob, whatever it claims to be.
-	//
-	// This used to send att.MimeType — the type derived from the uploaded
-	// filename — so a PDF went out as application/pdf. Browsers open that in
-	// their built-in viewer, and those viewers run JavaScript, so a malicious
-	// PDF only stayed harmless because Content-Disposition told the browser to
-	// save it instead. One header was holding the whole thing up.
-	//
-	// application/octet-stream is not a type any browser renders, so now
-	// nothing is asking it to. Not a list of dangerous types either: such a
-	// list has to stay correct as formats change, and it will not. The type is
-	// no use on this response anyway — the operating system picks what opens a
-	// downloaded file from its extension, not from a header it already obeyed
-	// by saving the file.
-	//
-	// The stored mime_type stays what it was. It is a record of what the file
-	// claims to be, so the attachment list can show "PDF"; it is no longer a
-	// decision about how a browser should treat it.
+	// Always serve an unknown blob. Do not send att.MimeType: a browser opens a PDF in a
+	// viewer that runs JavaScript, and a list of dangerous types will not stay correct.
+	// The stored mime_type is only what the file claims to be, for the list
+	// (TestAttachmentDownload_IsAlwaysADownloadNeverARender).
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", contentDisposition(att.Filename))
-	// Vary, or the check above is decoration.
-	//
-	// That check runs per request; this response is cacheable and
-	// a browser cache is keyed by URL. So once the URL has been fetched in a
-	// way the check allows — the user's own download click, or any fetch() —
-	// an <img> pointing at the same URL is answered from the cache and the
-	// server never sees it. Measured in Chrome: without this header the image
-	// loads and no second request arrives; with it, the image request reaches
-	// the server and is refused.
-	//
-	// Naming the header here makes the cache key include it, so a request
-	// with a different Sec-Fetch-Dest is a different entry and has to ask.
+	// Vary, or the check above is decoration: the browser caches by URL, so after an
+	// allowed download an <img> on the same URL would be answered from the cache
+	// without asking the server (TestAttachmentDownload_RefusesToBeRendered).
 	w.Header().Set("Vary", "Sec-Fetch-Dest")
 	// private, no-cache: a browser may keep the file but must ask before using
 	// it, so a person whose access was removed is not served it from cache for
@@ -1584,33 +1213,16 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 		slog.DebugContext(r.Context(), "could not extend the download write deadline", "error", err)
 	}
 
-	// ServeContent, not io.Copy: it handles range requests and conditional
-	// gets. It would otherwise set Content-Type by sniffing the body, which is
-	// exactly what this function has just decided against — so the header is
-	// set above and ServeContent leaves an existing one alone.
-	//
-	// With one exception, checked rather than assumed: a request for several
-	// ranges at once gets Content-Type: multipart/byteranges, because that is
-	// what the body then is. Each part inside it still carries the blob type,
-	// and no browser renders a byteranges response, so this is not a way back
-	// to rendering — but the header on the response is not the one set above.
+	// ServeContent handles ranges and conditionals, and keeps the Content-Type set
+	// above instead of sniffing. A multi-range request gets multipart/byteranges, whose
+	// parts still carry the blob type; no browser renders that.
 	http.ServeContent(w, r, att.Filename, att.CreatedAt, f)
 }
 
-// contentDisposition builds the header that names the downloaded file.
-//
-// Two forms, per RFC 6266. The plain filename= is ASCII only and is what old
-// clients read; filename*= carries the real name as percent-encoded UTF-8 and
-// is what everything current reads. Sending both means "café.pdf" arrives
-// named "café.pdf" rather than "caf.pdf" or worse.
-//
-// This previously used fmt.Sprintf("%q"), which is Go quoting rather than HTTP
-// quoting. It escaped quotes and non-printable characters, so it was not a way
-// in, and a name like "café.pdf" did come out with the accent intact — %q
-// leaves printable non-ASCII alone. What it did not do is follow the spec: a
-// bare filename= is defined over a character set that has no room for UTF-8,
-// so what a client makes of raw bytes there is up to the client. filename*=
-// says which encoding is in use instead of hoping.
+// contentDisposition names the download in both RFC 6266 forms: ASCII filename= for
+// old clients and filename*= UTF-8 for current ones. Do not use %q: it is Go
+// quoting, not HTTP quoting (TestContentDisposition,
+// TestAttachmentDownload_KeepsANonASCIIFilename).
 func contentDisposition(filename string) string {
 	// Strip anything that cannot appear in a header value, and any path
 	// separator: the name comes from an upload, and it decides what a browser
@@ -1625,14 +1237,9 @@ func contentDisposition(filename string) string {
 		clean = "attachment"
 	}
 
-	// A ceiling on the name. Nothing limits the length of an uploaded
-	// filename — the column is TEXT and the multipart reader allows a 10 MB
-	// part header — and the name goes out in a response header twice, once
-	// percent-encoded. A 300 KB filename produced a 600 KB header, which is
-	// past what browsers and proxies accept, so the download would simply
-	// fail for everyone. Truncated on a rune boundary so the encoded form
-	// stays valid UTF-8; the extension is kept, since that is what decides
-	// what opens the file.
+	// Cap the name: it goes into a header twice and a very long one exceeds what
+	// browsers and proxies accept, failing every download. Truncate on a rune boundary
+	// and keep the extension (TestContentDisposition).
 	const maxName = 200
 	if len(clean) > maxName {
 		ext := filepath.Ext(clean)
@@ -1665,16 +1272,10 @@ func contentDisposition(filename string) string {
 		ascii, rfc5987(clean))
 }
 
-// rfc5987 percent-encodes a filename for the filename*= form.
-//
-// Not url.PathEscape, which was the first attempt. It lets exactly three
-// characters through that RFC 5987 forbids — ":", "=" and "@" — and Go's own
-// mime.ParseMediaType then refuses the header. A saved email named
-// "user@example.com.eml" is enough to trigger it, which is not an exotic thing
-// for a help desk to be handed.
-//
-// Encoded byte by byte rather than rune by rune, so a multi-byte character
-// comes out as the percent-encoded UTF-8 the header claims to carry.
+// rfc5987 percent-encodes for filename*=. Do not use url.PathEscape: it passes ":",
+// "=" and "@", which RFC 5987 forbids and mime.ParseMediaType then rejects (a saved
+// "user@example.com.eml"). Encoded byte by byte, so multi-byte characters become
+// percent-encoded UTF-8 (TestContentDisposition).
 func rfc5987(s string) string {
 	// RFC 5987 attr-char: letters, digits and these. Note "%", "*" and "\'"
 	// are excluded on purpose — they are the encoding's own syntax.
@@ -1693,27 +1294,11 @@ func rfc5987(s string) string {
 	return b.String()
 }
 
-// scanUpload scans the file and applies the configured policy, reporting
-// whether the upload may proceed and, when it does, the scanner's name for
-// whatever it found. It has written the response when it returns false.
-//
-// A non-empty name is how the caller knows to quarantine, and it is only ever
-// non-empty when the scanner returned a verdict: the setting is not a second
-// opinion about files nobody looked at, so an instance with scanning off
-// quarantines nothing however it is configured.
-//
-// The distinction this exists for: "scanned and clean" and "could not scan"
-// used to be the same value. scanClamAV returned (infected bool, …) and every
-// failure — no address, unreachable daemon, a write error mid-stream —
-// returned false, which the caller read as clean. So an instance whose ClamAV
-// had been dead for a month accepted everything, logged a warning nobody
-// reads, and showed the administrator nothing.
-//
-// Now an unscannable file is refused by default. 503 rather than 4xx because
-// nothing is wrong with the request: the server cannot currently do its job,
-// and the caller should try again. Retry-After says so, which also covers the
-// first few minutes after a fresh `docker compose up`, where clamav is still
-// downloading its signature database and the application is already serving.
+// scanUpload applies the scan policy; false means it has answered. The name is
+// non-empty only for a scanner verdict, so scanning off quarantines nothing. Keep
+// "could not scan" distinct from clean: by default an unscannable file is refused
+// with 503 and Retry-After, as while clamav is still loading signatures
+// (TestUpload_IsRefusedWhenItCannotBeScanned, TestUpload_RefusedWhenAConfiguredScannerIsDead).
 func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte, filename string, ticketID uuid.UUID) (string, bool) {
 	ctx := r.Context()
 	sc, err := s.scanner(ctx)
@@ -1770,32 +1355,11 @@ func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte,
 	return "", true
 }
 
-// addReputationURL fills in where a person can read a public report on this
-// file's hash.
-//
-// Not a function of which providers are enabled, and that is the correction
-// this replaced a setting-driven version with. Which rows get one at all is a
-// separate question, answered by worthLookingUp below.
-//
-// A link is not a lookup. A lookup is this server sending a
-// customer's file hash to a third party — the operator's decision, their API
-// allowance, and what the per-provider toggles govern. A link sends nothing
-// from here: it is an anchor the analyst clicks in their own browser, under
-// their own account or none, exactly as if they had copied the hash off the
-// page and pasted it themselves, which they can do anyway because the hash is
-// right there with a copy control.
-//
-// Switching VirusTotal off means "do not send my customers' hashes to
-// VirusTotal from my server". It does not mean "my staff may never look at
-// VirusTotal", and treating the two as one thing takes a decision away from
-// the analyst that was never the operator's to make — while achieving
-// nothing, because the hash is on the page either way.
-//
-// VirusTotal and not another service because its page is the one every analyst
-// already knows: no account needed, and the complete report renders logged
-// out. An enabled provider's own link sits next to its own verdict in the
-// expanded view, where a link and a verdict from the same service belong
-// together.
+// addReputationURL fills in the public report link for the file's hash, on rows
+// worthLookingUp allows, whatever providers are enabled. A link sends nothing from
+// this server; the toggles govern lookups. VirusTotal because its report needs no
+// account; a provider's own link sits beside its verdict
+// (TestAttachments_CarryAHashLinkWhateverIsEnabled).
 func (s *Server) addReputationURL(ctx context.Context, att *ticket.Attachment) {
 	if att.SHA256 == nil || *att.SHA256 == "" || !worthLookingUp(att) {
 		return
@@ -1807,37 +1371,11 @@ func (s *Server) addReputationURL(ctx context.Context, att *ticket.Attachment) {
 	att.ReputationURL = &url
 }
 
-// worthLookingUp reports whether this instance found anything about the file
-// worth a second opinion.
-//
-// The link used to go on every attachment with a hash, which since detection
-// landed is all of them — so a holiday-request PDF on a printer ticket carried
-// a link to VirusTotal and a line of explanatory text underneath it. That is
-// noise on the rows where nothing is wrong, and noise is what teaches people
-// to stop reading the rows where something is.
-//
-// Three conditions earn it, and they are all this instance's own findings
-// rather than anyone else's opinion:
-//
-//   - the scanner named it, so an analyst is working this row already
-//   - the content contradicts the name and was not a type this instance
-//     accepts, so it was wrapped — and nothing looked it up, because only
-//     quarantined files are looked up, which makes the link the only outside
-//     opinion available on that file
-//   - the content contradicts the name but the type was allowed, so it was
-//     stored under its own name. A weaker signal, and still the row where a
-//     curious person would check.
-//
-// A file whose content matches its name and which the scanner passed gets
-// nothing. Note what is NOT consulted: the reputation verdict. Only
-// quarantined files are ever looked up (see addReputation), so five of these
-// six conditions can never carry one — and on the sixth, suppressing the link
-// because a provider said "clean" or "known" would be second-guessing the
-// person doing the triage.
-//
-// The hash itself is still shown wherever it was recorded. It is a fact about
-// the file rather than a claim by anybody, it costs nothing, and an analyst
-// with their own account can paste it where they like.
+// worthLookingUp reports whether this instance found something worth a second
+// opinion: the scanner named it, or content contradicts the name (wrapped or not).
+// A clean, matching file gets no link, since noise teaches people to stop reading.
+// The reputation verdict is deliberately not consulted; the hash is shown anyway
+// (TestAttachments_OrdinaryFilesCarryNoLookupLink).
 func worthLookingUp(att *ticket.Attachment) bool {
 	if att.VirusName != nil {
 		return true
@@ -1863,60 +1401,21 @@ func (s *Server) newReputationProvider(name, apiKey string) reputation.Provider 
 	return reputation.NewVirusTotal(apiKey, s.repOpts...)
 }
 
-// shippedExt reports whether this extension is one of the nine this project
-// ships, each of which was checked against the detector.
-//
-// Not the same claim as "their spelling is the detector's own", which is
-// false for two of the nine: the detector calls a .log a .txt and a .jpeg a
-// .jpg. Those two survive because IsMismatch relaxes for them — .jpeg and
-// .jpg collapse to one spelling, and a .log matches any inert text — not
-// because the names agree. The invariant is therefore that every shipped
-// extension is either the detector's spelling or covered by one of those
-// relaxations, and TestShippedExtensions_AreNeverAContradictionOfThemselves
-// walks the shipped list and fails on any entry that is neither.
-//
-// Containment means being confident the name lied, and for an extension an
-// operator added we cannot establish what it promised. The detector reports
-// one canonical spelling per format: ".htm" is HTML and ".tif" is TIFF, but it
-// calls them ".html" and ".tiff", so an operator who allowed ".htm" and
-// received genuine HTML got a 415 reading "file content does not match the
-// expected type" — a sentence that is false about a file matching its name
-// exactly, refusing a type they had explicitly allowed.
-//
-// A synonym table is not the fix, and it was tried: ".jpeg" is in one and it
-// only ever covered the set we ship. The two libraries involved do not agree
-// on names for the same format either — the standard library calls a Windows
-// executable application/x-msdownload where the detector calls it
-// application/vnd.microsoft.portable-executable — so there is no canonical
-// mapping to build a bigger table out of.
-//
-// What we can say honestly is narrower: the nine we ship were checked against
-// the detector, so a contradiction under one of those names is a contradiction
-// we can stand behind. Anything else is stored under its own name, with the
-// detected type recorded and no verdict — neither contained nor flagged, since
-// both would be claims we cannot make. The operator asked for the type; the
-// least we owe them is not to refuse it while telling them something untrue
-// about why.
+// shippedExt reports whether this is a shipped extension, each checked against the
+// detector (same spelling, or relaxed by IsMismatch). Only for these do we claim a
+// contradiction: for an operator-added one (.htm, .tif) the detector's spelling
+// differs. Do not build a synonym table; it was tried and libraries disagree
+// (TestShippedExtensions_AreNeverAContradictionOfThemselves,
+// TestUpload_AnOperatorAddedTypeIsNotRefusedForMatchingItsName).
 func shippedExt(ext string) bool {
 	_, ok := allowedExt[ext]
 	return ok
 }
 
-// deceptiveRune reports whether a rune's purpose is to make text display as
-// something other than what it is.
-//
-// The C0 and C1 control blocks, plus the bidirectional formatting characters.
-// Tab, carriage return and newline are in C0 and are refused with the rest:
-// none of them belongs in a filename, and a name that splits across two lines
-// in a log is exactly the problem.
-//
-// The zero-width joiner and non-joiner are left in: Persian names and many
-// emoji are spelt with them.
-//
-// The bidi set is the whole of it, not just U+202E. An override can be opened
-// with LRO or RLO and closed with PDF, and the isolates (U+2066-U+2069) do the
-// same job with different characters — leaving any one of them in means the
-// trick still works, with one more keystroke.
+// deceptiveRune: C0 and C1 controls (tab, CR and LF included) and every bidi
+// formatting character, not just U+202E, since LRO, RLO and the isolates do the same
+// job. Zero-width joiner and non-joiner stay: Persian names and emoji use them
+// (TestDeceptiveRune).
 func deceptiveRune(r rune) bool {
 	switch {
 	case r < 0x20, r == 0x7F: // C0 and DEL
