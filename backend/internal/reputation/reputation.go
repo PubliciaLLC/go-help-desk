@@ -1,20 +1,9 @@
-// Package reputation asks a third-party service what it already knows about a
-// file, identified by its SHA-256 and nothing else.
-//
-// It sits beside internal/antivirus rather than under internal/domain for the
-// same reason antivirus does: both are a network call to an external service,
-// which is infrastructure, and internal/domain may not import infrastructure.
-//
-// It shares antivirus's central lesson, too. A lookup that failed, timed out
-// or ran out of quota reports Unavailable. It never reports Clean. Clean is
-// reachable only from a completed lookup that came back with no detections —
-// as the providers themselves say, a missing report is not a statement that a
-// file is safe.
-//
-// Nothing here uploads a file. A hash lookup tells a provider that someone has
-// seen a file they already have on record; a submission hands them a
-// customer's document. The second is a different feature with different terms
-// attached, and is deliberately not built.
+// Package reputation asks a third-party service what it knows about a file, by
+// SHA-256 alone. It sits beside internal/antivirus because it is a network call,
+// which internal/domain may not import. A failed, timed-out or out-of-quota lookup
+// is Unavailable, never Clean (TestLookup_NeverReportsCleanWithoutAnAnswer).
+// Nothing here uploads a file: submitting a customer's document is a different
+// feature and is deliberately not built.
 package reputation
 
 import (
@@ -49,38 +38,11 @@ const (
 	// detections".
 	Unavailable State = "unavailable"
 
-	// Known: a named feed has this exact hash in its catalogue — Microsoft
-	// Windows, NSRL, a golden image, a commercial software database. The file
-	// is not scanned at all; the answer comes straight from the hash match.
-	//
-	// Not Clean, and the difference is the reason this state exists. Clean
-	// means engines ran and none of them flagged it. This means somebody
-	// already knows the file and will say so by name. For the case this
-	// product is good at — an IT team triaging the suspicious .exe a user
-	// reported — "this is the signed Microsoft binary it claims to be" is the
-	// answer they want and "0 of 12 engines flagged it" is a much weaker one.
-	//
-	// It is also the ONE state in this feature where reassurance is the
-	// correct rendering. Everywhere else the rule is that an absence must
-	// never read as safety; this is an exception because a named feed made a
-	// positive claim, which is precisely what Clean, Unseen and Unscanned do
-	// not have behind them.
-	//
-	// "known" and NOT "known good", deliberately, and the distinction is the
-	// whole reason for the feed names in KnownFeeds. How strong the claim is
-	// varies by feed and the state name must not overclaim on the weakest of
-	// them:
-	//
-	//   - PolySwarm's "microsoft_windows" feed is an Authenticode signature
-	//     assertion — a positive claim that the file is signed and trusted.
-	//   - NSRL cataloguing means only that the file appeared in a known
-	//     software distribution. NSRL catalogues hacking tools too, so it is
-	//     emphatically not a statement that the file is safe.
-	//
-	// One state, and the feeds carry the weight. A renderer must show WHICH
-	// feed is speaking — "known file, signed by Microsoft Windows" against
-	// "known file, catalogued by NSRL" — because those two sentences are not
-	// worth the same and neither of them is "known good".
+	// Known: a named feed has this hash catalogued; the file is not scanned. It
+	// is the one state where reassurance is right, as a feed made a positive
+	// claim. "known", NOT "known good": NSRL catalogues hacking tools too, while
+	// PolySwarm's microsoft_windows is a signature assertion. A renderer must
+	// show WHICH feed is speaking (KnownFeeds).
 	Known State = "known"
 )
 
@@ -96,16 +58,9 @@ const (
 	ProviderCIRCL        = "circl"
 )
 
-// providerFacts is everything this package knows about one service by name
-// alone, in one place.
-//
-// One table rather than three switches, deliberately. The facts below were a
-// switch each, and the one that was missing — whether a lookup is possible
-// without a key — was missing because nothing forced the question to be asked
-// when a provider was added. Adding a fifth here means answering it: a name
-// with no entry is not a valid setting value, has no display name and cannot
-// look anything up, so a half-added provider fails closed rather than
-// silently.
+// providerFacts is everything known about a service by name alone. One table so
+// that adding a provider forces every question to be answered; a name with no
+// entry fails closed.
 type providerFacts struct {
 	// displayName is the name as a person reads it, and it is what attributes
 	// a verdict on screen.
@@ -143,26 +98,11 @@ func providerByName(name string) (providerFacts, bool) {
 	return providerFacts{}, false
 }
 
-// CanLookup reports whether a provider can make a request at all.
-//
-// The toggles decide who is ASKED; this decides who CAN be asked. A key for
-// the three commercial ones, nothing for CIRCL, and never for a name this
-// build cannot talk to.
-//
-// The settings endpoint refuses to enable a commercial provider with no key,
-// so an enabled provider that fails here is one somebody wrote into the
-// settings table by hand. It fails closed rather than sending an
-// unauthenticated request to a service the operator has an account with.
-//
-// Stated once, here, because this question used to be asked at the call site —
-// the lookup was refused on an empty key before anything had asked WHICH
-// provider it was for, which is correct for three of the four and leaves the
-// fourth permanently dead.
-//
-// The key is passed in rather than read here: this package has no access to
-// settings, and the caller already holds the value. Nothing is done with it
-// but compare it against "" — it is not stored, logged or wrapped into an
-// error.
+// CanLookup reports whether a provider can be asked at all: the commercial three
+// need a key, CIRCL none, an unknown name never. It fails closed on a commercial
+// provider enabled by hand with no key. Decide it here, by provider, not with an
+// empty-key check at the call site (that left CIRCL dead). The key is only compared
+// with "" (TestCanLookup).
 func CanLookup(providerName, apiKey string) bool {
 	p, ok := providerByName(providerName)
 	if !ok {
@@ -181,18 +121,9 @@ func DisplayName(providerName string) string {
 	if p, ok := providerByName(providerName); ok {
 		return p.displayName
 	}
-	// Empty, not the raw value.
-	//
-	// The setting is operator-typed, and the reader is staff looking at a
-	// malware verdict. Passing an unrecognised value through puts whatever was
-	// typed into a sentence that attributes a claim — "xyzzy has never seen
-	// this file" — which reads as a service that exists. An empty name lets
-	// the caller fall back to unattributed wording, which is true: we do not
-	// know who said it, so we do not say.
-	//
-	// Not reachable while the settings handler refuses an unknown provider,
-	// but this function is exported and that validation was itself missing
-	// until recently.
+	// Empty, not the raw value: the setting is operator-typed and would read as a
+	// service that said something ("xyzzy has never seen this file"). The caller falls
+	// back to unattributed wording (TestDisplayName).
 	return ""
 }
 
@@ -220,39 +151,20 @@ func (s State) known() bool {
 	return false
 }
 
-// Reputation is one provider's answer about one hash.
-//
-// Detected, Total and ThreatName are meaningful only when State is Detected or
-// Clean; for the other four the provider gave us no numbers, and zeroes here
-// mean "not recorded", never "nothing found". The database column is NULL in
-// that case for the same reason. Known is one of the four: a file answered out
-// of a catalogue is never scanned, so "0 of 0 engines" there would be a
-// fabricated analysis attached to the one verdict staff are entitled to find
-// reassuring.
+// Reputation is one provider's answer about one hash. Detected, Total and
+// ThreatName mean something only for Detected or Clean; otherwise zero means
+// "not recorded", never "nothing found", and the column is NULL. Known is never
+// scanned, so it has no counts.
 type Reputation struct {
 	State      State
 	Detected   int    // engines flagging it
 	Total      int    // engines that ran
 	ThreatName string // the provider's name for it, may be empty
 
-	// KnownFeeds names the feeds that carry the file, and is set only when
-	// State is Known.
-	//
-	// The names are the evidence, and they are not decoration: the state says
-	// only that somebody has the hash on file, and these say who — which is
-	// what decides how much the claim is worth. An Authenticode signature
-	// assertion from a vendor feed and an NSRL catalogue entry are different
-	// things, and NSRL catalogues hacking tools. A bare "known" with no feed
-	// named is a claim from nowhere, which is the shape this feature refuses
-	// everywhere else.
-	//
-	// Sorted and de-duplicated by the provider, because two catalogue entries
-	// can match the same hash and the order is the server's. The strings are
-	// the feed identifiers as the provider spells them; rendering them for a
-	// person is the caller's job.
-	//
-	// Empty on every other state, and empty is the honest rendering of
-	// "nobody vouched for this file".
+	// KnownFeeds names the feeds carrying the file, set only when State is Known. They
+	// are the evidence for how much the claim is worth, so "known" with no feed is not
+	// allowed (TestKnown_WithNoFeedIsNotKnown). Sorted and de-duplicated by the
+	// provider; spelled as the provider spells them.
 	KnownFeeds []string
 
 	// AnalysedAt is when the PROVIDER last analysed the file, not when we
@@ -261,29 +173,16 @@ type Reputation struct {
 	// known.
 	AnalysedAt *time.Time
 
-	// FetchedAt is when WE last fetched this verdict, as opposed to when the
-	// provider analysed the file. It is the field both expiry rules are
-	// decided on: the automatic re-check compares it against the configured
-	// interval, and the manual one against ManualRefreshFloor.
-	//
-	// Read-side only. A Store fills it in on Get; Put ignores it, because the
-	// row's fetched_at is the database's own clock — one clock decides one
-	// timeline. A provider never sets it, and the zero value means the age of
-	// this verdict is unknown, which is treated as "do not re-fetch" rather
-	// than "fetched in year one".
+	// FetchedAt is when WE last fetched the verdict; both expiry rules use it. Read-side
+	// only: Put ignores it in favour of the database clock. Zero means unknown age,
+	// treated as "do not re-fetch" (TestService_AVerdictWithNoFetchTimeIsNotStale).
 	FetchedAt time.Time
 }
 
-// Provider is one reputation service.
-//
-// LinkURL takes no key and makes no request: it is a string the UI renders so
-// an analyst can read the full report in their own browser, beside that
-// provider's own verdict. It is therefore useful on an instance that has
-// configured no API key at all. The unconditional hash link every attachment
-// carries whatever is enabled is a different thing — see HashLink.
-//
-// Lookup returns Unavailable rather than failing open on any error. The error
-// is for the operator; the State is what the caller renders.
+// Provider is one reputation service. LinkURL makes no request and needs no key: a
+// link to that provider's report (the link every attachment carries is HashLink).
+// Lookup returns Unavailable on any error, never failing open; the error is for the
+// operator, the State for the screen (TestLookup_NeverReportsCleanWithoutAnAnswer).
 type Provider interface {
 	Name() string
 	Lookup(ctx context.Context, sha256 string) (Reputation, error)

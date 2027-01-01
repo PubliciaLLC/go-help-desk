@@ -35,44 +35,13 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The password is checked FIRST, and a correct one is honoured even when
-	// the budget is spent.
-	//
-	// Refusing on the count before verifying — which this did — let any
-	// anonymous caller lock any account out of its own login just by knowing
-	// the email address and sending wrong guesses. Verified: three guesses,
-	// then the real user's correct password answered 429. That is the very
-	// property this change criticised in the address-keyed version, on a key
-	// that is far easier to learn than an IP.
-	//
-	// Ordering it this way costs nothing real. bcrypt is what actually limits
-	// password guessing — every attempt burns tens of milliseconds of server
-	// CPU whatever the counter says — so the counter's job is to stop sustained
-	// wrong guessing, not to be the primary cost. It cannot be used to deny
-	// anyone their own account, because the correct password always works.
-	//
-	// (TOTP is the opposite case: verification is a cheap HMAC, so there the
-	// count has to gate before the check. It does — see ClaimMFAAttempt.)
-	//
-	// What the counter could NOT do on its own is limit guessing, and
-	// measuring it said so: with a limit of three, eight wrong guesses
-	// answered 401 401 401 429 429 429 429 429, and every one of those 429s
-	// had still run the password check. Ignore the status code and the
-	// guesses were unlimited, bounded only by bcrypt — ten to fifteen a
-	// second per core. MFA is off by default, so on most instances that was
-	// the whole of the online defence.
-	//
-	// Those rules hold for an account that may use a password. A SAML-only
-	// account (saml_enabled, not an administrator) is a wrong password in every
-	// respect: counted, tarpitted and refused over budget (S-19).
-	//
-	// So an account over its budget waits before the password is checked.
-	// Measured, that costs a serial attacker about twenty times and costs one
-	// with a couple of hundred parallel connections nothing — a request that
-	// cannot get its turn goes ahead rather than being refused. Tarpit has
-	// the numbers and the reasoning for that trade. What it keeps is the
-	// property this ordering exists for: the right password always works, and
-	// nothing here can be used to keep somebody out of their own account.
+	// Check the password FIRST and honour a correct one even over budget: refusing on
+	// the count let anyone lock any account by knowing its address. An account over
+	// budget waits before the check (see Tarpit for the trade), so wrong guesses are
+	// slowed and the right password always works
+	// (TestLoginThrottle_CannotLockAUserOutOfTheirOwnAccount,
+	// TestLoginTarpit_SlowsAnOverBudgetAccount). A SAML-only account counts as a wrong
+	// password in every respect (S-19). TOTP is the opposite: see ClaimMFAAttempt.
 	loginKey := "login:" + loginRateKey(body.Email)
 
 	s.tarpitIfExceeded(r.Context(), loginKey)
@@ -86,26 +55,12 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.users.VerifyPasswordForSignIn(r.Context(), s.signInClient(r), body.Email, body.Password, samlOn)
 	if errors.Is(err, user.ErrPasswordResetRequired) {
-		// The password was right, so this is not a failed guess: it is not
-		// counted, and it does not reset the counter either. It costs the same
-		// as a wrong password (see VerifyPasswordForSignIn).
-		//
-		// Where the person goes from here depends on whether the server can send
-		// a reset link (#451). If it can, the link is sent now, by the same
-		// request the "Forgot password" page makes (#453, Erik 2026-10-19), so
-		// they are not left to find the page; if it cannot, an administrator
-		// has to do it.
-		//
-		// Only here, after the password was verified: a wrong password never
-		// reaches this branch, so this cannot be used to mail somebody else.
-		// Timing: the work added is one queue insert; the mail itself is sent
-		// by the outbox worker, off the request. The 403 already tells the
-		// caller the password was right, so there is nothing for timing to hide.
-		//
-		// Counted against the same per-address budget as "Forgot password", and
-		// the per-account budget applies when the worker sends. Over the budget
-		// nothing more is queued, and neither is anything when the queue insert
-		// fails; the message then says so rather than claiming a mail was sent.
+		// The password was right: not counted, and the counter is not reset (same cost as
+		// a wrong one). If email is on, queue the reset link the "Forgot password" page
+		// would (#451; #453, Erik 2026-10-19), under its per-address budget. Only reachable
+		// after the password verified, so it cannot mail a stranger. Say a mail was sent
+		// only if it was queued
+		// (TestLogin_OldHashRefusalAdmitsWhenTheLinkCouldNotBeQueued).
 		resetByEmail := s.passwordResetAvailable(r.Context())
 		queued := resetByEmail && allowQuietly(r.Context(), s.loginLimiter, forgotPasswordKey(r)) &&
 			s.requestPasswordReset(r.Context(), u.Email)
@@ -224,19 +179,13 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// countFailedSignIn counts one failed password against the address's budget.
-// It logs the failure (reason invalid_credentials, or locked when the budget
-// refused it) and, when the account exists and this failure is the one that
-// spent the window, writes a login_throttled entry on the account. It returns
-// false after it has answered the request with the refusal; the caller then
-// stops. userID is uuid.Nil for an address with no account, which is logged
-// and never audited.
-//
-// The log names the account by id when the address matched one, and the client
-// address; it never carries the limiter key (a hash of the typed address, which
-// is dictionary-attackable), the typed address, or the password. The response
-// is the caller's and is not changed here: whatever the budget says, the client
-// sees what it always saw.
+// countFailedSignIn counts a failed password against the address's budget, logs
+// it, and writes login_throttled when this failure spent the window. false means
+// it has answered the refusal; the caller stops. userID is uuid.Nil for no
+// account: logged, never audited
+// (TestLoginThrottle_NonexistentAddressIsNeverAudited). One entry per window
+// (TestLoginThrottle_AuditsOnceWhenTheBudgetIsSpent). Never log the limiter key
+// (a dictionary-attackable hash), the typed address or the password.
 func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key string, userID uuid.UUID) bool {
 	ctx := r.Context()
 	tk, err := s.loginLimiter.Take(ctx, key)
@@ -338,12 +287,10 @@ func passwordResetRequiredMessage(resetByEmail, queued bool) string {
 
 // POST /api/v1/auth/local/logout
 //
-// The cookie is always expired: the person asked to sign out, and the browser
-// must forget the id whatever the server could do. A row that cannot be deleted
-// or read is still a 500 internal_error, logged, not a 204 that tells the person
-// the session ended while the server may still hold it; that row lives until it
-// expires or is revoked. A read fault reaches here through SessionAuth
-// (middleware.LogoutPath), which lets this route answer it.
+// The cookie is always expired, whatever the server could do. A session row that
+// cannot be read or deleted is still a logged 500, not a 204 claiming it ended
+// (TestLogout_ADeleteFaultIs500AndClearsTheCookie; middleware.LogoutPath lets a
+// read fault reach here).
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	session, err := s.sessions.Get(r, auth.SessionName)
 	if err != nil {
@@ -407,19 +354,10 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	// Counted on the user row, not in memory: a counter a restart clears is
-	// not a limit on a six-digit secret, and per-process counters multiply by
-	// the replica count. Keyed on the account under attack, so no proxy
-	// topology obscures it.
-	//
-	// There is no anonymous lockout vector: reaching this endpoint requires a
-	// session that already passed the password, so burning someone's budget
-	// means you already hold their password — an alarm, not a denial of
-	// service.
-	//
-	// Spent before the code is checked, not counted after it. The old order
-	// left a window: forty parallel wrong codes all read "not locked" and
-	// thirty-six of them were verified, against a limit of five.
+	// Counted on the user row: an in-memory counter is cleared by a restart and
+	// multiplies by replica. No anonymous lockout, since reaching here needs the
+	// password. Spend the attempt BEFORE checking the code, or parallel guesses all
+	// pass (TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts).
 	if err := s.users.ClaimMFAAttempt(r.Context(), a.UserID); err != nil {
 		var locked *user.MFALockedError
 		if errors.As(err, &locked) {
@@ -472,17 +410,11 @@ func (s *Server) handleMFAVerify(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// afterTOTPFields is the session a correct TOTP code leaves behind, apart from
-// when it counts as proved. The code proves a factor (FactorVerified), and
-// passes MFA unless the sign-in owes a passkey. A pending session keeps the
-// deadline it was given: a code does not buy more time to register the key
-// (#452), and a zero deadline would read as expired.
-//
-// proved is the ProvedWith for the secret the code was checked against
-// ("totp:" and its fingerprint).
-//
-// ProvedAt is carried and nothing here decides it: the two callers differ in
-// exactly that, which is the point of the split below.
+// afterTOTPFields is the session a correct TOTP code leaves, apart from ProvedAt,
+// which its two callers decide differently. The code sets FactorVerified and passes
+// MFA unless a passkey is owed. A pending session keeps its deadline: a code buys no
+// more time, and zero would read as expired (#452). proved is the ProvedWith of the
+// secret checked (TestPasskeyRequired_PasswordChangeDoesNotExtendThePendingDeadline).
 func afterTOTPFields(prev auth.SessionData, a *authmw.Actor, proved string) auth.SessionData {
 	sd := auth.SessionData{
 		UserID:         a.UserID,
@@ -521,30 +453,13 @@ func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor, proved string) auth.
 	return afterTOTPFields(prev, a, proved)
 }
 
-// GET /api/v1/auth/saml/login — starts a fresh SAML sign-in at the IdP.
-//
-// It calls HandleStartAuthFlow directly. mw.ServeHTTP serves only the
-// metadata and ACS paths and 404s everything else (#390), and redirecting to
-// /saml/complete instead would let a "token" cookie already in the browser
-// answer for the IdP: a spent one would send the person to
-// /login?error=sso_session_used with no way to start over.
-//
-// The library records r.URL as where the browser goes after the ACS, so the
-// URL is replaced with /saml/complete: left as /saml/login, every successful
-// assertion would start another sign-in. It is a bare path on purpose. An
-// absolute URL built from the request would take its host from the Host
-// header and its scheme from r.TLS, which is nil behind a TLS-terminating
-// proxy, so the browser would be sent to http:// and its Secure "token"
-// cookie would not go with it. Nothing from the query is read, so this route
-// cannot be pointed anywhere else.
-//
-// The one thing read from the query is the flag "reauth=1" (C-02): the sign-in
-// is a re-authentication, so the provider is told to ask for credentials
-// (ForceAuthn, on a copy of the service provider for this request alone). The
-// flag is recorded with the request's ID in the library's signed tracking
-// cookie. The ACS compares that ID with the one the signed assertion answers,
-// and only a match is held to a fresh AuthnInstant and proves who is there. An
-// ordinary sign-in proves nothing, whatever time it carries.
+// GET /api/v1/auth/saml/login starts a fresh IdP sign-in. Call
+// HandleStartAuthFlow, not mw.ServeHTTP (404s this path, #390) or /saml/complete
+// (a stale "token" cookie would answer). Replace r.URL with the bare path
+// /saml/complete: never build it from Host or r.TLS
+// (TestSAMLLogin_IgnoresHostAndForwardedHeaders). Only "reauth=1" is read from
+// the query (C-02): ForceAuthn (TestSAMLReauth_ForceAuthnSent), recorded with
+// the request ID so that only that assertion counts as proof.
 func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 	mw := s.samlHTTP()
 	if mw == nil {
@@ -637,14 +552,10 @@ func (s *Server) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf)
 }
 
-// POST /api/v1/auth/saml/slo — landing for a single-logout request.
-//
-// Single logout is not supported and the SP metadata does not advertise it;
-// metadata before 1.3.0 did, so an identity provider registered from it may
-// still post here. The request is not read and no session is ended: an
-// unauthenticated cross-site POST that signs people out is a logout CSRF, and
-// checking a signed LogoutRequest is the single-logout feature itself. It does
-// not depend on SAML being loaded, and reads no body and no cookie.
+// POST /api/v1/auth/saml/slo. Single logout is not supported, though metadata before
+// 1.3.0 advertised it. Read nothing and end no session: an unauthenticated
+// cross-site POST that signs people out is a logout CSRF
+// (TestSAMLSLO_EndsNoSession).
 func (s *Server) handleSAMLSLO(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login?error=saml_logout_unsupported", http.StatusSeeOther)
 }
@@ -663,28 +574,11 @@ func (s *Server) handleSAMLComplete(w http.ResponseWriter, r *http.Request) {
 	r = r.Clone(r.Context())
 	r.URL.RawQuery = ""
 	mw.RequireAccount(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The library's "token" cookie is a signed JWT, valid for an hour,
-		// and RequireAccount accepts it in place of a fresh assertion. It is
-		// the library's own credential: revoking an app session (password
-		// change, MFA reset, a new factor) cannot reach it, so a browser
-		// still holding it could come back here and mint a new app session,
-		// with whatever MFA the original assertion claimed (#337).
-		//
-		// So it is spent here, the moment it has been read, and whatever the
-		// sign-in's outcome: this route is the only reader, and the app
-		// session written below is the credential from now on.
-		//
-		// Spent twice: the browser is told to delete the cookie (same name,
-		// domain and path the library set it with), and the SHA-256 of its signed
-		// input (header.payload) is recorded so a copy presented later is
-		// refused (SpendSAMLHandover). Both happen before the user is looked
-		// up, so a refused sign-in spends it too.
-		//
-		// The error branches below are defensive. CookieSessionProvider's
-		// DeleteSession can only fail on a malformed cookie lookup, which
-		// RequireAccount has just ruled out by reading it, so it is not
-		// reachable today; if a different SessionProvider is ever configured,
-		// failing closed is the safe default.
+		// The library's "token" cookie is a JWT valid for an hour that app-session
+		// revocation cannot reach, so spend it as soon as it is read, whatever the outcome:
+		// delete it and record a hash of header.payload (SpendSAMLHandover), before the user
+		// lookup (#337; TestSAMLComplete_RefusedSignInStillSpendsTheCookie). The error
+		// branches are unreachable with CookieSessionProvider; fail closed anyway.
 		if err := mw.Session.DeleteSession(w, r); err != nil {
 			ssoFault(w, r, "SAML", fmt.Errorf("clearing SAML login cookie: %w", err))
 			return
@@ -706,14 +600,9 @@ func (s *Server) handleSAMLComplete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// The spend key is the signed input (header.payload), never the
-		// signature segment. The verifier decodes the signature leniently, so
-		// one token has several spellings that all verify (the unused low bits
-		// of the last base64 character can be changed); each would hash
-		// differently, and a spent cookie could be replayed by respelling its
-		// signature (#337). header.payload is covered by the signature byte for
-		// byte and cannot be respelled without breaking verification. Not three
-		// segments cannot happen after RequireAccount; fail closed anyway.
+		// Hash header.payload, never the signature segment: its lenient decoding lets one
+		// token be respelled and replayed (#337,
+		// TestSAMLComplete_RefusesARespelledSpentCookie). Fail closed if not three parts.
 		parts := strings.Split(c.Value, ".")
 		if len(parts) != 3 {
 			ssoFault(w, r, "SAML", errors.New("invalid SAML cookie format"))
@@ -810,14 +699,10 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		// Every refusal the upsert can make, not just one: a disabled user, a
-		// provider that sent no subject or no email, and the rest answered 500
-		// "an internal error occurred" and were logged as a fault on this server
-		// when only ErrDomainNotAllowed was mapped. Nothing is wrong with this
-		// server in any of those cases; the login was refused, and the person needs
-		// to be told which. The table is the OIDC callback's (ssoRefusalCode),
-		// redirected rather than JSON because this endpoint is reached by a browser
-		// following the identity provider. Anything else is a fault.
+		// Every refusal the upsert can make (disabled, no subject, no email, ...)
+		// is the person's to be told, not a 500. The table is the OIDC
+		// callback's (ssoRefusalCode), redirected because a browser is here.
+		// Anything else is a fault.
 		if code, ok := ssoRefusalCode(err, "invalid_assertion"); ok {
 			loginRefused(w, r, code)
 		} else {
@@ -861,24 +746,12 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-// signInSSO writes the session an identity provider's sign-in leaves and
-// returns where to send the browser. Shared by SAML and OIDC.
-//
-// An SSO sign-in counts as having passed MFA, with one exception: a role that
-// must use a passkey (#616c). Unless the provider asserted a passkey-grade
-// sign-in (auth/ssofactor.go) that role has a passkey step after the SSO: use
-// the key it has registered, or register one. The session is then pending
-// (MFAPassed false, PasskeyOwed true) and the browser goes to the login page,
-// which only chooses which step to show; the server enforces it regardless.
-//
-// factorProved is the provider asserting MFA ran; a passkey-grade assertion
-// implies it. Either sets FactorVerified, which is what lets the session add
-// or replace a factor (#333).
-//
-// asserted is when the provider says it authenticated the person (the OIDC
-// auth_time, the AuthnInstant of a SAML re-authentication), zero if it did not
-// say: it becomes
-// ProvedAt, never later than now (C-02).
+// signInSSO writes the session a SAML or OIDC sign-in leaves and returns the
+// redirect. SSO counts as MFA, except a passkey-required role (#616c) without a
+// passkey-grade assertion: that session is pending with PasskeyOwed, and the server
+// enforces it. factorProved (MFA asserted) or passkeyGrade sets FactorVerified
+// (#333). asserted is the provider's authentication time, zero if unsaid; it becomes
+// ProvedAt, capped at now (C-02, TestSSOProvedAt).
 func (s *Server) signInSSO(w http.ResponseWriter, r *http.Request, u user.User, factorProved, passkeyGrade bool, asserted time.Time) (string, error) {
 	// A single sign-on sign-in, SAML or OIDC, drops any SAML relink this
 	// browser had parked. Otherwise a second step that sign-in owes (a
@@ -967,36 +840,12 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// writeSession stores session data under a NEWLY MINTED session id.
-//
-// Rotating the id is the whole point, not an implementation detail. The
-// callers that matter are privilege changes — login, MFA verification, SAML
-// and OIDC callbacks, signup, password change — and reusing the incoming id
-// across one of those is session fixation: an attacker obtains a valid id (any
-// account will do, including one they signed up for), plants that cookie in a
-// victim's
-// browser, and when the victim authenticates, the attacker's own cookie is now
-// the victim's authenticated session. Verified end to end before this fix: the
-// planted cookie returned the victim's identity from /me.
-//
-// The stateless cookie store this replaced was immune by accident — the cookie
-// WAS the state, so logging in overwrote it with a payload the attacker never
-// saw. Moving state server-side removes that accident, so the rotation has to
-// be deliberate.
-//
-// OWASP's Session Management guidance puts it as: renew the session identifier
-// on any privilege change.
-//
-// This is a RE-MINT: the new session carries the security epoch of the session
-// it replaces (sd.Epoch is overwritten with it), and the account is not read
-// again. So a request authenticated with a session before a recovery, whose
-// handler gets here after the recovery has committed, mints a session that is
-// dead on arrival: its epoch is older than the account's (see GetSession). A
-// sign-in, whose session is justified by a credential just checked, uses
-// startSession with the epoch read alongside that credential instead.
-//
-// A re-mint also keeps the end of the session it replaces. Whoever adds a
-// caller picks the writer: only startSession gives a new lifetime.
+// writeSession stores sd under a NEWLY MINTED id. Do not reuse the incoming id:
+// across a privilege change that is session fixation
+// (TestSessionFixation_IdRotatesOnPrivilegeChange). It is a re-mint: epoch and
+// end come from the session replaced, so one landing after a recovery is dead on
+// arrival. A sign-in uses startSession instead, which alone gives a new
+// lifetime.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
 	_, err := s.rotateSession(w, r, sd)
 	return err
@@ -1053,14 +902,10 @@ func endOf(replaced auth.SessionData, id uuid.UUID) time.Time {
 	return replaced.EndsAt
 }
 
-// startFreshSession is reissueSession for a change that has already ended every
-// session of the account, the caller's own row included (an own password change
-// does). Nothing of the request's is left to replace, so a row that is gone is
-// not a refusal here: the new session is minted under the epoch the change
-// produced, and the old row, if it is still there, is deleted. The change itself
-// refused a caller whose row was gone before it wrote (userstore's
-// passwordChangeMayWrite), so the row the change ended is the one this request
-// loaded, and the new id is never the old one.
+// startFreshSession is reissueSession after a change that already ended every
+// session, the caller's included (own password change), so a missing row is not a
+// refusal: mint under the new epoch and delete the old row if present. The change
+// refused a caller whose row was gone before writing (passwordChangeMayWrite).
 func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData, epoch int64) error {
 	session, _ := s.sessions.Get(r, auth.SessionName)
 	replaced, _ := session.Values[auth.SessionDataKey].(auth.SessionData)
@@ -1075,16 +920,11 @@ func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd au
 	return s.mintSession(w, r, session, sd)
 }
 
-// mintSession stores sd under a newly minted id, replacing the row the
-// request's session had. See writeSession.
-//
-// A request whose own row is already gone was ended while it was in flight (a
-// recovery, a sign-out, a factor change that ended it). Minting for it would
-// revive a session the owner ended, so it refuses (errSessionEnded, 401) and
-// writes nothing: the row the request had loaded is the one thing a re-mint
-// may replace. The check and the replacement are one transaction in the store
-// (Rotate), so a factor write that ends the row while this waits for the
-// account's lock is seen, not raced.
+// mintSession stores sd under a new id, replacing the request's row (see
+// writeSession). If that row is already gone the session was ended in flight:
+// refuse (errSessionEnded, 401) and write nothing, or it would be revived. Check
+// and replace are one store transaction (Rotate)
+// (TestEpoch_ASessionReMintedByARequestInFlightAcrossARecoveryIsRefused).
 func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
 	if sd.UserID != uuid.Nil {
 		if sd.EndsAt.IsZero() {
@@ -1131,15 +971,10 @@ func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *se
 	return nil
 }
 
-// handleAuthProviders returns the sign-in methods the login page can use now.
-//
-// "Now" is the point (#421). oidc and saml are true when the provider is
-// loaded and a sign-in can start, which is what the login routes themselves
-// test; they used to echo the settings, so a provider whose identity server
-// never answered still got a button that led to a 503. local is always true,
-// as before, because the page still shows the password form; local_admin_only
-// says that form is limited to administrators (saml_enabled), the same test
-// local login applies.
+// handleAuthProviders returns the sign-in methods usable now: oidc and saml only
+// when the provider is loaded, not merely set (#421,
+// TestAuthProviders_OIDCMeansLoaded). local is always true; local_admin_only says
+// the password form is for administrators (saml_enabled).
 func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	type Provider struct {
 		Name    string `json:"name"`
@@ -1168,16 +1003,10 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// loginRateKey derives a fixed-size rate-limit key from a submitted email.
-//
-// The key is attacker-supplied and every distinct value is retained for the
-// length of the window, so using the address itself made live memory a
-// function of inbound bandwidth rather than of account count: 1 MiB emails
-// cost 1 MiB of heap each for a minute. Hashing bounds it to 32 bytes per
-// distinct value regardless of what is sent.
-//
-// Normalised exactly as the account lookup normalises, so the same account is
-// always the same bucket and no casing or padding variant buys a fresh budget.
+// loginRateKey hashes the submitted email: the key is attacker-supplied and held for
+// the window, so its size must be bounded. Normalised as the account lookup does, so
+// no casing or padding buys a fresh budget
+// (TestLoginThrottle_SpellingsOfAnAddressShareOneBudget).
 func loginRateKey(email string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
 	return hex.EncodeToString(sum[:])
