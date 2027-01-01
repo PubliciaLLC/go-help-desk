@@ -133,9 +133,9 @@ func (r fieldRules) scanBody(t *testing.T, label string, body []byte) bool {
 func everyFieldTicket(t *testing.T, h *harness) ticket.Ticket {
 	t.Helper()
 	ctx := context.Background()
-	ty, err := h.categorySvc.CreateType(ctx, h.catID, "T"+uuid.NewString()[:6], 1)
+	ty, err := h.categorySvc.CreateType(ctx, h.catID, "T"+uuid.NewString()[:6], "", 1)
 	require.NoError(t, err)
-	it, err := h.categorySvc.CreateItem(ctx, ty.ID, "I"+uuid.NewString()[:6], 1)
+	it, err := h.categorySvc.CreateItem(ctx, ty.ID, "I"+uuid.NewString()[:6], "", 1)
 	require.NoError(t, err)
 	grp, err := h.groupSvc.Create(ctx, "G"+uuid.NewString()[:6], "d")
 	require.NoError(t, err)
@@ -167,9 +167,25 @@ func TestRequesterResponses_NoRouteLeaksAFieldOutsideTheAllowedList(t *testing.T
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	require.NoError(t, addLinkAs(h.ticketSvc, ctx, tk.ID, other.ID, ticket.LinkRelatedTo, staff))
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew)
-	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "public answer", ticket.TextFormatPlain, false, true, "", staff, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "public answer",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "staff only note", ticket.TextFormatPlain, true, false, "", staff, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "staff only note",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
 	virus := "Eicar-Test-Signature"
 	addAttachmentRow(t, h, tk.ID, "held.zip", &virus, nil)

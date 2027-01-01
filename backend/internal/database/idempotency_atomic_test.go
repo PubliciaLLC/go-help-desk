@@ -127,7 +127,15 @@ func TestAddReplyClaimed_TheClaimCommitsWithTheReplyOnRealRows(t *testing.T) {
 	svc := f.service(t, nil)
 	claim := f.claim(ticket.ScopeReply, "k-1")
 
-	reply, err := svc.AddReplyClaimed(f.ctx, claim, f.tk.ID, "hello", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+	reply, err := svc.AddReply(f.ctx, ticket.ReplyInput{
+		Claim:                claim,
+		TicketID:             f.tk.ID,
+		Body:                 "hello",
+		Format:               ticket.TextFormatPlain,
+		Actor:                f.staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: f.newStatusID(t),
+	})
 	require.NoError(t, err)
 
 	rec, found, err := f.ts.GetIdempotencyKey(f.ctx, claim.UserID, ticket.ScopeReply, "k-1")
@@ -152,11 +160,27 @@ func TestAddReplyClaimed_ATakenKeyWritesNothingOnRealRows(t *testing.T) {
 	f := newChangePriorityFx(t)
 	svc := f.service(t, nil)
 	claim := f.claim(ticket.ScopeReply, "k-1")
-	_, err := svc.AddReplyClaimed(f.ctx, claim, f.tk.ID, "hello", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+	_, err := svc.AddReply(f.ctx, ticket.ReplyInput{
+		Claim:                claim,
+		TicketID:             f.tk.ID,
+		Body:                 "hello",
+		Format:               ticket.TextFormatPlain,
+		Actor:                f.staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: f.newStatusID(t),
+	})
 	require.NoError(t, err)
 	actions := f.actions(t)
 
-	_, err = svc.AddReplyClaimed(f.ctx, claim, f.tk.ID, "hello again", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+	_, err = svc.AddReply(f.ctx, ticket.ReplyInput{
+		Claim:                claim,
+		TicketID:             f.tk.ID,
+		Body:                 "hello again",
+		Format:               ticket.TextFormatPlain,
+		Actor:                f.staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: f.newStatusID(t),
+	})
 	require.ErrorIs(t, err, ticket.ErrIdempotencyKeyTaken)
 
 	replies, err := f.ts.ListReplies(f.ctx, f.tk.ID)
@@ -176,7 +200,15 @@ func TestAddReplyClaimed_AFailureAfterTheClaimTakesTheClaimWithIt(t *testing.T) 
 	claim := f.claim(ticket.ScopeReply, "k-1")
 
 	_, err := f.service(t, failingStepAtomic{db: f.db.SQL, step: "audit", err: errStep}).
-		AddReplyClaimed(f.ctx, claim, f.tk.ID, "hello", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+		AddReply(f.ctx, ticket.ReplyInput{
+			Claim:                claim,
+			TicketID:             f.tk.ID,
+			Body:                 "hello",
+			Format:               ticket.TextFormatPlain,
+			Actor:                f.staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: f.newStatusID(t),
+		})
 	require.ErrorIs(t, err, errStep)
 	require.Zero(t, f.keyRows(t), "the claim of a reply that rolled back survived it")
 	replies, err := f.ts.ListReplies(f.ctx, f.tk.ID)
@@ -184,7 +216,15 @@ func TestAddReplyClaimed_AFailureAfterTheClaimTakesTheClaimWithIt(t *testing.T) 
 	require.Empty(t, replies, "the reply survived its own rollback")
 
 	_, err = f.service(t, nil).
-		AddReplyClaimed(f.ctx, claim, f.tk.ID, "hello", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+		AddReply(f.ctx, ticket.ReplyInput{
+			Claim:                claim,
+			TicketID:             f.tk.ID,
+			Body:                 "hello",
+			Format:               ticket.TextFormatPlain,
+			Actor:                f.staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: f.newStatusID(t),
+		})
 	require.NoError(t, err, "the key is free again")
 	require.Equal(t, 1, f.keyRows(t))
 }
@@ -195,7 +235,14 @@ func TestCreateAndReply_WithoutAClaimWriteNoKey(t *testing.T) {
 	svc := f.service(t, nil)
 	_, err := svc.Create(f.ctx, f.createInput())
 	require.NoError(t, err)
-	_, err = svc.AddReply(f.ctx, f.tk.ID, "hello", ticket.TextFormatPlain, false, false, "", f.staff, 7, f.newStatusID(t))
+	_, err = svc.AddReply(f.ctx, ticket.ReplyInput{
+		TicketID:             f.tk.ID,
+		Body:                 "hello",
+		Format:               ticket.TextFormatPlain,
+		Actor:                f.staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: f.newStatusID(t),
+	})
 	require.NoError(t, err)
 	require.Zero(t, f.keyRows(t))
 }

@@ -143,7 +143,13 @@ func TestGuest_AWriteRacingTheCloseIsStillRefusedByTheService(t *testing.T) {
 		ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 
 	// Past the middleware, straight at the service: what the handler maps.
-	_, err := h.ticketSvc.AddGuestReply(context.Background(), tk.ID, "late", ticket.TextFormatPlain, 7, uuid.New())
+	_, err := h.ticketSvc.AddGuestReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "late",
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.ErrorIs(t, err, ticket.ErrClosed, "the service still refuses, as defence in depth")
 }
 

@@ -161,11 +161,11 @@ func TestCatalogue_ListsCarryDescription(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyGuestSubmissionEnabled, true))
 
-	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Hardware", "Category text", 90)
+	cat, err := h.categorySvc.CreateCategory(ctx, "Hardware", "Category text", 90)
 	require.NoError(t, err)
-	tp, err := h.categorySvc.CreateTypeWithDescription(ctx, cat.ID, "Laptop", "Type text", 1)
+	tp, err := h.categorySvc.CreateType(ctx, cat.ID, "Laptop", "Type text", 1)
 	require.NoError(t, err)
-	_, err = h.categorySvc.CreateItemWithDescription(ctx, tp.ID, "Dock", "Item text", 1)
+	_, err = h.categorySvc.CreateItem(ctx, tp.ID, "Dock", "Item text", 1)
 	require.NoError(t, err)
 
 	typesPath := "/api/v1/categories/" + cat.ID.String() + "/types"
@@ -225,11 +225,11 @@ func TestMCP_ListCategoriesCarriesDescription(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Hardware", "Category text", 90)
+	cat, err := h.categorySvc.CreateCategory(ctx, "Hardware", "Category text", 90)
 	require.NoError(t, err)
-	tp, err := h.categorySvc.CreateTypeWithDescription(ctx, cat.ID, "Laptop", "Type text", 1)
+	tp, err := h.categorySvc.CreateType(ctx, cat.ID, "Laptop", "Type text", 1)
 	require.NoError(t, err)
-	_, err = h.categorySvc.CreateItemWithDescription(ctx, tp.ID, "Dock", "Item text", 1)
+	_, err = h.categorySvc.CreateItem(ctx, tp.ID, "Dock", "Item text", 1)
 	require.NoError(t, err)
 
 	setChoice(t, h, usersItemKey, true) // a requester's tree carries items only while registered users are shown them (#711)

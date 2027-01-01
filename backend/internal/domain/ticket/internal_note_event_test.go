@@ -67,10 +67,16 @@ func replyEventForTest(t *testing.T, body string, internal bool) notification.Ev
 	seeded := h.seedOpen()
 
 	agent := uuid.New()
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, body, ticket.TextFormatPlain, internal, false,
-		"reporter@example.com",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-		30, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 body,
+		Format:               ticket.TextFormatPlain,
+		Internal:             internal,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	// An internal note is announced as ticket.note_added, a public reply as
@@ -95,9 +101,16 @@ func TestAddReply_EventNamesTheReply(t *testing.T) {
 		h := newHarness(t)
 		seeded := h.seedOpen()
 		agent := uuid.New()
-		reply, err := h.svc.AddReply(context.Background(), seeded.ID, "text", ticket.TextFormatPlain, internal, false,
-			"reporter@example.com",
-			ticket.Actor{UserID: &agent, Role: user.RoleStaff}, 30, h.newStatus.ID)
+		reply, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "text",
+			Format:               ticket.TextFormatPlain,
+			Internal:             internal,
+			ReporterEmail:        "reporter@example.com",
+			Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+			ReopenWindowDays:     30,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		var got any
@@ -126,9 +139,16 @@ func TestAddReply_SplitsNotesFromReplies(t *testing.T) {
 			h := newHarness(t)
 			seeded := h.seedOpen()
 			agent := uuid.New()
-			_, err := h.svc.AddReply(context.Background(), seeded.ID, "text", ticket.TextFormatPlain, tc.internal, false,
-				"reporter@example.com",
-				ticket.Actor{UserID: &agent, Role: user.RoleStaff}, 30, h.newStatus.ID)
+			_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+				TicketID:             seeded.ID,
+				Body:                 "text",
+				Format:               ticket.TextFormatPlain,
+				Internal:             tc.internal,
+				ReporterEmail:        "reporter@example.com",
+				Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+				ReopenWindowDays:     30,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			require.NoError(t, err)
 
 			var got []notification.EventType

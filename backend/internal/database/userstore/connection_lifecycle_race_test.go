@@ -69,23 +69,14 @@ var lifecycleOps = []lifecycleOp{
 	{"administrator removes a passkey", func(e *lifecycleEnv, u user.User, a uuid.UUID) error {
 		return e.svc.AdminRemovePasskey(context.Background(), u.ID, e.passkey(u.ID), &a)
 	}, ""},
-	// The three that end sessions and connections together through the
+	// The two that end sessions and connections together through the
 	// connection service rather than an account statement.
 	{"sign out everywhere with the box", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
-		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonOwnerSignOut, nil)
+		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonOwnerSignOut)
 		return err
 	}, ""},
 	{"suspected cloned passkey", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
-		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), nil, u.ID, connection.ReasonPasskeySuspect, nil)
-		return err
-	}, ""},
-	{"first second factor", func(e *lifecycleEnv, u user.User, _ uuid.UUID) error {
-		// From a session of the account's current epoch.
-		current, err := e.store.GetByID(context.Background(), u.ID)
-		if err != nil {
-			return err
-		}
-		_, err = connectionService(e.db).EndSessionsAndConnections(context.Background(), &u.ID, u.ID, connection.ReasonFactorEnrolled, &current.SessionEpoch)
+		_, err := connectionService(e.db).EndSessionsAndConnections(context.Background(), nil, u.ID, connection.ReasonPasskeySuspect)
 		return err
 	}, ""},
 }

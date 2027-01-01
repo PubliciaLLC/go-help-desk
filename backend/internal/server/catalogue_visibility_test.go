@@ -31,11 +31,11 @@ func TestCatalogue_ArchivedRowsAreStaffOnly(t *testing.T) {
 	ctx := context.Background()
 
 	// An archived category with an archived type and item beneath it.
-	retired, err := h.categorySvc.CreateCategory(ctx, "Retired Kit", 90)
+	retired, err := h.categorySvc.CreateCategory(ctx, "Retired Kit", "", 90)
 	require.NoError(t, err)
-	retiredType, err := h.categorySvc.CreateType(ctx, retired.ID, "Old Printer", 1)
+	retiredType, err := h.categorySvc.CreateType(ctx, retired.ID, "Old Printer", "", 1)
 	require.NoError(t, err)
-	retiredItem, err := h.categorySvc.CreateItem(ctx, retiredType.ID, "Drum Unit", 1)
+	retiredItem, err := h.categorySvc.CreateItem(ctx, retiredType.ID, "Drum Unit", "", 1)
 	require.NoError(t, err)
 
 	retired.Active = false

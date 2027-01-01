@@ -367,17 +367,17 @@ func (f *fake) SessionLive(_ context.Context, _ string, userID uuid.UUID) (bool,
 	return u != nil && !u.sessionsEnded, nil
 }
 
-func (f *fake) EndSessions(_ context.Context, userID uuid.UUID, from *int64) (int64, bool, error) {
+func (f *fake) EndSessions(_ context.Context, userID uuid.UUID) (int64, error) {
 	if err := f.enter("EndSessions"); err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	u := f.s.users[userID]
-	if u == nil || (from != nil && *from != u.epoch) {
-		return 0, false, nil
+	if u == nil {
+		return 0, nil
 	}
 	u.sessionsEnded = true
 	u.epoch++
-	return u.epoch, true, nil
+	return u.epoch, nil
 }
 
 func (f *fake) deleteWhere(match func(*fakeGrant) bool) []DeletedGrant {

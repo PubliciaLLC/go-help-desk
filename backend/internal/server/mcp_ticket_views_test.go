@@ -23,9 +23,25 @@ func TestMCP_GetTicket_RequesterHasNoLinks(t *testing.T) {
 	other := ticketFor(t, h, "Also mine", h.userID)
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	require.NoError(t, addLinkAs(h.ticketSvc, ctx, mine.ID, other.ID, ticket.LinkRelatedTo, staff))
-	_, err := h.ticketSvc.AddReply(ctx, mine.ID, "public answer", ticket.TextFormatPlain, false, true, "", staff, 7, statusIDNamed(t, h, ticket.StatusNameNew))
+	_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             mine.ID,
+		Body:                 "public answer",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: statusIDNamed(t, h, ticket.StatusNameNew),
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, mine.ID, "staff only note", ticket.TextFormatPlain, true, false, "", staff, 7, statusIDNamed(t, h, ticket.StatusNameNew))
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             mine.ID,
+		Body:                 "staff only note",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: statusIDNamed(t, h, ticket.StatusNameNew),
+	})
 	require.NoError(t, err)
 
 	get := func(t *testing.T, tr struct {

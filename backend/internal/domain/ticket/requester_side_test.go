@@ -90,8 +90,15 @@ func TestRequesterSide_ReplySitesFollowTheActor(t *testing.T) {
 			tk := h.seedOpen()
 			actor := tc.actor(h, tk)
 
-			_, err := h.svc.AddReply(context.Background(), tk.ID, "hello", ticket.TextFormatPlain,
-				false, true, "", actor, 7, h.inProgressStatus.ID)
+			_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+				TicketID:             tk.ID,
+				Body:                 "hello",
+				Format:               ticket.TextFormatPlain,
+				NotifyCustomer:       true,
+				Actor:                actor,
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: h.inProgressStatus.ID,
+			})
 			require.NoError(t, err)
 
 			require.Equal(t, tc.wantSLA, h.sla.firstResponses, "first response for SLA")
@@ -108,8 +115,15 @@ func TestReply_UserCCIsFromRequester(t *testing.T) {
 	tk := h.seedOpen()
 	row := uuid.New()
 
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "me too", ticket.TextFormatPlain,
-		false, true, "", copyActor(uuid.New(), row, ticket.CCReply), 7, h.inProgressStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "me too",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                copyActor(uuid.New(), row, ticket.CCReply),
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.inProgressStatus.ID,
+	})
 	require.NoError(t, err)
 
 	ev := h.dispatcher.events[len(h.dispatcher.events)-1]
@@ -125,8 +139,15 @@ func TestReply_StaffCCDoesNotStopSLAOrClearAwaiting(t *testing.T) {
 	tk := h.seedOpen()
 	staffCC := ticket.Actor{UserID: ptrTo(uuid.New()), Role: user.RoleUser, CCID: ptrTo(uuid.New()), CCTier: ticket.CCReplyNotes}
 
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "from a copy", ticket.TextFormatPlain,
-		false, true, "", staffCC, 7, h.inProgressStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "from a copy",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                staffCC,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.inProgressStatus.ID,
+	})
 	require.NoError(t, err)
 
 	require.Zero(t, h.sla.firstResponses, "a copy's reply is not a first staff response")
@@ -140,8 +161,15 @@ func TestReply_CCReopensUnderRequesterRule(t *testing.T) {
 	reporter := uuid.New()
 	tk := h.seedResolved(reporter)
 
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "still broken", ticket.TextFormatPlain,
-		false, true, "", copyActor(uuid.New(), uuid.New(), ticket.CCReply), 7, h.inProgressStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "still broken",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                copyActor(uuid.New(), uuid.New(), ticket.CCReply),
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.inProgressStatus.ID,
+	})
 	require.NoError(t, err)
 
 	got, err := h.store.GetByID(context.Background(), tk.ID)
@@ -154,8 +182,15 @@ func TestReply_ReadOnlyCCRefusedByTheService(t *testing.T) {
 	h := newHarness(t)
 	tk := h.seedOpen()
 
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "let me in", ticket.TextFormatPlain,
-		false, true, "", copyActor(uuid.New(), uuid.New(), ticket.CCRead), 7, h.inProgressStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "let me in",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                copyActor(uuid.New(), uuid.New(), ticket.CCRead),
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.inProgressStatus.ID,
+	})
 	require.ErrorIs(t, err, ticket.ErrForbidden)
 	require.Empty(t, h.store.replies[tk.ID])
 }
