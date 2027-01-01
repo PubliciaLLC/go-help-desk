@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
@@ -17,7 +17,8 @@ import (
 // template that references a missing field would.
 func brokenDispatcher() *EmailDispatcher {
 	return &EmailDispatcher{
-		cfg:       &config.Config{SMTPHost: "mail.example.com", SMTPFrom: "help@example.com", BaseURL: "https://help.example.com"},
+		cfg:       testBase(),
+		src:       fixedSource(onEffective()),
 		templates: template.New("empty"),
 	}
 }
@@ -36,11 +37,12 @@ func TestDispatch_TemplateFailureIsAPermanentError(t *testing.T) {
 // the two states apart: with email on, each of these events fails permanently.
 func TestDispatch_EmailOffSendsNothing(t *testing.T) {
 	off := []struct {
-		name string
-		set  func(*config.Config)
+		name  string
+		state admin.EffectiveEmail
 	}{
-		{"no host", func(c *config.Config) { c.SMTPHost = "" }},
-		{"no from", func(c *config.Config) { c.SMTPFrom = "" }},
+		{"not set up", admin.EffectiveSMTP(admin.SMTPEnv{}, admin.StoredSMTP{})},
+		{"no from", admin.EffectiveSMTP(admin.SMTPEnv{Host: "mail.example.com"}, admin.StoredSMTP{})},
+		{"switch off", offEffective()},
 	}
 	events := []notification.EventType{
 		notification.EventTicketCreated,
@@ -52,7 +54,7 @@ func TestDispatch_EmailOffSendsNothing(t *testing.T) {
 		for _, et := range events {
 			t.Run(o.name+"/"+string(et), func(t *testing.T) {
 				d := brokenDispatcher()
-				o.set(d.cfg)
+				d.src = fixedSource(o.state)
 				err := d.Dispatch(context.Background(), notification.Event{
 					Type: et, TicketID: uuid.New(), Recipient: "to@example.com",
 				})
@@ -67,7 +69,7 @@ func TestWorker_EmailOffSettlesTheRow(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeOutbox()
 	d := brokenDispatcher()
-	d.cfg.SMTPHost = ""
+	d.src = fixedSource(offEffective())
 	require.NoError(t, NewOutboxDispatcher(store, []string{"email"}, nil).Dispatch(ctx, notification.Event{
 		Type: notification.EventTicketCreated, TicketID: uuid.New(), Recipient: "to@example.com",
 	}))

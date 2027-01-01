@@ -433,7 +433,11 @@ func run(ctx context.Context) error {
 	}
 
 	// ── Notifications ─────────────────────────────────────────────────────────
-	emailDisp, err := notify.NewEmailDispatcher(cfg)
+	// Outgoing mail reads its configuration on every send (#872): the
+	// environment when it sets SMTP, else the settings saved on the screen, and
+	// the Send email switch. Nothing is cached here.
+	mailConfig := adminSvc.EffectiveEmailSource(smtpEnv(cfg))
+	emailDisp, err := notify.NewEmailDispatcher(cfg, mailConfig)
 	if err != nil {
 		return fmt.Errorf("initialising email dispatcher: %w", err)
 	}
@@ -655,11 +659,11 @@ func run(ctx context.Context) error {
 		// A change's row is split here, first, into the requester's mail and
 		// one mail per staff member (#506); every other row goes on to be sent.
 		notify.NewChangeSplitter(
-			notify.NewEmailChannel(cfg.EmailEnabled, emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail),
+			emailChannel(mailConfig, emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail),
 			outboxStore, func() { outboxWorker.Wake() },
 			userSvc, groupSvc, tStore, adminSvc.StaffEmailOverrides, slog.Default()),
 		webhookDisp,
-		notify.NewVerificationDispatcher(registrationSvc.SendVerification).WithPasswordReset(srv.SendPasswordReset),
+		verificationChannel(mailConfig, registrationSvc.SendVerification, srv.SendPasswordReset),
 		slaRetry{admin: adminSvc, ensure: ticketSvc.EnsureSLARecord},
 	)
 	if err := checkOutboxWiring(dispatcher.Channels(), outboxSenders); err != nil {

@@ -402,7 +402,7 @@ func TestEventToEmail_SLAStaffMailNeedsAnAlert(t *testing.T) {
 }
 
 func TestStaffTemplates_SLARender(t *testing.T) {
-	d, err := NewEmailDispatcher(&config.Config{SMTPHost: "smtp.example.com", SMTPFrom: "desk@example.com", BaseURL: "https://help.example.com"})
+	d, err := NewEmailDispatcher(testBase(), fixedSource(onEffective()))
 	require.NoError(t, err)
 	view := map[string]string{
 		"TrackingNumber": "GHD-2026-000007", "TicketURL": "https://help.example.com/tickets/x",

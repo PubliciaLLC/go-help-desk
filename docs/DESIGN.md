@@ -11956,22 +11956,33 @@ on the existing webhook feature instead of as plugins.
   - **A password is never sent unencrypted**, to any address, private or not.
     With `SMTP_PASSWORD` set, TLS is required: implicit on 465, STARTTLS
     elsewhere, and if the server does not offer STARTTLS the send fails with
-    `SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: refusing
-    to send the password unencrypted`. Someone on the path stripping STARTTLS
-    from the greeting therefore costs a failed send, not the password. A user
-    name with no password is treated the same way, because AUTH PLAIN would send
-    the name in the clear: the send fails with `SMTP server does not offer
-    STARTTLS, and SMTP_USER is set: refusing to send credentials unencrypted`.
+    `SMTP server does not offer STARTTLS, and the connection is not encrypted,
+    but a user name or password is set: refusing to send`. Someone on the path
+    stripping STARTTLS from the greeting therefore costs a failed send, not the
+    password. A user name with no password is treated the same way, because
+    AUTH PLAIN would send the name in the clear. The sentence names the cause:
+    the same refusal covers both.
   - **With no password, plain SMTP is allowed only to a private address**:
     loopback, RFC 1918 (10/8, 172.16/12, 192.168/16) or IPv6 ULA (fc00::/7).
     STARTTLS is still used whenever it is offered. A public address with no
-    password also requires TLS (`SMTP server does not offer STARTTLS and is not
-    on a private address: refusing to send mail unencrypted`). Link-local and
-    carrier-grade NAT ranges are not private for this rule. The check runs on
-    the address the connection actually reached, not on the configured name.
+    password also requires TLS (`SMTP server does not offer STARTTLS, and the
+    connection is not encrypted, to an address that is not private: refusing to
+    send`). Link-local and carrier-grade NAT ranges are not private for this
+    rule. The check runs on the address the connection actually reached, not on
+    the configured name.
+  - **The dial guard** refuses, before any connection is made, the addresses no
+    SMTP server lives on: link-local (which holds the cloud metadata services),
+    unspecified, multicast and the other ranges in `admin.SMTPAddressRefused`. It
+    runs in the dialer, so a name that resolves to a refused address and then to
+    a loopback one dials the loopback; a connection that reached a refused
+    address anyway is refused again before anything is said. It applies to every
+    configuration, environment or saved. A refusal is `the SMTP server address is
+    not allowed`. A name that does not resolve is `The name does not resolve.`
+  - **`SMTP_HOST` may be written bare or in brackets** (`fd12::25` or
+    `[fd12::25]`); both dial.
   - **When `SMTP_USER` is set and the server offers no `AUTH`** (checked after
     STARTTLS, since AUTH is often advertised only then), the send fails with
-    `SMTP server does not offer AUTH but SMTP_USER is set` instead of sending
+    `SMTP server does not offer AUTH but a user name is set` instead of sending
     anonymously.
   - The certificate is always verified against the system roots. A user name
     with no password is not treated as a secret: only `SMTP_PASSWORD` triggers

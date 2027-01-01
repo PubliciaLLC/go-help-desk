@@ -484,6 +484,13 @@ func (s *Server) handleTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 			Error(w, http.StatusServiceUnavailable, "email_not_configured", err.Error())
 			return
 		}
+		// A failed read of the settings is the server's fault and its text may name
+		// the database: answered as the other failed reads are, never with the text.
+		var rd notify.SettingsReadError
+		if errors.As(err, &rd) {
+			handleError(w, err)
+			return
+		}
 		Error(w, http.StatusBadGateway, "send_failed", err.Error())
 		return
 	}
