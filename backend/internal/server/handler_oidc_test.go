@@ -1129,7 +1129,7 @@ func TestSaveOIDCConfig_BlankSecretPreservesStored(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(context.Background())
+	cfg := oidcSettings(t, oh.adminSvc, context.Background())
 	require.Equal(t, "rotated-client-id", cfg.ClientID)
 	require.Equal(t, oh.idp.clientSecret, cfg.ClientSecret,
 		"a blank client_secret must preserve the stored one")

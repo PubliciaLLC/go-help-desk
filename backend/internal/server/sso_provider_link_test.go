@@ -238,7 +238,7 @@ func TestOIDCProviderChanged_RefusedWhenNoAdministratorCouldSignIn(t *testing.T)
 	next := newFakeOIDCTLS(t)
 	res, body := moveOIDC(t, sess, next, nil)
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
-	require.Equal(t, from, oh.adminSvc.GetOIDCConfig(ctx).IssuerURL, "nothing was saved")
+	require.Equal(t, from, oidcSettings(t, oh.adminSvc, ctx).IssuerURL, "nothing was saved")
 
 	// Single sign-on is all this administrator has, so keeping the links takes
 	// an authenticator code given here.

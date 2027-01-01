@@ -30,7 +30,7 @@ The package owns accounts: the user type and its three roles, creating and updat
 
 ## Imports
 
-- Allowed: `internal/domain/audit` (the audit writer), `github.com/jackc/pgx/v5/pgconn` (recognising a unique-constraint violation; [[layering-and-dependencies]] rule 15), `github.com/pquerna/otp` with its `totp` and `hotp` subpackages (TOTP codes; `totp.go` matches a code to a time step with `hotp`), `golang.org/x/crypto/bcrypt`, `golang.org/x/net/idna` (the ASCII form of a domain), `net/mail`, `unicode/utf8` (`user.go`), `log/slog`, `sync` and `github.com/google/uuid`. `sso_guard.go` imports only `errors` and `fmt`, `factor_change.go` only `errors`, and `federation.go` `context`, `errors`, `fmt`, `time`, `github.com/google/uuid` and `internal/domain/audit`. `connection_reasons.go` defines the reason strings used when connections end; it imports nothing from the module.
+- Allowed: `internal/domain/audit` (the audit writer), `github.com/pquerna/otp` with its `totp` and `hotp` subpackages (TOTP codes; `totp.go` matches a code to a time step with `hotp`), `golang.org/x/crypto/bcrypt`, `golang.org/x/net/idna` (the ASCII form of a domain), `net/mail`, `unicode/utf8` (`user.go`), `log/slog`, `sync` and `github.com/google/uuid`. `sso_guard.go` imports only `errors` and `fmt`, `factor_change.go` only `errors`, and `federation.go` `context`, `errors`, `fmt`, `time`, `github.com/google/uuid` and `internal/domain/audit`. `connection_reasons.go` defines the reason strings used when connections end; it imports nothing from the module.
 - Forbidden: the database and the server. The store is the `Store` interface.
 
 ## Key types and functions

@@ -24,7 +24,7 @@ import (
 // must never be echoed back; see the DumpFlag rows of settingPolicy (admin.SecretKeys).
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
-// unrelated resources. Moved verbatim: no handler logic changed.
+// unrelated resources.
 
 // ── OIDC ──────────────────────────────────────────────────────────────────────
 
@@ -40,7 +40,7 @@ import (
 // other settings. `redirect_url` is the callback URL in use: the stored one, or
 // the default from BASE_URL, which is the one to register at the provider.
 func (s *Server) handleGetOIDCConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := s.adminSvc.GetOIDCConfig(r.Context())
+	cfg, _ := s.adminSvc.OIDCSettings(r.Context())
 	links, err := s.linksAt(r.Context(), "oidc")
 	if err != nil {
 		handleError(w, err)
@@ -101,7 +101,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	s.oidcReloadMu.Lock()
 	defer s.oidcReloadMu.Unlock()
 
-	existing := s.adminSvc.GetOIDCConfig(ctx)
+	existing, _ := s.adminSvc.OIDCSettings(ctx)
 
 	// An issuer this save sets is https, before anything is fetched or stored.
 	if msg := oidcIssuerRefusal("issuer_url", body.IssuerURL, existing.IssuerURL); msg != "" {
@@ -250,7 +250,7 @@ type oidcIssuerStatus struct {
 // oidcIssuerWarning reads the STORED issuer, so it shows the moment the issuer
 // is saved and clears the moment it is fixed. Nil for a disabled or https one.
 func (s *Server) oidcIssuerWarning(ctx context.Context) *oidcIssuerStatus {
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	cfg, _ := s.adminSvc.OIDCSettings(ctx)
 	if !cfg.Enabled || cfg.IssuerURL == "" {
 		return nil
 	}
@@ -269,7 +269,7 @@ type oidcRedirectStatus struct {
 }
 
 func (s *Server) oidcRedirectWarning(ctx context.Context) *oidcRedirectStatus {
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	cfg, _ := s.adminSvc.OIDCSettings(ctx)
 	if !cfg.Enabled || cfg.RedirectURL == "" {
 		return nil
 	}
@@ -424,7 +424,7 @@ func (s *Server) generateSPPair(ctx context.Context, actor uuid.UUID, c *samlSet
 		slog.Info("SAML SP certificate generated", "regenerated", regenerate, "fingerprint", info.SHA256)
 		return nil
 	}
-	_, c.CertPEM, c.KeyPEM = s.adminSvc.GetSAMLConfig(ctx)
+	_, _, c.CertPEM, c.KeyPEM, _ = s.adminSvc.SAMLSettings(ctx)
 	return nil
 }
 
@@ -438,7 +438,7 @@ const (
 // `configured` is "the saved settings are complete", `live` is "the SAML
 // middleware is loaded" (see handleGetOIDCConfig).
 func (s *Server) handleGetSAMLConfig(w http.ResponseWriter, r *http.Request) {
-	metadataURL, certPEM, _ := s.adminSvc.GetSAMLConfig(r.Context())
+	metadataURL, _, certPEM, _, _ := s.adminSvc.SAMLSettings(r.Context())
 	configured := s.adminSvc.SAMLConfigured(r.Context())
 	links, err := s.linksAt(r.Context(), "saml")
 	if err != nil {

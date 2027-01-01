@@ -83,7 +83,7 @@ func TestSaveOIDCConfig_ANULIsRefusedAndNothingIsSaved(t *testing.T) {
 			defer cleanup()
 			sess := signInAsAdmin(t, h)
 			ctx := context.Background()
-			before := h.adminSvc.GetOIDCConfig(ctx)
+			before := oidcSettings(t, h.adminSvc, ctx)
 			logs := captureSignInLog(t)
 
 			form := map[string]any{"enabled": false, "issuer_url": "https://idp.test", "client_id": "cid", "client_secret": ""}
@@ -92,7 +92,7 @@ func TestSaveOIDCConfig_ANULIsRefusedAndNothingIsSaved(t *testing.T) {
 
 			require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 			require.Contains(t, string(body), "bad_request")
-			require.Equal(t, before, h.adminSvc.GetOIDCConfig(ctx), "a refused form must save nothing")
+			require.Equal(t, before, oidcSettings(t, h.adminSvc, ctx), "a refused form must save nothing")
 			require.NotContains(t, logs.String(), "level=ERROR")
 		})
 	}

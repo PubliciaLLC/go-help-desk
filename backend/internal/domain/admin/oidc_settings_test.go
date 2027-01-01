@@ -17,7 +17,7 @@ func (failingListStore) List(context.Context) (map[string][]byte, error) {
 	return nil, errors.New("connection refused")
 }
 
-// OIDCSettings is GetOIDCConfig for a caller that acts on "off": the sweep
+// OIDCSettings is read by callers that act on "off": the sweep
 // unloads a provider only when the stored settings say so, never because a read
 // failed (the same reason SAMLSettings exists).
 func TestOIDCSettings(t *testing.T) {
@@ -30,7 +30,6 @@ func TestOIDCSettings(t *testing.T) {
 		got, err := svc.OIDCSettings(ctx)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
-		require.Equal(t, svc.GetOIDCConfig(ctx), got)
 	})
 
 	t.Run("nothing stored is not an error", func(t *testing.T) {

@@ -336,6 +336,53 @@ test.describe('on a phone', () => {
     await expect(again.getByRole('link', { name: 'Integrations', exact: true })).toHaveAttribute('aria-current', 'true')
   })
 
+  // The URL changes before the next page has loaded, so the menu button that
+  // can be tapped then belongs to the page being left. Holding the page's chunk
+  // makes that window as long as the test needs.
+  test('a drawer opened while the next page is loading stays open when it arrives, and Back closes it', async ({ page }) => {
+    await mockAdminApi(page, { short: true })
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(/\/assets\/WebhooksPage-[^/]*\.js$/, async (route) => {
+      await held
+      await route.continue()
+    })
+    await page.goto('/admin/api-keys')
+    await page.getByRole('navigation', { name: 'Integrations pages' }).getByRole('link', { name: 'Webhooks', exact: true }).click()
+    await expect(page).toHaveURL(/\/admin\/webhooks$/)
+    await page.getByRole('button', { name: 'Open navigation menu' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+
+    release()
+    // The page behind the drawer is hidden from the accessibility tree, hence
+    // includeHidden: this is how we know the new page has replaced the old one.
+    await expect(page.getByRole('heading', { name: 'Webhooks', exact: true, includeHidden: true })).toBeVisible()
+    await expect(page.getByRole('dialog')).toBeVisible()
+
+    await page.goBack()
+    await expect(page).toHaveURL(/\/admin\/api-keys$/)
+    await expect(page.getByRole('dialog')).toBeHidden()
+  })
+
+  // "/" redirects to the dashboard. After any redirect the router no longer emits
+  // onBeforeNavigate, so whatever closes the drawer must not depend on it.
+  test('after a redirect, Back still closes the drawer', async ({ page }) => {
+    await mockAdminApi(page, { short: true })
+    await page.goto('/')
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await page.getByRole('button', { name: 'Open navigation menu' }).click()
+    const drawer = page.getByRole('dialog')
+    await drawer.getByRole('button', { name: 'Admin', exact: true }).click()
+    await drawer.getByRole('link', { name: 'Integrations', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'API Keys', exact: true, level: 1 })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Open navigation menu' }).click()
+    await expect(drawer).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await expect(drawer).toBeHidden()
+  })
+
   test('a System link in the drawer is 24px or taller, and choosing it closes the drawer', async ({ page }) => {
     await mockAdminApi(page, { short: true })
     await page.goto('/dashboard')

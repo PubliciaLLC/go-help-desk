@@ -9,7 +9,7 @@ import (
 // Admin plugin registry management.
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
-// unrelated resources. Moved verbatim: no handler logic changed.
+// unrelated resources.
 
 // ── Plugins ──────────────────────────────────────────────────────────────────
 

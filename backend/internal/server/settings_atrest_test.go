@@ -64,7 +64,7 @@ func TestOIDC_UnreadableSecretIsNotConfigured(t *testing.T) {
 	damageSecret(t, h, admin.KeyOIDCClientSecret)
 
 	require.False(t, h.adminSvc.OIDCConfigured(ctx))
-	cfg := h.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, h.adminSvc, ctx)
 	require.Empty(t, cfg.ClientSecret)
 	require.Equal(t, "help-desk", cfg.ClientID, "the readable settings still read")
 }

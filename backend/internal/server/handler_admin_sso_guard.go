@@ -317,7 +317,7 @@ func (s *Server) readSAMLSettings(ctx context.Context) (samlSettings, error) {
 // is the signing switch's: a save must stop on it, because read as off it would
 // accept a pair that cannot sign. A caller that only reads may ignore it.
 func (s *Server) storedSAMLSettings(ctx context.Context) (samlSettings, error) {
-	url, cert, key := s.adminSvc.GetSAMLConfig(ctx)
+	url, _, cert, key, _ := s.adminSvc.SAMLSettings(ctx)
 	sign, err := s.adminSvc.ReadSAMLSignRequests(ctx)
 	return samlSettings{
 		MetadataURL:  url,

@@ -85,7 +85,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
 
 ### Sealed secrets
 
-23. The stored SSO secrets `oidc_client_secret` and `saml_key_pem` are sealed at rest. A stored client secret that cannot be opened reads as unset: `GetOIDCConfig` returns an empty client secret, and OIDC counts as not configured. (src: backend/internal/domain/admin/service.go#Service.GetOIDCConfig) (src: backend/internal/domain/admin/settings.go#IsSecretKey) (test: backend/internal/server/settings_atrest_test.go#TestOIDC_UnreadableSecretIsNotConfigured)
+23. The stored SSO secrets `oidc_client_secret` and `saml_key_pem` are sealed at rest. A stored client secret that cannot be opened reads as unset: `OIDCSettings` returns an empty client secret, and OIDC counts as not configured. (src: backend/internal/domain/admin/service.go#Service.OIDCSettings) (src: backend/internal/domain/admin/settings.go#IsSecretKey) (test: backend/internal/server/settings_atrest_test.go#TestOIDC_UnreadableSecretIsNotConfigured)
 
 ### The last-administrator guard
 

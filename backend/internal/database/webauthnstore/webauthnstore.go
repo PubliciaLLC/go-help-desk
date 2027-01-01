@@ -9,7 +9,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
@@ -137,9 +136,7 @@ func (s *Store) Create(ctx context.Context, c webauthn.Credential) error {
 // constraint nobody verified is a mapping that silently never fires, and the
 // test alongside this causes the violation to prove it.
 func isDuplicateCredential(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" &&
-		pgErr.ConstraintName == "webauthn_credentials_credential_id_key"
+	return database.IsConstraint(err, "23505", "webauthn_credentials_credential_id_key")
 }
 
 func (s *Store) ListByUser(ctx context.Context, userID uuid.UUID) ([]webauthn.Credential, error) {

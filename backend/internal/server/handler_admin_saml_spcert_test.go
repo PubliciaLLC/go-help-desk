@@ -46,7 +46,7 @@ func firstSave(t *testing.T, h *harness, sess *session) {
 
 func storedPair(t *testing.T, h *harness) (cert, key string) {
 	t.Helper()
-	_, cert, key = h.adminSvc.GetSAMLConfig(context.Background())
+	_, cert, key = samlSettings(t, h.adminSvc, context.Background())
 	return cert, key
 }
 

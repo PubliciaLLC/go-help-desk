@@ -15,8 +15,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/net/idna"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
@@ -250,7 +248,7 @@ func (s *Service) Create(ctx context.Context, in CreateUserInput) (User, error) 
 		return User{}, err
 	}
 	if err := s.store.Create(ctx, u); err != nil {
-		if isUniqueViolation(err) {
+		if errors.Is(err, ErrEmailTaken) {
 			return User{}, ErrEmailTaken
 		}
 		return User{}, fmt.Errorf("creating user: %w", err)
@@ -271,7 +269,7 @@ func (s *Service) CreateByAdmin(ctx context.Context, in CreateUserInput, actorID
 	}
 	released, err := s.store.CreateReleasingDeleted(ctx, u, ReleaseAnyDeleted)
 	if err != nil {
-		if addressTaken(err) {
+		if errors.Is(err, ErrEmailTaken) {
 			return User{}, ErrEmailTaken
 		}
 		return User{}, fmt.Errorf("creating user: %w", err)
@@ -1159,7 +1157,7 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, provider, oidcSubject, ema
 	}
 	released, err := s.store.CreateReleasingDeleted(ctx, u, idpOIDC.releaseScope())
 	if err != nil {
-		if addressTaken(err) {
+		if errors.Is(err, ErrEmailTaken) {
 			// Someone took the address between the lookup and the insert; most
 			// often the same person's other request.
 			return User{}, errLostRace
@@ -1313,7 +1311,7 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, provider, samlSubject, ema
 	}
 	released, err := s.store.CreateReleasingDeleted(ctx, u, idpSAML.releaseScope())
 	if err != nil {
-		if addressTaken(err) {
+		if errors.Is(err, ErrEmailTaken) {
 			// Someone took the address between the lookup and the insert;
 			// most often the same person's other request.
 			return User{}, errLostRace
@@ -1787,18 +1785,3 @@ func (s *Service) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 // row stays and keeps its address. That is worth knowing when re-hiring
 // somebody, and it is why the message says so.
 var ErrEmailTaken = errors.New("that email address is already in use, possibly by a deleted account")
-
-// isUniqueViolation reports whether a store error is Postgres refusing a
-// duplicate row. Matched on the SQLSTATE rather than the message, which is
-// localised and names tables this layer should not be reading.
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
-
-// addressTaken is whether a create failed because a live account holds the
-// address: the unique index, or the store's own check for a holder whose
-// address differs only in case.
-func addressTaken(err error) bool {
-	return isUniqueViolation(err) || errors.Is(err, ErrEmailTaken)
-}

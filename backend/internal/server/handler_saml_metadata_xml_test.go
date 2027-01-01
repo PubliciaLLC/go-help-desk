@@ -174,11 +174,11 @@ func TestSaveSAMLConfig_MetadataXML(t *testing.T) {
 				require.Equal(t, tc.wantCode, samlErrorCode(t, body))
 			}
 
-			url, _, _ := h.adminSvc.GetSAMLConfig(context.Background())
+			url, _, _ := samlSettings(t, h.adminSvc, context.Background())
 			require.Equal(t, tc.wantURL, url, "stored metadata URL")
 			require.Equal(t, tc.wantXML, h.adminSvc.GetSAMLMetadataXML(context.Background()), "stored metadata XML")
 			if tc.wantStatus == http.StatusBadRequest && tc.seed == nil {
-				_, cert, key := h.adminSvc.GetSAMLConfig(context.Background())
+				_, cert, key := samlSettings(t, h.adminSvc, context.Background())
 				require.Empty(t, cert, "a refused save must store nothing")
 				require.Empty(t, key, "a refused save must store nothing")
 			}

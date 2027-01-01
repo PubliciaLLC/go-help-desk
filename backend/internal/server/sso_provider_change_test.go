@@ -210,5 +210,5 @@ func TestKeepLinksFrom_NeedsAProofGivenHere(t *testing.T) {
 			require.Equal(t, "reauth_required", errorCodeOf(t, raw), "%s %s", name, path)
 		}
 	}
-	require.NotEqual(t, "https://nobody.invalid", oh.adminSvc.GetOIDCConfig(context.Background()).IssuerURL)
+	require.NotEqual(t, "https://nobody.invalid", oidcSettings(t, oh.adminSvc, context.Background()).IssuerURL)
 }

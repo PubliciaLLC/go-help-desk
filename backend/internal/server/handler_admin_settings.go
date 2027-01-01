@@ -40,7 +40,7 @@ import (
 // is one table: admin.settingPolicy (docs/DESIGN.md, API hardening -> Settings).
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
-// unrelated resources. Moved verbatim: no handler logic changed.
+// unrelated resources.
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -1083,7 +1083,7 @@ func isJSONNull(raw json.RawMessage) bool {
 // through against a sole OIDC-only administrator. Either way the save
 // below persists the malformed value regardless, and the real reader
 // every other code path uses (GetBool/GetString, under OIDCEnabled/
-// GetOIDCConfig/GetSAMLConfig) fails the identical unmarshal and silently
+// OIDCSettings/SAMLSettings) fails the identical unmarshal and silently
 // returns the zero value, flipping the persisted setting to disabled/blank
 // from that write onward. validateReputationConfig's own comment two
 // hundred lines up already refuses the type-mismatch shape for the
@@ -1170,7 +1170,7 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		return "", fmt.Errorf("%w: %s", user.ErrValidation, msg)
 	}
 
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	cfg, _ := s.adminSvc.OIDCSettings(ctx)
 	if raw, ok := body[admin.KeyOIDCEnabled]; ok {
 		if err := unmarshalSetting(raw, "oidc_enabled", &cfg.Enabled); err != nil {
 			return "", err

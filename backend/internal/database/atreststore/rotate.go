@@ -49,7 +49,7 @@ func rotate(ctx context.Context, db *sql.DB, oldKey, newKey *atrest.Key, locs []
 	rep := RotateReport{ByLocation: map[string]int{}}
 	written := 0
 	for _, l := range locs {
-		vals, err := l.list(ctx, q)
+		vals, err := l.list(ctx, q, true)
 		if err != nil {
 			return RotateReport{}, err
 		}
