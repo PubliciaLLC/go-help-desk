@@ -441,7 +441,9 @@ func TestSecretsCommand_DryRunChangesNothing(t *testing.T) {
 			require.NoError(t, secretsCommand(context.Background(), "rotate-secrets", tc.args(t), sio))
 			require.Contains(t, out.String(), "Nothing was changed. Run again with --confirm")
 			require.NotContains(t, out.String(), cliOldSecret)
+			require.NotContains(t, out.String(), cliNewSecret, "a dry run never prints SESSION_SECRET either")
 			require.NotContains(t, errOut.String(), cliOldSecret)
+			require.NotContains(t, errOut.String(), cliNewSecret)
 
 			db, err := sql.Open("pgx", dsn)
 			require.NoError(t, err)
