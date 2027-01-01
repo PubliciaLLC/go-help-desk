@@ -146,7 +146,7 @@ func TestEmailTemplates_ListHasAllThirtyTwoInGroups(t *testing.T) {
 		require.False(t, e.Customised, e.Name)
 		require.False(t, e.Broken, e.Name)
 	}
-	require.Equal(t, map[string]int{"requester": 11, "staff": 15, "account": 2, "shared": 2}, groups)
+	require.Equal(t, map[string]int{"requester": 11, "staff": 15, "account": 4, "shared": 2}, groups)
 }
 
 func TestEmailTemplates_DetailCarriesTheDefaultTheVariablesAndTheRequiredLink(t *testing.T) {
