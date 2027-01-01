@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -30,6 +31,9 @@ import (
 type TemplateMailer interface {
 	PreviewDraftHTML(ctx context.Context, def notify.TemplateDef, subject, body, html, trackingPrefix string) (notify.Preview, error)
 	SendTest(ctx context.Context, to string, p notify.Preview) error
+	// SendSMTPTest is the outgoing-mail test send (#872), through one server
+	// configuration. It returns the result of the attempt, never an error.
+	SendSMTPTest(ctx context.Context, c admin.SMTPConfig, to string) notify.SMTPTestResult
 }
 
 // WithEmailTemplates turns on the template editor. Without it the routes
