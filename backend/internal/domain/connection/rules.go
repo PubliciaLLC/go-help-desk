@@ -115,14 +115,35 @@ type Redirect struct {
 //     refused: it is the help desk, not an app on the person's computer.
 //   - Anything else, private-use schemes and plain http on other hosts
 //     included, is refused.
+//
+// For a new redirect, a registration or an authorization request, it also
+// refuses a host the browser reads as a number that is not an address ("1.2.3.4.5",
+// "example.0x", "08.1.1.1") and a label that starts with "-", so that a
+// registration is never one the matcher cannot read.
 func ParseRedirect(raw, ownHost string) (Redirect, error) {
+	return parseRedirect(raw, ownHost, maxRedirectBytes, true)
+}
+
+// ParseStoredRedirect is ParseRedirect without the hostname refusals. It reads a
+// redirect stored before they existed, and an allow-list entry, so that an
+// upgrade never makes a stored list or a stored redirect unreadable. A stored
+// host that ParseRedirect now refuses still fails in the matcher, which refuses
+// it as a ban and fails closed on it.
+func ParseStoredRedirect(raw, ownHost string) (Redirect, error) {
+	return parseRedirect(raw, ownHost, maxRedirectBytes, false)
+}
+
+// parseRedirect is the shared rule. The matcher reads a presented address with
+// the registration limit; a canonical ban value can be longer, so it is read
+// with a larger limit by the caller.
+func parseRedirect(raw, ownHost string, maxLen int, strictHosts bool) (Redirect, error) {
 	bad := func(why string) (Redirect, error) {
 		return Redirect{}, fmt.Errorf("%w: %s", ErrInvalidRedirect, why)
 	}
 	if raw == "" {
 		return bad("empty")
 	}
-	if len(raw) > maxRedirectBytes {
+	if len(raw) > maxLen {
 		return bad("too long")
 	}
 	for i := 0; i < len(raw); i++ {
@@ -153,6 +174,14 @@ func ParseRedirect(raw, ownHost string) (Redirect, error) {
 	case "https":
 		if !validHost(host) {
 			return bad("host")
+		}
+		if strictHosts {
+			if !labelsOK(host) {
+				return bad("host")
+			}
+			if _, err := canonHost(host); err != nil {
+				return bad("host") // a host the browser reads as a number that is not one
+			}
 		}
 		if own := hostnameOf(ownHost); own != "" && host == own {
 			return bad("the help desk's own host")
@@ -209,6 +238,16 @@ func hostnameOf(h string) string {
 	return strings.ToLower(strings.Trim(h, "[]"))
 }
 
+// labelsOK: no label of a DNS name starts with "-".
+func labelsOK(h string) bool {
+	for _, label := range strings.Split(h, ".") {
+		if strings.HasPrefix(label, "-") {
+			return false
+		}
+	}
+	return true
+}
+
 // validHost accepts a DNS name or IPv4 address in ASCII, and an IPv6 literal.
 func validHost(h string) bool {
 	if h == "" || len(h) > 253 {
@@ -217,8 +256,7 @@ func validHost(h string) bool {
 	if strings.Contains(h, ":") {
 		return net.ParseIP(h) != nil
 	}
-	if strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") || strings.Contains(h, "..") ||
-		strings.HasPrefix(h, "-") {
+	if strings.HasPrefix(h, ".") || strings.HasSuffix(h, ".") || strings.HasPrefix(h, "-") || strings.Contains(h, "..") {
 		return false
 	}
 	for i := 0; i < len(h); i++ {

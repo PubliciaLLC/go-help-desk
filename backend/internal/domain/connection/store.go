@@ -413,7 +413,7 @@ func scopeText(scopes []string) string { return strings.Join(scopes, ",") }
 // redirectOf is a stored redirect URI as the lists and the audit entries show
 // it. A URI that no longer parses gives the zero Redirect.
 func redirectOf(raw string) Redirect {
-	r, err := ParseRedirect(raw, "")
+	r, err := ParseStoredRedirect(raw, "")
 	if err != nil {
 		return Redirect{}
 	}
