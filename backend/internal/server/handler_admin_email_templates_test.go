@@ -609,7 +609,7 @@ func TestEmailTemplates_TestSendReturnsTheSMTPError(t *testing.T) {
 	b := readAll(t, res)
 	require.Equal(t, http.StatusBadGateway, res.StatusCode, string(b))
 	require.Equal(t, "send_failed", errCode(t, b))
-	require.Contains(t, string(b), "dialing SMTP server")
+	require.Contains(t, string(b), "could not connect to the SMTP server")
 }
 
 // A saved header or footer that no longer renders is the stored text's fault,
