@@ -606,7 +606,9 @@ func (r *smtpReadStore) SaveSMTP(context.Context, admin.SMTPSettings, *admin.SMT
 	return errors.New("not used")
 }
 
-func (r *smtpReadStore) ClearSMTP(context.Context, admin.StateAudit) error { return errors.New("not used") }
+func (r *smtpReadStore) ClearSMTP(context.Context, admin.StateAudit) error {
+	return errors.New("not used")
+}
 
 func (r *smtpReadStore) SetSMTPEnabled(context.Context, bool, admin.StateAudit) error {
 	return errors.New("not used")
