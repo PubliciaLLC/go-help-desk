@@ -75,17 +75,12 @@ type choiceSetting struct {
 	wrongType string
 }
 
-// choiceSettings is every choice-list setting, for both the PATCH that
-// refuses a value outside the list and the dump that reports a stored one
-// (#383).
-//
-// The dump reports the value in force, not the stored bytes. A client that
-// sends the dump back (the settings page did until #394) sends every setting on
-// each save, so a stored value the PATCH refuses (only a direct database edit can
-// put one there) used to come back on every save and fail it, on every tab, until
-// someone changed that one dropdown. Each fallback must be what the setting's
-// reader returns for an unrecognised value;
-// TestSettings_DumpReportsEveryChoiceSettingInForce holds them to it.
+// choiceSettings is every choice-list setting, for the PATCH that refuses other
+// values and the dump that reports a stored one (#383). The dump reports the value
+// in force, not the stored bytes: clients send the dump back, and a damaged value
+// would fail every save. Each fallback must be what the setting's reader returns
+// for an unrecognised value
+// (TestSettings_DumpReportsEveryChoiceSettingInForce).
 var choiceSettings = map[string]choiceSetting{
 	// Anything else reads as off, so Closed stays terminal. Null and wrong types are refused by name (#349).
 	admin.KeyClosedReopenPolicy: {ticket.ValidClosedReopenPolicy, ticket.ReopenPolicyOff,
@@ -175,25 +170,12 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	// The dump is an allow-list (DE-9): a stored row is shown only when the
-	// settings table has it and says to. A row with no entry is omitted rather
-	// than echoed, whatever it holds.
-	//
-	// A secret is replaced by a "<key>_set" boolean rather than simply
-	// dropped. Dropping it alone leaves the administration UI unable to tell
-	// a configured key from an absent one — the key is missing from the dump
-	// either way — so the page can only say "we cannot show you whether this
-	// is set", which is useless to the person deciding whether to paste a new
-	// one. The dedicated OIDC and SAML endpoints already report a `configured`
-	// flag for exactly this reason; the settings dump had no equivalent.
-	//
-	// The flag says whether a non-empty value is stored and nothing else. It
-	// cannot be used to confirm a guess at the value, which is what echoing
-	// the secret itself would allow.
-	//
-	// A machine credential is not shown the session-only rows (the SSO
-	// configuration), flags included: the dump is the same page's read, and
-	// that page is a session's.
+	// The dump is an allow-list (DE-9): a row is shown only if the settings table has it
+	// and says to (TestSettingsDump_IsAnAllowList). A secret becomes "<key>_set", so
+	// the UI can tell a stored key from an absent one without revealing or confirming
+	// it (TestSettings_ReportWhetherASecretIsSetWithoutReturningIt). A machine
+	// credential is not shown the session-only rows (SSO configuration), flags
+	// included.
 	a := authmw.GetActor(r)
 	machine := a != nil && a.Machine
 	hidden := func(k string) bool {
@@ -561,16 +543,11 @@ var (
 )
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	// No setting is writable by a machine credential (C-04). Until 1.3.0 only
-	// the keys that decide who may authenticate were refused, and a key could
-	// still change the name the sign-in page shows, the ticket numbering, who
-	// may reopen and what mail staff are forced to receive: none of that is
-	// ordinary configuration. Asked before the body is read, so a key learns
-	// nothing about which keys exist. The route says the same
-	// (DenyMachineCredentials), and this stays: it is the handler's own refusal,
-	// so the rule holds for a route that is ever opened by mistake and the test
-	// that sends a machine every key holds whichever layer answers. Do not
-	// delete it as a duplicate of the route middleware.
+	// No setting is writable by a machine credential (C-04,
+	// TestSettingsPatch_MachineRefusedEveryKey). Asked before the body is read, so a
+	// key learns nothing about which keys exist. Do not delete this as a duplicate of
+	// the route's DenyMachineCredentials: it holds if a route is opened by mistake
+	// (TestSettingsHandler_RefusesAMachineWithoutTheRouter).
 	if isMachine(r) {
 		Error(w, http.StatusForbidden, "session_required",
 			"an API key or OAuth client cannot change instance settings; this requires a signed-in session")
@@ -583,23 +560,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The settings dump emits a synthetic "<key>_set" boolean for every
-	// write-only secret, so the UI can tell a stored key from an absent one
-	// without the key itself ever being returned. It is a fact about the
-	// table, not a row in it.
-	//
-	// Nothing stopped a client sending it straight back. A page that reads the
-	// dump, edits one field and PATCHes the whole object wrote real settings
-	// rows called oidc_client_secret_set, saml_key_pem_set and
-	// attachment_reputation_virustotal_key_set — rows nothing ever reads,
-	// sitting in the settings table looking like configuration. The frontend
-	// has been doing exactly that since the flags landed.
-	//
-	// So the "_set" suffix is reserved: no declared setting key ends in it,
-	// and none may, because the dump would then be unable to tell the flag
-	// from the setting. A key ending in "_set" is refused by name rather than
-	// dropped, for the same reason as everything else in this handler — a
-	// value accepted and then ignored is worse than a refusal.
+	// The dump's "<key>_set" flags are not rows, and a client that PATCHes the dump back
+	// must not create them. So the "_set" suffix is reserved: no setting key may end in
+	// it, or the dump could not tell flag from setting. Such a key is refused by name,
+	// not dropped (TestSettings_RefuseAWriteToASecretPresenceFlag).
 	for k := range body {
 		// The start of the password-reset clock is known (a migration seeds
 		// it) but not writable: restarting it would hand everyone a new grace
@@ -617,14 +581,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A key that is not a setting is refused, and with it the whole body (#421).
-	// It used to be stored: "mfa_enabld": true answered 204, wrote a row nothing
-	// reads and left the real setting as it was, so the operator believed a
-	// control had changed. The body is refused whole rather than the known
-	// keys written, because half a settings change is a state nobody asked
-	// for, and this runs before any validation below can write anything.
-	//
-	// Sorted, so the key named is always the same one for the same body.
+	// A key that is not a setting is refused, and the whole body with it (#421,
+	// TestUpdateSettings_UnknownKeyRefusesTheWholeBody): a typo such as
+	// "mfa_enabld" used to answer 204 and change nothing. Runs before any
+	// validation that can write. Sorted, so the same body names the same key.
 	var unknown []string
 	for k := range body {
 		if !admin.IsKnownKey(k) {
@@ -661,18 +621,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Signup, guest submission and copy recipients all end in an email: the
-	// verification link, the guest's ticket link, the copy notice. With email off
-	// they look like they work and deliver nothing, so turning any ON is refused
-	// (#456; the CC switches in 1.3.0). Copy uploads are for the people those
-	// copy notices reach, so that switch is refused with them.
-	//
-	// Compared against the stored value, not just the incoming one: the
-	// settings page PATCHes the whole object, so an install that already has
-	// either on with email off would otherwise get a 400 on every unrelated
-	// save. Those installs are warned (security-warnings), not switched off.
-	// Only a body that turns one of these on pays for the read (#872). Turning
-	// one off, or naming any other key, never reads: a failed read cannot block it.
+	// These switches end in an email, so turning one ON with email off is refused
+	// (#456). Compared against the stored value: the settings page PATCHes the whole
+	// object, so an install with one already on must still be able to save; it is
+	// warned, not switched off (TestUpdateSettings_EmailOff_AlreadyOnIsNotRefused).
+	// Only a body that turns one on reads the email state (#872), so a failed read
+	// cannot block turning one off or any other save.
 	if turnsOnAny(body, emailKeys) {
 		on, err := s.emailOn(r.Context())
 		if err != nil {
@@ -795,14 +749,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Enabling a provider requires its key, and the whole write is refused
-	// when one is missing.
-	//
-	// Same rule as every other setting in this handler — a value accepted and
-	// then ignored is worse than a refusal — and here the ignored value is a
-	// provider an operator believes is answering. "Enabled with no key" was a
-	// reachable state under the setting this replaced, and it looked exactly
-	// like a provider that had nothing to say.
+	// Enabling a provider requires its key, and the whole write is refused without one:
+	// "enabled with no key" looks like a provider with nothing to say
+	// (TestSettings_RefusesEnablingAProviderWithNoKey).
 	if err := validateReputationConfig(r.Context(), s.adminSvc, body); err != nil {
 		Error(w, http.StatusBadRequest, "invalid_reputation_config", err.Error())
 		return
@@ -850,14 +799,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		delete(body, admin.KeySAMLSignRequests)
 	}
 
-	// #300's guard, and the reason it lives here too rather than only on the
-	// two dedicated PUT endpoints: this generic PATCH can set oidc_enabled or
-	// blank a SAML field exactly as they would, since the settings table only
-	// keeps MACHINE credentials from touching these — a signed-in human
-	// session reaches them the same way it reaches the dedicated endpoints,
-	// and unlike those, this one had no guard at all. See ssoSettingsWarning's
-	// own comment for why the reachability read here is the simpler
-	// field-completeness kind rather than a real construction attempt.
+	// #300's stranding guard belongs here as well as on the dedicated PUT endpoints: a
+	// signed-in person can set oidc_enabled or blank a SAML field through this PATCH
+	// (TestUpdateSettings_RefusesWhenItWouldOrphanTheInstance). See
+	// ssoSettingsWarning.
 	warning, err := s.ssoSettingsWarning(r.Context(), body)
 	if err != nil {
 		var refusal ssoRefusal
@@ -989,16 +934,11 @@ func (e autoAssignRefusal) Error() string { return string(e) }
 
 func refusef(format string, a ...any) error { return autoAssignRefusal(fmt.Sprintf(format, a...)) }
 
-// validateAutoAssign checks the two routing fallbacks in a settings body.
-//
-// The group must exist and not be archived (an archived group is never routed
-// to, so the catch-all would dangle). Each user must exist and be able to hold
-// work, which is staff or admin; a reporting user is refused because the assignment would
-// refuse them at routing time and the round-robin would skip them forever. A
-// disabled account is accepted: it is skipped while disabled and takes its
-// turn again when re-enabled, which is what an administrator suspending
-// someone for a week expects. Empty string, empty list and null clear a
-// setting; clearing is how an administrator turns the fallback off.
+// validateAutoAssign checks the two routing fallbacks. The group must exist and not
+// be archived (TestAutoAssignGroup_SavingAnArchivedGroupIsRefused). Each user must
+// exist and be staff or admin, since routing would refuse anyone else; empty or null
+// clears (TestAutoAssignUsers_SaveIsChecked). A disabled user is accepted on
+// purpose: skipped while disabled, back in turn when re-enabled.
 func (s *Server) validateAutoAssign(ctx context.Context, body map[string]json.RawMessage) error {
 	if raw, ok := body[admin.KeyAutoAssignGroupID]; ok && !isJSONNull(raw) {
 		var v string
@@ -1072,45 +1012,21 @@ func isJSONNull(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
-// ssoSettingsWarning runs #300's stranding guard against a generic
-// PATCH /admin/settings body, when it touches any key that decides SAML's or
-// OIDC's reachability. Merges the body's candidate values over what is
-// currently stored — a key the caller left out keeps its stored value, same
-// as the dedicated endpoints' own "omitted preserves" contract — then asks who
-// each protocol would trust: a touched SAML configuration is built
+// ssoSettingsWarning runs #300's stranding guard on a PATCH that touches a key
+// deciding SAML or OIDC reachability. Body values are merged over the stored ones
+// (an omitted key is kept); a touched SAML configuration is built
 // (samlProviderOf), a touched and enabled OIDC one has loaded by then. A metadata
-// URL the body sets that does not load refuses the whole body
-// (metadataURLLoadRefusal). The reload itself is after the write
-// (reloadSSOAfterSettings).
+// URL that does not load refuses the whole body (metadataURLLoadRefusal). The
+// reload is after the write (reloadSSOAfterSettings).
 //
-// saml_enabled is deliberately NOT one of the keys this watches. #304's
-// first draft treated it as SAML's counterpart to oidc_enabled; it turned
-// out to already be a real, unrelated setting (user.MaySignInWithoutSAML
-// reads it to decide whether non-admins keep password and OIDC sign-in once
-// SAML is configured), and reverting that draft took SAML reachability back to
-// depending on the three config fields alone — see samlFieldsLookConfigured
-// and buildSAMLMiddleware's own comments.
+// saml_enabled is deliberately NOT watched: SAML reachability depends on the
+// configuration fields alone (samlFieldsLookConfigured, buildSAMLMiddleware).
 //
-// Every merge step below refuses on a JSON type mismatch, INCLUDING the
-// literal null, rather than discarding the error and keeping the old value
-// — found by review on #304, in two rounds: a malformed value
-// (oidc_enabled sent as the JSON STRING "false" rather than the boolean
-// false, say) would previously leave THIS guard reasoning about the OLD
-// value, concluding truthfully-but-uselessly that nothing about
-// reachability changed; the JSON literal null is the same failure mode by a
-// different mechanism — encoding/json's Unmarshal treats null into a
-// non-pointer destination as a silent no-op, no error at all, so the
-// type-mismatch check alone still let {"oidc_enabled": null} straight
-// through against a sole OIDC-only administrator. Either way the save
-// below persists the malformed value regardless, and the real reader
-// every other code path uses (GetBool/GetString, under OIDCEnabled/
-// OIDCSettings/SAMLSettings) fails the identical unmarshal and silently
-// returns the zero value, flipping the persisted setting to disabled/blank
-// from that write onward. validateReputationConfig's own comment two
-// hundred lines up already refuses the type-mismatch shape for the
-// reputation toggles ("a setting accepted and then ignored is worse than a
-// refusal"); unmarshalSetting below is that same rule, extended to also
-// catch null, for every SSO key this function reads.
+// Every merge step must refuse a JSON type mismatch, the literal null INCLUDED
+// (Unmarshal ignores null silently). Do not discard the error and keep the old
+// value: the bad value is still stored, its reader returns the zero value, and SSO
+// switches off (TestUpdateSettings_RefusesMalformedOIDCEnabledType,
+// TestUpdateSettings_RefusesNullOIDCEnabled, TestUpdateSettings_RefusesNullSAMLField).
 func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.RawMessage) (string, error) {
 	touchesOIDC := false
 	for _, k := range []string{admin.KeyOIDCEnabled, admin.KeyOIDCIssuerURL, admin.KeyOIDCClientID, admin.KeyOIDCClientSecret} {
@@ -1272,23 +1188,12 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	return warning, nil
 }
 
-// refusePasskeySelfLockout is the #300 guard's shape for passkey_required_roles
-// (#616c): a save that newly lists the saving administrator's own role is
-// refused unless they hold a passkey. The aim is that an administrator does not
-// require a passkey of their own role before they have shown they can hold one:
-// one who cannot create a passkey on their device or browser would be stuck at
-// the registration step at their next sign-in. 400 bad_request, as
-// ErrWouldOrphanInstance is.
-//
-// Only a newly listed own role matters: when the stored list already names the
-// saver's role, or the new list does not, the save changes nothing about their
-// own exposure, so any other edit (a removal included) is never refused. It
-// applies whether or not mfa_enabled is on, since turning that on later would
-// activate the policy under the saver. A machine credential cannot reach this
-// (the key is auth-critical), so the actor is a signed-in person. A save racing
-// the deletion of the saver's last key is accepted, as #300's race is, and so
-// is a key bound to an old relying-party ID (BASE_URL moved): it counts as held
-// but cannot sign in.
+// refusePasskeySelfLockout refuses a save that newly lists the saver's own role in
+// passkey_required_roles unless they hold a passkey (#616c): they could be stuck at
+// registration at next sign-in. Other edits are never refused
+// (TestPatchSettings_PasskeyRequiredRoles_RefusesSelfLockout). It applies with
+// mfa_enabled off too. Accepted: a race with deleting the last key, and a key bound
+// to an old relying-party ID, which counts but cannot sign in.
 func (s *Server) refusePasskeySelfLockout(ctx context.Context, a *authmw.Actor, roles []string) error {
 	role := string(a.Role)
 	if !slices.Contains(roles, role) || slices.Contains(s.adminSvc.PasskeyRequiredRoles(ctx), role) {
@@ -1430,14 +1335,8 @@ type securityWarnings struct {
 	// project ships as an example. Names only — never the values.
 	InsecureSecrets []string `json:"insecure_secrets"`
 
-	// AttachmentScanning is what the scanner is actually doing, as opposed to
-	// what the configuration says it should.
-	//
-	// Here because an operator should not have to read logs, or wait for an
-	// upload to fail, to learn that scanning is degraded. The old behaviour
-	// wrote one slog.Warn per skipped file and nothing else, so an instance
-	// whose scanner had been dead for a month looked exactly like a healthy
-	// one from the admin UI.
+	// AttachmentScanning is what the scanner is actually doing, not what is configured,
+	// so a dead scanner is visible without reading logs.
 	AttachmentScanning scanStatus `json:"attachment_scanning"`
 
 	// AttachmentStorage says whether uploads can be stored (#458). Probed on
@@ -1509,17 +1408,11 @@ type securityWarnings struct {
 	// can confirm who they are through SAML until then.
 	SAMLSignedUnconfirmed bool `json:"saml_signed_unconfirmed"`
 
-	// OriginRefused names up to five origins the origin guard refused in the
-	// last 24 hours, most refused first (B4): an administrator who can still
-	// sign in from the right address sees that others cannot, which is what a
-	// BASE_URL that does not match the address people use looks like. Always an
-	// array. Each entry is what a caller SENT, not something verified: Kind says
-	// whether it is an Origin header ("origin") or the browser's own
-	// Sec-Fetch-Site value ("fetch_site"), so the page can word it that way, and
-	// the page must show Received as plain text. It is a sample, not a count of
-	// every client: the guard remembers a bounded number of distinct origins, so
-	// a noisy client (or a stranger sending many different ones) can crowd the
-	// genuine one out of the list.
+	// OriginRefused names up to five origins the origin guard refused in the last 24
+	// hours, most refused first (B4); always an array. Each entry is what a caller SENT,
+	// not verified: Kind is "origin" or "fetch_site", and the page must show Received as
+	// plain text (TestSecurityWarnings_OriginRefused). It is a bounded sample, not a
+	// count of every client: a noisy client or a stranger can crowd a genuine one out.
 	OriginRefused []originRefusedWarning `json:"origin_refused"`
 
 	// WebhookShortSecret names the webhooks whose stored secret is under 16
@@ -2022,34 +1915,13 @@ func hasSecretValue(raw []byte) bool {
 	return strings.TrimSpace(v) != ""
 }
 
-// validateReputationConfig refuses two settings writes: one that would leave a
-// commercial reputation provider enabled with no API key, and one whose toggle
-// is not a boolean at all.
-//
-// It reads the STORED value for anything the write does not mention, because a
-// PATCH is a patch: enabling VirusTotal in one request when its key was pasted
-// in a previous one has to be allowed, and pasting the key and the toggle in
-// the same request has to be allowed too. Validating the body alone would
-// refuse the first, and validating the stored settings alone would refuse the
-// second.
-//
-// EVERY provider's toggle is type-checked, including CIRCL's, and that is the
-// part it is easy to skip. CIRCL has no key clause — hashlookup authenticates
-// nobody, and a rule demanding one would leave the one keyless provider
-// permanently unusable — but skipping the whole provider to reach that
-// conclusion skipped the type check with it. The reader is GetBool, which
-// answers false for anything that is not a JSON boolean, so a CIRCL toggle of
-// "yes" was stored, answered 204, and read back as off: the operator is told
-// their provider is on and the provider is never asked. A setting accepted and
-// then ignored is the failure this handler refuses everywhere else.
-//
-// It looks only at providers the write mentions: a write that includes neither a
-// provider's toggle nor its key is not refused because of that provider's stored
-// state. See #394.
-//
-// The error message names the PROVIDER and never the key. There are three keys
-// now, and an error string is the easiest place for a write-only secret to
-// escape into a log.
+// validateReputationConfig refuses a write that leaves a commercial provider enabled
+// with no API key, or a toggle that is not a boolean. It merges the write over the
+// stored values, so key and toggle may arrive separately or together. Do NOT skip
+// CIRCL: it needs no key, but its toggle is still type-checked, or "yes" is stored
+// and reads as off (TestSettings_RefusesANonBooleanProviderToggle,
+// TestSettings_CIRCLNeedsNoKey). Only providers the write mentions are checked
+// (#394). The error names the PROVIDER, never the key.
 func validateReputationConfig(ctx context.Context, adminSvc *admin.Service, body map[string]json.RawMessage) error {
 	for _, p := range reputation.ProviderNames() {
 		enabledKey, apiKeyKey, ok := admin.ReputationSettingKeys(p)
