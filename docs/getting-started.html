@@ -76,6 +76,7 @@
       <li><a href="#pin-version">Pinning a Version</a></li>
       <li><a href="#configuration">Configuration</a></li>
       <li><a href="#secrets-at-rest">Secrets at Rest</a></li>
+      <li><a href="#change-session-secret">Changing SESSION_SECRET</a></li>
       <li><a href="#first-run">First-Run Setup</a></li>
       <li><a href="#locked-out">Locked Out?</a></li>
       <li><a href="#backup">Backup and Restore</a></li>
@@ -276,7 +277,7 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
   <tbody>
     <tr><td><code>DATABASE_URL</code></td><td>required</td><td>PostgreSQL connection string, for example <code>postgres://user:pass@host:5432/db?sslmode=disable</code>. Migrations run against this database at every start, before the server accepts traffic.</td></tr>
     <tr><td><code>BASE_URL</code></td><td>required</td><td>Public URL of the instance, for example <code>https://helpdesk.example.com</code>. <strong>It must be exactly the address people type in the browser: scheme, host and port, character for character.</strong> Every browser write whose origin is not <code>BASE_URL</code>'s origin is refused, sign-in and first-run setup included, with <code>403 origin_not_allowed</code>, and the message names both addresses. Behind a TLS proxy it is the <code>https</code> address, whatever the proxy speaks to the app. A proxy must pass the browser's <code>Origin</code> header through unchanged. An <code>https</code> value also sends <code>Strict-Transport-Security</code> for a year, so a browser that has seen it cannot go back to plain <code>http</code> on that host. Write it without a trailing slash; some uses (the OIDC redirect, SAML and passkeys) take it as written. Used in email and guest links, in the SAML and passkey settings, and as the default OIDC redirect (<code>{BASE_URL}/api/v1/auth/oidc/callback</code>). Passkeys work only when the host is a domain name such as <code>helpdesk.example.com</code>, or <code>localhost</code>. With an IP address or a single-word host such as <code>http://helpdesk:8080</code>, the server still starts but passkeys are turned off, and administrators see a banner saying so.</td></tr>
-    <tr><td><code>SESSION_SECRET</code></td><td>required</td><td>At least 32 characters, or the server refuses to start. Signs and encrypts session cookies, and is the key the stored secrets are sealed under. <strong>Back it up apart from the database.</strong> Once any secret is stored, a server started with a different value refuses to start; change it only with <code>rotate-secrets</code> (see <a href="#secrets-at-rest">Secrets at rest</a>). Generate one with <code>openssl rand -base64 32</code>.</td></tr>
+    <tr><td><code>SESSION_SECRET</code></td><td>required</td><td>At least 32 characters, or the server refuses to start. Signs and encrypts session cookies, and is the key the stored secrets are sealed under. <strong>Back it up apart from the database.</strong> Once any secret is stored, a server started with a different value waits in maintenance mode; change it only with <code>rotate-secrets</code> (see <a href="#change-session-secret">Changing <code>SESSION_SECRET</code></a>). Generate one with <code>openssl rand -base64 32</code>.</td></tr>
   </tbody>
 </table>
 
@@ -284,17 +285,60 @@ ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plu
 <p><span class="badge-new">New in 1.3.0</span> The server seals the secrets it must hold in clear under a key derived from <code>SESSION_SECRET</code>: webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and authenticator-app (TOTP) secrets. The first 1.3.0 start seals the values already stored. A database backup then holds only ciphertext, and a restore needs the same <code>SESSION_SECRET</code>.</p>
 <ul>
   <li><strong>Back up <code>SESSION_SECRET</code> apart from the database.</strong> Keep it where you keep your other secrets, not in the same backup as the database.</li>
-  <li><strong>A different <code>SESSION_SECRET</code> stops the server from starting</strong> once any secret is stored. The error names the two key ids, and nothing is written. A fresh install, or one with no secret stored, is not affected: the server re-keys its check and logs a warning.</li>
-  <li><strong>To change it on purpose,</strong> stop every replica, then run <code>server rotate-secrets --confirm</code> with <code>SESSION_SECRET</code> set to the new value and <code>SESSION_SECRET_PREVIOUS</code> to the old one. Start the replicas with the new value and remove <code>SESSION_SECRET_PREVIOUS</code>. The command refuses while a server is connected to the database. Without <code>--confirm</code> it only reports what it would change.</li>
+  <li><strong>A different <code>SESSION_SECRET</code> puts the server in maintenance mode</strong> once any secret is stored. It does not exit: it answers only a maintenance page (<code>503</code>, and <code>/health</code> answers <code>503 {"status":"maintenance"}</code>, so do not use <code>/health</code> as a liveness probe), logs the two key ids and the command to run, and waits. Nothing is written. A fresh install, or one with no secret stored, is not affected: the server re-keys its check and logs a warning.</li>
+  <li><strong>To change it on purpose,</strong> follow <a href="#change-session-secret">Changing <code>SESSION_SECRET</code></a> below. You need the old value, so save it first.</li>
   <li><strong>If the old value is lost,</strong> run <code>server adopt-secrets-key</code> (also with <code>--confirm</code> to make the change). It lists what it would discard, then discards only what cannot be read. A webhook whose secret is lost is disabled and needs a new secret, SAML, OIDC and the reputation keys are cleared or switched off and must be entered again, and people with an authenticator app must enrol again.</li>
-  <li><strong>To change it to sign everyone out</strong> (after an incident, say), use the per-account controls or <code>rotate-secrets</code>, which keeps the stored secrets readable. Changing the value alone no longer works for that once a secret is stored: the server refuses to start.</li>
+  <li><strong>To sign everyone out</strong> (after an incident, say), use the per-account controls or <code>rotate-secrets</code>, which keeps the stored secrets readable. Changing the value alone no longer works for that once a secret is stored: the server waits in maintenance mode until you rotate.</li>
   <li><code>server unseal-secrets --confirm</code> writes every secret back as plaintext. It exists for rolling back to 1.2.0; see <a href="upgrading-1.3.0.html#rollback">Rolling back to 1.2.0</a>.</li>
 </ul>
-<p>Run these commands in a one-off container, with the app stopped, from the <code>docker</code> directory. The image's entrypoint is already the server, so write the command name alone, without <code>/app/server</code>; <code>--no-deps</code> leaves the database as it is and starts nothing else. For example:</p>
-<pre><code>docker compose stop app
-docker compose run --rm --no-deps -e SESSION_SECRET=&lt;new&gt; -e SESSION_SECRET_PREVIOUS=&lt;old&gt; app rotate-secrets --confirm
-docker compose up -d</code></pre>
-<p>Put the new value in <code>docker/.env</code> before the last command. The commands change nothing without <code>--confirm</code>, so run each one first without it to read the report. The JWT signing key (next section) is not one of the sealed secrets.</p>
+
+<h3 id="change-session-secret">Changing <code>SESSION_SECRET</code></h3>
+<p><span class="badge-new">New in 1.3.0</span> Once any secret is stored, a new value needs <code>server rotate-secrets</code>, which re-seals the stored secrets under the new key. The old value is the only key to them, so <strong>keep it until the rotation is confirmed</strong>. Everyone signs in again afterwards.</p>
+
+<p><strong>Do this outside working hours, and ask people to save their work first.</strong> The help desk is in maintenance from the restart until the command finishes, open browser tabs switch to a maintenance screen, and anything typed but not saved is lost.</p>
+
+<h4>1. Save the old value first</h4>
+<p>Do this before you change it anywhere. Write it to a file only you can read, from the <strong>running process</strong>, not from the file you are about to edit. With Docker Compose, from the old app container while it still runs:</p>
+<pre><code>docker compose -f docker/docker-compose.yml exec -T app printenv SESSION_SECRET &gt; ~/ghd-old-secret.txt
+chmod 600 ~/ghd-old-secret.txt</code></pre>
+<p>With a bare binary, as root or as the service user (no one else can read a process's environment). Find the process id from the service unit (<code>systemctl show -p MainPID --value go-help-desk</code>, with your unit's name) or, if there is no unit, with <code>pgrep -o -f /server</code>:</p>
+<pre><code>umask 077
+pid=$(systemctl show -p MainPID --value go-help-desk)
+tr '\0' '\n' &lt; /proc/$pid/environ | sed -n 's/^SESSION_SECRET=//p' &gt; ~/ghd-old-secret.txt</code></pre>
+<p>Do not copy the value by eye from <code>docker/.env</code> or an env file. The text there can differ from the value the process holds: a quoted value keeps its quotes, and Compose and the shell treat <code>$</code> differently in different places. Check that <code>~/ghd-old-secret.txt</code> is not empty and is at least 32 bytes.</p>
+
+<h4>2. Make the new value and restart with it</h4>
+<p>Generate a new random value of at least 32 characters (for example <code>openssl rand -base64 32</code>), put it in <code>docker/.env</code> as <code>SESSION_SECRET</code>, and restart the app. It starts in maintenance mode and waits:</p>
+<pre><code>docker compose -f docker/docker-compose.yml up -d</code></pre>
+
+<h4>3. Re-seal the stored secrets</h4>
+<p>Run <code>rotate-secrets</code> once as a dry run, which changes nothing, then with <code>--confirm</code>. The command needs the <strong>old</strong> value, from exactly one source: the hidden prompt (the default at a terminal), <code>--previous-secret-file PATH</code> (or <code>-</code> for standard input), or <code>SESSION_SECRET_PREVIOUS</code> in the environment of that one command. Never put it in <code>.env</code> or in a service's environment, and do not keep it in <code>docker/.env</code>: <code>docker compose run -e SESSION_SECRET_PREVIOUS</code> reads that file too. <code>--previous-secret VALUE</code> also works but warns, because a value on the command line shows in other users' process lists and in shell history.</p>
+<p>With Docker Compose, from a terminal (the command asks for the old value at a hidden prompt):</p>
+<pre><code>docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets
+docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets --confirm</code></pre>
+<p>From a script, with no terminal, feed the old value in on standard input. (<code>--previous-secret-file PATH</code> names a path <em>inside</em> the container, so it needs a bind mount the container's user can read.)</p>
+<pre><code>docker compose -f docker/docker-compose.yml run --rm --no-deps -T app rotate-secrets --previous-secret-file - --confirm &lt; ~/ghd-old-secret.txt</code></pre>
+<p><code>-e SESSION_SECRET_PREVIOUS</code> also works, but it puts the value in <code>docker inspect</code> for that container and in its environment while it runs. Prefer the prompt or the file.</p>
+<p>With a bare binary, whose service environment already holds the new value, read the three settings the command needs from the env file, in a subshell so they stay out of your own shell (write <code>SESSION_SECRET</code> there without quotes, because systemd strips quotes and this does not):</p>
+<pre><code>(
+  export SESSION_SECRET="$(sed -n 's/^SESSION_SECRET=//p' /etc/go-help-desk.env)"
+  export DATABASE_URL="$(sed -n 's/^DATABASE_URL=//p' /etc/go-help-desk.env)"
+  export BASE_URL="$(sed -n 's/^BASE_URL=//p' /etc/go-help-desk.env)"
+  /usr/local/bin/server rotate-secrets              # dry run: asks for the old value at a hidden prompt
+  /usr/local/bin/server rotate-secrets --confirm
+)</code></pre>
+<p>A server that is running normally is refused by the command; a server waiting in maintenance mode does not count. Without <code>--confirm</code> it only reports what it would change.</p>
+
+<h4>4. Check that it worked</h4>
+<ul>
+  <li>The command prints <code>SESSION_SECRET key id: &lt;id&gt;</code>. The waiting server logged the same id as <code>key_id</code>: compare them <strong>before</strong> you run with <code>--confirm</code>.</li>
+  <li>After <code>--confirm</code> the waiting app leaves maintenance mode by itself within a few seconds, with no restart. <code>/health</code> answers normally again, and people sign in again.</li>
+  <li>Then delete the saved copy: <code>rm -f ~/ghd-old-secret.txt</code>. It is the key to the stored secrets, so do not leave it in a shared or backed-up place.</li>
+</ul>
+
+<h4>If the old value is lost</h4>
+<p>Run <code>server adopt-secrets-key</code>, which only lists what it would discard, then again with <code>--confirm</code>. It discards only what cannot be read (see the list under <a href="#secrets-at-rest">Secrets at rest</a>). <strong>Never run it from a node whose <code>SESSION_SECRET</code> is out of date:</strong> it discards every value that does not open under that node's <code>SESSION_SECRET</code>, which after a rotation is the new key's data. If you changed the value by mistake, set it back and restart instead.</p>
+<p>Run these commands in a one-off container from the <code>docker</code> directory. The image's entrypoint is already the server, so write the command name alone, without <code>/app/server</code>; <code>--no-deps</code> leaves the database as it is and starts nothing else. The JWT signing key (next section) is not one of the sealed secrets.</p>
 
 <h3 id="config-jwt">JWT signing key (optional)</h3>
 <table class="param-table">
@@ -466,7 +510,7 @@ docker compose up -d</code></pre>
 
 <h3>Restoring</h3>
 <ol>
-  <li><strong>Use the same <code>SESSION_SECRET</code>.</strong> Once the dump holds any stored secret, a server started with a different value refuses to start and names the two key ids. If the old value is lost, see <code>adopt-secrets-key</code> under <a href="#secrets-at-rest">Secrets at rest</a>.</li>
+  <li><strong>Use the same <code>SESSION_SECRET</code>.</strong> Once the dump holds any stored secret, a server started with a different value waits in maintenance mode and logs the two key ids. If the old value is lost, see <code>adopt-secrets-key</code> under <a href="#secrets-at-rest">Secrets at rest</a>.</li>
   <li><strong>Use the same version of the app, or a newer one.</strong> A newer one migrates the restored database forward when it starts. An older 1.3 build refuses to start with <code>database is at schema N, newer than the M this build knows: refusing to start on a schema from a newer release</code>. A 1.2.0 image refuses as well, with <code>no migration found for version N</code>. To go back to 1.2.0, roll the database back by hand first (see <a href="upgrading-1.3.0.html#rollback">Rolling back to 1.2.0</a>).</li>
   <li><strong>Restore into an empty database.</strong> Put <code>docker/.env</code> and <code>docker/data/attachments/</code> back, then start only the database and load the dump:
     <pre><code>docker compose up -d db
