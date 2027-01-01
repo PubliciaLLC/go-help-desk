@@ -32,7 +32,7 @@ import (
 func directTOTP(t *testing.T, h *harness) string {
 	t.Helper()
 	ctx := context.Background()
-	secret := setTOTP(t, ctx, h.userStore, h.staffID)
+	secret := setTOTP(t, ctx, h.dbtx, h.staffID)
 	return secret
 }
 

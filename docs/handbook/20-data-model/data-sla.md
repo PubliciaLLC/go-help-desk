@@ -145,10 +145,9 @@ A superseded row is history and is never read as the ticket's SLA.
 - **Migrations**: `000001` creates the table with `ticket_id` as primary key. `000027` adds the elapsed columns. `000028` repairs them. `000043` moves the key to `id`, adds `started_at`, `paused_seconds_at_start` and `superseded_at`, and creates the current-record index. `000067` adds the at-risk stamps. (src: backend/internal/database/migrations/000067_sla_alerts.up.sql:11)
 - **Writers**:
   - `slastore.Store.CreateRecord` (`CreateSLARecord`) writes the first record when a ticket gets a policy. `sla.Service.AttachPolicy` calls it. It inserts six columns: `ticket_id`, `policy_id`, `first_response_at`, `resolved_at`, `response_breached_at` and `resolution_breached_at`. `started_at` stays NULL (the clock starts at creation), `paused_seconds_at_start` takes its default 0, and the elapsed columns and at-risk stamps stay NULL. (src: backend/queries/sla.sql:61)
-  - `slastore.Store.SetFirstResponse`, `SetResolved` and `SetResolvedAndFirstResponse` write the facts and their breach stamps in one statement each, addressed by record id. (src: backend/queries/sla.sql:81) (src: backend/queries/sla.sql:135) (src: backend/queries/sla.sql:151)
+  - `slastore.Store.SetFirstResponse` and `SetResolvedAndFirstResponse` write the facts and their breach stamps in one statement each, addressed by record id. (src: backend/queries/sla.sql:81) (src: backend/queries/sla.sql:151)
   - `ticketstore.Store.SupersedeSLARecord` (`SupersedeSLARecord`) and `StartSLARecord` (`InsertSLARecord`) write a re-match. `InsertSLARecord` takes its own id, `started_at` (NULL reads as creation) and `paused_seconds_at_start`. A staff re-match also carries the old record's facts (`first_response_at`, `resolved_at`), its breach stamps, its frozen elapsed numbers and its at-risk stamps onto the new row; a restart passes no facts. The re-match logic is `ticket.Service.rematchSLA`. (src: backend/internal/database/ticketstore/sla_rematch.go#Store.StartSLARecord) (src: backend/internal/domain/ticket/service.go#Service.rematchSLA)
   - `ticketstore.Store.StampSLACrossings` (`StampSLACrossings`) is the breach sweep's one write. It sets only the stamp columns it was asked for and reports which it newly set. (src: backend/internal/database/ticketstore/sla_rematch.go#Store.StampSLACrossings)
-  - `slastore.Store.StampBreaches` (`StampSLABreaches`) is deprecated. The query file says no production code calls it. (src: backend/queries/sla.sql:255)
 - **Readers**: `GetRecord` (`GetSLARecord`), `ListRecordsByTicketIDs` (the status embedded in ticket reads), `ListRecordsForTicket` (history: newest clock first, with the current record first on a tie), `ListBreachCandidates` (the sweep's prefilter), and the two reads of a re-match in `ticketstore`: `GetCurrentSLARecordForUpdate` (the current record, locked until the transaction ends) and `GetLatestSupersededSLARecord` (the record the ticket most recently stopped having). (src: backend/queries/sla.sql:197) (src: backend/queries/sla.sql:353) (src: backend/queries/sla.sql:357)
 - **Used by**: [[sla-tracking]], [[data-tickets]] (the status embedded in ticket reads), [[data-notifications]] (the breach and at-risk events the sweep raises).
 
@@ -173,9 +172,9 @@ Record states and the moves between them. A superseded record keeps every fact a
 - A fact is written with `COALESCE`, so the first writer wins. A response breach stamp is written only
   while `first_response_at` is NULL, and never cleared. `SetSLAFirstResponse` writes the fact and, in the
   same statement, stamps the response breach when the fact's own elapsed reading is at or over the
-  target, so the fact write can set the breach stamp. `SetSLAResolved` does the same for the resolution
-  pair, and `SetSLAResolvedAndFirstResponse` writes both pairs in one statement. `StampSLACrossings`
-  stamps the breach and at-risk columns the sweep asks for. (src: backend/queries/sla.sql:81) (src: backend/queries/sla.sql:135) (src: backend/queries/sla.sql:151) (src: backend/queries/sla.sql:277)
+  target, so the fact write can set the breach stamp. `SetSLAResolvedAndFirstResponse` writes
+  the resolution and response pairs, with their breach stamps, in one statement. `StampSLACrossings`
+  stamps the breach and at-risk columns the sweep asks for. (src: backend/queries/sla.sql:81) (src: backend/queries/sla.sql:151) (src: backend/queries/sla.sql:277)
 - The breach sweep runs once a minute while `sla_enabled` is on. It reads the current record, decides the
   crossings from the record's own clock, and writes them in one transaction. A crossing is announced only
   when `sla_alerts_enabled` is on and the crossing is no more than 15 minutes old. (src: backend/cmd/server/main.go#slaSweepInterval) (src: backend/cmd/server/main.go#runSLASweepTick) (src: backend/internal/domain/sla/sweep.go#Service.sweepTicket) (src: backend/internal/domain/sla/crossing.go#AlertFreshness)

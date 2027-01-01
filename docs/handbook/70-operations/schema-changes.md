@@ -275,7 +275,7 @@ No test checks that every number has both an up and a down file, or that the num
 
 What to produce, and the behaviour that proves it.
 
-- Embed `migrations/*.sql` in the binary and expose it as an `fs.FS` rooted at the directory. Proof: the embedded set holds 94 pairs from 000001 to 000096 with no 000048 and no 000086 (rules 1 and 2).
+- Embed `migrations/*.sql` in the binary and expose it as an `fs.FS` rooted at the directory. Proof: the embedded set holds 95 pairs from 000001 to 000097 with no 000048 and no 000086 (rules 1 and 2).
 - `MigrateURL`, `Migration` with `String`, `Migrate` and `MigrateReport` over golang-migrate v4 with the pgx v5 driver and the `iofs` source. Proof: the migrate-report tests (rules 5, 8, 13).
 - The refusal of a database newer than the build before anything is applied, with the exact message of rule 10. Proof: `TestMigrate_OlderSourceRefusesNewerSchema`.
 - The start order of rule 12: key first, migrations, pool, sealing. Proof: a short `SESSION_SECRET` leaves the schema unchanged.

@@ -1,6 +1,10 @@
-package capability
+package captest
 
-import "strings"
+import (
+	"strings"
+
+	. "github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+)
 
 // RouteCaps is, for every route the router serves, the capabilities a request to
 // it exercises: what the parity matrix reads to say who may call it and what the
@@ -441,7 +445,7 @@ func reachOfDoor(key string) (Reach, bool) {
 	if !ok {
 		return Reach{}, false
 	}
-	rules, ok := table[door]
+	rules, ok := Rows()[door]
 	if !ok {
 		return Reach{}, false
 	}

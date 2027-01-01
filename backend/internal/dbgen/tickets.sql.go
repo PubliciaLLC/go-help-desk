@@ -286,16 +286,15 @@ WHERE
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
   -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
-  -- Internal notes are never read, and neither is a copy recipient's reply
-  -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
-  -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
-  -- this clause.
+  -- A copy recipient's reply (by_cc) is the requester's side whatever the
+  -- author's role. Internal notes are never read. Staff and administrators
+  -- only: the gate is Filter.AllowedFor, not this clause.
   AND (NOT $24::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
-    AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
+    AND NOT COALESCE((SELECT NOT r.by_cc AND u.role IN ('admin', 'staff')
                       FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                      WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
+                      WHERE r.ticket_id = t.id AND NOT r.internal
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.
@@ -622,15 +621,6 @@ func (q *Queries) CreateTicketLink(ctx context.Context, arg CreateTicketLinkPara
 		arg.LinkType,
 		arg.FollowUp,
 	)
-	return err
-}
-
-const deleteAttachment = `-- name: DeleteAttachment :exec
-DELETE FROM attachments WHERE id = $1
-`
-
-func (q *Queries) DeleteAttachment(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, deleteAttachment, id)
 	return err
 }
 
@@ -2249,16 +2239,15 @@ WHERE
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
   -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
-  -- Internal notes are never read, and neither is a copy recipient's reply
-  -- (by_cc): a copy does not answer for the help desk, nor does it leave it to
-  -- answer. Staff and administrators only: the gate is Filter.AllowedFor, not
-  -- this clause.
+  -- A copy recipient's reply (by_cc) is the requester's side whatever the
+  -- author's role. Internal notes are never read. Staff and administrators
+  -- only: the gate is Filter.AllowedFor, not this clause.
   AND (NOT $24::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
-    AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
+    AND NOT COALESCE((SELECT NOT r.by_cc AND u.role IN ('admin', 'staff')
                       FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
-                      WHERE r.ticket_id = t.id AND NOT r.internal AND NOT r.by_cc
+                      WHERE r.ticket_id = t.id AND NOT r.internal
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.

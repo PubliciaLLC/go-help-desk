@@ -37,9 +37,9 @@ func TestTOTPFingerprint_ColumnMatchesGo(t *testing.T) {
 			id := uuid.New()
 			now := time.Now()
 			require.NoError(t, store.Create(ctx, user.User{
-				ID: id, Email: id.String() + "@test.local", DisplayName: "f", Role: user.RoleUser, CreatedAt: now, UpdatedAt: now,
+				ID: id, Email: id.String() + "@test.local", DisplayName: "f", Role: user.RoleUser,
+				MFASecret: secret, MFAEnabled: true, CreatedAt: now, UpdatedAt: now,
 			}))
-			require.NoError(t, store.SetMFA(ctx, id, secret, true))
 			var got string
 			require.NoError(t, db.SQL.QueryRow(`SELECT mfa_fp FROM users WHERE id = $1`, id).Scan(&got))
 			require.Equal(t, auth.TOTPFingerprint(secret), got)

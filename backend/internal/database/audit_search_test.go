@@ -190,7 +190,7 @@ func TestAuditStore_Search_QWildcardsAreLiteral(t *testing.T) {
 func TestAuditStore_Search_QMatchesActorNameAndEmail(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
 	aus := auditstore.New(q)
@@ -209,7 +209,7 @@ func TestAuditStore_Search_QMatchesActorNameAndEmail(t *testing.T) {
 	}
 	// A system entry has no actor and matches no name.
 	require.NoError(t, aus.Create(ctx, audit.Entry{ID: uuid.New(), EntityType: "ticket", EntityID: uuid.New(), Action: "created"}))
-	require.NoError(t, us.SoftDelete(ctx, gone))
+	testutil.SoftDeleteUser(t, tx, gone)
 
 	actors := func(f audit.Filter) []uuid.UUID {
 		pg, err := aus.Search(ctx, f, 50, 0)

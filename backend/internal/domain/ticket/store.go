@@ -221,7 +221,6 @@ type Store interface {
 	QuarantinedTicketIDs(ctx context.Context, ticketIDs []uuid.UUID) ([]uuid.UUID, error)
 	// CountGuestAttachments counts only the files a guest uploaded (#445).
 	CountGuestAttachments(ctx context.Context, ticketID uuid.UUID) (int, error)
-	DeleteAttachment(ctx context.Context, id uuid.UUID) error
 	// AnyAttachmentExists reports whether the instance holds any attachment.
 	AnyAttachmentExists(ctx context.Context) (bool, error)
 

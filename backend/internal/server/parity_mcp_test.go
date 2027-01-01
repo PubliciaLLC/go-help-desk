@@ -21,6 +21,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/mcp"
 )
@@ -404,7 +405,7 @@ type mcpCell struct {
 func mcpCells(profile string) []mcpCell {
 	var out []mcpCell
 	switch profile {
-	case capability.BaseProfile, "mcp_off":
+	case captest.BaseProfile, "mcp_off":
 		for _, c := range parityCallers() {
 			for _, k := range mcpKeys() {
 				out = append(out, mcpCell{c, k})
@@ -442,7 +443,7 @@ func mcpCells(profile string) []mcpCell {
 	}
 	// Where copy recipients are on, the copies are sent every tool that names a ticket
 	// (mcpCopyCallers).
-	if capability.GateOpen(profile, "ticket_cc_enabled", capability.CC) {
+	if captest.GateOpen(profile, "ticket_cc_enabled", capability.CC) {
 		for _, id := range mcpCopyCallers {
 			for _, k := range mcpKeys() {
 				if mcpNamesTicket(k) {
@@ -487,10 +488,10 @@ func parityMCPRows(e *parityEnv) (rows []parityRow, faults mcpFaults) {
 		}
 	}
 	for _, c := range parityCallers() {
-		record(c, mcpToolsListKey, capability.BaseProfile, m.list(c), nil)
+		record(c, mcpToolsListKey, captest.BaseProfile, m.list(c), nil)
 	}
-	run(capability.BaseProfile)
-	for _, p := range capability.Profiles {
+	run(captest.BaseProfile)
+	for _, p := range captest.Profiles {
 		e.withProfile(p.Name, func() {
 			if p.Name == "mcp_off" {
 				for _, c := range parityCallers() {
@@ -678,7 +679,7 @@ func mcpToolScope(k mcpKey) auth.Scope { return capability.ToolScopes[k.Tool] }
 // its REST twin (a variant's own cap where the twin has one), which is the tool's
 // own where the variant is only the route called a particular way.
 func mcpDoor(k mcpKey) capability.Cap {
-	if c, ok := capability.Door(k.Twin); ok {
+	if c, ok := captest.Door(k.Twin); ok {
 		return c
 	}
 	return capability.ToolCaps[k.Tool]
@@ -792,7 +793,7 @@ func mcpGuard(c parityCaller, key, profile string, r mcpReply) []string {
 	case capability.Yes, capability.Own, capability.InScope:
 		open = true
 	case capability.Gated, capability.SessionOnly:
-		open = rule.Gate == "" || capability.GateOpen(profile, rule.Gate, persona)
+		open = rule.Gate == "" || captest.GateOpen(profile, rule.Gate, persona)
 		if rule.Cell == capability.SessionOnly && c.Machine {
 			open = false
 		}
@@ -825,7 +826,7 @@ func mcpGuard(c parityCaller, key, profile string, r mcpReply) []string {
 // "refused" when one permits a 4xx where the cell admits (or names another class).
 func mcpExceptionAnswers(k mcpKey, persona capability.Persona, machine bool, profile string) map[string]bool {
 	out := map[string]bool{}
-	for _, e := range capability.Exceptions {
+	for _, e := range captest.Exceptions {
 		if e.Route != k.Twin || (e.Machine && !machine) || !e.Holds(profile, persona) {
 			continue
 		}
@@ -900,7 +901,7 @@ func TestParityMatrix_MCPToolsListPerCaller(t *testing.T) {
 			}
 		}
 	}
-	check(capability.BaseProfile)
+	check(captest.BaseProfile)
 	// A connection token is served where connections are on: a requester's read
 	// token six tools, with write nine, staff and administrators eleven, and a
 	// demoted owner's none (401).
@@ -1267,7 +1268,7 @@ func TestMCPKeys_AreTheTwinsVariants(t *testing.T) {
 		tool, _, _ := strings.Cut(k.Key, "#")
 		require.Equal(t, tool, k.Tool, k.Key)
 		tools[k.Tool] = true
-		_, real := capability.RouteCaps[k.Twin]
+		_, real := captest.RouteCaps[k.Twin]
 		require.True(t, real, "%s: the twin %q is not a RouteCaps key", k.Key, k.Twin)
 		require.NotNil(t, k.Args, k.Key)
 	}
@@ -1293,8 +1294,8 @@ func TestParityMatrix_MCPGoldenIsComplete(t *testing.T) {
 	for _, k := range mcpKeys() {
 		keys[k.Key] = true
 	}
-	profiles := map[string]bool{capability.BaseProfile: true}
-	for _, p := range capability.Profiles {
+	profiles := map[string]bool{captest.BaseProfile: true}
+	for _, p := range captest.Profiles {
 		profiles[p.Name] = true
 	}
 	count := map[string]int{}
@@ -1305,9 +1306,9 @@ func TestParityMatrix_MCPGoldenIsComplete(t *testing.T) {
 		count[r.Profile]++
 	}
 	full := len(callers) * len(keys)
-	require.Equal(t, full, count[capability.BaseProfile], "base is every caller x every key")
+	require.Equal(t, full, count[captest.BaseProfile], "base is every caller x every key")
 	require.Equal(t, full, count["mcp_off"], "mcp_off is every caller x every key")
-	for _, p := range capability.Profiles {
+	for _, p := range captest.Profiles {
 		require.Positive(t, count[p.Name], "profile %s has no MCP row", p.Name)
 	}
 	// A connection token is served only where connections are on, so that is where
@@ -1451,13 +1452,13 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 		rule, ok := capability.Lookup(capability.MCPUse, p)
 		require.True(t, ok)
 		require.Equal(t, "mcp_enabled", rule.Gate, p.String())
-		require.False(t, capability.GateOpen("mcp_off", rule.Gate, p), p.String())
-		for _, prof := range capability.Profiles {
+		require.False(t, captest.GateOpen("mcp_off", rule.Gate, p), p.String())
+		for _, prof := range captest.Profiles {
 			if prof.Name != "mcp_off" {
-				require.True(t, capability.GateOpen(prof.Name, rule.Gate, p), "%s in %s", p, prof.Name)
+				require.True(t, captest.GateOpen(prof.Name, rule.Gate, p), "%s in %s", p, prof.Name)
 			}
 		}
-		require.True(t, capability.GateOpen(capability.BaseProfile, rule.Gate, p), p.String())
+		require.True(t, captest.GateOpen(captest.BaseProfile, rule.Gate, p), p.String())
 	}
 	e, cleanup := newParityEnv(t)
 	defer cleanup()
@@ -1476,11 +1477,11 @@ func TestParityMatrix_MCPUseIsTheSwitchTheServerReads(t *testing.T) {
 // A copy reaches a tool through resolveTicket's CopyViewer, and only these rows
 // see that. The base profile already sends every caller every key, so it is skipped.
 func TestParityMCPCells_CopiesAreSentEveryTicketToolWhereCopiesAreOn(t *testing.T) {
-	for _, p := range capability.Profiles {
-		if p.Name == capability.BaseProfile || p.Name == "mcp_off" {
+	for _, p := range captest.Profiles {
+		if p.Name == captest.BaseProfile || p.Name == "mcp_off" {
 			continue
 		}
-		if !capability.GateOpen(p.Name, "ticket_cc_enabled", capability.CC) {
+		if !captest.GateOpen(p.Name, "ticket_cc_enabled", capability.CC) {
 			continue
 		}
 		sent := map[string]bool{}

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -55,7 +56,7 @@ func parityRequesterClass(c parityCaller) bool {
 
 // parityIsRead is whether a key reads (GET), variants included.
 func parityIsRead(key string) bool {
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	return strings.HasPrefix(route, "GET ")
 }
 
@@ -88,7 +89,7 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 		}
 		var out []string
 		for _, key := range parityRouteKeys() {
-			if _, skipped := harnessSkips[key]; !skipped && capability.ObjectChecked(key) {
+			if _, skipped := harnessSkips[key]; !skipped && captest.ObjectChecked(key) {
 				out = append(out, key)
 			}
 		}
@@ -103,7 +104,7 @@ func parityProfileSelection(c parityCaller, profile string) []string {
 		// the copy switch changes those cells: every object-checked key is sent to it, and
 		// the keys the CC column's own cells and Exceptions say something about.
 		for _, key := range parityRouteKeys() {
-			if _, skipped := harnessSkips[key]; !skipped && capability.ObjectChecked(key) {
+			if _, skipped := harnessSkips[key]; !skipped && captest.ObjectChecked(key) {
 				set[key] = true
 			}
 		}
@@ -140,11 +141,11 @@ func parityRestPlan() []parityPlanned {
 	for _, c := range parityCallers() {
 		for _, key := range parityRouteKeys() {
 			if _, skipped := harnessSkips[key]; !skipped {
-				plan = append(plan, parityPlanned{c, key, capability.BaseProfile})
+				plan = append(plan, parityPlanned{c, key, captest.BaseProfile})
 			}
 		}
 	}
-	for _, p := range capability.Profiles {
+	for _, p := range captest.Profiles {
 		if p.Name == "mcp_off" {
 			continue
 		}
@@ -164,7 +165,7 @@ func parityRestPlan() []parityPlanned {
 
 // paritySSOProfile is the profile of the six sign-in routes the base cannot send: an
 // identity provider is wired for them (TestParityMatrix_RESTSSO). It is no
-// capability.Profile (no setting the table gates on is flipped) but a state of the
+// captest.Profile (no setting the table gates on is flipped) but a state of the
 // server, and its rows are sent last, on an environment of their own, because the
 // provider is loaded into the server's memory and no savepoint takes that back.
 const paritySSOProfile = "sso_on"
@@ -184,7 +185,7 @@ func paritySSOKeys() []string {
 // narrows: the list and everything under a ticket, and the counts and reports
 // that are computed over the tickets a caller may see.
 func parityTicketReading(key string) bool {
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	_, path, _ := strings.Cut(route, " ")
 	for _, p := range []string{"/api/v1/tickets", "/api/v1/dashboard", "/api/v1/statuses", "/api/v1/reports/kpi"} {
 		if path == p || strings.HasPrefix(path, p+"/") {
@@ -199,8 +200,8 @@ func parityTicketReading(key string) bool {
 // (the answer may be the same and still be the one value that shows the cell does not
 // admit what a neighbouring value would).
 func parityProfileSaysSomething(profile, gate string, p capability.Persona) bool {
-	return capability.GateOpen(profile, gate, p) != capability.GateOpen(capability.BaseProfile, gate, p) ||
-		capability.ProfileTouches(profile, gate)
+	return captest.GateOpen(profile, gate, p) != captest.GateOpen(captest.BaseProfile, gate, p) ||
+		captest.ProfileTouches(profile, gate)
 }
 
 // parityProfileKeys is the keys a profile has something to say about for a
@@ -222,7 +223,7 @@ func parityProfileSaysSomething(profile, gate string, p capability.Persona) bool
 func parityProfileKeys(profile string, p capability.Persona) []string {
 	var out []string
 	for _, key := range parityRouteKeys() {
-		route, variant := capability.SplitKey(key)
+		route, variant := captest.SplitKey(key)
 		rules, ok := parityCells(key, route, variant, p)
 		if !ok {
 			continue
@@ -233,13 +234,13 @@ func parityProfileKeys(profile string, p capability.Persona) []string {
 				hit = true
 			}
 		}
-		for _, c := range capability.BodyCaps(key) {
+		for _, c := range captest.BodyCaps(key) {
 			if r, ok := capability.Lookup(c, p); ok && r.Gate != "" && parityProfileSaysSomething(profile, r.Gate, p) {
 				hit = true
 			}
 		}
-		for _, e := range capability.Exceptions {
-			if e.Route == key && e.Holds(profile, p) && !e.Holds(capability.BaseProfile, p) {
+		for _, e := range captest.Exceptions {
+			if e.Route == key && e.Holds(profile, p) && !e.Holds(captest.BaseProfile, p) {
 				hit = true
 			}
 		}
@@ -269,7 +270,7 @@ func parityPlanPart(ssoRows bool) []parityPlanned {
 // somebody compelled to enrol can finish), and the routes that read no session at
 // all (public, which includes logout, and guest). It returns what is wrong, "" for nothing.
 func parityHalfAnswer(key, class string) string {
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	switch parityRouteClass[route] {
 	case "public", "guest":
 		return ""
@@ -738,7 +739,7 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 	base := map[string]int{}
 	profiles := map[string]map[string]int{}
 	for _, p := range parityRestPlan() {
-		if p.Profile == capability.BaseProfile {
+		if p.Profile == captest.BaseProfile {
 			base[p.Caller.ID]++
 			continue
 		}
@@ -753,7 +754,7 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 		require.Equal(t, keys, base[c.ID], "%s sends every key in the base", c.ID)
 	}
 	require.NotContains(t, profiles, "mcp_off", "no REST key reads the MCP switch")
-	for _, p := range capability.Profiles {
+	for _, p := range captest.Profiles {
 		if p.Name == "mcp_off" {
 			continue
 		}
@@ -769,7 +770,7 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 	}
 	// Every profile that enforces scope (scope_on, cc_scope_on): every key that reads
 	// tickets, for the staff callers, and staff@out the keys under a ticket.
-	for _, p := range capability.Profiles {
+	for _, p := range captest.Profiles {
 		if !parityScopeEnforced(p.Name) {
 			continue
 		}
@@ -785,7 +786,7 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 			}
 		}
 		for _, k := range parityRouteKeys() {
-			if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
+			if _, skipped := harnessSkips[k]; !skipped && captest.ObjectChecked(k) {
 				require.Contains(t, parityProfileSelection(parityCallerOrPanic("staff@out"), p.Name), k, "staff@out sends %s in %s", k, p.Name)
 			}
 		}
@@ -795,13 +796,13 @@ func TestParityMatrix_RESTPlanShape(t *testing.T) {
 	// R.21, S1: req@other, a requester sent another requester's ticket, sends every key under a
 	// ticket in every profile and no other key (the profile does not change who reported it).
 	other := parityCallerOrPanic("req@other")
-	for _, p := range capability.Profiles {
+	for _, p := range captest.Profiles {
 		if p.Name == "mcp_off" {
 			continue
 		}
 		var want []string
 		for _, k := range parityRouteKeys() {
-			if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
+			if _, skipped := harnessSkips[k]; !skipped && captest.ObjectChecked(k) {
 				want = append(want, k)
 			}
 		}
@@ -945,14 +946,14 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 	}
 	var rest, guest []string
 	for _, key := range parityRouteKeys() {
-		route, _ := capability.SplitKey(key)
+		route, _ := captest.SplitKey(key)
 		if strings.Contains(route, "/api/v1/guest/") {
 			guest = append(guest, key)
 		} else {
 			rest = append(rest, key)
 		}
 	}
-	try(capability.BaseProfile, rest)
+	try(captest.BaseProfile, rest)
 	try("guests_on", guest)
 	return found, unreached
 }
@@ -960,7 +961,7 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 // TestParityBodies_StrictJSON holds every route that takes a JSON body to the
 // rules of decodeJSON (C-12, H5.3): the body it is sent plus one member it does
 // not declare is 400 unknown_field, and the same body with another Content-Type
-// is 415. The three routes whose body is optional (decodeOptionalJSON) accept
+// is 415. The five routes whose body is optional (decodeOptionalJSON) accept
 // none. It is sent by the first caller that reaches the route's own code.
 func TestParityBodies_StrictJSON(t *testing.T) {
 	e, cleanup := newParityEnv(t)
@@ -1014,9 +1015,11 @@ func TestParityBodies_StrictJSON(t *testing.T) {
 // parityOptionalBody is the routes whose body is optional (decodeOptionalJSON,
 // respond.go).
 var parityOptionalBody = map[string]bool{
-	"PATCH /api/v1/tickets/{id}":        true,
-	"POST /api/v1/tickets/{id}/resolve": true,
-	"POST /api/v1/guest/resend":         true,
+	"PATCH /api/v1/tickets/{id}":              true,
+	"POST /api/v1/tickets/{id}/resolve":       true,
+	"POST /api/v1/guest/resend":               true,
+	"POST /api/v1/me/sessions/revoke":         true,
+	"POST /api/v1/me/sessions/end-unverified": true,
 }
 
 // TestParityMatrix_RESTKnownRowsStillHappen holds each known row to rows of the golden
@@ -1200,7 +1203,7 @@ func TestParityBodies_EveryDeclaredAnswerIsGiven(t *testing.T) {
 		given[r.Route+"\t"+r.Class] = true
 	}
 	for _, key := range paritySortedKeys(parityDeclaredAnswers) {
-		_, isKey := capability.RouteCaps[key]
+		_, isKey := captest.RouteCaps[key]
 		require.True(t, isKey, "%s is declared and is no RouteCaps key", key)
 		for _, d := range parityDeclaredAnswers[key] {
 			require.NotEmpty(t, d.Why, "%s %s: say why", key, d.Class)

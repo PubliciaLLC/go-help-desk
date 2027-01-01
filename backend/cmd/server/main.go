@@ -433,7 +433,11 @@ func run(ctx context.Context) error {
 	}
 
 	// ── Notifications ─────────────────────────────────────────────────────────
-	emailDisp, err := notify.NewEmailDispatcher(cfg)
+	// Outgoing mail reads its configuration on every send (#872): the
+	// environment when it sets SMTP, else the settings saved on the screen, and
+	// the Send email switch. Nothing is cached here.
+	mailConfig := adminSvc.EffectiveEmailSource(smtpEnv(cfg))
+	emailDisp, err := notify.NewEmailDispatcher(cfg, mailConfig)
 	if err != nil {
 		return fmt.Errorf("initialising email dispatcher: %w", err)
 	}
@@ -571,26 +575,28 @@ func run(ctx context.Context) error {
 	connectionSvc := connection.NewService(connectionstore.New(q), connectionstore.NewRunner(sqlDB),
 		connection.Config{Issuer: issuer}, time.Now)
 
-	srv := server.New(
-		cfg,
-		sessionStore,
-		userSvc,
-		ticketSvc,
-		categorySvc,
-		passkeySvc,
-		passkeyStore,
-		groupSvc,
-		tagSvc,
-		adminSvc,
-		customFieldSvc,
-		slaPolicySvc,
-		pluginRegistry,
-		apiKeyLookup,
-		authStore,
-		authStore,
-		registrationSvc,
-		cannedResponseSvc,
-		report.NewService(tStore),
+	srv, err := server.New(
+		server.Deps{
+			Config:          cfg,
+			Sessions:        sessionStore,
+			Users:           userSvc,
+			Tickets:         ticketSvc,
+			Categories:      categorySvc,
+			Passkeys:        passkeySvc,
+			PasskeyStore:    passkeyStore,
+			Groups:          groupSvc,
+			Tags:            tagSvc,
+			Admin:           adminSvc,
+			CustomFields:    customFieldSvc,
+			SLAPolicies:     slaPolicySvc,
+			Plugins:         pluginRegistry,
+			APIKeyLookup:    apiKeyLookup,
+			OAuthClients:    authStore,
+			AuthStore:       authStore,
+			Registration:    registrationSvc,
+			CannedResponses: cannedResponseSvc,
+			Reports:         report.NewService(tStore),
+		},
 		// The verdict cache. The provider and the API key are not passed:
 		// both are settings an operator can change while this process runs,
 		// so they are read per request. The Budget that holds the counters is
@@ -609,6 +615,9 @@ func run(ctx context.Context) error {
 		server.WithSetupStore(setupstore.New(q, sqlDB)),
 		server.WithConnections(connectionSvc),
 	)
+	if err != nil {
+		return fmt.Errorf("building server: %w", err)
+	}
 
 	// What the start found about the stored secrets, for the security warnings.
 	srv.SetSecretsAtRest(atRep)
@@ -650,11 +659,11 @@ func run(ctx context.Context) error {
 		// A change's row is split here, first, into the requester's mail and
 		// one mail per staff member (#506); every other row goes on to be sent.
 		notify.NewChangeSplitter(
-			notify.NewEmailChannel(cfg.EmailEnabled, emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail),
+			emailChannel(mailConfig, emailDisp, userSvc, srv, srv.PrepareGuestLink, srv.PrepareCCMail),
 			outboxStore, func() { outboxWorker.Wake() },
 			userSvc, groupSvc, tStore, adminSvc.StaffEmailOverrides, slog.Default()),
 		webhookDisp,
-		notify.NewVerificationDispatcher(registrationSvc.SendVerification).WithPasswordReset(srv.SendPasswordReset),
+		verificationChannel(mailConfig, registrationSvc.SendVerification, srv.SendPasswordReset),
 		slaRetry{admin: adminSvc, ensure: ticketSvc.EnsureSLARecord},
 	)
 	if err := checkOutboxWiring(dispatcher.Channels(), outboxSenders); err != nil {

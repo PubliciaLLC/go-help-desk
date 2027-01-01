@@ -343,7 +343,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000096)
+#### Migrations in this release (000072 to 000097)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -378,9 +378,10 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000093 `saml_subject_unique`**: one SAML identity (NameID) now belongs to one live account. If two or more live accounts hold the same one, one keeps it (an enabled account before a disabled one, then an administrator, then the oldest) and the others are **cleared**, with a `saml_subject_cleared` audit entry each naming the account that kept it. A cleared person links again at their next SAML sign-in under the usual rules (their account is matched by address; an administrator, or an account that also signs in with OIDC, is not linked that way). The index on `users.saml_subject` is rebuilt as unique, which locks `users` briefly. The down restores the plain index; cleared identities do not come back.
 - **000094 `mfa_lock_count`**: adds `users.mfa_lock_count` (`int`, default 0), which makes repeated second-factor locks longer. A constant default, so no row is rewritten. The down drops it.
 - **000095 `sso_link_provider`**: records which identity provider each single sign-on link belongs to (`users.saml_provider`, `users.oidc_provider`). Existing links get the provider configured when it runs, so everyone keeps signing in. Both unique indexes are rebuilt per provider, which locks `users` briefly. The down drops the columns; where one subject is linked at two providers, the account changed last keeps it (see *Single sign-on: a link belongs to its identity provider*, below).
-- **000096 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
+- **000096 `smtp_stale_rows`**: deletes the `smtp_*` rows 1.2.0 could have stored (*Stored `smtp_*` rows from 1.2 are removed*, below). The `down` restores nothing.
+- **000097 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
 
-**The newest migration in 1.3.0 is 000096** (the startup log says `database migrated from 21 to 96`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000097** (the startup log says `database migrated from 21 to 97`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -602,11 +603,15 @@ There is no new setting. The rule depends on the port and on whether `SMTP_PASSW
 
 #### What breaks
 
-1. **A localhost relay that took a password without TLS now fails.** Before, the password went out in the clear to localhost when the relay did not offer STARTTLS (Go already refused to send a password in the clear to any other non-localhost relay). Now the send fails with `SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: refusing to send the password unencrypted`. Fix: turn on STARTTLS (or TLS on port 465) on the relay, or drop the password if the relay does not need one for this network. The same applies to `SMTP_USER` with no password: it fails with `SMTP server does not offer STARTTLS, and SMTP_USER is set: refusing to send credentials unencrypted`.
-2. **Unauthenticated mail to a public server without STARTTLS now fails.** Before, mail went out in the clear. Now: `SMTP server does not offer STARTTLS and is not on a private address: refusing to send mail unencrypted`. Fix: use a server that offers STARTTLS or port 465.
-3. **`SMTP_USER` set but the server offers no AUTH now fails the send.** Before, the server was used anonymously and the mail went out (or was rejected later). Now: `SMTP server does not offer AUTH but SMTP_USER is set`. Fix: point at a server that offers AUTH, or remove `SMTP_USER` and `SMTP_PASSWORD` if the relay accepts your mail without a login.
+1. **A localhost relay that took a password without TLS now fails.** Before, the password went out in the clear to localhost when the relay did not offer STARTTLS (Go already refused to send a password in the clear to any other non-localhost relay). Now the send fails with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`. Fix: turn on STARTTLS (or TLS on port 465) on the relay, or drop the password if the relay does not need one for this network. The same applies to `SMTP_USER` with no password: it fails with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`.
+2. **Unauthenticated mail to a public server without STARTTLS now fails.** Before, mail went out in the clear. Now: `SMTP server does not offer STARTTLS, and the connection is not encrypted, to an address that is not private: refusing to send`. Fix: use a server that offers STARTTLS or port 465.
+3. **`SMTP_USER` set but the server offers no AUTH now fails the send.** Before, the server was used anonymously and the mail went out (or was rejected later). Now: `SMTP server does not offer AUTH but a user name is set`. Fix: point at a server that offers AUTH, or remove `SMTP_USER` and `SMTP_PASSWORD` if the relay accepts your mail without a login.
 4. **Turning on signup or guest submission is refused while email is off.** `PATCH /admin/settings` answers `400 email_required` when `self_signup_enabled` or `guest_submission_enabled` goes from off to on and `SMTP_HOST` or `SMTP_FROM` is unset. The new copy-recipient switches, including uploads by copy recipients (`ticket_cc_attachments_enabled`), are refused the same way. Installs that already have either on are not switched off and are not refused when they save other settings; they get a warning in the admin panel instead.
 5. **A broken email template now fails the message at once.** Before, the message was dropped and nothing said so. Now the row is marked failed with no retries and the error appears in the admin email warning. (The shipped templates render; this only matters for a damaged build.)
+6. **The SMTP dial guard now also applies to environment-configured relays.** A relay on a link-local address (`169.254.0.0/16`, `fe80::/10`) or a cloud metadata address (for example `169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`) stops sending, and the failure says `the SMTP server address is not allowed`. No SMTP server lives on those addresses, so a working setup is not affected. Fix: point `SMTP_HOST` at the relay's real address.
+7. **Stored `smtp_*` rows from 1.2 are removed.** Release 1.2's settings write could store any key, so an upgraded database may hold `smtp_*` rows no release has read until now. Migration 000096 removes all seven (`smtp_host`, `smtp_port`, `smtp_user`, `smtp_from`, `smtp_security`, `smtp_password`, `smtp_enabled`). Set the outgoing-mail values in `docker/.env` or, from this release, on the screen.
+
+**`SMTP_HOST` may be bracketed.** `SMTP_HOST=[::1]` and `SMTP_HOST=::1` both dial. Before this release the bracketed form was the one that worked with an IPv6 address; both spellings work now.
 
 Port 465 now connects with TLS from the first byte. Before, it hung until the timeout, so no working setup changes.
 
@@ -918,7 +923,7 @@ choose RSA-OAEP.
 After the upgrade, SAML sign-in works as before, but it cannot be used for "Confirm it's you", and administrators see a notice, until these steps are done. Do them in this order. A new install signs its requests already: do steps 2, 4 and 5 when you set SAML up, and step 6 when you replace the certificate.
 
 1. Sign in as an administrator with a password. If every administrator uses only SAML, run `docker compose exec app /app/server unlock <email>` for one of them: it prints a one-time password, clears that account's second factors and ends its sessions.
-2. Under **Admin → System → Authentication**, check that the certificate is RSA (the generated one is) and give it to the identity provider: upload the file from **Download certificate**, or import `<BASE_URL>/api/v1/auth/saml/metadata`. Do **not** require signed requests there yet.
+2. Under **Admin → System → Authentication**, check that the certificate is RSA (the generated one is) and give it to the identity provider: upload the file from **Download certificate**. Importing `<BASE_URL>/api/v1/auth/saml/metadata` does not do this at this step: the metadata lists the certificate as a signing certificate only while **Sign sign-in requests** is on, so if you register it by import, import (or re-import) after step 3. Do **not** require signed requests there yet.
 3. Turn on **Sign sign-in requests** and save. It asks you to confirm it's you. Once on it stays on. Sign in through SAML in a private window to check, keeping your administrator session open. With several replicas, restart the others or wait an hour: each reloads hourly. A provider that cannot accept signed requests: run `docker compose exec app /app/server saml-signing-off`, then restart the app.
 4. Set the identity provider to **require** signed requests and to refuse unsigned ones. Signing alone does not protect you. Sign in in a private window again.
 
@@ -929,14 +934,14 @@ After the upgrade, SAML sign-in works as before, but it cannot be used for "Conf
    | Okta | Signed requests, with the signature certificate uploaded | vendor documentation |
    | Google Workspace, AD FS | not checked | |
 
-5. In the same settings, press **My provider requires signed requests**. With Keycloak, upgrade it to 26.8.3 or later first: earlier versions do not reliably ask the person again. Until then leave this unconfirmed, and use a password or OIDC to confirm it's you. SAML can now be used to confirm it's you, and the notice goes away. A change to the provider's entity ID or sign-on addresses, or to your `BASE_URL`, asks you to confirm again.
+5. In the same settings, press **My provider requires signed requests**. With Keycloak, upgrade it to 26.8.3 or later first (earlier versions do not reliably ask the person again), and turn on the client setting **Include AuthnStatement**, which sends the authentication time a confirmation needs. Until then leave this unconfirmed, and use a password or OIDC to confirm it's you. SAML can now be used to confirm it's you, and the notice goes away. A change to the provider's entity ID or sign-on addresses, or to your `BASE_URL`, asks you to confirm again.
 6. Before you replace the certificate later (**Regenerate** or an upload), give the provider the new one; until it has it, it refuses sign-ins.
 
 **Optional, for Keycloak: check the real sign-in time.** Keycloak's `AuthnInstant` is the time it wrote the answer, not the time the person signed in. To have the help desk check the sign-in time as well:
 
-1. In Keycloak, open the client's dedicated scope and add a mapper of type **User Session Note**: note `AUTH_TIME`, SAML attribute name and friendly name both `auth_time`, name format Basic.
+1. In Keycloak, open the client's dedicated scope and add a mapper of type **User Session Note**. Give it a **Name** (for example `auth_time`), set **User Session Note Attribute** to `AUTH_TIME`, set **SAML Attribute Name** and **Friendly Name** to `auth_time`, and set the name format to Basic.
 2. Under **Admin → System → Authentication**, enter `auth_time` as the **Sign-in time attribute** and save. It asks you to confirm it's you.
-3. In a private window, sign in through SAML and confirm it's you once. If it is refused, clear the field in the session you still have open. If nobody can confirm any more, run `server unlock <email>` as in step 1 above.
+3. In a private window, sign in through SAML as an administrator, then create an API key under **API Keys** → **Add new key**. It asks you to confirm it's you: choose **Sign in again with your identity provider**, and delete the key afterwards. If the confirmation is refused, clear the field in the session you still have open. If nobody can confirm any more, run `docker compose exec app /app/server unlock <email>` for an administrator: it prints a one-time password, clears that account's second factors and ends its sessions.
 
 From then on a confirmation through SAML needs that attribute: one value, in seconds since 1970. This does not replace the version requirement.
 
@@ -1227,7 +1232,7 @@ The dashboard gains four blocks. **Your queue** goes above the status cards. **N
 - **Needs attention** (staff and administrators) lists up to five open tickets, each once, under its first reason: **breached** and **at risk** (SLA tracking on), **unassigned** (the Available queue rule: administrators, and staff while Staff is ticked under Available) and **reopened** in the last seven days. Each row shows its reason and how long ago it was opened, or reopened. Breached and at-risk tickets are shown oldest first, and reopened ones most recently updated first.
 - **The 30-day trend** (staff and administrators) is a chart of the tickets created and the tickets resolved each day for the last 30 days, today included, in your time zone, with each series' 30-day total. A ticket counts as resolved on the day it was resolved, or the day it was closed if it was never resolved; a ticket that was reopened no longer counts on its old day.
 - **Every number and every row respects ticket scope.** Each count is the length of the ticket list it links to, and each row is a ticket that list would show you. With `ticket_scope_enforced` on, a staff member's numbers, rows and trend include only what their scope admits.
-- **Awaiting my reply** is a new filter, `awaiting_reply`. It lists the tickets that are not Resolved or Closed and whose newest public message is from the requester's side (no reply yet, a guest's message, or a requester's or follower's), so they wait for the help desk. Internal notes do not count. It is `awaiting_reply=true` on `GET /api/v1/tickets` and `awaiting_reply` on MCP `list_tickets`, for staff and administrators only: a requester who sends it is refused, with `403` "awaiting_reply is not available to requesters". The ticket list offers it on Assigned to Me and My Group's Tickets.
+- **Awaiting my reply** is a new filter, `awaiting_reply`. It lists the tickets that are not Resolved or Closed and whose newest public message is from the requester's side (no reply yet, a guest's message, a copy recipient's, or a requester's or follower's), so they wait for the help desk. Internal notes do not count. It is `awaiting_reply=true` on `GET /api/v1/tickets` and `awaiting_reply` on MCP `list_tickets`, for staff and administrators only: a requester who sends it is refused, with `403` "awaiting_reply is not available to requesters". The ticket list offers it on Assigned to Me and My Group's Tickets.
 - **The health card** (administrators only) sits at the top of the dashboard and lists up to four things that need attention, each with a link to where it is fixed: a newer release is available (release notes, in a new tab); SLA tracking is on but its alerts are off (Admin → System → Email → Notifications → SLA alerts); the passkey requirement is suspended because passkeys are unavailable (Admin → System → Authentication → Multi-factor authentication); and the attachment scanner is unreachable while scanning is on (Admin → System → File Attachments → Malware scanning). When there is nothing to report it is one line, "No problems to report."; if it cannot load, it says so, with **Retry**, and never says all is well. It has no Hide. It reads the banner's security-warnings query and the settings dump, so an administrator's dashboard makes one extra `GET /admin/settings`; it adds no endpoint, no setting and no migration.
 - **Migration: one index.** The migration builds one index on the tickets table, for the trend. It changes no data and no setting. It is built inside the migration, not concurrently, so on a very large install it holds writes to the tickets table for the seconds it takes to build.
 
@@ -2194,12 +2199,12 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
 
-- `migrating the database from 21 to 96; this can take minutes, do not stop the server`
+- `migrating the database from 21 to 97; this can take minutes, do not stop the server`
 
 and one after:
 
-- `database migrated from 21 to 96`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 96, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 97`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 97, no migrations needed`: an ordinary restart.
 
 Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -2254,7 +2259,9 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
 
-**Migration 000096 `sso_link_needs_provider`** drops its two checks and nothing else. Run its down file before 000095's.
+**Migration 000097 `sso_link_needs_provider`** drops its two checks and nothing else. Run its down file before 000095's.
+
+**Migration 000096 `smtp_stale_rows`** has a down that does nothing: the rows it deleted stay deleted.
 
 **Migration 000095 `sso_link_provider`** drops `users.saml_provider` and `users.oidc_provider`, and links are used again whichever provider they were made at. Where one identifier is linked at two providers, the account changed last keeps it. See *Single sign-on: a link belongs to its identity provider*.
 
@@ -2443,4 +2450,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 96`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 97`).

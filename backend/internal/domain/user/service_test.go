@@ -207,19 +207,6 @@ func (f *fakeUserStore) GetByOIDCSubject(_ context.Context, provider, subject st
 	return u, nil
 }
 
-func (f *fakeUserStore) Update(_ context.Context, u user.User) error {
-	f.updates++
-	f.byID[u.ID] = u
-	f.byEmail[u.Email] = u
-	if u.SAMLSubject != "" {
-		f.bySAML[u.SAMLSubject] = u
-	}
-	if u.OIDCSubject != "" {
-		f.byOIDC[u.OIDCSubject] = u
-	}
-	return nil
-}
-
 func (f *fakeUserStore) SoftDelete(_ context.Context, id uuid.UUID) error {
 	u, ok := f.byID[id]
 	if !ok {
@@ -246,17 +233,6 @@ func (f *fakeUserStore) GetByIDAdmin(_ context.Context, id uuid.UUID) (user.User
 		return user.User{}, errors.New("not found")
 	}
 	return u, nil
-}
-
-func (f *fakeUserStore) Restore(_ context.Context, id uuid.UUID) error {
-	u, ok := f.byID[id]
-	if !ok {
-		return errors.New("not found")
-	}
-	u.DeletedAt = nil
-	f.byID[id] = u
-	f.byEmail[u.Email] = u
-	return nil
 }
 
 func (f *fakeUserStore) Disable(_ context.Context, id uuid.UUID) error {
@@ -305,10 +281,6 @@ func (f *fakeUserStore) ListActiveAdmins(_ context.Context) ([]user.User, error)
 		}
 	}
 	return out, nil
-}
-
-func (f *fakeUserStore) Count(_ context.Context) (int64, error) {
-	return int64(len(f.byID)), nil
 }
 
 // EmailIsTaken covers deleted rows, because the real unique constraint does.
@@ -418,18 +390,6 @@ func proofOf(u user.User) user.PasswordProof {
 	return user.PasswordProof{VerifiedHash: u.PasswordHash, SessionEpoch: u.SessionEpoch}
 }
 
-func (f *fakeUserStore) SetMFA(_ context.Context, id uuid.UUID, secret string, enabled bool) error {
-	u, ok := f.byID[id]
-	if !ok {
-		return errFakeNotFound
-	}
-	u.MFASecret, u.MFAEnabled = secret, enabled
-	f.byID[id] = u
-	f.byEmail[u.Email] = u
-	delete(f.lastStep, id)
-	return nil
-}
-
 // AcceptTOTPStep has the query's conditions: the account is enabled and still
 // holds secret, and step is after the last one recorded. It clears the
 // attempt count as the query does.
@@ -477,20 +437,6 @@ func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret st
 func (f *fakeUserStore) SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error {
 	f.updates++
 	return f.UpdateProfile(ctx, id, email, displayName)
-}
-
-// EnableMFAIfStillEnrolled mirrors the statement: the flag only, and only
-// while a secret is still there. A fake that wrote the secret back would hide
-// the very thing this exists to stop.
-func (f *fakeUserStore) EnableMFAIfStillEnrolled(_ context.Context, id uuid.UUID) (bool, error) {
-	u, ok := f.byID[id]
-	if !ok || u.MFASecret == "" || u.DeletedAt != nil {
-		return false, nil
-	}
-	u.MFAEnabled = true
-	f.byID[id] = u
-	f.byEmail[u.Email] = u
-	return true, nil
 }
 
 // AdoptOIDCSubject applies the same conditions the statement does, from the
@@ -661,19 +607,6 @@ func (f *fakeUserStore) RemoveOwnPasskey(_ context.Context, userID, _ uuid.UUID,
 	}
 	f.passkeys[userID]--
 	return user.FactorChangeResult{}, nil
-}
-
-func (f *fakeUserStore) ClearMFA(_ context.Context, id uuid.UUID) error {
-	u, ok := f.byID[id]
-	if !ok {
-		return errors.New("not found")
-	}
-	u.MFAEnabled = false
-	u.MFASecret = ""
-	delete(f.lastStep, id)
-	f.byID[id] = u
-	f.byEmail[u.Email] = u
-	return nil
 }
 
 func (f *fakeUserStore) AdminSetPassword(_ context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, _ bool) error {
@@ -921,24 +854,11 @@ func (f *fakeUserStore) ClaimMFAAttempt(_ context.Context, id uuid.UUID, maxAtte
 	return f.mfaFailures[id], f.mfaLocks[id], nil
 }
 
-func (f *fakeUserStore) RecordMFAFailure(_ context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (int, *time.Time, error) {
-	f.mfaFailures[id]++
-	if f.mfaFailures[id] >= maxAttempts {
-		until := time.Now().Add(lockFor)
-		f.mfaLocks[id] = &until
-	}
-	return f.mfaFailures[id], f.mfaLocks[id], nil
-}
-
 func (f *fakeUserStore) ClearMFAFailures(_ context.Context, id uuid.UUID) error {
 	delete(f.mfaFailures, id)
 	delete(f.mfaLocks, id)
 	delete(f.mfaLockCount, id)
 	return nil
-}
-
-func (f *fakeUserStore) GetMFALock(_ context.Context, id uuid.UUID) (int, *time.Time, error) {
-	return f.mfaFailures[id], f.mfaLocks[id], nil
 }
 
 // TestValidatePassword checks the password length rule that every path that

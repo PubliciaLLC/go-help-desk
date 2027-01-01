@@ -235,8 +235,8 @@ func routeOnlyServer(keys map[string]probeKey) *Server {
 		}
 		return auth.APIKey{Scopes: k.scopes}, user.User{ID: uuid.New(), Role: k.role}, true, nil
 	})
-	return New(&config.Config{JWTSecret: probeJWTSecret}, probeSessionStore{}, nil, &ticket.Service{},
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil, nil)
+	return build(Deps{Config: &config.Config{JWTSecret: probeJWTSecret}, Sessions: probeSessionStore{}, Tickets: &ticket.Service{},
+		APIKeyLookup: lookup, OAuthClients: probeOAuthClients{}})
 }
 
 var chiParamRegexp = regexp.MustCompile(`\{([^}:]+):[^}]*\}`)
@@ -370,8 +370,8 @@ func TestOpenAPISpec_CoversEveryRoute(t *testing.T) {
 // The endpoints the spec documents outside /api are the ones OAuthHandler serves,
 // no more and no fewer: specOnlyRoutes would otherwise let the spec describe a
 // route that does not exist. The /mcp/ form of the protected resource metadata
-// is the same document as /mcp's, which a path of the spec (no trailing slash)
-// cannot spell, so both walk to one key.
+// differs from /mcp's only in its "resource", which ends in the slash. A path of
+// the spec (no trailing slash) cannot spell that form, so both walk to one key.
 func TestOpenAPISpec_RootEndpointsAreWhatOAuthHandlerServes(t *testing.T) {
 	r, ok := routeOnlyServer(nil).OAuthHandler().(chi.Routes)
 	if !ok {

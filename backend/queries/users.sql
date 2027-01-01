@@ -60,38 +60,11 @@ SELECT * FROM users WHERE saml_provider = sqlc.arg('saml_provider') AND saml_sub
 -- name: GetUserByOIDCSubject :one
 SELECT * FROM users WHERE oidc_provider = sqlc.arg('oidc_provider') AND oidc_subject = sqlc.arg('oidc_subject') AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account;
 
--- name: UpdateUser :exec
--- Writes role among the rest and deletes no API key (C-03) and no MCP
--- connection: a role change goes through SetUserRoleUnlessLastAdmin, which
--- does both. The same holds for SoftDeleteUser and DisableUser below: nothing in
--- the server calls them for a person's account, and one that did would leave
--- the connections standing.
-UPDATE users
-SET email = $2, display_name = $3, role = $4, password_hash = $5,
-    mfa_secret = $6,
-    mfa_enabled = $7,
-    saml_subject = $8,
-    oidc_subject = $9,
-    updated_at = $10,
-    mfa_fp = $11,
-    saml_provider = $12,
-    oidc_provider = $13
-WHERE id = $1 AND deleted_at IS NULL;
-
--- name: SoftDeleteUser :exec
-UPDATE users SET deleted_at = now() WHERE id = $1;
-
--- name: DisableUser :exec
-UPDATE users SET disabled = TRUE, updated_at = now() WHERE id = $1;
-
 -- name: EnableUser :exec
 UPDATE users SET disabled = FALSE, updated_at = now() WHERE id = $1 AND deleted_at IS NULL;
 
 -- name: ListUsers :many
 SELECT * FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account ORDER BY created_at DESC LIMIT $1 OFFSET $2;
-
--- name: CountUsers :one
-SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account;
 
 -- name: SetUserPasswordHash :one
 -- Writes only the password hash.
@@ -241,7 +214,7 @@ WHERE id = $1 AND deleted_at IS NULL;
 -- name: UpdateUserProfile :execrows
 -- The parts of a user an administrator edits: the address and the name.
 --
--- Its own statement because UpdateUser writes the WHOLE row from a struct
+-- Its own statement because a whole-row write from a struct
 -- read earlier in the request — role, password hash, MFA secret, federated
 -- subjects — so anything that changed in between was silently written back.
 -- Measured: read a user for a rename, have them change their password, let
@@ -264,16 +237,16 @@ WHERE users.id = $1 AND users.deleted_at IS NULL;
 
 -- name: SetUserTheme :execrows
 -- The person's own appearance choice (#709): light, dark or device.
--- Narrow for the reason SetUserEmailPreferences is: UpdateUser writes a whole
--- row from an earlier read. updated_at is left alone; the account did not change.
+-- Narrow for the reason SetUserEmailPreferences is: a whole-row write carries
+-- an earlier read. updated_at is left alone; the account did not change.
 UPDATE users SET theme = sqlc.arg('theme')
 WHERE id = sqlc.arg('id') AND deleted_at IS NULL;
 
 -- name: SetUserEmailPreferences :exec
 -- The person's staff-email switches (#441, and the SLA-alerts switch of #670),
 -- each changed only when given.
--- Narrow for the reason UpdateUserProfile is: UpdateUser writes a whole row
--- from an earlier read, and must not be the way a choice made a moment ago is
+-- Narrow for the reason UpdateUserProfile is: a whole-row write carries an
+-- earlier read, and must not be the way a choice made a moment ago is
 -- put back. updated_at is left alone; the account itself did not change.
 UPDATE users
 SET email_notify_assigned = COALESCE(sqlc.narg('assigned'), email_notify_assigned),
@@ -474,7 +447,7 @@ FROM upd;
 -- name: SetUserRoleUnlessLastAdmin :one
 -- The same guard for a role change. See DisableUserUnlessLastAdmin.
 --
--- A separate statement from UpdateUser because a role change is a different
+-- A separate statement from the other user edits because a role change is a different
 -- operation from renaming somebody: it revokes sessions, it is refused to
 -- machine credentials, and it is the one that can leave an instance with no
 -- administrator.
@@ -696,9 +669,6 @@ WHERE id = $1
 SELECT * FROM users
 WHERE email = lower(sqlc.arg(email)) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account;
 
--- name: RestoreUser :exec
-UPDATE users SET deleted_at = NULL, updated_at = now() WHERE id = $1;
-
 -- name: SetFirstUserMFA :execrows
 -- First enrolment only: adopts the secret if, and only if, the account still
 -- has no TOTP when the row is written (#338). The handler's "no factor yet"
@@ -757,31 +727,6 @@ FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR UPDATE;
 SELECT session_epoch = sqlc.arg(session_epoch)::bigint AS current
 FROM users WHERE id = sqlc.arg(id) AND deleted_at IS NULL FOR SHARE;
 
--- name: ClearMFA :one
--- :execrows, not :exec: an UPDATE matching zero rows still reports no error,
--- so a nonexistent id looked like a successful clear. Service.ResetMFA writes
--- an audit entry once this returns without error, and #306's own adversarial
--- review caught that: a nonexistent target got a permanent, falsely-attributed
--- audit row for an account that never existed. The caller checks rows
--- affected and reports ErrNotFound when it is zero.
---
--- Ends the account's MCP connections like the other recovery statements,
--- and returns how many, with no row when nothing matched.
-WITH upd AS (
-    UPDATE users SET mfa_secret = '', mfa_fp = '', mfa_enabled = false, totp_last_step = NULL, session_epoch = session_epoch + 1, updated_at = now()
-    WHERE users.id = $1
-    RETURNING users.id
-), ended AS (
-    -- Every session, in this statement: see DisableUserUnlessLastAdmin.
-    DELETE FROM sessions s USING upd WHERE s.user_id = upd.id RETURNING s.id
-), connections AS (
-    -- MCP connections: see DisableUserUnlessLastAdmin.
-    DELETE FROM oauth_grants g USING upd WHERE g.user_id = upd.id RETURNING g.id
-), pending AS (
-    DELETE FROM oauth_authorization_requests r USING upd WHERE r.user_id = upd.id RETURNING r.id
-)
-SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
-
 -- name: ClearFactors :one
 -- Clears EVERY second factor an account holds and ends every session it has
 -- open, as one statement. Returns how many users matched (0 or 1) and how many
@@ -808,7 +753,7 @@ SELECT upd.id, (SELECT count(*) FROM connections)::bigint AS connections_revoked
 -- secret this statement removes, and a kept lock refuses the re-enrolment the
 -- reset exists for (S-34).
 --
--- Works on a disabled or deleted account, like ClearMFA before it.
+-- Works on a disabled or deleted account, like the authenticator-only reset before it.
 WITH gone AS (
     DELETE FROM webauthn_credentials WHERE webauthn_credentials.user_id = $1 RETURNING webauthn_credentials.id
 ), ended AS (
@@ -832,9 +777,8 @@ SELECT
     (SELECT count(*) FROM connections)::bigint AS connections_revoked;
 
 -- name: AdminSetPassword :one
--- Returns a row only when an account matched, for the same reason as ClearMFA
--- above: a nonexistent id reported success (204, no error) and still wrote an
--- audit entry. Ends the account's MCP connections in the same statement.
+-- Returns a row only when an account matched: a nonexistent id otherwise
+-- reports success (204, no error) and still writes an audit entry. Ends the account's MCP connections in the same statement.
 -- Sets must_change_password: a password an administrator chose is known to the
 -- administrator, so the account must change it at its next sign-in.
 WITH upd AS (
@@ -958,33 +902,12 @@ SET mfa_failed_attempts = CASE
 WHERE id = $1
 RETURNING mfa_failed_attempts, mfa_locked_until;
 
--- name: RecordMFAFailure :one
--- Counts a failed TOTP attempt and locks the account once the threshold is
--- reached. Returns the resulting lock time so the caller can refuse
--- immediately without a second round trip.
---
--- The count and the lock are set in one statement so concurrent attempts
--- cannot both read "4 failures" and both decide they are allowed.
-UPDATE users
-SET mfa_failed_attempts = mfa_failed_attempts + 1,
-    mfa_locked_until = CASE
-        WHEN mfa_failed_attempts + 1 >= sqlc.arg(max_attempts)::int
-        THEN now() + make_interval(secs => sqlc.arg(lock_seconds)::int)
-        ELSE mfa_locked_until
-    END,
-    updated_at = now()
-WHERE id = $1
-RETURNING mfa_failed_attempts, mfa_locked_until;
-
 -- name: ClearMFAFailures :exec
 -- Called after a correct code. NIST SP 800-63B has the verifier disregard
 -- prior failed attempts once the user authenticates successfully.
 UPDATE users
 SET mfa_failed_attempts = 0, mfa_locked_until = NULL, mfa_lock_count = 0, updated_at = now()
 WHERE id = $1;
-
--- name: GetMFALock :one
-SELECT mfa_failed_attempts, mfa_locked_until FROM users WHERE id = $1;
 
 -- name: AdoptUserByOIDCSubject :one
 -- Binds an OIDC subject to a local account found by email address, and
@@ -1265,26 +1188,6 @@ WHERE deleted_at IS NOT NULL
   AND sqlc.arg('oidc_subject')::text <> ''
   AND oidc_provider = sqlc.arg('oidc_provider')::text
   AND oidc_subject = sqlc.arg('oidc_subject')::text
-RETURNING id;
-
--- name: EnableMFAIfStillEnrolled :one
--- Turns MFA on using whatever secret the row still holds, and reports whether
--- it applied.
---
--- The flag and nothing else. ConfirmMFAEnrollment used to read the row,
--- validate a code against the secret it found, and then write that same
--- secret back alongside the flag — a read-modify-write with a TOTP validation
--- in the middle of it. An administrator's "reset MFA" committing in that
--- window was undone: the cleared secret came back and MFA was re-enabled with
--- the authenticator the reset existed to revoke.
---
--- Writing only the flag removes the carried copy. The `mfa_secret <> ''` test
--- is what makes the reset win: once the secret is cleared there is nothing to
--- enable, no row comes back, and the caller reports that enrolment was
--- reset rather than silently turning MFA on against an empty secret.
-UPDATE users
-SET mfa_enabled = TRUE, updated_at = now()
-WHERE id = $1 AND mfa_secret <> '' AND deleted_at IS NULL
 RETURNING id;
 
 -- name: CountUsersWithOldPasswordHash :one

@@ -29,7 +29,7 @@ const GuestTokenTTL = 30 * 24 * time.Hour
 
 // ErrGuestTokenNotFound is the single answer for every reason a token does not
 // resolve: never issued, rotated away, expired, or naming a ticket that has
-// been deleted — and, for a write (TicketForGuestWrite), naming a ticket that
+// been deleted — and, for a write (GuestLinkForWrite), naming a ticket that
 // is closed.
 //
 // One error because the caller must answer 404 for all of them. Distinguishing
@@ -59,7 +59,7 @@ var ErrGuestTokenNotFound = errors.New("guest token not found")
 // On a CLOSED ticket nothing is deleted (#349). Closing stops rotating; the
 // links already sent keep reading the archive until they expire, so the new
 // one is added beside them. A token minted here only reads, because
-// TicketForGuestWrite refuses a Closed ticket whatever the token's age. Closed
+// GuestLinkForWrite refuses a Closed ticket whatever the token's age. Closed
 // is terminal unless the operator enabled forced reopen (closed_reopen_policy);
 // if a staff member then reopens the ticket, these tokens write again — they
 // belong to the same guest, and the reopen's own send-time step rotates them
@@ -218,34 +218,6 @@ func (s *Service) GuestLinkForWrite(ctx context.Context, raw string) (GuestLink,
 		return GuestLink{}, ErrGuestTokenNotFound
 	}
 	return l, nil
-}
-
-// TicketForGuestToken resolves a raw token to the one ticket it names, for
-// READING, and answers only the guest's own link. A CC's link is
-// ErrGuestTokenNotFound here: callers that predate the CC principal keep their
-// powers, and a CC never gains the guest's. Use GuestLinkForToken to accept both.
-func (s *Service) TicketForGuestToken(ctx context.Context, raw string) (Ticket, error) {
-	l, err := s.GuestLinkForToken(ctx, raw)
-	if err != nil {
-		return Ticket{}, err
-	}
-	if l.CCID != uuid.Nil {
-		return Ticket{}, ErrGuestTokenNotFound
-	}
-	return l.Ticket, nil
-}
-
-// TicketForGuestWrite is TicketForGuestToken for a route that changes
-// something, and refuses a closed ticket as GuestLinkForWrite does.
-func (s *Service) TicketForGuestWrite(ctx context.Context, raw string) (Ticket, error) {
-	l, err := s.GuestLinkForWrite(ctx, raw)
-	if err != nil {
-		return Ticket{}, err
-	}
-	if l.CCID != uuid.Nil {
-		return Ticket{}, ErrGuestTokenNotFound
-	}
-	return l.Ticket, nil
 }
 
 // IssueCCLink is the send-time half of a CC's own link (M5). It rotates that

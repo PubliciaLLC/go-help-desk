@@ -11,20 +11,20 @@ import (
 )
 
 const (
-	up096   = "migrations/000096_sso_link_needs_provider.up.sql"
-	down096 = "migrations/000096_sso_link_needs_provider.down.sql"
+	up097   = "migrations/000097_sso_link_needs_provider.up.sql"
+	down097 = "migrations/000097_sso_link_needs_provider.down.sql"
 )
 
-// Migration 000096: a link without a provider is named, even where the name is
+// Migration 000097: a link without a provider is named, even where the name is
 // already taken for that subject, and from then on the database refuses one.
-func TestMigration096_ALinkAlwaysHasAProvider(t *testing.T) {
+func TestMigration097_ALinkAlwaysHasAProvider(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	tx, err := db.SQL.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	execMigrationFile(t, ctx, tx, down096, nil)
+	execMigrationFile(t, ctx, tx, down097, nil)
 
 	bare, placed, clash, local := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	seedLink(t, tx, bare, "a", "b")
@@ -35,7 +35,7 @@ func TestMigration096_ALinkAlwaysHasAProvider(t *testing.T) {
 	seedLink(t, tx, clash, "c", "d")
 	seedLink(t, tx, local, "", "")
 
-	execMigrationFile(t, ctx, tx, up096, nil)
+	execMigrationFile(t, ctx, tx, up097, nil)
 
 	saml, oidc := providersOf(t, tx, bare)
 	require.Equal(t, []string{"unrecorded", "unrecorded"}, []string{saml, oidc})

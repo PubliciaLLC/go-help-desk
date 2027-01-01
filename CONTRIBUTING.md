@@ -158,7 +158,7 @@ SSO_PARITY_PENDING=1 ./scripts/test-db.sh test ./internal/server/ -run 'TestSSOP
 Every route and every MCP tool is called as every kind of caller, under every setting that changes who may call it, and the class of each answer and the keys of its body are compared with two checked-in files: `backend/internal/server/testdata/parity/rest.golden` and `mcp.golden`. The tests are `TestParity*` in `backend/internal/server` and `TestCapability*` there and in `backend/internal/domain/capability`, beside the route-policy and OpenAPI tests that a new route also has to satisfy. They need the test database: without `TEST_DATABASE_URL` (the script sets it) they skip, and the run still says `ok` (under `CI=true` they fail unless `TEST_DATABASE_OPTIONAL=1` is set). Run the whole of both packages, with no `-run`:
 
 ```sh
-./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/
+./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/...
 ```
 
 This takes about 165 seconds on a quiet machine, and over three minutes when other work is running (the `./internal/server/` package; the capability package is under a second). Do not narrow it to `-run 'TestParity|TestCapability|TestRoutePolicy|TestOpenAPI'`: `TestLeak*` (the canary and leak-rule tests), `TestTwin*` (the twin comparison's own tests) and `TestMCPRefusalClass*` (the MCP refusal classifier) are part of the same guards and are not in that pattern, so a narrowed run is green while one of them is red. The parity tests alone (`-run 'TestParity|TestCapability'`) take about 19 seconds on a quiet machine, and that is the time that has a budget: 45 seconds, or 120 seconds under `-race -shuffle=on` (about 98 measured). If a change pushes it past that, fix the change, not the budget.
@@ -168,7 +168,7 @@ The script runs `go test` in `backend/` with the arguments you give it. Working 
 **When you add a route**
 
 1. Run the tests above. `TestRoutePolicy_EveryMachineRouteIsListed` prints the line to paste into `routePolicy` (`internal/server/route_policy_test.go`). Paste it, then run `gofmt -w` on the file (CI checks formatting). A route that asks for a fresh sign-in for some bodies needs `stepUp: stepUpConditional` added by hand, and any step-up route changes the counts in `TestRoutePolicy_StepUpCounts`.
-2. `TestCapability_EveryRouteHasACap` names the route and prints the line to add. Add `"METHOD /api/v1/path": {capability.<Cap>},` to `RouteCaps` (`internal/domain/capability/routes.go`) and run `gofmt -w` on it. If no row of the capability table describes what the route lets a caller do, that is a design change: add the row to the table in `docs/DESIGN.md` first.
+2. `TestCapability_EveryRouteHasACap` names the route and prints the line to add. Add `"METHOD /api/v1/path": {<Cap>},` to `RouteCaps` (`internal/domain/capability/captest/routes.go`) and run `gofmt -w` on it. If no row of the capability table describes what the route lets a caller do, that is a design change: add the row to the table in `docs/DESIGN.md` first.
 3. If the route takes a body, give it one the route accepts in `parityBodies` (`internal/server/parity_bodies_test.go`). If its path has a parameter the harness does not know, add it to `parityParam` in the same file.
 4. Add the route to `docs/api/openapi.yaml` (`TestOpenAPISpec_CoversEveryRoute` fails until you do). An operation that only some roles may call must start its description by saying so (`TestOpenAPISpec_AuthMatchesRouter`), so copy a neighbour.
 5. Regenerate the goldens:
@@ -185,12 +185,12 @@ The script runs `go test` in `backend/` with the arguments you give it. Working 
 **When you add an MCP tool.** Every tool has a REST route it mirrors (its twin): if that route is new, do the route steps first. Then:
 
 1. Register the tool in `internal/mcp/server.go`, with its annotations in `toolHints` (`internal/mcp/envelope.go`) and its name in `ticketTools` or `nonTicketTools` (`internal/mcp/classification.go`).
-2. Give its capability a constant (`capability/caps.go`) and a row in `capability/table.go` whose MCP column names the tool. A row names one tool, so a second tool on an existing capability is not possible; a new row is a design change, so add it to `docs/DESIGN.md` first. Add the tool to `ToolCaps` and `ToolScopes` (`capability/tools.go`) and to `capability.Twins` (`capability/twins.go`; every tool has one, naming its REST route and declaring each way the answers differ).
+2. Give its capability a constant (`capability/caps.go`) and a row in `capability/table.go` whose MCP column names the tool. A row names one tool, so a second tool on an existing capability is not possible; a new row is a design change, so add it to `docs/DESIGN.md` first. Add the tool to `ToolCaps` and `ToolScopes` (`capability/tools.go`) and to `captest.Twins` (`capability/captest/twins.go`; every tool has one, naming its REST route and declaring each way the answers differ).
 3. Add a key to `mcpKeys` with its `Twin` route (`internal/server/parity_mcp_test.go`), and a case to the tests that drive every tool (`mcp_untrusted_test.go` and `protect_mcp_scope_test.go` in `internal/server`).
 4. Update the tool counts, which are literals: `mcpExpectedList` (`parity_mcp_test.go`), the lists in `internal/server/mcp_envelope_test.go`, `capability_test.go` (`mcpNames` and the per-persona counts) and `tools_test.go` in `capability`, and `envelope_test.go` in `internal/mcp` (the counts, the read-tool list and the annotations table); and the counts in `README.md`, `docs/ITILFITGAP.md` and `docs/upgrade-notes-1.3.0.md`.
 5. Run `./internal/mcp/` as well as the command above (`TestToolCaps_*`, `TestToolAnnotations` and the classification test live there), then steps 5 and 6 of the route list.
 
-**When a test says an answer and the table disagree**: the capability table says a caller may not do something and the server let them (or the reverse). Fix the code or the table. If the answer is right and deliberate, declare it as an `Exception` with its reason in `internal/domain/capability/exceptions.go`. Do not regenerate the golden to make a guard pass: the guards do not read it.
+**When a test says an answer and the table disagree**: the capability table says a caller may not do something and the server let them (or the reverse). Fix the code or the table. If the answer is right and deliberate, declare it as an `Exception` with its reason in `internal/domain/capability/captest/exceptions.go`. Do not regenerate the golden to make a guard pass: the guards do not read it.
 
 **In the pull request**, say how many golden rows changed and why. Copy this checklist into the description of a pull request that adds, removes or re-groups a route or a tool:
 
@@ -201,8 +201,8 @@ The script runs `go test` in `backend/` with the arguments you give it. Working 
 - [ ] No row's class moved from a refusal (401/403/404) to `2xx` or `ok` without a sentence saying why
 - [ ] New Exceptions, `parityKnown*` or `parityUnexercised` entries: listed with their reason (none is the expected answer)
 - [ ] Step-up counts (`TestRoutePolicy_StepUpCounts`) unchanged, or changed by decision
-- [ ] `./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/` passes in full (no `-run`)
-- [ ] `./scripts/test-db.sh test -race -shuffle=on -run 'TestParity|TestCapability' ./internal/server/ ./internal/domain/capability/` on a fresh test database: time taken
+- [ ] `./scripts/test-db.sh test ./internal/server/ ./internal/domain/capability/...` passes in full (no `-run`)
+- [ ] `./scripts/test-db.sh test -race -shuffle=on -run 'TestParity|TestCapability' ./internal/server/ ./internal/domain/capability/...` on a fresh test database: time taken
 ```
 
 ### Test-coverage guard

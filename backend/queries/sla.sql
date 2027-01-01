@@ -84,17 +84,16 @@ SELECT * FROM sla_records WHERE ticket_id = $1 AND superseded_at IS NULL;
 --
 -- Marks the first response, freezes elapsed-toward-target as of that same
 -- moment, AND stamps a response breach if it is already late — all in ONE
--- statement. COALESCE-guarded like StampSLABreaches below: it only ever
--- writes first_response_at / response_elapsed_at_met_seconds /
--- response_breached_at, and only while each is still NULL, so it cannot race
--- with StampSLABreaches clobbering a breach stamp the way a full-row
--- read-then-write could. Idempotent for the
+-- statement. COALESCE-guarded: it only ever writes first_response_at /
+-- response_elapsed_at_met_seconds / response_breached_at, and only while each
+-- is still NULL, so it cannot clobber a breach stamp written meanwhile the
+-- way a full-row read-then-write could. Idempotent for the
 -- same reason: a retried call finds every column already set and changes
 -- nothing.
 --
 -- #228: this used to be the fact write alone, with the caller separately
 -- reading the record, deciding whether to breach from that (possibly stale)
--- read, and issuing a second StampSLABreaches statement. Two consequences:
+-- read, and issuing a second breach-stamping statement. Two consequences:
 -- two near-simultaneous calls could both decide from a stale pre-write read,
 -- so the LOSING call's own (later, larger) elapsed reading could still land
 -- a breach stamp even though the WINNING call's earlier, on-time write is
@@ -124,26 +123,10 @@ SET first_response_at = COALESCE(first_response_at, sqlc.arg(at)::timestamptz),
     END
 WHERE id = $1 AND superseded_at IS NULL;
 
--- name: SetSLAResolved :execrows
--- The resolution-side twin of SetSLAFirstResponse: see its comment for why
--- the fact write and the breach stamp are one statement (#228), why
--- every right-hand-side column reference here reads the PRE-UPDATE row, and
--- why it is addressed by record id (#623).
-UPDATE sla_records
-SET resolved_at = COALESCE(resolved_at, sqlc.arg(at)::timestamptz),
-    resolution_elapsed_at_met_seconds = COALESCE(resolution_elapsed_at_met_seconds, sqlc.arg(elapsed_seconds)::bigint),
-    resolution_breached_at = CASE
-        WHEN resolved_at IS NULL
-             AND sqlc.arg(elapsed_seconds)::bigint >= sqlc.arg(resolution_target_seconds)::bigint
-            THEN COALESCE(resolution_breached_at, sqlc.arg(at)::timestamptz)
-        ELSE resolution_breached_at
-    END
-WHERE id = $1 AND superseded_at IS NULL;
-
 -- name: SetSLAResolvedAndFirstResponse :execrows
 -- #233: RecordResolved's own fold of TWO facts into one statement, the same
 -- way #228 folded each fact with its own breach decision. Before this,
--- RecordResolved issued SetSLAResolved then SetSLAFirstResponse as two
+-- RecordResolved wrote the resolution and then SetSLAFirstResponse as two
 -- separate statements (the #219 "a resolution is a response too" backfill).
 -- A failure between them left resolved_at set and first_response_at
 -- permanently NULL: RecordResolved's own fast no-op guard (resolved_at
@@ -156,8 +139,8 @@ WHERE id = $1 AND superseded_at IS NULL;
 --
 -- Addressed by record id, like SetSLAFirstResponse (#623).
 --
--- Same COALESCE-guarded, first-writer-wins shape as SetSLAFirstResponse /
--- SetSLAResolved, applied to both column pairs independently: each pair's
+-- Same COALESCE-guarded, first-writer-wins shape as SetSLAFirstResponse,
+-- applied to both column pairs independently: each pair's
 -- CASE reads only ITS OWN pre-image column (resolution_breached_at's
 -- condition reads resolved_at; response_breached_at's reads
 -- first_response_at), so a ticket that already has a genuine EARLIER
@@ -243,28 +226,6 @@ ORDER BY t.created_at;
 -- of them away. See sla.Service.StatusesFor.
 SELECT * FROM sla_records
 WHERE ticket_id = ANY(sqlc.arg('ticket_ids')::uuid[]) AND superseded_at IS NULL;
-
--- name: StampSLABreaches :execrows
--- Deprecated (#670): it reports rows affected, which is 1 whenever the record is
--- current, even when every column was already set, so a caller cannot tell what
--- it newly stamped and cannot announce only that. StampSLACrossings below
--- reports per column what it set, and replaced this statement on the sweep's
--- path. Kept, deprecated, with no production caller (only tests reach it);
--- removal is a separate change.
---
--- Addressed by the id of the record the caller evaluated, like SetSLAFirstResponse
--- (#623): the breach was decided from that record's clock and policy, and means
--- nothing on a record that replaced it. Zero rows is a superseded record, and the
--- caller skips; the next sweep evaluates the new one.
---
--- Sets only the breach columns, and only where still NULL. Two evaluators
--- racing on the same row cannot overwrite each other's stamp or, worse, the
--- request path's first_response_at / resolved_at. A stamp, once set, is a
--- fact about what happened (DESIGN.md) and is never cleared here.
-UPDATE sla_records
-SET response_breached_at   = COALESCE(response_breached_at,   sqlc.narg(response_breached_at)::timestamptz),
-    resolution_breached_at = COALESCE(resolution_breached_at, sqlc.narg(resolution_breached_at)::timestamptz)
-WHERE id = $1 AND superseded_at IS NULL;
 
 -- name: StampSLACrossings :one
 -- The sweep's one write (#670), and the only one that says what it newly set.

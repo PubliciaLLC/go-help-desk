@@ -13,6 +13,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -134,7 +135,7 @@ func parityTicketRoute(route string) bool {
 // Off (cc_scope_on), and staff everywhere else. A link is a guest whatever it is a copy of. Every other caller
 // is its own column.
 func (c parityCaller) PersonaFor(key, profile string) capability.Persona {
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	switch c.ID {
 	case "cc":
 		if parityTicketRoute(route) {
@@ -142,10 +143,10 @@ func (c parityCaller) PersonaFor(key, profile string) capability.Persona {
 		}
 		return capability.Requester
 	case "staff@cc":
-		if parityTicketRoute(route) && capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff) &&
-			capability.GateOpen(profile, "ticket_cc_enabled", capability.Staff) &&
-			(capability.GateOpen(profile, "guest_cc_enabled", capability.Guest) ||
-				capability.GateOpen(profile, "guest_submission_enabled", capability.Guest)) {
+		if parityTicketRoute(route) && captest.GateOpen(profile, "ticket_scope_enforced", capability.Staff) &&
+			captest.GateOpen(profile, "ticket_cc_enabled", capability.Staff) &&
+			(captest.GateOpen(profile, "guest_cc_enabled", capability.Guest) ||
+				captest.GateOpen(profile, "guest_submission_enabled", capability.Guest)) {
 			return capability.CC
 		}
 		return capability.Staff
@@ -206,11 +207,11 @@ var parityCopyBodies = map[string]func(fx *parityFixture) parityBody{
 // enforced and its copy does not reach: where it does it is a copy of the ticket, and
 // with scope off it is staff.
 func parityCopyOutOfReach(c parityCaller, profile string) bool {
-	reaches := capability.GateOpen(profile, "ticket_cc_enabled", capability.Requester) &&
-		(capability.GateOpen(profile, "guest_submission_enabled", capability.Guest) ||
-			capability.GateOpen(profile, "guest_cc_enabled", capability.Guest))
+	reaches := captest.GateOpen(profile, "ticket_cc_enabled", capability.Requester) &&
+		(captest.GateOpen(profile, "guest_submission_enabled", capability.Guest) ||
+			captest.GateOpen(profile, "guest_cc_enabled", capability.Guest))
 	if c.ID == "staff@cc" {
-		return capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff) && !reaches
+		return captest.GateOpen(profile, "ticket_scope_enforced", capability.Staff) && !reaches
 	}
 	return !reaches
 }

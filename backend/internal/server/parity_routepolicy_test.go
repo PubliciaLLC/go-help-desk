@@ -14,6 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
 )
@@ -26,7 +27,7 @@ import (
 //
 //   - every routePolicy row has a RouteCaps entry for its route;
 //   - a session row is one whose door the table lets no machine credential through,
-//     and a machine row one it does (capability.ReachOf);
+//     and a machine row one it does (captest.ReachOf);
 //   - a public row is called by the persona AnonymousAs says, a guest row by a guest;
 //   - the shape of the scopes a row asks for follows its class: a machine row asks
 //     for at least one (GET /me, which says who the caller is, the one exception),
@@ -52,11 +53,11 @@ func parityRoutePolicyStatic(t *testing.T) {
 		t.Fatal("routePolicy is empty")
 	}
 	for _, row := range rows {
-		if _, ok := capability.RouteCaps[row.Key]; !ok {
-			t.Errorf("%s has a row in routePolicy and no entry in capability.RouteCaps", row.Key)
+		if _, ok := captest.RouteCaps[row.Key]; !ok {
+			t.Errorf("%s has a row in routePolicy and no entry in captest.RouteCaps", row.Key)
 			continue
 		}
-		reach, ok := capability.ReachOf(row.Key)
+		reach, ok := captest.ReachOf(row.Key)
 		if !ok {
 			t.Errorf("%s: its door capability is not in the table", row.Key)
 			continue
@@ -224,7 +225,7 @@ func rpMintable(s auth.Scope) bool {
 // to it by TestCapability_BaseDoorsAdmitWhatTheRouterAdmits) a persona the table
 // refuses is the role's 403 forbidden.
 func rpAdmits(p capability.Persona, key string) bool {
-	door, ok := capability.Door(key)
+	door, ok := captest.Door(key)
 	if !ok {
 		return false
 	}

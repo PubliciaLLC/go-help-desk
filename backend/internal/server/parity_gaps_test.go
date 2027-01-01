@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 // What the red-team of the matrix found that no row of it could see (R.21), held here
@@ -94,7 +94,7 @@ func TestParityMatrix_ReqOtherIsNotFoundForEveryTicketKey(t *testing.T) {
 	m := parityRestRecord(t)
 	profiles := map[string]int{}
 	for _, r := range m.Rows {
-		if r.C.ID != "req@other" || r.Note != "" || !capability.ObjectChecked(r.Key) {
+		if r.C.ID != "req@other" || r.Note != "" || !captest.ObjectChecked(r.Key) {
 			continue
 		}
 		profiles[r.Profile]++
@@ -104,12 +104,12 @@ func TestParityMatrix_ReqOtherIsNotFoundForEveryTicketKey(t *testing.T) {
 	}
 	keys := 0
 	for _, k := range parityRouteKeys() {
-		if _, skipped := harnessSkips[k]; !skipped && capability.ObjectChecked(k) {
+		if _, skipped := harnessSkips[k]; !skipped && captest.ObjectChecked(k) {
 			keys++
 		}
 	}
 	require.Greater(t, keys, 30)
-	for _, p := range append([]capability.Profile{{Name: capability.BaseProfile}}, capability.Profiles...) {
+	for _, p := range append([]captest.Profile{{Name: captest.BaseProfile}}, captest.Profiles...) {
 		if p.Name == "mcp_off" {
 			continue
 		}
@@ -130,7 +130,7 @@ func TestParityMatrix_StatusCountsAreScoped(t *testing.T) {
 	require.Positive(t, want["staff"])
 	seen := 0
 	for _, r := range m.Rows {
-		if r.Key != "GET /api/v1/statuses" || r.Profile != capability.BaseProfile || r.Note != "" {
+		if r.Key != "GET /api/v1/statuses" || r.Profile != captest.BaseProfile || r.Note != "" {
 			continue
 		}
 		total, ok := want[r.C.ID]
@@ -173,7 +173,7 @@ func TestParityMatrix_TheAuditMaskIsSeen(t *testing.T) {
 	const history, audit, adminLog = "GET /api/v1/tickets/{id}/history", "GET /api/v1/tickets/{id}/audit", "GET /api/v1/admin/audit"
 	for _, who := range []string{"staff", "admin"} {
 		for _, key := range []string{history, audit} {
-			b := body(who, key, capability.BaseProfile)
+			b := body(who, key, captest.BaseProfile)
 			require.NotContains(t, b, name, "%s %s: the base masks a requester's name", who, key)
 			require.Contains(t, b, `"Requester"`, "%s %s", who, key)
 			b = body(who, key, "audit_mask_ticket_log")
@@ -183,7 +183,7 @@ func TestParityMatrix_TheAuditMaskIsSeen(t *testing.T) {
 			require.NotContains(t, b, `"Requester"`, "%s %s", who, key)
 		}
 	}
-	require.NotContains(t, body("admin", adminLog, capability.BaseProfile), name)
+	require.NotContains(t, body("admin", adminLog, captest.BaseProfile), name)
 	require.NotContains(t, body("admin", adminLog, "audit_mask_admin_log"), name, "admin_log masks the admin log")
 	require.Contains(t, body("admin", adminLog, "audit_mask_ticket_log"), name, "ticket_log leaves the admin log unmasked")
 }
@@ -206,7 +206,7 @@ func TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees(t *testing.
 	defer cleanup()
 	var keys []string
 	for _, k := range parityRouteKeys() {
-		route, _ := capability.SplitKey(k)
+		route, _ := captest.SplitKey(k)
 		_, path, _ := strings.Cut(route, " ")
 		if _, skipped := harnessSkips[k]; skipped {
 			continue
@@ -226,7 +226,7 @@ func TestParityProfiles_MFAAndPasskeyRolesChangeNothingTheMatrixSees(t *testing.
 		for _, id := range callers {
 			c := parityCallerOrPanic(id)
 			for _, k := range keys {
-				if row, _, ok := e.row(c, k, capability.BaseProfile); ok {
+				if row, _, ok := e.row(c, k, captest.BaseProfile); ok {
 					out[row.id()] = row.Class + " " + row.Keys
 				}
 			}

@@ -118,6 +118,4 @@ The package defines what an audit entry is, the store interface that writes and 
 
 ## Open questions
 
-> [!question] The `Store` comment says implementations "must not return errors for individual entry failures — log and continue". `Store.Create` does return an error, and the email template store writes its entry in the change's transaction and fails the change when the entry fails (test: backend/internal/database/emailtemplatestore/emailtemplatestore_test.go#TestApply_AFailedAuditWriteRollsTheChangeBack). Which rule is meant? (src: backend/internal/domain/audit/audit.go#Store)
-
 > [!question] Rule 10: `Store.Create` discards the encode errors. The project rule is to return errors, not to swallow them (`.claude/CLAUDE.md`, "Error handling"). Confirm whether the discard is intended. (doc: .claude/CLAUDE.md, section "Error handling")

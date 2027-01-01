@@ -12,6 +12,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 // What holds the parity harness itself: that its callers are who they say, that
@@ -164,7 +165,7 @@ func TestParityHarness_ProfilesAreAppliedAndPutBack(t *testing.T) {
 	})
 	require.False(t, e.h.adminSvc.GuestsShowTypes(ctx))
 
-	e.withProfile(capability.BaseProfile, func() {
+	e.withProfile(captest.BaseProfile, func() {
 		require.False(t, e.h.adminSvc.GuestSubmissionEnabled(ctx), "the base profile changes nothing")
 	})
 
@@ -309,7 +310,7 @@ func parityHarnessEverySkipIsARealKeyThatAnswers5xx(t *testing.T, e *parityEnv) 
 	admin := parityCallerT(t, "admin")
 	for key, why := range harnessSkips {
 		t.Run(key, func(t *testing.T) {
-			_, real := capability.RouteCaps[key]
+			_, real := captest.RouteCaps[key]
 			require.True(t, real, "%s is not a RouteCaps key", key)
 			require.NotEmpty(t, why)
 			var res parityResult
@@ -414,17 +415,17 @@ func TestParityCopyCallers_OutFollowsTheSwitches(t *testing.T) {
 		caller, profile string
 		want            bool
 	}{
-		{"cc", capability.BaseProfile, true},
+		{"cc", captest.BaseProfile, true},
 		{"cc", "cc_on", false},
 		{"cc", "scope_on", true},
 		{"cc_link", "cc_on", false},
 		{"cc_link", "guests_on", true},
 		{"cc_link", "cc_guest_only", false},
 		{"cc_link_ro", "cc_guest_only", false},
-		{"cc_link_ro", capability.BaseProfile, true},
+		{"cc_link_ro", captest.BaseProfile, true},
 		{"staff@cc", "scope_on", true},
 		{"staff@cc", "cc_scope_on", false},
-		{"staff@cc", capability.BaseProfile, false},
+		{"staff@cc", captest.BaseProfile, false},
 	}
 	for _, tc := range cases {
 		c := parityCallerT(t, tc.caller)

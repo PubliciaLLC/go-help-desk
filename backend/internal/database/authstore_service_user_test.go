@@ -158,10 +158,10 @@ func TestAuthStore_ListClientGroups(t *testing.T) {
 func TestAuthStore_ClientsWithoutGroupsSkipsDisabledUsers(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
-	as, us := authstore.New(q).WithKey(webhookAtRestKey()), userstore.New(q)
+	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	c := newClient("Switched off "+uuid.NewString(), "c-"+uuid.NewString())
 	require.NoError(t, as.CreateOAuthClient(ctx, c))
@@ -169,7 +169,7 @@ func TestAuthStore_ClientsWithoutGroupsSkipsDisabledUsers(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, names, c.Name)
 
-	require.NoError(t, us.Disable(ctx, c.UserID))
+	testutil.DisableUser(t, tx, c.UserID)
 	names, err = as.ListOAuthClientsWithoutGroups(ctx)
 	require.NoError(t, err)
 	require.NotContains(t, names, c.Name)

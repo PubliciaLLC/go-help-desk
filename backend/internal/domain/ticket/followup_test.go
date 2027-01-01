@@ -131,7 +131,7 @@ func TestCreateFollowUp_LeavesTheOriginalUntouched(t *testing.T) {
 	require.Equal(t, histBefore, len(historyFor(h, tk.ID)))
 	require.Equal(t, repliesBefore, len(h.store.replies[tk.ID]))
 	require.Equal(t, tokensBefore, h.store.guestTokenCount(tk.ID), "the original's link tokens are untouched")
-	_, err = h.svc.TicketForGuestToken(context.Background(), token)
+	_, err = h.svc.GuestLinkForToken(context.Background(), token)
 	require.NoError(t, err, "the guest's link to the archive still reads")
 }
 

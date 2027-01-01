@@ -421,8 +421,7 @@ the sections above.
 12. A token for a client whose `user_id` names a person authenticates nobody. (test: backend/internal/middleware/auth_test.go#TestBearerAuth_ClientPointingAtAPerson_PassesThrough)
 13. An OAuth client created or rotated from a session whose account has since had a recovery writes nothing and answers `401 session_ended`. A write from the account's current epoch lands. (test: backend/internal/database/authstore/oauth_client_epoch_test.go#TestOAuthClientWritesFromSession_WaitForARecoveryOfTheActor)
 14. A database fault while looking up an OAuth client answers `500 internal_error` on a request that bears a token, and not 401. (test: backend/internal/middleware/credential_fault_test.go#TestBearerAuth_ALookupFaultIs500)
-15. The 25-key cap counts expired keys. (src: backend/queries/auth.sql:55) (src: backend/queries/auth.sql:59)
-    > [!question] No test pins this.
+15. The 25-key cap counts expired keys. (src: backend/queries/auth.sql:55) (src: backend/queries/auth.sql:59) (Added after verified_at: `TestCreateAPIKey_ExpiredKeysCount` (`backend/internal/database/authstore/create_key_test.go`).)
 
 ## Tests that pin it
 

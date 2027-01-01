@@ -227,29 +227,6 @@ func (s *Store) GetByOIDCSubject(ctx context.Context, provider, subject string) 
 	return s.fromRow(row), nil
 }
 
-func (s *Store) Update(ctx context.Context, u user.User) error {
-	sealed, fp, err := sealMFA(s.key, u.ID, u.MFASecret)
-	if err != nil {
-		return err
-	}
-	err = s.q.UpdateUser(ctx, dbgen.UpdateUserParams{
-		ID:           u.ID,
-		Email:        u.Email,
-		DisplayName:  u.DisplayName,
-		Role:         string(u.Role),
-		PasswordHash: u.PasswordHash,
-		MfaSecret:    sealed,
-		MfaEnabled:   u.MFAEnabled,
-		SamlSubject:  u.SAMLSubject,
-		OidcSubject:  u.OIDCSubject,
-		SamlProvider: u.SAMLProvider,
-		OidcProvider: u.OIDCProvider,
-		UpdatedAt:    time.Now(),
-		MfaFp:        fp,
-	})
-	return inertViolation(err)
-}
-
 // NameSAMLProvider: see the NameSAMLProvider query.
 func (s *Store) NameSAMLProvider(ctx context.Context, source, entityID string) error {
 	if _, err := s.q.NameSAMLProvider(ctx, dbgen.NameSAMLProviderParams{Source: source, EntityID: entityID}); err != nil {
@@ -354,18 +331,6 @@ func (s *Store) GetByIDAdmin(ctx context.Context, id uuid.UUID) (user.User, erro
 	return s.fromRow(row), nil
 }
 
-func (s *Store) SoftDelete(ctx context.Context, id uuid.UUID) error {
-	return s.q.SoftDeleteUser(ctx, id)
-}
-
-func (s *Store) Restore(ctx context.Context, id uuid.UUID) error {
-	return s.q.RestoreUser(ctx, id)
-}
-
-func (s *Store) Disable(ctx context.Context, id uuid.UUID) error {
-	return s.q.DisableUser(ctx, id)
-}
-
 func (s *Store) Enable(ctx context.Context, id uuid.UUID) error {
 	return s.q.EnableUser(ctx, id)
 }
@@ -413,21 +378,6 @@ func (s *Store) ClaimMFAAttempt(ctx context.Context, id uuid.UUID, maxAttempts i
 	return int(row.MfaFailedAttempts), database.TimePtr(row.MfaLockedUntil), nil
 }
 
-// RecordMFAFailure counts a failed TOTP attempt and locks the account once the
-// threshold is reached, in one statement so concurrent attempts cannot both
-// read the same count and both decide they are under the limit.
-func (s *Store) RecordMFAFailure(ctx context.Context, id uuid.UUID, maxAttempts int, lockFor time.Duration) (int, *time.Time, error) {
-	row, err := s.q.RecordMFAFailure(ctx, dbgen.RecordMFAFailureParams{
-		ID:          id,
-		MaxAttempts: int32(maxAttempts),
-		LockSeconds: int32(lockFor / time.Second),
-	})
-	if err != nil {
-		return 0, nil, fmt.Errorf("recording MFA failure: %w", err)
-	}
-	return int(row.MfaFailedAttempts), database.TimePtr(row.MfaLockedUntil), nil
-}
-
 func (s *Store) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	return s.q.ClearMFAFailures(ctx, id)
 }
@@ -443,14 +393,6 @@ func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string,
 		return false, fmt.Errorf("accepting TOTP step: %w", err)
 	}
 	return n == 1, nil
-}
-
-func (s *Store) GetMFALock(ctx context.Context, id uuid.UUID) (int, *time.Time, error) {
-	row, err := s.q.GetMFALock(ctx, id)
-	if err != nil {
-		return 0, nil, fmt.Errorf("getting MFA lock: %w", err)
-	}
-	return int(row.MfaFailedAttempts), database.TimePtr(row.MfaLockedUntil), nil
 }
 
 // AdminSetPassword stores hash as the account's password and ends its MCP
@@ -556,10 +498,6 @@ func (s *Store) LookupRequesterByEmail(ctx context.Context, email string) (user.
 		return user.User{}, wrapNotFound(err, "requester by email", email)
 	}
 	return s.fromRow(row), nil
-}
-
-func (s *Store) Count(ctx context.Context) (int64, error) {
-	return s.q.CountUsers(ctx)
 }
 
 // DisableUnlessLastAdmin, SoftDeleteUnlessLastAdmin and SetRoleUnlessLastAdmin
@@ -957,17 +895,6 @@ func (s *Store) FactorHoldersByRole(ctx context.Context) (map[user.Role]int, err
 	return out, nil
 }
 
-func (s *Store) SetMFA(ctx context.Context, id uuid.UUID, secret string, enabled bool) error {
-	sealed, fp, err := sealMFA(s.key, id, secret)
-	if err != nil {
-		return err
-	}
-	if err := s.q.SetUserMFA(ctx, dbgen.SetUserMFAParams{ID: id, MfaSecret: sealed, MfaEnabled: enabled, MfaFp: fp, TotpLastStep: sql.NullInt64{}}); err != nil {
-		return fmt.Errorf("setting MFA: %w", inertViolation(err))
-	}
-	return nil
-}
-
 func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error {
 	err := s.q.SyncFederatedUser(ctx, dbgen.SyncFederatedUserParams{
 		ID: id, Email: email, DisplayName: displayName,
@@ -1032,20 +959,6 @@ func (s *Store) ClearSSOBinding(ctx context.Context, id uuid.UUID) (user.Cleared
 		return user.ClearedBinding{}, false, nil
 	}
 	return user.ClearedBinding{}, false, fmt.Errorf("clearing SSO binding: %w", err)
-}
-
-// EnableMFAIfStillEnrolled turns the flag on without carrying a copy of the
-// secret, and reports whether a secret was still there to enable.
-func (s *Store) EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (bool, error) {
-	_, err := s.q.EnableMFAIfStillEnrolled(ctx, id)
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, sql.ErrNoRows):
-		// No secret on the row any more. Refused, not broken.
-		return false, nil
-	}
-	return false, fmt.Errorf("enabling MFA: %w", err)
 }
 
 // nullBool is NULL for an unset switch, which the statement reads as "leave it".

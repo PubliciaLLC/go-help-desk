@@ -69,8 +69,8 @@ func cleanupRouteServer() *Server {
 	lookup := authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, bool, error) {
 		return auth.APIKey{}, user.User{}, false, nil
 	})
-	return New(&config.Config{JWTSecret: probeJWTSecret}, cleanupProbeStore{}, nil, &ticket.Service{},
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil, nil)
+	return build(Deps{Config: &config.Config{JWTSecret: probeJWTSecret}, Sessions: cleanupProbeStore{}, Tickets: &ticket.Service{},
+		APIKeyLookup: lookup, OAuthClients: probeOAuthClients{}})
 }
 
 var routePlaceholder = regexp.MustCompile(`\{[^}]*\}|\*`)

@@ -57,10 +57,10 @@ func newDisabledFixture(t *testing.T) disabledFixture {
 			require.NoError(t, err)
 		}
 		if disabled {
-			require.NoError(t, store.Disable(ctx, u.ID))
+			testutil.DisableUser(t, tx, u.ID)
 		}
 		if deleted {
-			require.NoError(t, store.SoftDelete(ctx, u.ID))
+			testutil.SoftDeleteUser(t, tx, u.ID)
 		}
 		f.ids[key] = u.ID
 	}

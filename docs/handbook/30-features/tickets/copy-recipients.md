@@ -51,9 +51,9 @@ code_sources:
   - backend/internal/domain/capability/table.go
   - backend/internal/domain/viewer/viewer.go
   - backend/internal/domain/capability/caps.go
-  - backend/internal/domain/capability/routes.go
-  - backend/internal/domain/capability/exceptions.go
-  - backend/internal/domain/capability/gates.go
+  - backend/internal/domain/capability/captest/routes.go
+  - backend/internal/domain/capability/captest/exceptions.go
+  - backend/internal/domain/capability/captest/gates.go
   - frontend/src/components/ticket/CCChips.tsx
   - frontend/src/components/ticket/CopiedOnCard.tsx
   - frontend/src/components/ticket/GuestCopies.tsx
@@ -264,8 +264,7 @@ Conversion on proof
 
 Replies and uploads
 
-74. A copy's public reply is a requester's reply for every purpose that asks: staff are mailed "Requester replied", a Resolved ticket inside the reopen window reopens, and it never counts as the first staff response for SLA. The `awaiting_reply` filter is the exception: its clause leaves out every copy reply (`by_cc`), so a copy's reply neither sets nor clears the mark that staff owe an answer. (spec: DESIGN.md, section "Ticket CC recipients") (src: backend/internal/domain/ticket/service.go#Service.addReply) (src: backend/queries/tickets.sql:511) (test: backend/internal/database/ticketstore_cc_reply_test.go#TestListFiltered_AwaitingReply_CopyRepliesDoNotCount)
-    > [!question] DESIGN says a copy's reply is read as the requester's side for `awaiting_reply`. The code leaves every `by_cc` reply out of that clause, and a test pins it. Owner to rule which the spec keeps.
+74. A copy's public reply is a requester's reply for every purpose that asks: staff are mailed "Requester replied", a Resolved ticket inside the reopen window reopens, it never counts as the first staff response for SLA, and for `awaiting_reply` it is the requester's side whatever the author's role (`by_cc`). A copy's internal note is not read. (spec: DESIGN.md, section "Ticket CC recipients") (src: backend/internal/domain/ticket/service.go#Service.addReply) (src: backend/queries/tickets.sql:511) (Added after verified_at: `TestListFiltered_AwaitingReply_CopyRepliesCountAsTheRequesters` (`backend/internal/database/ticketstore_cc_reply_test.go`) and `TestAwaitingReply_ACopysReplyCounts` (`backend/internal/server/handler_cc_awaiting_reply_test.go`).)
 75. A copy reads internal notes only at tier `reply_notes`. Every other reply shape carries no `internal` key for a copy below that tier. (src: backend/internal/domain/ticket/requester_view.go#seesNotes) (test: backend/internal/domain/ticket/cc_reply_test.go#TestReplies_Tier2ReadsNotes_Tier1DoesNot)
 76. A copy's link reply is charged to `cc-reply:<copy id>`, 20 an hour, after the body is checked and before anything is stored. A refused body is not charged. A signed-in copy's reply is charged the same budget in `Server.AddReply`, after the shape and the body are checked. A reply over the budget is `429 rate_limited` with `Retry-After`, and it is not stored. A signed-in copy's reply sent with an `Idempotency-Key` that is a replay is answered before this charge and spends no copy budget ([[ticket-lifecycle]] rule 44). (src: backend/internal/server/handler_guest.go#Server.handleGuestAddReply) (src: backend/internal/server/doors.go#Server.AddReply) (src: backend/internal/server/doors.go#Server.chargeCopyReply) (src: backend/internal/server/cc_mail.go#ccReplyPerHour) (test: backend/internal/server/handler_guest_cc_budget_test.go#TestCopyBudget_ASignedInReplyRefusedForItsBodyIsNotCharged)
 77. A guest's own link is charged `guest-reply:<ticket id>`, 20 an hour, at the same point. A ticket's signed-in requester is charged `requester-reply` (key: the ticket id), also 20 an hour and shared by REST and MCP, after the shape, the body rules and the identity are checked; staff and copies are not charged it. A replay of an `Idempotency-Key` is answered before any budget is charged, so it spends neither the requester's `requester-reply` unit nor a copy's `cc-reply` unit ([[ticket-lifecycle]] rules 44 and 45). (src: backend/internal/server/handler_guest.go#Server.handleGuestAddReply) (src: backend/internal/server/cc_mail.go#guestReplyPerHour) (src: backend/internal/server/cc_mail.go#requesterReplyPerHour) (src: backend/internal/server/doors.go#Server.chargeRequesterReply) (test: backend/internal/server/handler_requester_reply_budget_test.go#TestRequesterReply_IsBudgetedPerTicket)
@@ -420,8 +419,8 @@ Capability rows (eight, in `backend/internal/domain/capability/caps.go`): `ticke
 `ticket.ccs.read`, `ticket.ccs.add`, `ticket.ccs.remove`, `ticket.ccs.grant_reply` (the `can_reply` input
 of `addTicketCCs` and the `cc_can_reply` input of `createTicket`), `ticket.create.cc` (copies at creation, the `POST /tickets#cc` cell),
 `list.relation` (the `listTickets` row's `relation` filter) and `account.cc_link`. The cell
-for each route is `backend/internal/domain/capability/routes.go#RouteCaps`. The exceptions that close a
-cell for a copy or in a position are in `backend/internal/domain/capability/exceptions.go#Exceptions`.
+for each route is `backend/internal/domain/capability/captest/routes.go#RouteCaps`. The exceptions that close a
+cell for a copy or in a position are in `backend/internal/domain/capability/captest/exceptions.go#Exceptions`.
 
 ### MCP tools
 
@@ -544,7 +543,7 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 - `backend/internal/server/handler_ccs_routes_test.go#TestCCRoutes_OffClosesCopiesToRequestersOnly`: Off for requesters, staff unaffected.
 - `backend/internal/server/handler_ccs_faults_test.go#TestCCRoutes_AnUnreadableSwitchIs500NotTurnedOff`: an unreadable switch is a 500.
 - `backend/internal/server/handler_guest_cc_link_test.go#TestGuestPosition_EverySiteByPrincipal`: the position gates every guest route by principal.
-- `backend/internal/domain/capability/routes.go#Profiles`: the parity profiles `cc_on`, `cc_guest_only`, `cc_uploads_off`, `cc_scope_on` (copy switch and Copy recipients only, with scope enforced) and `cc_off_position` (the copy switch on in the position Off: a copy reaches no ticket and a requester may not copy; the only profile in that state) that the parity matrix runs the copy callers under.
+- `backend/internal/domain/capability/captest/routes.go#Profiles`: the parity profiles `cc_on`, `cc_guest_only`, `cc_uploads_off`, `cc_scope_on` (copy switch and Copy recipients only, with scope enforced) and `cc_off_position` (the copy switch on in the position Off: a copy reaches no ticket and a requester may not copy; the only profile in that state) that the parity matrix runs the copy callers under.
 
 ## Rebuild checklist
 
@@ -591,7 +590,6 @@ Under a rule:
 - Rule 44: whether the requester sees the row of a copy whose account is deleted.
 - Rule 47: which template a linked copy gets for a reply that reopens.
 - Rule 69: the links of a converted row when the account already copies the ticket.
-- Rule 74: whether a copy's reply counts for `awaiting_reply`.
 
 Under Open questions, numbered in the order they appear there:
 

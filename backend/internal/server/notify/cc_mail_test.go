@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
@@ -352,7 +353,11 @@ func TestEmailChannel_PreparesOnlyWhatCanBeSent(t *testing.T) {
 		t.Run(map[bool]string{true: "email on", false: "email off"}[on], func(t *testing.T) {
 			next := &recorder{}
 			var guest, cc int
-			ch := NewEmailChannel(func() bool { return on }, next, nil, nil,
+			eff := offEffective()
+			if on {
+				eff = admin.EffectiveSMTP(admin.SMTPEnv{Host: "mail.example.com", From: "h@example.com"}, admin.StoredSMTP{})
+			}
+			ch := NewEmailOffGate(NewEmailChannel(next, nil, nil,
 				func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
 					guest++
 					return ev, true, nil
@@ -360,7 +365,7 @@ func TestEmailChannel_PreparesOnlyWhatCanBeSent(t *testing.T) {
 				func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
 					cc++
 					return ev, true, nil
-				})
+				}), fixedSource(eff))
 			require.NoError(t, ch.Dispatch(context.Background(), sampleEvent()))
 			copyRow := sampleEvent()
 			copyRow.CCMail = []uuid.UUID{uuid.New()}

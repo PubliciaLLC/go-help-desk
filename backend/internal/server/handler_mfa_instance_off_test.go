@@ -21,7 +21,7 @@ func TestSecondStep_AHolderIsAskedWhateverTheSetting(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	for _, on := range []bool{false, true, false} {
 		require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, on))
@@ -50,7 +50,7 @@ func TestSecondStep_AHoldersPasswordSessionFromBeforeIsRestrictedOnce(t *testing
 
 	s := staffPasswordLogin(t, h)
 	// The factor is added by a write that does not come from this session.
-	secret := setTOTP(t, ctx, h.userStore, h.staffID)
+	secret := setTOTP(t, ctx, h.dbtx, h.staffID)
 
 	res, body := s.send(t, http.MethodGet, "/api/v1/tickets", nil)
 	require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)

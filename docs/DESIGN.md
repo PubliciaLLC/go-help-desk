@@ -558,7 +558,7 @@ Admin row is the default, `off`:
 reply/upload lifecycle check (`lifecycleAllowsReply`, which asks `closedRefusal`)
 and the same refusal on the locked row, inside the transaction that writes
 (`refuseRequesterOnClosed`), are the requester's closed-ticket rule; guest writes
-resolve through `TicketForGuestWrite`. Every way out of Closed —
+resolve through `GuestLinkForWrite`. Every way out of Closed —
 `Reopen`, `UpdateStatus`, `Resolve`, `ResolveAsDuplicate`, so the reopen
 endpoint, the status route, resolve, duplicate-of with auto-resolve and MCP
 `update_ticket_status` — asks one predicate, `ticket.CanForceReopen(policy,
@@ -1537,7 +1537,7 @@ Free-form labels that staff can attach to any ticket. Rules:
 
 The ticket list includes a live search bar with a 300 ms debounce:
 
-- Searches **tracking number** (prefix match — e.g. `GHD-2025-0` matches all tickets in that series), plus **subject** and **description** via Postgres full-text search (`tsvector`/`tsquery`), ranked by relevance.
+- Searches **tracking number** (a prefix match when the search text starts with a letter A to Z and contains a hyphen, e.g. `GHD-2025-0` matches all tickets in that series; any other text matches anywhere in the number), plus **subject** and **description** via Postgres full-text search (`tsvector`/`tsquery`), ranked by relevance.
 - The query is tokenized into words and each word is prefix-matched (e.g. `print jam` requires a word starting with "print" **and** a word starting with "jam", in any order) — this is what keeps "search as you type" working on partial words, not just whole ones.
 - Subject is weighted higher than description, so a match in the subject line ranks above one buried in a long description.
 - Results are ordered by relevance rank (highest first), then by creation date — a tracking-number-only hit (no content match) ranks after every content match, ordered by recency among itself.
@@ -1785,7 +1785,7 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 
 ([#675](https://github.com/PubliciaLLC/go-help-desk/issues/675), 1.3.x; owner decisions 2026-11-23.) The dashboard (`frontend/src/pages/DashboardPage.tsx`) was one card per status and, for administrators, a By Client list. It gains **four blocks, and only four**: a queue strip, a needs-attention list, a 30-day volume trend and, for administrators, a health card. The status cards, the **View all tickets** button and By Client stay exactly as they are, with the same data and the same links, except that for staff and administrators **View all tickets** opens the Search view (a bare `/tickets` opens on Assigned to Me, which is not all).
 
-**One request, one rule.** The strip, the list and the trend come from **one new endpoint**, `GET /api/v1/dashboard`. Reusing `GET /tickets?limit=1` was rejected: the list answers a bare array with no total, so it cannot count, and adding a total would change every list response. Every number and every row the endpoint returns is computed by the **same path as `GET /tickets`**: the handler resolves the caller's visibility with `Server.TicketVisibility` and the queue with `ticket.ResolveQueue` (#676), builds a `ticket.Filter`, and the store answers it with the list query's own `WHERE` (below). There is no second definition of who may see what. With `ticket_scope_enforced` on, a staff member's numbers count only what their scope admits, because they are counts of the list they would open.
+**One request, one rule.** The strip, the list and the trend come from **one new endpoint**, `GET /api/v1/dashboard`. Reusing `GET /tickets?limit=1` was rejected: the list answers a bare array with no total, so it cannot count, and adding a total would change every list response. Every number and every row the endpoint returns is computed by the **same path as `GET /tickets`**: the handler takes the caller's visibility from `ticket.TicketVisibility` (on the caller's viewer) and resolves the queue with `ticket.ResolveQueue` (#676), builds a `ticket.Filter`, and the store answers it with the list query's own `WHERE` (below). There is no second definition of who may see what. With `ticket_scope_enforced` on, a staff member's numbers count only what their scope admits, because they are counts of the list they would open.
 
 **Who sees which block.**
 
@@ -1842,13 +1842,13 @@ Every key is distinct, so a cell's label and link are looked up by its key alone
 **Awaiting reply: the new list filter.** "Awaiting my reply" needs a fact the list could not express. `awaiting_reply=true` is an ordinary filter of `GET /tickets` (see **List filters**), parsed by `ticket.ParseListFilter` into `Filter.AwaitingReply bool` (`true` or `false`; any other value is `400` "invalid awaiting_reply"), **allowed to staff and administrators only** (a requester sending it is `403`, below), and ANDed like every other. A ticket matches when:
 
 1. its status is not the Resolved or Closed system status (by kind and name, `IS DISTINCT FROM` as `exclude_closed` does), and
-2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a signed-in CC's reply has their `user`-role account as author and is the requester's side too). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUser`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
+2. the newest public message on it is the **requester's side**, so the ticket is waiting for the help desk. The newest public reply (`internal = false`, ordered by `created_at DESC, id DESC`) is the help desk's when it is not a copy recipient's (`by_cc`) and its author's role is now `staff` or `admin` (a service user is staff), and the requester's side otherwise: the reporter, a follower who is a requester, or a guest (a reply with no author: `author_id IS NULL` is a guest reply or, since #696, a reply through a CC's link, both the requester's side, see `ticket.Reply.AuthorID`; a CC's reply is the requester's side however they are signed in, a staff account replying as a CC included). The role is read whether or not the account is deleted: accounts are soft-deleted (`users.deleted_at`; `SoftDeleteUserUnlessLastAdmin`), the row and its role stay, and `ticket_replies.author_id ON DELETE SET NULL` never fires in practice. So a deleted staff member's last reply is still the help desk's, which is what it was when it was written, and the SQL below has no `deleted_at` test on purpose. A ticket with no public reply is the requester's side: the description is the requester's message, whoever typed it. There is one meaning for every caller who may send the filter, so the SQL needs no new parameter but `awaiting_reply` (it does not read `reporter_only`):
 
 ```sql
 AND (NOT sqlc.arg(awaiting_reply)::bool OR (
   t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
   AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
-  AND NOT COALESCE((SELECT u.role IN ('admin', 'staff')
+  AND NOT COALESCE((SELECT NOT r.by_cc AND u.role IN ('admin', 'staff')
                     FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
                     WHERE r.ticket_id = t.id AND NOT r.internal
                     ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
@@ -2017,7 +2017,7 @@ The dashboard draws `AreaChart` with `labels` the 30 dates, series Created (blue
 
 ([#131](https://github.com/PubliciaLLC/go-help-desk/issues/131), 1.3.x; owner decisions 2026-11-23.) A **Reports** page shows staff and administrators how the desk is doing over a period: how long tickets take to resolve and to get a first response, how many met their SLA, how many came back, how old the open work is, how much arrived and who holds it. It reads what is already captured (`tickets`, `sla_records`); **nothing new is recorded and no table is added**. Every number is computed on the server, live, by set-based SQL; the browser formats and draws. Scheduled and emailed reports are not part of it (they stay in v1.4 with the rest of #131's original list).
 
-**One rule for who sees what.** The page is for staff and administrators; a requester has no Reports item and the endpoint answers them `403`. Every query carries the ticket list's visibility block (the one between `-- visibility: begin` and `-- visibility: end`, #675), filled from `Server.TicketVisibility` exactly as `GET /tickets` fills it, so a number counts only tickets the caller could open:
+**One rule for who sees what.** The page is for staff and administrators; a requester has no Reports item and the endpoint answers them `403`. Every query carries the ticket list's visibility block (the one between `-- visibility: begin` and `-- visibility: end`, #675), filled from `ticket.TicketVisibility` exactly as `GET /tickets` fills it, so a number counts only tickets the caller could open:
 
 | Caller | `ticket_scope_enforced` off | `ticket_scope_enforced` on |
 | --- | --- | --- |
@@ -2209,7 +2209,7 @@ All of a request's queries run in **one read-only `REPEATABLE READ` transaction*
 
 1. `tz`: the dashboard's syntax check, the one function both handlers call (`parseTZ(r *http.Request) (string, error)` in `internal/server/tz.go`; it is `validTZ`, which #675 left inline in `handleGetDashboard`, moved there unchanged) → `400` "invalid tz".
 2. `report.ParseQuery(r.URL.Query())`, which checks its parameters in a fixed order, `from`/`to` together, `from`, `to`, `category_id`, `priority`, `assignee_group_id`, and returns the first error → `400` with its message.
-3. `s.TicketVisibility(ctx, actor)` → `500` on failure.
+3. `ticket.TicketVisibility` on the caller's viewer. It returns no error, so nothing is answered here.
 4. `s.reports.Today(ctx, tz, now)` → `400` "unknown time zone" for `ticket.ErrUnknownTimeZone`, `500` otherwise.
 5. `query.Period(today)` → `400` "from must not be after to", "from is too early" or "the range is longer than 366 days".
 6. `s.adminSvc.SLAEnabled(ctx)` → an error is logged and reads as `false`.
@@ -2682,7 +2682,7 @@ until this ships.
   light, dark or device". The answer is the `/me` view as saved. `updated_at` is
   not touched: the account did not change. Not audited: it is a display
   preference and changes nothing anyone else sees. `PATCH /admin/users/{id}` does not read the field, and the
-  administrator's whole-row `UpdateUser` does not write the column, so an
+  administrator's edit does not write the column, so an
   administrator saving a user page cannot put back an older choice.
 
 #### Which theme a page uses (precedence)
@@ -2783,8 +2783,8 @@ Accessibility: the switch is a native radio group (`fieldset` with the legend
 arrow keys move between and select the options, as for any radio group. Each icon
 option has an accessible name ("Light", "Dark", "Match my device") and the same
 words as a tooltip (`title`). The selected option is visibly filled, not marked
-by colour alone. Targets are 28 px (44 px on a coarse pointer, as elsewhere in
-the sidebar). The focus ring is the shared `ring` colour, visible in both
+by colour alone. Targets are 28 px square; on a coarse pointer they are 44 px tall
+and 32 px wide, so that Sign out still fits beside them. The focus ring is the shared `ring` colour, visible in both
 themes.
 
 #### Colours: tokens, not palette classes
@@ -5049,7 +5049,7 @@ One rule, for SAML and OIDC alike (`user.linkRefusal`, `backend/internal/domain/
     - Audited in the same transaction: `sso_binding_cleared` on each account and one `sso_links_cleared` with the protocol and the number.
   - **The same provider under a new name** (a new domain or entity ID): `keep_links_from: "<the old name>"` on either `PUT` moves that provider's links to the one being saved, in the same transaction, audited as `sso_links_kept` with the protocol and the number. It needs a configuration that loads (`400 bad_request`). A link whose subject is already linked at the new name does not move, and the stranding guard does not count it as a way in. `GET /admin/saml` and `GET /admin/oidc` list `links`: each provider and how many accounts are linked there. It decides who the next sign-in becomes, as clearing does, so a save that sends it asks for the same proof (`authmw.LocalProofOrRefuse`, the check the two `DELETE` routes use): a password, passkey or authenticator code given here in the last two minutes, never the identity provider's word, in a signed-in session, asked before anything is built or saved (`403 reauth_required`). An administrator with only single sign-on sets up a passkey or an authenticator first.
   - **Links from before 1.3.0** belong to the provider configured when migration 000095 runs. For SAML the entity ID is inside the metadata, so they carry the metadata's source until the server first loads it, before SAML sign-in starts. One whose subject another live account already holds at that entity ID keeps the source's name, so it is listed and can be cleared.
-  - **A link always names its provider.** The database refuses a SAML or OIDC subject with an empty provider (migration 000096).
+  - **A link always names its provider.** The database refuses a SAML or OIDC subject with an empty provider (migration 000097).
   - One provider of each protocol can be configured; several at once is #887.
 - **A known subject** is not linked again: it signs in, has its address and name refreshed (an address that differs only in case, or that does not parse, is not a change) and is refused when it is inactive or when the address it will hold is off `allowed_email_domains`.
 - **The write asks again.** The link is one guarded statement per provider (`AdoptUserByOIDCSubject`, `LinkLocalUserToSAMLSubject`) that asks every rule once more at the write: the account still holds the address (lower-cased, as every stored address is), is live and enabled, is not an administrator or a service account, and holds neither subject. A row that changed in between is not linked on the strength of the older read; the sign-in is decided again from the start (up to three passes, the same for both providers). A query cannot choose a column, so there are two statements; one test (`TestLinkWritesAskTheSameRules`) runs the same table of rows against both and fails if they differ.
@@ -8724,11 +8724,10 @@ handler tests and to OpenAPI. `TestOpenAPISpec_AuthMatchesRouter` already holds
 each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
-machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 220 routes (the eleven of MCP connections and the seven copy-recipient
-routes included), 107 of them machine-reachable (the `machine` class). A route that fails the walk for having
+machine-reachable; the rulings below and the routes merged since have their rows
+in the same table. A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
-`always` (21) and `conditional` (3) rows stay pinned in
+`always` and `conditional` rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
 class is already measured in both directions.
 
@@ -11080,20 +11079,22 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (220) and
+**Routes and tools.** The route map, the gates, the declared departures and the
+tools' REST twins are read only by tests and live in
+`internal/domain/capability/captest`. `RouteCaps` maps every route `routePolicy` lists and
 53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
 body members; `GET /admin/audit?via=`) to the capabilities it exercises. **The
 first capability of a key is its door**: its cell, for the caller's persona,
-decides whether the call is let through (`capability.Door(key)`). Any further
+decides whether the call is let through (`captest.Door(key)`). Any further
 capability says what the answer carries (`ticket.staff_view`,
 `ticket.internal_notes.read`, `catalogue.archived`, `ticket.audit.diff`,
 `ticket.audit.follow`) or which further rule the request meets
 (`text.default_format`, `list.default_scope`); those are read from the body with
-canary values, never from the status (`capability.BodyCaps(key)`, and none of
+canary values, never from the status (`captest.BodyCaps(key)`, and none of
 them is ever a door). A variant is never reachable by a caller its route refuses.
-`capability.ObjectChecked(key)` says a key lies under `/tickets/{id}`, where the
+`captest.ObjectChecked(key)` says a key lies under `/tickets/{id}`, where the
 router's `requireTicketAccess` answers `404 not_found` before the group's role
 check to a caller who cannot open the ticket (`OutOfReach`): staff out of scope
 (only while `ticket_scope_enforced` is on) and a requester who is not the
@@ -11956,22 +11957,33 @@ on the existing webhook feature instead of as plugins.
   - **A password is never sent unencrypted**, to any address, private or not.
     With `SMTP_PASSWORD` set, TLS is required: implicit on 465, STARTTLS
     elsewhere, and if the server does not offer STARTTLS the send fails with
-    `SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: refusing
-    to send the password unencrypted`. Someone on the path stripping STARTTLS
-    from the greeting therefore costs a failed send, not the password. A user
-    name with no password is treated the same way, because AUTH PLAIN would send
-    the name in the clear: the send fails with `SMTP server does not offer
-    STARTTLS, and SMTP_USER is set: refusing to send credentials unencrypted`.
+    `SMTP server does not offer STARTTLS, and the connection is not encrypted,
+    but a user name or password is set: refusing to send`. Someone on the path
+    stripping STARTTLS from the greeting therefore costs a failed send, not the
+    password. A user name with no password is treated the same way, because
+    AUTH PLAIN would send the name in the clear. The sentence names the cause:
+    the same refusal covers both.
   - **With no password, plain SMTP is allowed only to a private address**:
     loopback, RFC 1918 (10/8, 172.16/12, 192.168/16) or IPv6 ULA (fc00::/7).
     STARTTLS is still used whenever it is offered. A public address with no
-    password also requires TLS (`SMTP server does not offer STARTTLS and is not
-    on a private address: refusing to send mail unencrypted`). Link-local and
-    carrier-grade NAT ranges are not private for this rule. The check runs on
-    the address the connection actually reached, not on the configured name.
+    password also requires TLS (`SMTP server does not offer STARTTLS, and the
+    connection is not encrypted, to an address that is not private: refusing to
+    send`). Link-local and carrier-grade NAT ranges are not private for this
+    rule. The check runs on the address the connection actually reached, not on
+    the configured name.
+  - **The dial guard** refuses, before any connection is made, the addresses no
+    SMTP server lives on: link-local (which holds the cloud metadata services),
+    unspecified, multicast and the other ranges in `admin.SMTPAddressRefused`. It
+    runs in the dialer, so a name that resolves to a refused address and then to
+    a loopback one dials the loopback; a connection that reached a refused
+    address anyway is refused again before anything is said. It applies to every
+    configuration, environment or saved. A refusal is `the SMTP server address is
+    not allowed`. A name that does not resolve is `The name does not resolve.`
+  - **`SMTP_HOST` may be written bare or in brackets** (`fd12::25` or
+    `[fd12::25]`); both dial.
   - **When `SMTP_USER` is set and the server offers no `AUTH`** (checked after
     STARTTLS, since AUTH is often advertised only then), the send fails with
-    `SMTP server does not offer AUTH but SMTP_USER is set` instead of sending
+    `SMTP server does not offer AUTH but a user name is set` instead of sending
     anonymously.
   - The certificate is always verified against the system roots. A user name
     with no password is not treated as a secret: only `SMTP_PASSWORD` triggers
@@ -12202,8 +12214,8 @@ anything, so it announces nothing: S-4.) The
 `staff.*` events are not produced by domain code at all: the worker makes them
 (Staff email).
 
-Still announcing nothing: `DeleteAttachment`, which has no route and no
-production caller, so there is no removal to announce. A change of requester (#857) announces nothing either: no event, no webhook and no mail (*Changing the requester*, under Filing on behalf of a requester).
+There is no route or method that removes a single attachment, so there is no
+removal to announce. A change of requester (#857) announces nothing either: no event, no webhook and no mail (*Changing the requester*, under Filing on behalf of a requester).
 
 #### Consumers
 
@@ -13858,7 +13870,7 @@ that too (see *One notification per ticket per pass*). `sla.at_risk`: the
 sweep has just stamped that one or both targets reached 80% while still
 outstanding and not breached, and stamped no breach. Both are raised
 **only by the sweep**. A late first response or resolution that stamps its own
-breach (`SetSLAFirstResponse`, `SetSLAResolved`, `SetSLAResolvedAndFirstResponse`)
+breach (`SetSLAFirstResponse`, `SetSLAResolvedAndFirstResponse`)
 sends nothing: somebody has just acted on the ticket, and the target it stamps
 is met, so the sweep never evaluates it again. Each event carries in `Payload`
 `targets` (a list of `response` and/or `resolution`, in that order: the
@@ -13959,8 +13971,8 @@ finds the record unstamped and announces what is still fresh; once committed,
 the stamps are there and the record never announces those crossings again.
 The sweep's stamp is not audited, as it was not before.
 
-**The stamp statement says what it newly set.** `StampSLACrossings` replaces
-`StampSLABreaches` on the sweep's path. It locks the current record
+**The stamp statement says what it newly set.** `StampSLACrossings` is the
+sweep's one write. It locks the current record
 (`FOR UPDATE`, addressed by record id with `superseded_at IS NULL`, as since
 #623), sets each of the four stamp columns it is given only where that column
 is still NULL **and** its target is still outstanding (`first_response_at` /
@@ -13968,10 +13980,7 @@ is still NULL **and** its target is still outstanding (`first_response_at` /
 NULL), and returns, per column, whether **this** statement set it (NULL before,
 set after). Only a column this statement set, and whose crossing the Go
 decision found fresh, is announced; the event is chosen from those after the
-statement, inside the same transaction. `StampSLABreaches`
-reported rows affected, which is 1 even when every column was already set, so
-its caller could not tell what it had stamped. It is kept, deprecated, with no
-production caller. No record row means the record was superseded: nothing is
+statement, inside the same transaction. No record row means the record was superseded: nothing is
 written and nothing is raised, and the next pass evaluates its replacement.
 
 - **Two sweeps at once** (every replica runs one): both may decide the same

@@ -180,6 +180,9 @@ func (s *Service) BeginLogin(_ context.Context, a Account) (*protocolAssertion, 
 //
 // The cost is a real person with a buggy counter being refused. That trade was
 // made on purpose; see docs/DESIGN.md, Passkeys.
+//
+// The note on sign_count in migration 000029 ("stored and NOT enforced") is the
+// earlier rule. An applied migration is not edited; this is the current one.
 func (s *Service) FinishLogin(ctx context.Context, a Account, staged Staged, r *http.Request) (Credential, error) {
 	if staged.expired(time.Now()) {
 		return Credential{}, ErrChallengeExpired

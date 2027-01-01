@@ -13,13 +13,13 @@ code_sources:
   - backend/internal/testutil/migrationcheck.go
   - backend/internal/database/replyindex/replyindex.go
 design_sections: []
-migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083", "000084", "000085", "000087", "000088", "000089", "000090", "000091", "000093", "000094", "000095", "000096"]
+migrations: ["000001", "000021", "000022", "000028", "000039", "000041", "000043", "000050", "000052", "000053", "000062", "000065", "000072", "000073", "000076", "000077", "000078", "000079", "000080", "000081", "000082", "000083", "000084", "000085", "000087", "000088", "000089", "000090", "000091", "000093", "000094", "000095", "000096", "000097"]
 openapi_tags: []
 aliases: [migrations, schema history]
 ---
 # Migration history
 
-Every schema migration from `000001` to `000096` (94 files; `000048` and `000086` do not exist), in the order the server applies them, with
+Every schema migration from `000001` to `000097` (95 files; `000048` and `000086` do not exist), in the order the server applies them, with
 what each one does, whether it can be undone, and how the runner and the test guard treat
 the files. Read this before adding a migration or before upgrading or rolling back a
 database. The final schema these migrations produce is described table by table in the
@@ -189,7 +189,8 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000093 | `users_saml_subject_idx` becomes unique over live accounts. First, among live accounts sharing a NameID, one keeps it (enabled before disabled, then an administrator, then the oldest) and the others are cleared, one `saml_subject_cleared` audit entry each | Restores the plain index; cleared subjects do not come back |
 | 000094 | `users.mfa_lock_count` (`int`, NOT NULL, default 0): how many times in a row the second factor has been locked | Drops the column |
 | 000095 | `users.saml_provider` and `users.oidc_provider` (`text`, NOT NULL, default empty); existing links get the provider configured then (a SAML one the name of its metadata source); both subject indexes become unique per provider | Drops the columns and restores the indexes on the subject alone; where two rows then share one, the row changed last keeps it |
-| 000096 | Two CHECKs: a SAML or OIDC subject has a provider. A link found without one is named `unrecorded` | Drops the CHECKs |
+| 000096 | Data repair: deletes the seven `smtp_*` settings rows 1.2.0 could have stored (#872) | `SELECT 1;` only |
+| 000097 | Two CHECKs: a SAML or OIDC subject has a provider. A link found without one is named `unrecorded` | Drops the CHECKs |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)
@@ -208,6 +209,7 @@ These change or delete rows and cannot be undone by their `down` file. Take a ba
 | 000072 | Deletes `api_keys` rows of deleted, disabled or `role = 'user'` owners | A key is stored only as its hash |
 | 000080 | Deletes the rows of the four retired `attachment_*` settings keys, sealed or plaintext | No inverse: a deleted value is not restored |
 | 000090 | Rewrites `users.email` to lower case on every row that held capitals, and gives up the address of each deleted row that shared one (`deleted-<id>@invalid`, subjects cleared) | The original spellings are kept nowhere; the down file drops only the CHECK. Restore the pre-upgrade backup to get them back |
+| 000096 | Deletes the `smtp_*` settings rows 1.2.0 could have stored | They were never read, and a stale one would change what is sent |
 
 `000028` also holds `LOCK TABLE statuses IN SHARE MODE` for its whole transaction, so it
 waits for, and then blocks, any concurrent status rename.

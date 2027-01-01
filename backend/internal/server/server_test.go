@@ -88,6 +88,9 @@ func allScopes() []string {
 
 // harness is a test server wired against a real (rolled-back) DB transaction.
 type harness struct {
+	// deps is what srv was built from, for a test that builds a second server
+	// over the same services with other options.
+	deps     server.Deps
 	cfg      *config.Config
 	srv      *server.Server
 	apiKey   string // raw token for the seeded staff user
@@ -125,6 +128,7 @@ type harness struct {
 	authStore       *authstore.Store
 	auditStore      *auditstore.Store
 	tx              *sql.Tx             // the harness transaction, for SQL the generated queries do not offer
+	dbtx            dbgen.DBTX          // the connection the stores write on, committed harness or not
 	rec             *recorder           // every statement the stores send, nil for a committed harness
 	q               *dbgen.Queries      // raw queries on the test transaction, for fixtures the stores won't build
 	dispatcher      *sendTimeDispatcher // see newHarnessWith
@@ -547,7 +551,10 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// saves roll back with it. The dispatcher is the real one: SMTP is off
 	// unless a test sets it, and preview needs none.
 	tmplStore := emailtemplatestore.New(q)
-	emailDisp, err := notify.NewEmailDispatcher(cfg)
+	emailDisp, err := notify.NewEmailDispatcher(cfg, adminSvc.EffectiveEmailSource(admin.SMTPEnv{
+		Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
+		Password: admin.NewSMTPSecret(cfg.SMTPPassword), From: cfg.SMTPFrom,
+	}))
 	require.NoError(t, err)
 	emailDisp.WithTemplates(tmplStore, adminSvc)
 	srvOpts = append(srvOpts, server.WithEmailTemplates(tmplStore, emailDisp))
@@ -555,36 +562,43 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	srvOpts = append(srvOpts, server.WithSiteIcons(siteiconstore.New(q)))
 	// First-run setup, in the harness transaction like everything else.
 	srvOpts = append(srvOpts, server.WithSetupStore(setupstore.New(q, adminDB)))
-	srv := server.New(
-		cfg,
-		sessionStore,
-		userSvc,
-		ticketSvc,
-		categorySvc,
-		passkeySvc,
-		passkeyStore,
-		groupSvc,
-		tagSvc,
-		adminSvc,
-		customFieldSvc,
-		slaPolicySvc,
-		plugin.NewRegistry(),
-		apiKeyLookup,
-		authSt,
-		authSt,
-		registrationSvc,
-		cannedResponseSvc,
-		report.NewService(tStore),
-		srvOpts...,
-	)
+	deps := server.Deps{
+		Config:          cfg,
+		Sessions:        sessionStore,
+		Users:           userSvc,
+		Tickets:         ticketSvc,
+		Categories:      categorySvc,
+		Passkeys:        passkeySvc,
+		PasskeyStore:    passkeyStore,
+		Groups:          groupSvc,
+		Tags:            tagSvc,
+		Admin:           adminSvc,
+		CustomFields:    customFieldSvc,
+		SLAPolicies:     slaPolicySvc,
+		Plugins:         plugin.NewRegistry(),
+		APIKeyLookup:    apiKeyLookup,
+		OAuthClients:    authSt,
+		AuthStore:       authSt,
+		Registration:    registrationSvc,
+		CannedResponses: cannedResponseSvc,
+		Reports:         report.NewService(tStore),
+	}
+	srv, err := server.New(deps, srvOpts...)
+	require.NoError(t, err)
 
 	dispatcher.prepare = srv.PrepareGuestLink
 	srv.SetSAMLMetadataClientForTest(testTLSClient())
 	srv.SetOIDCHTTPClientForTest(testTLSClient())
 	resetNow.Dispatcher = notify.NewVerificationDispatcher(registrationSvc.SendVerification).
 		WithPasswordReset(srv.SendPasswordReset)
+	var conn dbgen.DBTX = db.SQL
+	if !committed {
+		conn = tx
+	}
 	h := &harness{
+		deps:            deps,
 		cfg:             cfg,
+		dbtx:            conn,
 		verifyMail:      verifyMail,
 		resetMail:       resetMail,
 		resetQueue:      resetNow,
@@ -2146,29 +2160,29 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	})
 
 	passkeySvc, passkeyStore := testPasskeys(q)
-	srv := server.New(
-		cfg,
-		sessionStore,
-		userSvc,
-		ticketSvc,
-		categorySvc,
-		passkeySvc,
-		passkeyStore,
-		groupSvc,
-		tagSvc,
-		adminSvc,
-		customFieldSvc,
-		sla.NewService(slastore.New(q), nil),
-		plugin.NewRegistry(),
-		apiKeyLookup,
-		authSt,
-		authSt,
-		nil, // registration service not needed in integration tests
-		cannedResponseSvc,
-		report.NewService(tStore),
-		server.WithAuditStore(auStore),
-		server.WithSetupStore(setupstore.New(q, setupDB)),
-	)
+	deps := server.Deps{
+		Config:          cfg,
+		Sessions:        sessionStore,
+		Users:           userSvc,
+		Tickets:         ticketSvc,
+		Categories:      categorySvc,
+		Passkeys:        passkeySvc,
+		PasskeyStore:    passkeyStore,
+		Groups:          groupSvc,
+		Tags:            tagSvc,
+		Admin:           adminSvc,
+		CustomFields:    customFieldSvc,
+		SLAPolicies:     sla.NewService(slastore.New(q), nil),
+		Plugins:         plugin.NewRegistry(),
+		APIKeyLookup:    apiKeyLookup,
+		OAuthClients:    authSt,
+		AuthStore:       authSt,
+		Registration:    registration.NewService(registrationstore.New(q), userSvc, nil, nil, "https://help.example.com"),
+		CannedResponses: cannedResponseSvc,
+		Reports:         report.NewService(tStore),
+	}
+	srv, err := server.New(deps, server.WithAuditStore(auStore), server.WithSetupStore(setupstore.New(q, setupDB)))
+	require.NoError(t, err)
 
 	h := &harness{srv: srv}
 	cleanup := func() {
@@ -2247,20 +2261,20 @@ func TestSetup_MissingFields(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
-// enrollMFA gives the account an authenticator app in the store, so the user
+// enrollMFA gives the account an authenticator app in the database, so the user
 // ends up with MFAEnabled=true in the DB. It has no session effects: it is the
 // state a finished enrolment leaves, without the enrolment flow.
-func enrollMFA(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) {
+func enrollMFA(t *testing.T, ctx context.Context, db dbgen.DBTX, id uuid.UUID) {
 	t.Helper()
-	setTOTP(t, ctx, store, id)
+	setTOTP(t, ctx, db, id)
 }
 
 // setTOTP writes a fresh TOTP secret for the account, enabled, and returns it.
-func setTOTP(t *testing.T, ctx context.Context, store *userstore.Store, id uuid.UUID) string {
+func setTOTP(t *testing.T, ctx context.Context, db dbgen.DBTX, id uuid.UUID) string {
 	t.Helper()
 	key, err := totp.Generate(totp.GenerateOpts{Issuer: "test", AccountName: "test@test.local"})
 	require.NoError(t, err)
-	require.NoError(t, store.SetMFA(ctx, id, key.Secret(), true))
+	testutil.SetUserTOTP(t, db, harnessAtRestKey(t), id, key.Secret(), true)
 	return key.Secret()
 }
 
@@ -2303,7 +2317,7 @@ func TestLocalLogin_MFADisabled_HolderIsStillAskedForTheFactor(t *testing.T) {
 	ctx := context.Background()
 
 	// The account holds a factor while the global MFA setting is disabled.
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",
@@ -2386,7 +2400,7 @@ func TestLocalLogin_MFAEnrolled_DemandsVerification(t *testing.T) {
 
 	// Global enabled and user enrolled → mfa_needed (verify flow).
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
-	enrollMFA(t, ctx, h.userStore, h.staffID)
+	enrollMFA(t, ctx, h.dbtx, h.staffID)
 
 	resp := h.doUnauth(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{
 		"email":    "staff@test.local",

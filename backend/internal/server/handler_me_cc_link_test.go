@@ -172,7 +172,7 @@ func TestCCLink_RestrictedSessionIsCleanupRequired(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
 	// The account has a factor now; a password-only session has not proved it.
-	setTOTP(t, ctx, h.userStore, acct.ID)
+	setTOTP(t, ctx, h.dbtx, acct.ID)
 	restricted := &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, auth.SessionData{
 		UserID: acct.ID, Role: user.RoleUser, MFAPassed: true, ProvedWith: "password"}))}
 	require.True(t, isRestricted(t, restricted), "precondition: the password-only session is restricted")

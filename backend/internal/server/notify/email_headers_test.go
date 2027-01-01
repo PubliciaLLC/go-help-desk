@@ -14,7 +14,8 @@ import (
 func TestSend_HasDateAndMessageID(t *testing.T) {
 	send := func() mail.Header {
 		addr, received := captureSMTP(t)
-		require.NoError(t, dispatcherFor(t, addr).send("user@example.com", "s", []byte("b")))
+		d := dispatcherFor(t, addr)
+		require.NoError(t, d.send(smtpOf(t, d), "user@example.com", "s", []byte("b")))
 		msg, err := mail.ReadMessage(strings.NewReader(<-received))
 		require.NoError(t, err)
 		return msg.Header
@@ -34,7 +35,8 @@ func TestSend_EncodesASubjectThatIsNotASCII(t *testing.T) {
 		strings.Repeat("票券 ?= =? ", 100),
 	} {
 		addr, received := captureSMTP(t)
-		require.NoError(t, dispatcherFor(t, addr).send("user@example.com", subject, []byte("b")))
+		d := dispatcherFor(t, addr)
+		require.NoError(t, d.send(smtpOf(t, d), "user@example.com", subject, []byte("b")))
 		raw := <-received
 		for _, line := range strings.Split(raw, "\r\n") {
 			require.LessOrEqual(t, len(line), 998, "RFC 5322 line limit")
@@ -72,7 +74,8 @@ func TestSendMail_OnlyAnUnknownMailboxIsPermanent(t *testing.T) {
 	} {
 		srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS, f.rcptAnswer = true, answer })
 		err := sendMail(smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second}, "a@example.com", "b@example.com", testMsg)
-		require.ErrorContains(t, err, answer[4:])
+		require.ErrorContains(t, err, "RCPT TO", "the stage is named")
+		require.NotContains(t, err.Error(), answer[4:], "the server's reply text never reaches an error")
 		if permanent {
 			require.ErrorIs(t, err, ErrPermanent, answer)
 		} else {

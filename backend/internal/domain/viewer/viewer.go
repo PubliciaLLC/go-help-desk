@@ -94,7 +94,7 @@ type Scope struct {
 type CCAccess int
 
 const (
-	// CCRead reads the public replies. No reply, no attachment.
+	// CCRead reads the public replies and the files. It may not reply or upload.
 	CCRead CCAccess = iota
 	// CCReply reads the public replies, and replies and attaches as the
 	// requester's side does.

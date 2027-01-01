@@ -250,7 +250,7 @@ func TestSAMLRelink_TOTPAdminMustVerifyFirst(t *testing.T) {
 	e, cleanup := newRelinkEnv(t)
 	defer cleanup()
 	h := e.h
-	enrollMFA(t, context.Background(), h.userStore, h.adminID)
+	enrollMFA(t, context.Background(), h.dbtx, h.adminID)
 
 	s := e.prompted(t)
 	require.Equal(t, loginAnswer{MFANeeded: true}, e.login(t, s))
@@ -296,7 +296,7 @@ func TestSAMLRelink_PasskeyRequiredAdminMustUseKey(t *testing.T) {
 		e, cleanup := newRelinkEnv(t)
 		defer cleanup()
 		h := e.h
-		enrollMFA(t, context.Background(), h.userStore, h.adminID)
+		enrollMFA(t, context.Background(), h.dbtx, h.adminID)
 		requirePasskeysFor(t, h, "admin")
 
 		s := e.prompted(t)
@@ -345,7 +345,7 @@ func TestSAMLRelink_WrongCodesSpendTheSharedMFABudget(t *testing.T) {
 	e, cleanup := newRelinkEnv(t)
 	defer cleanup()
 	h := e.h
-	enrollMFA(t, context.Background(), h.userStore, h.adminID)
+	enrollMFA(t, context.Background(), h.dbtx, h.adminID)
 
 	s := e.prompted(t)
 	require.Equal(t, loginAnswer{MFANeeded: true}, e.login(t, s))

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
 // Where the passkey routes sit is as load-bearing as what they do.
@@ -273,7 +274,7 @@ func TestLogin_AsksForThePasskeyWhenThatIsTheOnlyFactor(t *testing.T) {
 	t.Run("both: asked for TOTP", func(t *testing.T) {
 		// Enrol TOTP alongside the passkey, through the store, since the
 		// service's own path stages a secret in a session.
-		require.NoError(t, h.userStore.SetMFA(ctx, h.userID, "ATOTPSECRET", true))
+		testutil.SetUserTOTP(t, h.dbtx, harnessAtRestKey(t), h.userID, "ATOTPSECRET", true)
 		got := answer(t)
 		require.Equal(t, true, got["mfa_needed"])
 		require.Equal(t, false, got["passkey_needed"])

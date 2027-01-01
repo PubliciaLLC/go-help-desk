@@ -171,9 +171,7 @@ func TestSLARecordSuperseded_IsInvisibleToEveryCurrentQuery(t *testing.T) {
 	// caller's reading is stale).
 	late := f.now.Add(time.Minute)
 	require.ErrorIs(t, f.ss.SetFirstResponse(f.ctx, oldID, late, 60, 1800), sla.ErrRecordSuperseded)
-	require.ErrorIs(t, f.ss.SetResolved(f.ctx, oldID, late, 60, 7200), sla.ErrRecordSuperseded)
 	require.ErrorIs(t, f.ss.SetResolvedAndFirstResponse(f.ctx, oldID, late, 60, 7200, 1800), sla.ErrRecordSuperseded)
-	require.ErrorIs(t, f.ss.StampBreaches(f.ctx, oldID, &late, &late), sla.ErrRecordSuperseded)
 	require.Equal(t, before, f.all(t, tk.ID)[oldID], "the superseded row is byte-identical after every write")
 
 	// The new current row takes the same statements.

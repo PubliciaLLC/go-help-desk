@@ -81,38 +81,56 @@ func firstReplyKey(t *testing.T, v viewer.Viewer, replies []ticket.Reply, key st
 	return rows[0][key]
 }
 
-// awaiting_reply reads the newest public reply that is not a copy's: a copy's
-// reply neither clears the mark that staff owe an answer nor sets it.
-func TestListFiltered_AwaitingReply_CopyRepliesDoNotCount(t *testing.T) {
+// A copy recipient's public reply is the requester's side for awaiting_reply,
+// whoever wrote it: a copy's link has no author, and a staff account replying as
+// a copy is still a copy. Its internal note is not read.
+func TestListFiltered_AwaitingReply_CopyRepliesCountAsTheRequesters(t *testing.T) {
 	f := newSearchFixture(t)
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-	tk := f.mk(spec{subject: "copy awaiting", reporter: &f.bob, created: now.Add(-time.Hour)})
 
-	const email = "awaiting.copy@example.test"
-	row := ticketstore.CC{ID: uuid.New(), TicketID: tk.ID, Email: email, AddedBy: "staff", CanReply: true, StaffGrant: true,
-		UserID: uuid.NullUUID{UUID: f.staff.ID, Valid: true}}
-	_, err := f.ts.UpsertCC(f.ctx, row)
-	require.NoError(t, err)
-
-	write := func(r ticket.Reply) {
-		require.NoError(t, f.ts.CreateReply(f.ctx, r))
+	cases := []struct {
+		name     string
+		author   *uuid.UUID // of the copy's reply; nil is a copy's link
+		internal bool
+		want     bool
+	}{
+		{"by link", nil, false, true},
+		{"signed in", &f.bob.ID, false, true},
+		{"signed in with a staff account", &f.staff.ID, false, true},
+		{"internal note", &f.staff.ID, true, false},
 	}
-	// The requester wrote last: waiting for staff.
-	write(ticket.Reply{ID: uuid.New(), TicketID: tk.ID, AuthorID: &f.bob.ID, Body: "b", BodyFormat: ticket.TextFormatPlain,
-		CreatedAt: now.Add(time.Minute)})
-	// A staff member's copy replies after that: it does not answer the ticket.
-	write(ticket.Reply{ID: uuid.New(), TicketID: tk.ID, AuthorID: &f.staff.ID, Body: "b", BodyFormat: ticket.TextFormatPlain,
-		CreatedAt: now.Add(2 * time.Minute), CCID: &row.ID, ByCC: true})
-
 	fl := ticket.Filter{ActorID: f.staff.ID, Visibility: ticket.VisibilityAll, CreatedAfter: ref(now.Add(-2 * time.Hour)),
 		Limit: 1000, AwaitingReply: true}
+	tickets := make([]ticket.Ticket, len(cases))
+	for i, c := range cases {
+		tk := f.mk(spec{subject: "copy awaiting " + c.name, reporter: &f.bob, created: now.Add(-time.Hour)})
+		tickets[i] = tk
+		row := ticketstore.CC{ID: uuid.New(), TicketID: tk.ID, Email: "awaiting.copy@example.test",
+			AddedBy: "staff", CanReply: true, StaffGrant: true}
+		_, err := f.ts.UpsertCC(f.ctx, row)
+		require.NoError(t, err)
+		write := func(r ticket.Reply) {
+			r.ID, r.TicketID, r.Body, r.BodyFormat = uuid.New(), tk.ID, "b", ticket.TextFormatPlain
+			require.NoError(t, f.ts.CreateReply(f.ctx, r))
+		}
+		// The help desk answered, then the copy wrote.
+		write(ticket.Reply{AuthorID: &f.staff.ID, CreatedAt: now.Add(time.Minute)})
+		write(ticket.Reply{AuthorID: c.author, Internal: c.internal, CreatedAt: now.Add(2 * time.Minute),
+			CCID: &row.ID, ByCC: true})
+	}
+
 	got, err := f.ts.ListFilteredAt(f.ctx, fl, now)
 	require.NoError(t, err)
-	var names []string
+	var ids []uuid.UUID
 	for _, g := range got {
-		names = append(names, g.Subject)
+		ids = append(ids, g.ID)
 	}
-	require.True(t, slices.Contains(names, tk.Subject), "a copy's staff reply must not clear awaiting: %v", names)
+	for i, c := range cases {
+		require.Equal(t, c.want, slices.Contains(ids, tickets[i].ID), c.name)
+	}
+	n, err := f.ts.CountFiltered(f.ctx, fl)
+	require.NoError(t, err)
+	require.EqualValues(t, len(ids), n, "the dashboard's count is the list's")
 }
 
 // author_is_requester is the reply's author being the ticket's reporter. A link's

@@ -31,8 +31,8 @@ func (f failingClients) GetWithUser(context.Context, string) (auth.OAuthClient, 
 // somebody to rotate a secret that was fine.
 func TestOAuthToken_LookupFailureIsNotBadCredentials(t *testing.T) {
 	serve := func(lookup OAuthClientLookup, basic bool) *httptest.ResponseRecorder {
-		s := New(&config.Config{JWTSecret: probeJWTSecret}, probeSessionStore{}, nil, &ticket.Service{},
-			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, nil, nil, nil, nil)
+		s := build(Deps{Config: &config.Config{JWTSecret: probeJWTSecret}, Sessions: probeSessionStore{}, Tickets: &ticket.Service{},
+			OAuthClients: lookup})
 		v := url.Values{"grant_type": {"client_credentials"}}
 		if !basic {
 			v.Set("client_id", "c")
