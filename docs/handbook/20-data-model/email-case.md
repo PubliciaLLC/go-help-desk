@@ -96,7 +96,7 @@ Out: the account-link rule that decides what happens to an address a subject arr
 15. **Staff mail.** The staff notification fan-out compares addresses lower-cased and trimmed to send one mail per address. (src: backend/internal/server/notify/staff.go#normalAddress)
 > [!question] No test pins the lower-casing in `normalAddress` in particular; it is read from the helper.
 16. **Console commands.** `unlock` and `reset-factors` trim and lower-case the typed address and look the account up with `GetByEmail`, so any capitals find it. (src: backend/cmd/server/unlock.go#unlock) (src: backend/cmd/server/resetfactors.go#resetFactors) (test: backend/cmd/server/unlock_test.go#TestConsoleCommands_FindTheAccountInAnyCapitals)
-17. **Search.** The admin users list and the ticket and audit searches match an address by case-insensitive substring (`ILIKE`). That is a search, not an identity lookup. (src: backend/queries/users.sql:596) (src: backend/queries/audit.sql:38) (src: backend/queries/tickets.sql:542) (test: backend/internal/server/handler_admin_users_paging_test.go#TestAdminUsers_SearchMatchesNameOrEmailIgnoringCase)
+17. **Search.** The admin users list and the ticket and audit searches match an address by case-insensitive substring (`ILIKE`). That is a search, not an identity lookup. (src: backend/queries/users.sql:596) (src: backend/queries/audit.sql:38) (src: backend/queries/tickets.sql:525) (test: backend/internal/server/handler_admin_users_paging_test.go#TestAdminUsers_SearchMatchesNameOrEmailIgnoringCase)
 
 ### Uniqueness stays across deleted accounts
 
