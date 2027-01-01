@@ -149,6 +149,9 @@ var contentDefs = []struct {
 	{"ticket_resolved", "Ticket resolved (guest)", GroupRequester, "We have resolved " + subjectRef, nil, ""},
 	{"ticket_reopened", "Ticket reopened (guest)", GroupRequester, "We have reopened " + subjectRef, nil, ""},
 	{"guest_link", "New guest link", GroupRequester, "Your link to " + subjectRef, nil, ""},
+	// The new requester of a ticket (#1124): tracking number and link only. No
+	// subject and no name: see "No ticket content, ever" in DESIGN.md.
+	{"ticket_requester_changed", "Ticket moved to you", GroupRequester, "A ticket has been moved to you{{if .TrackingNumber}} [{{.TrackingNumber}}]{{end}}", nil, ""},
 
 	// Copy recipients (#696): the mail a copy is sent when it is added, and the
 	// notice the requester gets when staff or a copy adds one for them. A copy's

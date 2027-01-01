@@ -1474,7 +1474,7 @@ submission and do not move to the position. Off:
   `ticket_cc_added_notice_guest` ("Copy recipient added (guest)", to a guest
   requester: the same variables, with `TicketURL` the request page `/track` and
   the words "Use your original link to open it, or request a fresh one here:"):
-  the template count is 27.
+  the template count is 28. `ticket_requester_changed` ("Ticket moved to you", #1124) is the new requester's mail: the tracking number and a link, and nothing else.
 
 ### Ticket Activity Feed
 
@@ -5760,9 +5760,9 @@ user who sends either field gets `403 forbidden`, the same as any other staff-on
 action; it is never ignored, because a ticket quietly filed under their own name is
 not what they asked for. A guest form that sends either is `400 unknown_field`.
 
-**Changing the requester (#857).** Staff and administrators can replace who a ticket is for, in any status, with the same target rule as filing: an account that may be a requester (`LookupRequesterByID`), or a guest name and address. An address that belongs to an account moves the ticket to that account, as it does at create; the REST helper enforces this in PR2, and the domain does not resolve addresses. Every direction is allowed. The change is one `ticket.Atomic` transaction: the four requester columns; the revocation of the old guest's links when the address changes (a Closed ticket included, see Guest Submission); the removal of a copy recipient who is now the requester (CC recipients above); and a `requester_changed` audit entry. It does not reopen a ticket, touch its status or history, raise an event, or mail anybody, whoever is the old or the new requester. A change to the same requester writes nothing. The old requester loses access on the next request, and the new one sees the whole ticket, earlier replies included. Known limits: a reply mail already queued for the old account goes to the old address, and a reply written by an old guest reads as "you" to the new guest on the link view. A guest mail queued before a change between guests goes to the new guest, with a fresh link: the send re-reads `guest_email` and issues the link then (`IssueGuestLink`). To tell the new requester, post a public reply with Notify customer on.
+**Changing the requester (#857).** Staff and administrators can replace who a ticket is for, in any status, with the same target rule as filing: an account that may be a requester (`LookupRequesterByID`), or a guest name and address. An address that belongs to an account moves the ticket to that account, as it does at create; the REST helper enforces this in PR2, and the domain does not resolve addresses. Every direction is allowed. The change is one `ticket.Atomic` transaction: the four requester columns; the revocation of the old guest's links when the address changes (a Closed ticket included, see Guest Submission); the removal of a copy recipient who is now the requester (CC recipients above); and a `requester_changed` audit entry. It does not reopen a ticket or touch its status or history. It raises one event, `ticket.requester_changed`, only when `notify_new_requester` is set and there is a new person to tell (#1124); otherwise it raises no event and mails nobody, whoever is the old or the new requester. A change to the same requester writes nothing. The old requester loses access on the next request, and the new one sees the whole ticket, earlier replies included. Known limits: a reply mail already queued for the old account goes to the old address, and a reply written by an old guest reads as "you" to the new guest on the link view. A guest mail queued before a change between guests goes to the new guest, with a fresh link: the send re-reads `guest_email` and issues the link then (`IssueGuestLink`). To tell the new requester, post a public reply with Notify customer on.
 
-The REST door is `PUT /api/v1/tickets/{id}/requester`, with `{"reporter_user_id": "uuid"}` or `{"reporter_email": "…", "guest_name": "…", "guest_phone": "…"}`, and answers `200` with the ticket. A typed address spends one unit of the on-behalf budget below, and a `429` with `Retry-After` is given when it is spent; a picked account spends none. Staff and administrators by session, API key or OAuth client with `tickets:write`; a requester or a copy recipient is `403`. The change does not read the guest submission switch, because it mails nothing.
+The REST door is `PUT /api/v1/tickets/{id}/requester`, with `{"reporter_user_id": "uuid"}` or `{"reporter_email": "…", "guest_name": "…", "guest_phone": "…"}`, and answers `200` with the ticket. A typed address spends one unit of the on-behalf budget below, and a `429` with `Retry-After` is given when it is spent; a picked account spends none. Staff and administrators by session, API key or OAuth client with `tickets:write`; a requester or a copy recipient is `403`. With `notify_new_requester: true` (#1124) the new requester, and only they, are mailed the ticket's tracking number and a link, queued in the change's own transaction. Nothing is queued with email off, or for a guest while guest submission is off (the guest's link answers 404 then); the change still happens, and the answer carries `warnings: [{"field": "notify_new_requester", "reason": "notify_not_sent"}]`. The mail has no subject and no names (GHSA-p2wx-wvfr-7h3p): it says the help desk has moved a ticket to them. It is the requester's mail for the `ticket.requester_changed` event, which is internal, not a webhook event. A guest mail still queued when the ticket is corrected to another guest goes to that guest, even if their box was not ticked, because the send re-reads `guest_email`. Guest submission is checked when the mail is queued, not when it is sent.
 
 **The Requester line (#444).** The staff ticket page shows a **Requester** line
 on every ticket, not only those filed on behalf of someone: the reporting
@@ -11424,7 +11424,7 @@ on the existing webhook feature instead of as plugins.
   **Guest tickets** carry a per-ticket link instead of a ticket id, so a
   recipient with no account reaches their own thread and nothing else.
 - **Editable email templates** ([#158](https://github.com/PubliciaLLC/go-help-desk/issues/158)).
-  An administrator edits the wording of all 27 emails under **Admin → System → Email → Templates** (`/admin/settings/email/templates`), and a shared **header** and **footer**
+  An administrator edits the wording of all 28 emails under **Admin → System → Email → Templates** (`/admin/settings/email/templates`), and a shared **header** and **footer**
   that wrap every mail. Each can also have an optional HTML part (see *The HTML
   part* below); without one, mail is plain text.
 
@@ -11438,7 +11438,7 @@ on the existing webhook feature instead of as plugins.
 
   | Template | Variables | Must print (outside any `if`) |
   | --- | --- | --- |
-  | the ten requester mails (created, follow-up created, replied, status changed, resolved, reopened, guest link, copied on a ticket, a copy recipient added, and its guest variant) | `TrackingNumber`, `TicketURL` | `TicketURL` |
+  | the eleven requester mails (created, follow-up created, replied, status changed, resolved, reopened, guest link, copied on a ticket, a copy recipient added, and its guest variant, and ticket moved to you) | `TrackingNumber`, `TicketURL` | `TicketURL` |
   | the nine staff mails (assigned, requester replied, reopened, each to the assignee, the group and a follower) | `TrackingNumber`, `TicketURL` | `TicketURL` |
   | the six SLA staff mails (SLA breached and SLA at risk, each to the assignee, the group and a follower) | `TrackingNumber`, `TicketURL`, `SLAStatus` | `TicketURL` |
   | email verification | `VerifyURL` | `VerifyURL` |
@@ -12655,7 +12655,7 @@ per change, when the change is raised:
 - nobody for a close.
 
 The template is the first kind in the fixed order that has a requester template:
-created, reopened, resolved, replied, status_changed (`requesterTemplates`,
+created, reopened, resolved, replied, status_changed, requester_changed (`requesterTemplates`,
 `notify/staff.go`). Some guest mail changed as a result. A `PATCH` to Resolved
 now says "We have resolved" instead of "There is an update". A status change
 that reopens now says "We have reopened". The guest-link flag is set once per

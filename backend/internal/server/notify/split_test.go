@@ -815,3 +815,25 @@ func TestSplit_GuestCreateWithCopiesSendsTheGuestNotice(t *testing.T) {
 		})
 	}
 }
+
+// A requester change mails the new requester once: no staff member is mailed
+// for it, and no copy row is made (#1124).
+func TestChangeSplitter_RequesterChangedIsOneMailToTheNewRequester(t *testing.T) {
+	assignee, member := staffUser("assignee"), staffUser("member")
+	ev := notification.Event{
+		Type: notification.EventTicketRequesterChanged, TicketID: uuid.New(), OccurredAt: time.Now(),
+		TrackingNumber: "GHD-2026-000021", Recipient: "new@example.com",
+		Kinds: []notification.EventType{notification.EventTicketRequesterChanged},
+	}
+	rig := newSplitRig(newFakeStaffUsers(assignee, member), fakeStaffGroups{}, fakeStaffFollowers{})
+	rig.queue(t, ev)
+
+	rig.drain(t)
+
+	require.Len(t, rig.sent.got, 1, "one mail, to the new requester")
+	got := rig.sent.got[0]
+	require.Equal(t, notification.EventTicketRequesterChanged, got.Type)
+	require.Equal(t, "new@example.com", got.Recipient)
+	require.Nil(t, got.StaffUserID)
+	require.Empty(t, got.Kinds)
+}

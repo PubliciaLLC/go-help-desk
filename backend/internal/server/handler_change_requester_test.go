@@ -15,10 +15,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/outboxstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
 
 // #857, PR2: PUT /api/v1/tickets/{id}/requester changes who a ticket is for.
@@ -601,7 +604,7 @@ func TestChangeRequester_AuditFeedShowsTheEntry(t *testing.T) {
 	changes := requesterChanges(adminEntries)
 	require.Len(t, changes, 2)
 	require.Equal(t, "Admin", changes[1].ActorName)
-	require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(changes[1].After))
+	require.Equal(t, []string{"notified", "reporter_user_id", "requester_kind"}, sortedKeys(changes[1].After))
 	require.Equal(t, "account", changes[1].After["requester_kind"])
 	require.Equal(t, "guest", changes[1].Before["requester_kind"], "the second change is from the guest")
 	require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(changes[0].Before))
@@ -709,4 +712,256 @@ func TestChangeRequester_NoSelfExemption(t *testing.T) {
 	require.Nil(t, got.ReporterUserID, "the service user's own address is no account the picker offers")
 	require.NotNil(t, got.GuestEmail)
 	require.Equal(t, strings.ToLower(email), *got.GuestEmail)
+}
+
+// emailRows counts the email rows queued on the outbox.
+func emailRows(t *testing.T, h *harness) int {
+	t.Helper()
+	var n int
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM notification_outbox WHERE channel = 'email'`).Scan(&n))
+	return n
+}
+
+// useOutbox routes the email channel through the real outbox, as the server does.
+func useOutbox(h *harness) {
+	h.dispatcher.outbox = notify.NewOutboxDispatcher(outboxstore.New(h.q), []string{"email"}, nil)
+}
+
+// #1124: with notify_new_requester the new requester's mail is queued as one
+// email row, in the change's own transaction. Unticked, nothing is queued.
+func TestChangeRequester_NotifyQueuesOneEmailRow(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	useOutbox(h)
+	tk := newStaffTicket(t, h)
+	target, other := changeAccount(t, h, "active"), changeAccount(t, h, "active")
+
+	before := emailRows(t, h)
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String(), "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.NotContains(t, body, "warnings", "the mail is on its way: nothing to warn of")
+	require.Equal(t, before+1, emailRows(t, h), "one mail, queued with the change")
+
+	before = emailRows(t, h)
+	decodeChanged(t, h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": other.String()}))
+	require.Equal(t, before, emailRows(t, h), "an unticked change queues nothing")
+}
+
+// With email off the change happens, nothing is queued, and the answer says the
+// mail was not sent.
+func TestChangeRequester_NotifyWithEmailOffWarns(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	useOutbox(h)
+	tk := newStaffTicket(t, h)
+	target := changeAccount(t, h, "active")
+
+	before := emailRows(t, h)
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String(), "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.Contains(t, body, target.String(), "the change happened")
+	require.Contains(t, body, `"field":"notify_new_requester"`)
+	require.Contains(t, body, `"reason":"notify_not_sent"`)
+	require.Equal(t, before, emailRows(t, h), "nothing is queued with email off")
+	require.Equal(t, 1, requesterAudit(t, h, tk.ID))
+	require.Equal(t, false, lastRequesterChange(t, h, tk.ID).After["notified"], "the audit entry says no mail was queued")
+}
+
+// A guest's link answers 404 while guest submission is off, so a guest is not
+// mailed then, and the answer warns. An account is still mailed.
+func TestChangeRequester_NotifyGuestWithSubmissionOffWarns(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	useOutbox(h)
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
+	tk := newStaffTicket(t, h)
+
+	before := emailRows(t, h)
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_email": "walk-in-notify@example.test", "guest_name": "Ada", "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.Contains(t, body, `"reason":"notify_not_sent"`)
+	require.Equal(t, before, emailRows(t, h), "no guest link is mailed while guest submission is off")
+	require.Equal(t, false, lastRequesterChange(t, h, tk.ID).After["notified"], "the audit entry says no mail was queued")
+
+	target := changeAccount(t, h, "active")
+	before = emailRows(t, h)
+	res = h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String(), "notify_new_requester": true})
+	body = readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.NotContains(t, body, "warnings")
+	require.Equal(t, before+1, emailRows(t, h), "an account is mailed whatever the guest switch says")
+}
+
+// GET /api/v1/site says whether the instance can mail, so the dialog knows
+// whether to offer the box. Public, like the other switches.
+func TestSite_CarriesEmailEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		on   bool
+	}{{"email off", false}, {"email on", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *harness
+			var cleanup func()
+			if tc.on {
+				h, cleanup = newHarnessCfg(t, 0, "", emailOn)
+			} else {
+				h, cleanup = newHarness(t)
+			}
+			defer cleanup()
+			var site map[string]any
+			decodeJSON(t, h.doUnauth(t, http.MethodGet, "/api/v1/site", nil), &site)
+			require.Equal(t, tc.on, site["email_enabled"])
+		})
+	}
+}
+
+// lastRequesterChange is the newest requester change in the ticket's audit feed,
+// as an admin reads it.
+func lastRequesterChange(t *testing.T, h *harness, id uuid.UUID) auditEntryView {
+	t.Helper()
+	var entries []auditEntryView
+	require.NoError(t, json.NewDecoder(h.doSession(t, h.session(t, asAdmin), http.MethodGet,
+		fmt.Sprintf("/api/v1/tickets/%s/audit", id), nil).Body).Decode(&entries))
+	changes := requesterChanges(entries)
+	require.NotEmpty(t, changes)
+	return changes[len(changes)-1]
+}
+
+// requesterChangedEvents are the ticket.requester_changed events the dispatcher
+// was handed, in record mode.
+func requesterChangedEvents(h *harness) []notification.Event {
+	var out []notification.Event
+	for _, ev := range h.dispatcher.queued {
+		if ev.Type == notification.EventTicketRequesterChanged {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// A ticked change queues the event, and the worker's send step mints the guest
+// its link: the new link opens the ticket and the old one is dead. Unticked, no
+// link is minted at all (#1124).
+func TestChangeRequester_NotifyMintsAGuestLinkOnlyWhenTicked(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	enableGuests(t, h)
+	ctx := context.Background()
+	tk, oldToken := seedGuestTicketFor(t, h, "old-link-1124@test.local")
+	h.dispatcher.record = true
+	staff := h.session(t, asStaff)
+
+	// Unticked: nothing is queued, and no link exists for the new guest.
+	decodeChanged(t, h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_email": "mid-1124@example.test", "guest_name": "Mid"}))
+	require.Empty(t, h.dispatcher.queued, "an unticked change queues nothing at all")
+	var links int
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM guest_access_tokens WHERE ticket_id = $1`, tk.ID).Scan(&links))
+	require.Equal(t, 0, links, "no link is minted by an unticked change")
+
+	// Ticked: one event, no raw token in it, and no link minted in the change.
+	decodeChanged(t, h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_email": "new-1124@example.test", "guest_name": "New", "notify_new_requester": true}))
+	require.Len(t, h.dispatcher.queued, 1, "one event and no other")
+	evs := requesterChangedEvents(h)
+	require.Len(t, evs, 1)
+	ev := evs[0]
+	require.True(t, ev.GuestLink)
+	require.Empty(t, ev.GuestToken, "no raw token is queued")
+	require.Equal(t, "new-1124@example.test", ev.Recipient)
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM guest_access_tokens WHERE ticket_id = $1`, tk.ID).Scan(&links))
+	require.Equal(t, 0, links, "the link is not minted in the change")
+
+	// The send step, as the worker runs it, mints the link.
+	sent, ok, err := h.srv.PrepareGuestLink(ctx, ev)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "new-1124@example.test", sent.Recipient)
+	res := h.doGuest(t, http.MethodGet, "/api/v1/guest/ticket", sent.GuestToken, nil)
+	res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode, "the new link opens the ticket")
+	res = h.doGuest(t, http.MethodGet, "/api/v1/guest/ticket", oldToken, nil)
+	res.Body.Close()
+	require.Equal(t, http.StatusNotFound, res.StatusCode, "the old link is dead")
+}
+
+// A ticked typed change costs one on-behalf unit, as an unticked one does, and
+// the send charges no budget of its own (#1124). The design's no-second-unit rule.
+func TestChangeRequester_NotifySpendsNoSecondUnit(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	enableGuests(t, h)
+	ctx := context.Background()
+	h.dispatcher.record = true
+	staff := h.session(t, asStaff)
+	tk := newStaffTicket(t, h)
+
+	for i := 0; i < onBehalfMailBudget; i++ {
+		res := h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID),
+			map[string]any{"reporter_email": fmt.Sprintf("unit-%d@example.test", i), "guest_name": "Ada", "notify_new_requester": true})
+		body := readBody(t, res)
+		require.Equal(t, http.StatusOK, res.StatusCode, "unit %d: %s", i+1, body)
+	}
+	require.Len(t, requesterChangedEvents(h), onBehalfMailBudget)
+	res := h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_email": "unit-over@example.test", "guest_name": "Ada", "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, body)
+
+	// The send charges nothing per recipient: the same mail can be prepared more
+	// often than the per-address budget would allow.
+	last := requesterChangedEvents(h)[onBehalfMailBudget-1]
+	for i := 0; i < 12; i++ {
+		_, ok, err := h.srv.PrepareGuestLink(ctx, last)
+		require.NoError(t, err)
+		require.True(t, ok, "send %d", i+1)
+	}
+}
+
+// The actor moving a ticket to themselves, ticked, mails nobody and has no
+// warning (#1124): the rule is about the person, not the box.
+func TestChangeRequester_ActorIsNotMailed(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	h.dispatcher.record = true
+	tk := newStaffTicket(t, h)
+	target := changeAccount(t, h, "active")
+	decodeChanged(t, h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String()}))
+	h.dispatcher.queued = nil
+
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": h.staffID.String(), "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.Empty(t, requesterChangedEvents(h), "the actor is not mailed about their own action")
+	require.NotContains(t, body, "warnings")
+}
+
+// A ticked repeat of the same change mails nobody and writes nothing (#1124).
+func TestChangeRequester_TickedRepeatMailsNobody(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	h.dispatcher.record = true
+	staff := h.session(t, asStaff)
+	tk := newStaffTicket(t, h)
+	target := changeAccount(t, h, "active")
+	body := map[string]any{"reporter_user_id": target.String(), "notify_new_requester": true}
+	decodeChanged(t, h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID), body))
+	require.Len(t, requesterChangedEvents(h), 1)
+	audits := requesterAudit(t, h, tk.ID)
+
+	for i := 0; i < 3; i++ {
+		decodeChanged(t, h.doSession(t, staff, http.MethodPut, requesterPath(tk.ID), body))
+	}
+	require.Len(t, requesterChangedEvents(h), 1, "a repeat mails nobody")
+	require.Equal(t, audits, requesterAudit(t, h, tk.ID), "a repeat is not audited")
 }

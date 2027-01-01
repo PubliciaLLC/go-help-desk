@@ -316,7 +316,7 @@ func TestAuditNames_RequesterChangeNamesBothAccounts(t *testing.T) {
 	defer cleanup()
 	id := createTicketVia(t, h, h.doAsUser)
 	_, err := h.ticketSvc.ChangeRequester(context.Background(), uuid.MustParse(id),
-		ticket.Requester{UserID: &h.staffID}, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin})
+		ticket.Requester{UserID: &h.staffID}, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}, false)
 	require.NoError(t, err)
 
 	for _, view := range []string{"admin", "ticket"} {

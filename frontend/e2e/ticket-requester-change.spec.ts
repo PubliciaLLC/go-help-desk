@@ -112,6 +112,28 @@ test.describe('change the requester', () => {
     expect(bodies).toEqual([{ reporter_email: 'ann.lee@example.com', guest_name: 'Ann Lee' }])
   })
 
+  test('with email on, the box is offered unticked, and a ticked change asks the server to mail the new requester', async ({ page }) => {
+    await mockApi(page)
+    await page.route('**/api/v1/site', (route) =>
+      route.fulfill({ json: { name: 'Go Help Desk', logo_url: '', version: '1.3.0', email_enabled: true, guest_submission_enabled: true } }),
+    )
+    const bodies = await mockChange(page)
+    await openChange(page)
+
+    const dialog = page.getByRole('dialog', { name: 'Change requester' })
+    const box = dialog.getByRole('checkbox', { name: 'Notify the new requester' })
+    await expect(box).not.toBeChecked()
+    await expect(dialog.getByText('The new requester is emailed only if you tick the box.')).toBeVisible()
+    await dialog.getByRole('radio', { name: 'Another user' }).check()
+    await dialog.getByLabel('Search users').fill('ada')
+    await dialog.getByRole('button', { name: /Ada Lovelace/ }).click()
+    await box.check()
+    await dialog.getByRole('button', { name: 'Change requester', exact: true }).click()
+
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(bodies).toEqual([{ reporter_user_id: ADA.id, notify_new_requester: true }])
+  })
+
   test('a refusal is shown in the dialog, which stays open', async ({ page }) => {
     await mockApi(page)
     await page.route(`**/api/v1/tickets/${T}/requester`, (route) =>
@@ -131,6 +153,22 @@ test.describe('change the requester', () => {
 
     await expect(dialog.getByRole('alert')).toHaveText('too many tickets filed with reporter_email; please wait and try again')
     await expect(dialog).toBeVisible()
+  })
+
+  test('the dialog with the notify box shown has no accessibility violations', async ({ page }) => {
+    await mockApi(page)
+    await page.route('**/api/v1/site', (route) =>
+      route.fulfill({ json: { name: 'Go Help Desk', logo_url: '', version: '1.3.0', email_enabled: true, guest_submission_enabled: true } }),
+    )
+    await openChange(page)
+    const dialog = page.getByRole('dialog', { name: 'Change requester' })
+    await expect(dialog.getByRole('checkbox', { name: 'Notify the new requester' })).toBeVisible()
+
+    const { violations } = await new AxeBuilder({ page })
+      .include('[role="dialog"]')
+      .withTags(['wcag2a', 'wcag2aa'])
+      .analyze()
+    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([])
   })
 
   test('the dialog has no accessibility violations', async ({ page }) => {

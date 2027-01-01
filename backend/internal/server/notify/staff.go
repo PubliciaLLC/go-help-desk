@@ -79,6 +79,7 @@ var requesterTemplates = []notification.EventType{
 	notification.EventTicketResolved,
 	notification.EventTicketReplied,
 	notification.EventTicketStatusChanged,
+	notification.EventTicketRequesterChanged,
 }
 
 // requesterMail is the event the requester's mail is sent from: the change with

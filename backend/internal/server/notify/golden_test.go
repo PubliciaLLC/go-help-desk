@@ -71,6 +71,9 @@ func goldenCases() []goldenCase {
 			guest(e)
 			e.CCAdded = []uuid.UUID{uuid.Nil}
 		})},
+		// The new requester of a ticket (#1124), and the guest variant of it.
+		{"ticket_requester_changed", goldenEvent(notification.EventTicketRequesterChanged, nil)},
+		{"ticket_requester_changed_guest", goldenEvent(notification.EventTicketRequesterChanged, guest)},
 		{"ticket_cc_added_notice", goldenEvent(notification.EventTicketCCAdded, func(e *notification.Event) {
 			e.CCNotifyRequester, e.CCAdded = true, []uuid.UUID{uuid.Nil}
 		})},
@@ -177,7 +180,7 @@ func TestGolden_EveryMailIsByteIdenticalWithNoOverride(t *testing.T) {
 	}
 }
 
-// The 27 templates are all reached by the cases above.
+// The 28 templates are all reached by the cases above.
 func TestGolden_CoversEveryTemplate(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range goldenCases() {
@@ -186,7 +189,7 @@ func TestGolden_CoversEveryTemplate(t *testing.T) {
 	}
 	files, err := templateFS.ReadDir("templates")
 	require.NoError(t, err)
-	require.Len(t, files, 27)
+	require.Len(t, files, 28)
 	for _, f := range files {
 		name := strings.TrimSuffix(f.Name(), ".tmpl")
 		require.True(t, seen[name], "no golden case for %s", name)
