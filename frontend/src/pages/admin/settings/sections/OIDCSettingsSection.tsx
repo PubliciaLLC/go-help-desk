@@ -15,7 +15,10 @@ import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
 // ── OIDC section ─────────────────────────────────────────────────────────────
 
-function OIDCSection() {
+// onUnsavedChange says whether the form holds an edit "Save OIDC config" has not
+// sent (#885). It is not counted while this form's own save runs, which may open
+// "Confirm it's you" at the identity provider: see SAMLSection.
+function OIDCSection({ onUnsavedChange }: { onUnsavedChange?: (unsaved: boolean) => void }) {
   const qc = useQueryClient()
 
   const [issuerURL, setIssuerURL] = useState('')
@@ -57,13 +60,14 @@ function OIDCSection() {
         client_secret: clientSecret,
         ...(issuerChanged && keepLinks ? { keep_links_from: oidc.issuer_url } : {}),
       }),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       setSaved(true)
       setSaveError('')
       setWarning(res.warning ?? '')
       setClientSecret('')
       setKeepLinks(false)
-      qc.invalidateQueries({ queryKey: ['admin', 'oidc'] })
+      // Awaited, as SAMLSection: a tab click just after the save is not an edit.
+      await qc.invalidateQueries({ queryKey: ['admin', 'oidc'] })
       // The same save changed the oidc_* settings the page's dump carries.
       qc.invalidateQueries({ queryKey: ['admin', 'settings'] })
       // Several server notices are about OIDC; they must not wait for a refocus.
@@ -76,6 +80,15 @@ function OIDCSection() {
       setSaved(false)
     },
   })
+
+  // The same fallbacks as the seeding effect above, so a loaded form is not an edit.
+  const unsaved = oidc !== undefined && !saveMutation.isPending && (
+    issuerURL !== (oidc.issuer_url ?? '') ||
+    clientID !== (oidc.client_id ?? '') ||
+    enabled !== (oidc.enabled ?? false) ||
+    clientSecret !== ''
+  )
+  useEffect(() => onUnsavedChange?.(unsaved), [unsaved, onUnsavedChange])
 
   // Pending, not loading: offline at load the read is paused, and would draw the
   // empty form below.
@@ -233,7 +246,7 @@ function OIDCSection() {
           onClick={() => saveMutation.mutate()}
           disabled={saveMutation.isPending}
         >
-          {saveMutation.isPending ? 'Saving…' : 'Save changes'}
+          {saveMutation.isPending ? 'Saving…' : 'Save OIDC config'}
         </Button>
         {/* Every save of this form asks (Appendix B): whichever of these changed. */}
         <StepUpLock settingKey={['oidc_enabled', 'oidc_issuer_url', 'oidc_client_id', 'oidc_client_secret', 'oidc_redirect_url']} />
@@ -255,12 +268,15 @@ function OIDCSection() {
 
 // The form has its own query and save (#674). The MFA profile is a setting, so
 // it is the one thing here that is in the page's draft and saved by its Save.
-export function OIDCSettingsSection({ draft }: { draft: SettingsDraft }) {
+export function OIDCSettingsSection({ draft, onUnsavedChange }: {
+  draft: SettingsDraft
+  onUnsavedChange?: (unsaved: boolean) => void
+}) {
   const { str, setStr } = draft
   return (
     <Section title="OIDC / OpenID Connect">
       <div>
-        <OIDCSection />
+        <OIDCSection onUnsavedChange={onUnsavedChange} />
         <div className="border-t">
           <SettingRow
             settingKey="oidc_mfa_profile"

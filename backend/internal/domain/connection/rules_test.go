@@ -648,3 +648,34 @@ func TestValidClientID(t *testing.T) {
 		}
 	}
 }
+
+// TestParseRedirectOddHosts: a host that the browser reads as a number must be
+// a number the matchers can read, and a label may not start with a hyphen, so
+// that no registration is accepted and then refused when it is matched.
+func TestParseRedirectOddHosts(t *testing.T) {
+	refused := []string{
+		"https://1.2.3.4.5/cb",
+		"https://256.1.1.1/cb",
+		"https://4294967296/cb",
+		"https://example.0x/cb",
+		"https://08.1.1.1/cb",
+		"https://0x1g.1/cb",
+		"https://a.-b.example/cb",
+		"https://-a.example/cb",
+	}
+	for _, raw := range refused {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := ParseRedirect(raw, ""); !errors.Is(err, ErrInvalidRedirect) {
+				t.Errorf("ParseRedirect(%q) err = %v, want ErrInvalidRedirect", raw, err)
+			}
+		})
+	}
+	accepted := []string{"https://0x7f.1/cb", "https://127.1/cb", "https://1.2.3.4/cb", "https://claude.ai/cb", "https://a-b.example/cb"}
+	for _, raw := range accepted {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := ParseRedirect(raw, ""); err != nil {
+				t.Errorf("ParseRedirect(%q) err = %v, want nil", raw, err)
+			}
+		})
+	}
+}

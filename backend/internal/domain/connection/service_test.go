@@ -204,6 +204,8 @@ func TestRegister_Refusals(t *testing.T) {
 		{"eleven redirect uris", RegistrationInput{RedirectURIs: tooMany}, ErrInvalidRedirect},
 		{"private use scheme", RegistrationInput{RedirectURIs: []string{"cursor://anysphere.cursor-retrieval/callback"}}, ErrInvalidRedirect},
 		{"plain http", RegistrationInput{RedirectURIs: []string{"http://example.com/cb"}}, ErrInvalidRedirect},
+		{"numeric host that is not an address", RegistrationInput{RedirectURIs: []string{"https://1.2.3.4.5/cb"}}, ErrInvalidRedirect},
+		{"label starting with a hyphen", RegistrationInput{RedirectURIs: []string{"https://a.-b.example/cb"}}, ErrInvalidRedirect},
 		{"own host", RegistrationInput{RedirectURIs: []string{"https://help.example.com/cb"}}, ErrInvalidRedirect},
 		{"one bad of two", RegistrationInput{RedirectURIs: []string{webRedirect, "ftp://x/y"}}, ErrInvalidRedirect},
 		{"format character in name", RegistrationInput{Name: sp("Cla\u200bude"), RedirectURIs: []string{webRedirect}}, ErrInvalidClientMetadata},
@@ -1314,4 +1316,16 @@ func (m *faultAfterMiss) ClientByMetadataHash(context.Context, string) (Client, 
 		return Client{}, false, nil
 	}
 	return Client{}, false, errFault
+}
+
+// TestAuthorize_OddHostNeverRedirects: an authorization request for a host that
+// registration refuses is never sent on; it is the consent page's error.
+func TestAuthorize_OddHostNeverRedirects(t *testing.T) {
+	for _, uri := range []string{"https://1.2.3.4.5/cb", "https://a.-b.example/cb"} {
+		e := newEnv(t)
+		c := e.register("Claude", webRedirect)
+		if r := e.authorize(authParams(c, uri)); r.Kind != ResultPage {
+			t.Errorf("authorize(%q) result = %+v, want a page", uri, r)
+		}
+	}
 }

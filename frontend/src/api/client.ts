@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { ApiError } from './types'
 import { clearDismissedNotices } from '@/lib/noticeDismissal'
+import { maintenance } from '@/lib/maintenance'
 import { reauth } from '@/lib/reauth'
 
 // What the interceptors remember about a request, on its own config so that a
@@ -147,6 +148,14 @@ api.interceptors.response.use(
     // an old cookie, and it is never sent twice.
     const wasRotation = config?._rotates === true
     settleRotation(config)
+
+    // The server is waiting for a secrets rotation (#873): an open tab shows
+    // the maintenance screen, except a page that holds a one-time token (holdsToken),
+    // and never sends the person to sign in, which the server would refuse the same way.
+    if (err.response?.status === 503 && extractErrorCode(err) === 'maintenance') {
+      maintenance.enter()
+      return Promise.reject(err)
+    }
 
     // The server wants a fresh proof (step-up). Ask once, however many requests
     // were refused, and send this one again if the person gave it. The calls

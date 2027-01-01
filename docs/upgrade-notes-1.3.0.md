@@ -344,7 +344,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000097)
+#### Migrations in this release (000072 to 000098)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -380,9 +380,10 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000094 `mfa_lock_count`**: adds `users.mfa_lock_count` (`int`, default 0), which makes repeated second-factor locks longer. A constant default, so no row is rewritten. The down drops it.
 - **000095 `sso_link_provider`**: records which identity provider each single sign-on link belongs to (`users.saml_provider`, `users.oidc_provider`). Existing links get the provider configured when it runs, so everyone keeps signing in. Both unique indexes are rebuilt per provider, which locks `users` briefly. The down drops the columns; where one subject is linked at two providers, the account changed last keeps it (see *Single sign-on: a link belongs to its identity provider*, below).
 - **000096 `smtp_stale_rows`**: deletes the `smtp_*` rows 1.2.0 could have stored (*Stored `smtp_*` rows from 1.2 are removed*, below). The `down` restores nothing.
+- **000098 `audit_actor_role`**: adds the role stamps to the Audit Log (`audit_log.actor_role`, `audit_log.named_roles`, `audit_log.roles_filled` and `ticket_status_history.changed_by_role`), the triggers that write them for each new row, and two tables: `audit_role_snapshot`, the role of every account as the upgrade runs, and `audit_role_fill`, which tracks the fill. The migration changes no existing row. It takes locks on the two tables for about a second, and it waits for any transaction that holds them, so **do not upgrade while a backup or a long report is running**, and upgrade outside busy hours. **The entries and status rows written before the upgrade are stamped in the background**, after the server starts, in batches of 1,000 with a pause between, resumable, one runner at a time across replicas, and only on a normal start (not in maintenance). Measured on a 2,000,000-entry audit log at the default settings: the migration took 1.1 seconds, and the fill took about 12 minutes (12 minutes 15 seconds measured, 2,096 batches); during it a role change took 35 ms and 16 ms. The fill holds row locks on one batch at a time, for that batch's transaction; it does not lock the accounts. It rewrites every older row once: on 2,000,000 entries the audit table and its indexes went from 613 MB to 690 MB, and the space the old versions leave is reused by later writes after VACUUM (the file does not shrink). The fill logs counts and table names only. When it is done it drops the snapshot and validates the checks. Until the masked Audit Log views are switched to the stamps (a later change), they read each person's role now.
 - **000097 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
 
-**The newest migration in 1.3.0 is 000097** (the startup log says `database migrated from 21 to 97`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000098** (the startup log says `database migrated from 21 to 98`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -461,7 +462,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 
 #### MCP can be turned off, and its limits
 
-- **New setting `mcp_enabled`** (Beta only; Admin → System → Authentication → **AI assistants (MCP)**, `PATCH /admin/settings`). **On when absent**, so nothing changes on upgrade. Off, every `/mcp` request (`/mcp`, `/mcp/`, `/mcp/sse`, `/mcp/message`) is `404 not_found` "MCP is turned off on this help desk" for every credential, after the Origin check and before authentication. Turning it off revokes nothing: sessions, keys and OAuth clients keep working over REST, and streams already open are not closed (every request on them is refused). A setting that cannot be read is `500`, and `PATCH /admin/settings` refuses a value that is not a boolean (`400`). A key or OAuth client cannot write it.
+- **New setting `mcp_enabled`** (Beta only; Admin → System → Authentication → **AI / MCP**, `PATCH /admin/settings`). **On when absent**, so nothing changes on upgrade. Off, every `/mcp` request (`/mcp`, `/mcp/`, `/mcp/sse`, `/mcp/message`) is `404 not_found` "MCP is turned off on this help desk" for every credential, after the Origin check and before authentication. Turning it off revokes nothing: sessions, keys and OAuth clients keep working over REST, and streams already open are not closed (every request on them is refused). A setting that cannot be read is `500`, and `PATCH /admin/settings` refuses a value that is not a boolean (`400`). A key or OAuth client cannot write it.
 - **At most five open `/mcp/sse` streams per user and credential** (Beta only), per server process. A person's browser sessions count together, each key counts apart, and every token of one OAuth client shares one count. The sixth is `429 too_many_streams`. Closing a stream frees its slot at once. `POST /mcp` is not a stream and is not counted.
 - **Every MCP tool call is logged at INFO as `mcp tool`** (Beta only), with `tool`, `actor_id`, `kind`, `credential`, `credential_id`, `ticket`, `outcome` and `ms`. `outcome` is `ok`, `refused` or `error` (the server's own fault, or a recovered panic, which the caller sees as "internal error"). No other argument and no result text is logged, and the ticket identifier is cut to 64 characters.
 
@@ -475,7 +476,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 
 #### Turning it on (From 1.2)
 
-- **Admin → System → Authentication → AI assistants (MCP) → "Let people connect AI assistants with their own account"** (`mcp_connections_enabled`; a step-up setting: it asks you to confirm it's you). **Absent means off**, so nothing changes on upgrade, and a fresh install's setup turns it on when `BASE_URL` allows it.
+- **Admin → System → Authentication → AI / MCP → "Let people connect AI assistants with their own account"** (`mcp_connections_enabled`; a step-up setting: it asks you to confirm it's you). **Absent means off**, so nothing changes on upgrade, and a fresh install's setup turns it on when `BASE_URL` allows it.
 - **It needs a usable `BASE_URL`**: `https`, or `http` on a loopback host for development, and **no path** (a bare `/` is fine). Otherwise the switch is disabled with the reason (`GET /admin/settings/policy` says it as `connections_base_url`), and a switch that was already on shows the security warning `mcp_connections_need_https`. `mcp_enabled` must be on too.
 - **"Only allow apps that return to"** (`mcp_connection_redirect_hosts`, also step-up): empty means any app. Each entry is an exact callback address, an address prefix ending in `/`, a host (any `https` page on it, on any port: prefer the full callback address), or `localhost`. At most 50. **An unreadable list fails closed**: connecting is unavailable and the server logs the setting's name, never open.
 - **Switching it off** answers the OAuth endpoints `404` (revoking keeps working), refuses every connection token on `/mcp` with a plain `401`, and **keeps the connections**: switching back on restores them. The settings page offers **Disconnect all connections** at the same moment.
@@ -496,7 +497,8 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **`GET` and `DELETE /api/v1/admin/connections` refuse a parameter they do not take** (`400 bad_request` naming it), so `?Client=` or `?client_id=` never reads as "every connection". `client`, when present, is one app id given once.
 - **An administrator's "disconnect" of connections waits for an approval in flight.** `DELETE /admin/connections` (with or without `client`) now takes every account's row before it deletes, the lock an approval holds, so a person's Allow that is committing at that moment is deleted with the rest instead of surviving the disconnect. The request may wait for that approval to finish; nothing else changes, and the response and the audit entries are the same.
 - **Limits you may meet:** at most 20 connections per person (`too_many_connections`, with an opt-in box to replace the older ones to the same app); 1,000 apps that registered and were never approved (the oldest is deleted to make room, so registration is never refused for it; an app that still remembers it re-registers); never-used apps expire after 24 hours; a connection lasts 90 days and its refresh token 30 days idle. A cleanup runs every 10 minutes, starting 10 minutes after boot.
-- **Tightening the MFA policy does not end existing connections.** Use **Disconnect all connections** (Authentication, under *Connected apps across the help desk*) when you want them gone.
+- **Tightening the MFA policy does not end existing connections.** Use **Disconnect all connections** (Authentication → **Connected Apps**) when you want them gone.
+- **A redirect address registered or requested from this release must have a host the browser reads as a name or an address.** A host that looks like a number but is not a valid IPv4 address (`1.2.3.4.5`, `example.0x`, `08.1.1.1`) and a host with a label that starts with `-` are refused on registration and on an authorization request. Allow-list entries and redirects already stored are read as before, so nothing already allowed is refused by the list. A connection already registered with such a host is refused by the ban check, which fails closed; it cannot be banned by domain or host.
 - **Behind a development server** (Vite) the metadata is built from `BASE_URL`, so a real client lands on the embedded app and not on the dev server.
 
 #### What ends a person's connections (From 1.2)
@@ -546,7 +548,7 @@ These must be released together, in this order, and never apart: migration 00007
 
 - `POST /api/v1/auth/saml/relink` (session only, no body: links the single sign-on identity a SAML sign-in parked for an administrator who has a help desk password, once they have signed in locally) and the login page's `/login?sso_step=saml_relink`.
 - **Account → Connected apps** lists each connection (app, where it returns, Read only or Read and write, last used, expiry) with **Disconnect** and **Disconnect all apps**, the MCP address to give an assistant, and the line "Never paste your browser session into a tool".
-- **Admin → Users → a person → Connected apps**, and **Authentication → Connected apps across the help desk** (grouped by app, with **Disconnect everyone from this app**). Deletes are audited.
+- **Admin → Users → a person → Connected apps**, and **Authentication → Connected Apps** (grouped by app, with **Disconnect everyone from this app**). Deletes are audited.
 - `GET /me` gains `connections_enabled` and `mcp_url` (sessions only). `GET /admin/security-warnings` gains `mcp_connections_need_https` and `trusted_proxies_unset`. `GET /admin/settings/policy` gains `connections_base_url`.
 - The OAuth endpoints are `GET /.well-known/oauth-protected-resource[/mcp[/ | /sse]]`, `GET /.well-known/oauth-authorization-server`, `POST /oauth/register`, `GET /oauth/authorize`, `POST /oauth/token` and `POST /oauth/revoke`; the consent page is `/connect` and its three routes `POST /api/v1/connect/request`, `/approve` and `/deny` take the request's handle in the JSON body, never in a path. They are in the OpenAPI document under the tag **MCP connections**.
 - (Beta only) The answer to `POST /api/v1/connect/request` no longer has `default_scopes`. The consent page never used it: it decides what is ticked from `you.role`.
@@ -587,7 +589,7 @@ What to check: nothing unless a script relied on the `400`.
 Passwords are now stored more strongly (bcrypt cost 12; earlier releases used 10). Each password is upgraded automatically the next time its owner signs in. **Anyone who has not signed in by 30 days after you first start 1.3.0 (change this under Admin → System → Authentication → Passwords) must reset their password before they can sign in again, using Forgot password or with an administrator's help.** Administrators are never blocked. A correct password on an old hash is refused with 403 `password_reset_required` and the message "Your password was saved in an older, weaker form and must be reset before you can sign in." until it is reset. With email on, that refusal also emails the person the same reset link "Forgot password" sends, and the message says to check their email; with email off it says to ask an administrator.
 
 - **Clock:** starts when 1.3.0 first runs against the database (migration 000044 records it once).
-- **N:** Admin → System → Authentication → Passwords, default 30, 1 to 365. Changing it moves the deadline for everyone.
+- **N:** Admin → System → Authentication → General → Passwords, default 30, 1 to 365. Changing it moves the deadline for everyone.
 - **Exempt:** all administrators, so an instance cannot lock itself out. They are upgraded at their next sign-in like everyone else. Staff and requesters are refused. When SAML restricts password sign-in to administrators, others get `401 invalid_credentials`, as for a wrong password (see *Require SAML: a right password no longer says it is right* under Security).
 - **How people reset:** "Forgot password?" on the sign-in page (see *Forgot Password by Email (#451)* under New features; it needs email), or an administrator sets a new password for them. With email off only the administrator route works.
 - **What to check:** people who sign in rarely (seasonal staff, requesters) are the ones affected. Tell them, or have an administrator reset them, before day 30.
@@ -682,8 +684,31 @@ These affect scripts and integrations that call the API. Eight can make a reques
 
 1.3.0 stores the secrets the server must hold in clear sealed under a key derived from `SESSION_SECRET`: webhook signing secrets, the SAML key, the OIDC client secret, the reputation keys and TOTP secrets. Migration 000078 adds the guard, and the first start seals the values already stored.
 
+The full steps are also at https://gohelpdesk.org/docs/getting-started#change-session-secret.
+
 - **Back up `SESSION_SECRET` apart from the database.** A database backup now holds only ciphertext. A restore needs the same `SESSION_SECRET`.
 - **Changing `SESSION_SECRET` needs a command once a secret is stored.** A changed value already signed every session out. Now a server started with a different value does not exit. It starts in maintenance mode: it answers only the maintenance page, logs the two key ids and the command to run, and waits. Everyone signs in again after the rotation.
+
+  **First, save the current `SESSION_SECRET`, before you change it anywhere.** The old value is the only key to the stored secrets, and the command needs it. Write it to a file readable by you alone, from the running process, not from the file you are about to edit:
+
+  - Docker Compose, from the old app container while it still runs (`printenv` or `cat /proc/1/environ`, whichever the image has; `printenv` is the one to try first):
+
+    ```sh
+    docker compose -f docker/docker-compose.yml exec -T app printenv SESSION_SECRET > ~/ghd-old-secret.txt
+    chmod 600 ~/ghd-old-secret.txt
+    ```
+
+  - A bare binary, from the running server's process, as root or as the service user (the process's environment is not readable by other users). Find the PID from the service unit (`systemctl show -p MainPID --value go-help-desk`, with your unit's name), or with `pgrep -o -x server` when the binary is started by its name; when it was started by full path, `pgrep -o -f /server` finds it:
+
+    ```sh
+    umask 077
+    pid=$(systemctl show -p MainPID --value go-help-desk)
+    tr '\0' '\n' < /proc/$pid/environ | sed -n 's/^SESSION_SECRET=//p' > ~/ghd-old-secret.txt
+    ```
+
+  Do not copy the value by eye from `docker/.env` or the env file, and do not trust the raw line in them. The text there may differ from the value the process holds: a quoted value keeps its quotes, and Compose and the shell interpolate `$` in some places but not others. The file from the running process is the value. Check that `~/ghd-old-secret.txt` is non-empty and at least 32 bytes before you continue. Keep it until the rotation is confirmed, then delete it with `rm -f ~/ghd-old-secret.txt`; it is the key to the stored secrets, so do not leave it in a shared or backed-up place.
+
+  **Before you change `SESSION_SECRET`: do it outside working hours, and ask everyone to save their work first.** A tab that is open when the server starts waiting shows the maintenance screen at once, so text typed into a ticket reply or a note that has not been sent is lost. Pages that hold a one-time token (the guest ticket, verify email, reset password) keep their page, but a reload of the page loses the token as before.
 
   Procedure, with Docker Compose (the app service of `docker/docker-compose.yml`):
 
@@ -691,27 +716,41 @@ These affect scripts and integrations that call the API. Eight can make a reques
   # 1. Put the NEW value in docker/.env as SESSION_SECRET, then restart the app.
   #    It starts in maintenance mode and waits.
   docker compose -f docker/docker-compose.yml up -d
-  # 2. Give the OLD value to the next command only, through the shell.
-  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
-  # Dry run first (changes nothing), then confirm.
-  docker compose -f docker/docker-compose.yml run --rm --no-deps -e SESSION_SECRET_PREVIOUS app rotate-secrets
-  docker compose -f docker/docker-compose.yml run --rm --no-deps -e SESSION_SECRET_PREVIOUS app rotate-secrets --confirm
-  unset SESSION_SECRET_PREVIOUS
+  # 2. Re-seal the stored secrets. The command asks for the OLD value at a hidden prompt, so run it
+  #    from a terminal. Dry run first (changes nothing), then confirm.
+  docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets
+  docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets --confirm
   # 3. Nothing else. The waiting app leaves maintenance mode by itself, within a few seconds, with no restart.
   ```
+
+  From a script, with no terminal, pipe the OLD value in as a file. `--previous-secret-file PATH` names a path inside the container, so it needs a bind mount readable by the container's user; `-` reads stdin, and the redirect below feeds it:
+
+  ```sh
+  docker compose -f docker/docker-compose.yml run --rm --no-deps -T app rotate-secrets --previous-secret-file - --confirm < ~/ghd-old-secret.txt
+  ```
+
+  The environment form, `-e SESSION_SECRET_PREVIOUS`, also works, but it puts the value in `docker inspect` for that run's container and in `/proc/1/environ` of it while it runs; for a bare binary it is in `/proc/<pid>/environ`. Prefer the prompt or the file.
 
   Procedure, with a bare binary (the service environment already holds the new `SESSION_SECRET`):
 
   ```sh
-  set -a; . /etc/go-help-desk.env; set +a          # the new SESSION_SECRET
-  read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
-  /usr/local/bin/server rotate-secrets              # dry run
-  /usr/local/bin/server rotate-secrets --confirm
-  unset SESSION_SECRET_PREVIOUS
+  (
+    # Each value is read from the file as the file holds it, not parsed by the shell. The subshell keeps the
+    # three variables out of your own shell. A value in quotes keeps the quotes here; systemd strips them, so
+    # write the value without quotes, or give it through the service environment.
+    export SESSION_SECRET="$(sed -n 's/^SESSION_SECRET=//p' /etc/go-help-desk.env)"
+    export DATABASE_URL="$(sed -n 's/^DATABASE_URL=//p' /etc/go-help-desk.env)"
+    export BASE_URL="$(sed -n 's/^BASE_URL=//p' /etc/go-help-desk.env)"
+    /usr/local/bin/server rotate-secrets              # dry run: asks for the old value at a hidden prompt
+    /usr/local/bin/server rotate-secrets --confirm
+  )
   ```
 
-  The old value is given to `rotate-secrets` only, in that command's environment, never in `.env`. Until PR2 it is read only from the environment, so it is the one way in this version. A running server is refused by the command; waiting servers do not count. Without `--confirm` the command only reports what it would change. **Never run `server adopt-secrets-key` from a node whose `SESSION_SECRET` is out of date:** it discards every value that does not open under the `SESSION_SECRET` of that node, which after a rotation is the new key's data. Break-glass: if the value was changed by mistake, set it back and restart.
+  The command prints `SESSION_SECRET key id: <id>`. A waiting server logs the same id as `key_id`: compare them before you confirm.
+
+  The old value is given to `rotate-secrets` only, from exactly one source: the hidden prompt (the default at a terminal), `--previous-secret-file PATH` (or `-` for stdin), or `SESSION_SECRET_PREVIOUS` in that command's environment. It is never put in `.env` or in a service's environment. Do not keep it in `docker/.env` either: `docker compose run -e SESSION_SECRET_PREVIOUS` picks a value up from the `.env` next to the compose file as well. Use the prompt or `--previous-secret-file -`. `--previous-secret VALUE` also works, but it warns: a secret on the command line is visible to other users and in shell history. A running server is refused by the command; waiting servers do not count. Without `--confirm` the command only reports what it would change. **Never run `server adopt-secrets-key` from a node whose `SESSION_SECRET` is out of date:** it discards every value that does not open under the `SESSION_SECRET` of that node, which after a rotation is the new key's data. Break-glass: if the value was changed by mistake, set it back and restart.
 - **Breaking: `/health` answers `503 {"status":"maintenance"}` while stored secrets wait** (the page and every API route answer 503 too, with `Retry-After: 30`). Use `/health` for readiness, and do not use it as a liveness probe: a probe that restarts the process on failure would not fix maintenance, and the process stays up on purpose.
+- **Within the 1.3.0 beta, usage errors of `rotate-secrets`, `adopt-secrets-key` and `unseal-secrets` now exit 2 (they exited 1 before).** That covers a flag or argument a command does not take, two old-secret sources, and no old secret without a terminal. Any other failure still exits 1, and a non-zero status is still a failure: a script that only tests for non-zero needs no change.
 - **If the old value is lost, run `server adopt-secrets-key --confirm`.** Without `--confirm` it only lists what it would discard and changes nothing; with it, it discards only what cannot be read. A webhook whose secret is lost is disabled and must get a new secret. SAML, OIDC and the reputation keys are cleared or switched off, and the feature notes say how to restore each one. TOTP enrolments are cleared, and those people enrol again. The audit log keeps the counts and the ids, never a value.
 - **If you sign everyone out during an incident by changing `SESSION_SECRET`,** use the per-account controls, or `server rotate-secrets`, which keeps the stored secrets readable.
 - **A fresh install, or one with no secrets stored,** is not affected by a changed `SESSION_SECRET`: the server re-keys its check and writes a warning to the log.
@@ -926,7 +965,7 @@ choose RSA-OAEP.
 After the upgrade, SAML sign-in works as before, but it cannot be used for "Confirm it's you", and administrators see a notice, until these steps are done. Do them in this order. A new install signs its requests already: do steps 2, 4 and 5 when you set SAML up, and step 6 when you replace the certificate.
 
 1. Sign in as an administrator with a password. If every administrator uses only SAML, run `docker compose exec app /app/server unlock <email>` for one of them: it prints a one-time password, clears that account's second factors and ends its sessions.
-2. Under **Admin → System → Authentication**, check that the certificate is RSA (the generated one is) and give it to the identity provider: upload the file from **Download certificate**. Importing `<BASE_URL>/api/v1/auth/saml/metadata` does not do this at this step: the metadata lists the certificate as a signing certificate only while **Sign sign-in requests** is on, so if you register it by import, import (or re-import) after step 3. Do **not** require signed requests there yet.
+2. Under **Admin → System → Authentication → SAML**, check that the certificate is RSA (the generated one is) and give it to the identity provider: upload the file from **Download certificate**. Importing `<BASE_URL>/api/v1/auth/saml/metadata` does not do this at this step: the metadata lists the certificate as a signing certificate only while **Sign sign-in requests** is on, so if you register it by import, import (or re-import) after step 3. Do **not** require signed requests there yet.
 3. Turn on **Sign sign-in requests** and save. It asks you to confirm it's you. Once on it stays on. Sign in through SAML in a private window to check, keeping your administrator session open. With several replicas, restart the others or wait an hour: each reloads hourly. A provider that cannot accept signed requests: run `docker compose exec app /app/server saml-signing-off`, then restart the app.
 4. Set the identity provider to **require** signed requests and to refuse unsigned ones. Signing alone does not protect you. Sign in in a private window again.
 
@@ -943,7 +982,7 @@ After the upgrade, SAML sign-in works as before, but it cannot be used for "Conf
 **Optional, for Keycloak: check the real sign-in time.** Keycloak's `AuthnInstant` is the time it wrote the answer, not the time the person signed in. To have the help desk check the sign-in time as well:
 
 1. In Keycloak, open the client's dedicated scope and add a mapper of type **User Session Note**. Give it a **Name** (for example `auth_time`), set **User Session Note Attribute** to `AUTH_TIME`, set **SAML Attribute Name** and **Friendly Name** to `auth_time`, and set the name format to Basic.
-2. Under **Admin → System → Authentication**, enter `auth_time` as the **Sign-in time attribute** and save. It asks you to confirm it's you.
+2. Under **Admin → System → Authentication → SAML**, enter `auth_time` as the **Sign-in time attribute** and save. It asks you to confirm it's you.
 3. In a private window, sign in through SAML as an administrator, then create an API key under **API Keys** → **Add new key**. It asks you to confirm it's you: choose **Sign in again with your identity provider**, and delete the key afterwards. If the confirmation is refused, clear the field in the session you still have open. If nobody can confirm any more, run `docker compose exec app /app/server unlock <email>` for an administrator: it prints a one-time password, clears that account's second factors and ends its sessions.
 
 From then on a confirmation through SAML needs that attribute: one value, in seconds since 1970. This does not replace the version requirement.
@@ -1137,7 +1176,7 @@ What to check: any script that pastes command output, a log or a stack trace int
 
 ### Staff Can Create Their Own API Keys (#450)
 
-API keys can now be made by staff, issued by an administrator on a staff member's behalf, and every new key has a maximum lifetime. **Two new settings**, both under Admin → System → Authentication → API keys and both session only (an API key or OAuth client cannot change them) and **both ask for a proof of identity from the last 15 minutes** (see *Confirm it's you* in the API hardening section above):
+API keys can now be made by staff, issued by an administrator on a staff member's behalf, and every new key has a maximum lifetime. **Two new settings**, both under Admin → System → Authentication → API and both session only (an API key or OAuth client cannot change them) and **both ask for a proof of identity from the last 15 minutes** (see *Confirm it's you* in the API hardening section above):
 
 | Setting | Key | Default | Values |
 |---|---|---|---|
@@ -1434,6 +1473,14 @@ Migration `000067` adds `response_at_risk_at` and `resolution_at_risk_at` to `sl
 
 Admin, OAuth clients, **Rotate secret** (or `POST /api/v1/admin/oauth-clients/{id}/rotate-secret`) replaces a client's secret at once. The old secret and every access token issued under it stop working immediately; the integration needs the new secret, which is shown once. Access tokens issued before this version carry no secret version and stay valid until they expire (at most an hour). So if a client's secret has leaked, rotating it does not stop a token already issued before the upgrade for up to that first hour: delete and recreate the client instead (deleting stops every token at once). No migration.
 
+### The Audit Log Remembers Each Person's Role When an Entry Was Written (#888)
+
+Each Audit Log entry now says which role its actor held when the entry was written, and which role each person its change names held then (a status row says the role of the person who changed the status). The database writes these as the entry is saved, and the role an earlier entry was written under is fixed when the upgrade runs, so a later change never makes it read as if it had always been under the new role. This is the record that the requester masking will read, so a requester later made staff stays hidden on what they did as a requester, and a staff member later made a requester stays named on what they did as staff. **The masked views still read each person's role now in this release**; the change that switches them lands separately, and this note will say so when it does.
+
+- **Entries written before the upgrade** are stamped by the background fill after the server starts, from the role each person held when the upgrade ran. A role change made after the upgrade does not reach them (a role change writes no audit row beyond its own `user.role_changed` entry), so a requester later made staff keeps their earlier entries as a requester's. The masked views still read each person's role now; that changes with a later change.
+- **The fill runs in the background** and logs the number of rows it stamps, never their contents. It is safe to restart, and it resumes where it stopped. A batch that fails is rolled back and tried again.
+- **Nothing in the API or an export changes.** The stamps are not sent to a client.
+
 ### The Audit Log: Search, Requester Masking and Retention (#629)
 
 - **Search (`q`) now looks further.** On `GET /admin/audit`, `q` still matches the entity type and the action, and now also the display name and email of the actor, and the text of the change details **at the keys the view shows** (never a hidden value such as a ticket subject). `%` and `_` are now matched as text, where they used to act as wildcards. `q` longer than 200 characters answers `400 bad_request`; it used to be accepted. No parameter was added.
@@ -1490,7 +1537,7 @@ The following variables are now honoured when set in `docker/.env`. They are aut
 
 #### `SESSION_SECRET_PREVIOUS` (secrets at rest; command line only)
 
-Read only by `server rotate-secrets`, and never by the server or by the other commands. Set it in the environment of the one command you run, not in `.env`, and remove it once the replicas run on the new `SESSION_SECRET`. See *Secrets at rest*.
+Read only by `server rotate-secrets`, and never by the server or by the other commands. It is one of the sources of the old `SESSION_SECRET` for that command: the others are the hidden prompt, `--previous-secret-file` and `--previous-secret`, and exactly one may be given. Set it in the environment of the one command you run, never in `.env`. Once `rotate-secrets --confirm` has run, the waiting servers start by themselves and nothing needs restarting. See *Secrets at rest*.
 
 ### Retiring and Deleting Custom-Field Options (#603)
 
@@ -1575,7 +1622,7 @@ Until now an administrator who learned that somebody had lost one key could only
 
 ### Require a Passkey for a Role (#616)
 
-**Admin → System → Authentication → Multi-factor authentication** has a new row, **Require passkeys for roles** (setting `passkey_required_roles`, a list of `admin`, `staff` and `user`; empty after the upgrade, so nothing changes until you tick a role). People in a ticked role must finish **every** sign-in with a passkey.
+**Admin → System → Authentication → General → Multi-factor authentication** has a new row, **Require passkeys for roles** (setting `passkey_required_roles`, a list of `admin`, `staff` and `user`; empty after the upgrade, so nothing changes until you tick a role). People in a ticked role must finish **every** sign-in with a passkey.
 
 - **An authenticator app code is not enough for them.** It still proves a factor, but does not let them in. Someone with a passkey registered is asked for it (even if they also have an authenticator). Someone with only an authenticator enters the code and then registers a passkey. Someone with neither registers a passkey; they are never sent to set up an authenticator app.
 - **A browser on the cleanup screen in a ticked role, on an account with an authenticator app and no passkey, verifies with the code and is then taken to register a key.**
@@ -1704,6 +1751,7 @@ The settings page is now eight pages in the sidebar under **System**, and Email 
 - **Old addresses redirect.** `/admin/settings` opens **General**. `/admin/email-templates`, with or without `?t=<name>`, opens the Templates tab with the same template. Bookmarks keep working.
 - **Each page saves only its own changes.** Save changes sends the settings you changed on that page and nothing else. If you leave a page with unsaved edits, a "Leave without saving?" dialog asks first: choose Stay to keep editing, or Leave without saving to discard them. (Reloading or closing the tab gets the browser's own prompt instead.)
 - **The Audit Log item in the sidebar** still opens the audit viewer at `/admin/audit`. The audit settings are on **Privacy**.
+- **Authentication has six tabs (#885).** **General** (Allowed email domains, Multi-factor authentication, Passwords, Trusted networks, Registration), **SAML**, **OIDC**, **API** (API keys), **AI / MCP** (AI assistants, the connections switch and its return-address list) and **Connected Apps**. Each tab has its own address: `/admin/settings/authentication/saml`, `…/oidc`, `…/api`, `…/mcp` and `…/connected-apps`. `/admin/settings/authentication` is General, so a bookmark made for SAML opens General and needs one more click. The OIDC form's button is now **Save OIDC config**, and leaving the SAML or OIDC form with typed, unsaved text asks first.
 
 ### Admin Pages Grouped Into People, Tickets and Integrations (#594)
 
@@ -2202,12 +2250,12 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
 
-- `migrating the database from 21 to 97; this can take minutes, do not stop the server`
+- `migrating the database from 21 to 98; this can take minutes, do not stop the server`
 
 and one after:
 
-- `database migrated from 21 to 97`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 97, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 98`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 98, no migrations needed`: an ordinary restart.
 
 Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -2261,6 +2309,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000098 `audit_actor_role`** drops its two insert triggers, its four checks, the four stamp columns (`audit_log.actor_role`, `audit_log.named_roles`, `audit_log.roles_filled`, `ticket_status_history.changed_by_role`) and the tables `audit_role_fill` and `audit_role_snapshot`. **Four functions stay**: `audit_named_user_ids`, `audit_named_roles`, `audit_log_stamp_roles` and `ticket_status_history_stamp_role`. Nothing calls them once the triggers are gone, and up replaces them. **The role stamps are lost**: every other field of the entries and status rows stays. A later up takes a new snapshot of the roles held at that time and stamps the entries again, and a requester promoted before that second upgrade stays named on their earlier entries, as they were before this release.
 
 **Migration 000097 `sso_link_needs_provider`** drops its two checks and nothing else. Run its down file before 000095's.
 

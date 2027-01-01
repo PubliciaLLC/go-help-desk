@@ -48,6 +48,11 @@ const EmailSendingSettingsPage = lazyRouteComponent(() => import('@/pages/admin/
 const AttachmentSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AttachmentSettingsPage'), 'AttachmentSettingsPage')
 const GuestAccessSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/GuestAccessSettingsPage'), 'GuestAccessSettingsPage')
 const AuthenticationSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'AuthenticationSettingsPage')
+const SAMLSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'SAMLSettingsPage')
+const OIDCSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'OIDCSettingsPage')
+const APISettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'APISettingsPage')
+const MCPSettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'MCPSettingsPage')
+const ConnectedAppsPage = lazyRouteComponent(() => import('@/pages/admin/settings/AuthenticationSettingsPage'), 'ConnectedAppsPage')
 const PrivacySettingsPage = lazyRouteComponent(() => import('@/pages/admin/settings/PrivacySettingsPage'), 'PrivacySettingsPage')
 const TagsPage = lazyRouteComponent(() => import('@/pages/admin/TagsPage'), 'TagsPage')
 const CannedResponsesPage = lazyRouteComponent(() => import('@/pages/admin/CannedResponsesPage'), 'CannedResponsesPage')
@@ -326,6 +331,36 @@ const adminSettingsAuthenticationRoute = createRoute({
   beforeLoad: requireAdmin,
   component: AuthenticationSettingsPage,
 })
+const adminSettingsAuthenticationSAMLRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/settings/authentication/saml',
+  beforeLoad: requireAdmin,
+  component: SAMLSettingsPage,
+})
+const adminSettingsAuthenticationOIDCRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/settings/authentication/oidc',
+  beforeLoad: requireAdmin,
+  component: OIDCSettingsPage,
+})
+const adminSettingsAuthenticationAPIRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/settings/authentication/api',
+  beforeLoad: requireAdmin,
+  component: APISettingsPage,
+})
+const adminSettingsAuthenticationMCPRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/settings/authentication/mcp',
+  beforeLoad: requireAdmin,
+  component: MCPSettingsPage,
+})
+const adminSettingsAuthenticationConnectedAppsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/settings/authentication/connected-apps',
+  beforeLoad: requireAdmin,
+  component: ConnectedAppsPage,
+})
 const adminSettingsPrivacyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin/settings/privacy',
@@ -533,6 +568,11 @@ export const router = createRouter({
     adminSettingsAttachmentRoute,
     adminSettingsGuestAccessRoute,
     adminSettingsAuthenticationRoute,
+    adminSettingsAuthenticationSAMLRoute,
+    adminSettingsAuthenticationOIDCRoute,
+    adminSettingsAuthenticationAPIRoute,
+    adminSettingsAuthenticationMCPRoute,
+    adminSettingsAuthenticationConnectedAppsRoute,
     adminSettingsPrivacyRoute,
     adminAuditRoute,
   ]),

@@ -518,7 +518,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 				return fmt.Errorf("%w: more than the app asked for", ErrInvalidScope)
 			}
 		}
-		red, err := ParseRedirect(r.RedirectURI, s.ownHost)
+		red, err := ParseStoredRedirect(r.RedirectURI, s.ownHost)
 		if err != nil || !in.Allow.Admits(red) {
 			return ErrRedirectNotAllowed
 		}
@@ -616,7 +616,7 @@ func (s *Service) Deny(ctx context.Context, handle, binding string, allow AllowL
 	if r.ErrorCode != nil {
 		return "", ErrRequestNotFound
 	}
-	if red, err := ParseRedirect(r.RedirectURI, s.ownHost); err != nil || !allow.Admits(red) {
+	if red, err := ParseStoredRedirect(r.RedirectURI, s.ownHost); err != nil || !allow.Admits(red) {
 		return "", ErrRedirectNotAllowed
 	}
 	hh := HashSecret(handle)

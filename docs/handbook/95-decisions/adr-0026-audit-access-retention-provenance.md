@@ -4,7 +4,7 @@ type: adr
 area: decisions
 owner_area: security
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: e9ac1582208350309efc3f4e4e926283bb2b7b6c
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/audit/audit.go
@@ -69,6 +69,8 @@ Provenance is the third question. An entry should say which door made the change
 - **A group assignee is shown by name (#598).** The two audit views, the ticket Activity feed and the admin Audit Log, resolve `assignee_group_id` to the group's current name, archived groups included, with one query per page. The name is given only to a viewer who may read groups: a signed-in person always, an API key or OAuth client only with `groups:read`, because a name says more than an id. Resolution runs on the diff after `audit.Redact`, so a diff the viewer is not shown yields no names. A group deleted since keeps its bare id. (src: backend/internal/server/audit_names.go#mayReadGroups) (src: backend/internal/server/audit_names.go#auditNameFields) (test: backend/internal/server/handler_audit_names_group_test.go#TestAuditNames_GroupAssigneeResolves) (test: backend/internal/server/handler_audit_names_group_test.go#TestAuditNames_GroupNamesFollowGroupsRead)
 - **A migration writes audit rows with no provenance.** Migration 000090 (addresses are lower case, held by the CHECK `users_email_lower`, so the existing unique constraint on `users.email` ignores case) retires a deleted account that shares an address with another row and writes an `email_released` entry for it, with `replaced_by_user_id` and `email_release_reason` `upgrade_case_twin` in `after`. The statement names no door, so `via`, `credential_kind` and `credential_id` stay null, as for any write whose context carries none. (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:49)
 - **The `credentials` scope comment was corrected (S-31, S-14).** An administrator's credential alone can hold `credentials:*`. With `credentials:write` it can revoke the one API key it authenticated with, and an administrator's key can revoke itself without the scope; it can create no API key and no OAuth client. This does not change who reads the audit log. (src: backend/internal/domain/auth/scope.go#ResourceCredentials)
+
+#888 (1.3.0 beta): an entry also carries the role its actor held when it was written, and the role of each person its diff names. The database stamps new entries at insert, and a background fill stamps the entries written before migration 000098 from a snapshot of the roles taken when the migration ran; a role change writes no audit row beyond its own entry. The door and credential are unchanged. The masked views move to these stamps in the next change.
 
 ## Consequences
 

@@ -312,6 +312,9 @@ type Querier interface {
 	// via, credential_kind and credential_id are where the write came from (see
 	// audit.Provenance). All NULL when the write carried none, and NULL together or
 	// not at all for the credential (audit_log_credential_pair_check).
+	// actor_role is set only by the one writer that must pass it (an administrator
+	// changing their own role, see userstore). Otherwise the stamp trigger (migration
+	// 000098) fills it from the actor's role at the insert.
 	CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error
 	// A CC's own link: the same token table, with the row it belongs to.
 	CreateCCGuestAccessToken(ctx context.Context, arg CreateCCGuestAccessTokenParams) error

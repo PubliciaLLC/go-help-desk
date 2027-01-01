@@ -21,7 +21,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }))
 
-import { AuthenticationSettingsPage } from './settings/AuthenticationSettingsPage'
+import { MCPSettingsPage, ConnectedAppsPage } from './settings/AuthenticationSettingsPage'
 
 const APP1 = '11111111-1111-4111-8111-111111111111'
 const APP2 = '22222222-2222-4222-8222-222222222222'
@@ -75,11 +75,18 @@ afterEach(() => vi.restoreAllMocks())
 async function render() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined } as any)
-  renderWithQuery(<AuthenticationSettingsPage />)
+  renderWithQuery(<MCPSettingsPage />)
   await screen.findByRole('heading', { name: 'Authentication' })
   await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
   await screen.findByRole('switch', { name: SWITCH })
   return patch
+}
+
+// The Connected Apps tab (#885): its own address, no switch.
+async function renderOrg() {
+  renderWithQuery(<ConnectedAppsPage />)
+  await screen.findByRole('heading', { level: 2, name: 'Connected apps across the help desk' })
+  await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
 }
 
 const SWITCH = 'Let people connect AI assistants with their own account'
@@ -412,7 +419,7 @@ describe('connected apps across the help desk', () => {
 
   it('groups connections by app, with the host, the count and the last use', async () => {
     twoApps()
-    await render()
+    await renderOrg()
     const o = within(await org())
     const claude = (await o.findByText('Claude')).closest('li')!
     expect(claude.textContent).toContain('claude.ai')
@@ -426,7 +433,7 @@ describe('connected apps across the help desk', () => {
 
   it('lists who holds each connection: name, email and role, linked to the person', async () => {
     twoApps()
-    await render()
+    await renderOrg()
     const o = within(await org())
     const claude = (await o.findByText('Claude')).closest('li')!
     const who = within(claude).getByRole('link', { name: /Rita Reporter/ })
@@ -439,14 +446,14 @@ describe('connected apps across the help desk', () => {
   it('is there, and ends connections, while the switch is off', async () => {
     settings = { mcp_connections_enabled: false }
     twoApps()
-    await render()
+    await renderOrg()
     expect(await within(await org()).findByRole('button', { name: /Disconnect everyone from Claude/ })).toBeTruthy()
   })
 
   it('"Disconnect everyone from this app" names the app and the count, asks, then sends that app and no other', async () => {
     twoApps()
     const del = vi.spyOn(api, 'delete').mockResolvedValue({ data: { revoked: 2 } } as never)
-    await render()
+    await renderOrg()
     const o = within(await org())
     await userEvent.click(await o.findByRole('button', { name: 'Disconnect everyone from Claude' }))
     const dialog = await screen.findByRole('dialog')
@@ -461,7 +468,7 @@ describe('connected apps across the help desk', () => {
   it('cancel sends nothing', async () => {
     twoApps()
     const del = vi.spyOn(api, 'delete').mockResolvedValue({ data: { revoked: 2 } } as never)
-    await render()
+    await renderOrg()
     await userEvent.click(await within(await org()).findByRole('button', { name: 'Disconnect everyone from Claude' }))
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     expect(del).not.toHaveBeenCalled()
@@ -473,7 +480,7 @@ describe('connected apps across the help desk', () => {
   it.each([['missing', undefined], ['empty', '']])('an app with an %s id has no "everyone" button, and nothing is sent', async (_name, id) => {
     all = [conn(1, { app_id: id as never }), conn(2, { app_id: id as never, client_name: 'Other' })]
     const del = vi.spyOn(api, 'delete').mockResolvedValue({ data: { revoked: 0 } } as never)
-    await render()
+    await renderOrg()
     const o = within(await org())
     await o.findByText('Claude')
     expect(o.queryByRole('button', { name: /Disconnect everyone/ })).toBeNull()
@@ -483,7 +490,7 @@ describe('connected apps across the help desk', () => {
 
   it('shows what an app called itself as text', async () => {
     all = [conn(1, { client_name: '<img src=x onerror=alert(1)>', redirect: { kind: 'web', host: '<b>x</b>.example' } })]
-    await render()
+    await renderOrg()
     const o = await org()
     await within(o).findByText(/onerror=alert/)
     expect(o.querySelector('img')).toBeNull()
@@ -495,7 +502,7 @@ describe('connected apps across the help desk', () => {
     vi.spyOn(api, 'delete').mockRejectedValue(Object.assign(new Error('x'), {
       isAxiosError: true, response: { status: 500, data: { error: { code: 'internal_error', message: 'Could not disconnect.' } } },
     }))
-    await render()
+    await renderOrg()
     await userEvent.click(await within(await org()).findByRole('button', { name: 'Disconnect everyone from Claude' }))
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect everyone' }))
@@ -503,7 +510,7 @@ describe('connected apps across the help desk', () => {
   })
 
   it('says so when nothing is connected', async () => {
-    await render()
+    await renderOrg()
     expect(await within(await org()).findByText('No apps are connected.')).toBeTruthy()
   })
 
@@ -516,13 +523,13 @@ describe('connected apps across the help desk', () => {
       if (url === '/admin/settings/policy') return Promise.resolve({ data: policy })
       return Promise.resolve({ data: url === '/site' ? {} : [] })
     }) as never)
-    renderWithQuery(<AuthenticationSettingsPage />)
+    renderWithQuery(<ConnectedAppsPage />)
     expect((await within(await org()).findByRole('alert')).textContent).toBe('Not today.')
   })
 
   it('reads on past the first page: counts cover what is loaded, and says so', async () => {
     all = Array.from({ length: 205 }, (_, i) => conn(i + 1))
-    await render()
+    await renderOrg()
     const o = within(await org())
     await o.findByText('Claude')
     expect(o.getByText(/Showing 200 of 205 connections/)).toBeTruthy()

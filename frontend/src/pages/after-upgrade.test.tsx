@@ -526,7 +526,7 @@ describe('the AI assistant connections step', () => {
     await opened()
     await toStep(user)
     expect((screen.getByLabelText(LABEL) as HTMLInputElement).disabled).toBe(true)
-    expect(screen.getByText(/Turn on .AI assistants may use this help desk. under System, Authentication, first/)).toBeTruthy()
+    expect(screen.getByText(/Turn on .AI assistants may use this help desk. under System, Authentication, AI \/ MCP, first/)).toBeTruthy()
   })
 
   it('does not disable a box that is on, so it can be turned off', async () => {

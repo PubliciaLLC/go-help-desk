@@ -70,7 +70,7 @@ describe('AdminHealthCard', () => {
     serve({ data: { ...QUIET_WARNINGS, [key]: true } }, { data: QUIET_SETTINGS })
     renderWithQuery(<AdminHealthCard />)
     expect((await screen.findByRole('link', { name: /Authentication/ })).getAttribute('href')).toBe(
-      '/admin/settings/authentication',
+      '/admin/settings/authentication/saml',
     )
     expect(document.body.textContent).toContain(text)
   })
@@ -113,8 +113,8 @@ describe('AdminHealthCard', () => {
 
     const targets = [
       ['Email → Notifications → SLA alerts', '/admin/settings/email'],
-      ['Authentication → Multi-factor authentication', '/admin/settings/authentication'],
-      ['Authentication → SAML', '/admin/settings/authentication'],
+      ['Authentication → General → Multi-factor authentication', '/admin/settings/authentication'],
+      ['Authentication → SAML', '/admin/settings/authentication/saml'],
       ['File Attachments → Malware scanning', '/admin/settings/attachments'],
     ]
     for (const [place, href] of targets) {

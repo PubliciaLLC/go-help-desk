@@ -22,14 +22,16 @@ var (
 	// ErrServerConnected means a server is connected to this database. Its
 	// process holds the old key in memory and would write under it after a
 	// rotation or adoption, so the command stops.
-	ErrServerConnected = errors.New("a server is connected to this database: stop every replica first; nothing was changed")
+	ErrServerConnected = errors.New("a server is connected to this database, and it would write under the old key: " +
+		"stop it, or restart it with the new SESSION_SECRET so it waits in maintenance mode (a waiting server does not block " +
+		"rotate-secrets or adopt-secrets-key), then run the command again; nothing was changed")
 	// ErrWaitingServerConnected means a server waiting for the secrets migration
 	// is connected. unseal refuses while one is, because the waiting server would
 	// re-seal the values under its own key as soon as the check row is gone.
 	ErrWaitingServerConnected = errors.New("a server is waiting for the secrets migration: stop the servers that are waiting for the secrets migration first; nothing was changed")
 	// ErrNeitherKey means the key the check row names is neither the old key
 	// given nor the new one, or the old key does not open the canary.
-	ErrNeitherKey = errors.New("neither SESSION_SECRET nor SESSION_SECRET_PREVIOUS opens the stored secrets; nothing was changed")
+	ErrNeitherKey = errors.New("the old SESSION_SECRET does not open the stored secrets, and they are not under SESSION_SECRET; nothing was changed. Give the value the stored secrets were sealed under")
 	// ErrNothingToAdopt means the current key already opens the canary.
 	ErrNothingToAdopt = errors.New("the current SESSION_SECRET already opens the stored secrets: nothing to adopt")
 	// ErrUnreadableSecrets means a stored secret does not open under the key
@@ -37,7 +39,7 @@ var (
 	ErrUnreadableSecrets = errors.New("stored secrets cannot be opened with this SESSION_SECRET; nothing was changed. " +
 		"The operator must first fix each listed value through the admin API (set it again, or for a TOTP secret reset that account's factors), then run the command again")
 	// ErrNoCheck means the database has no secret key check to work from.
-	ErrNoCheck = errors.New("there is no secret key check: start the server once with the current SESSION_SECRET first")
+	ErrNoCheck = errors.New("there is no secret key check, so there is nothing for rotate-secrets to rotate from; nothing was changed")
 )
 
 // RotateReport says what a rotation did, or would do when it is not applied.
@@ -73,6 +75,26 @@ const ServerAppName = "go-help-desk"
 // and a running server still does.
 const MaintenanceAppName = "go-help-desk-maintenance"
 
+// fenceSQL counts the connections to this database under one application name,
+// other than the caller's own. begin and CheckFence both run it, so the fence is
+// one definition.
+const fenceSQL = `SELECT count(*) FROM pg_stat_activity
+	WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid()`
+
+// queryRower is what a pool and a transaction both answer queries with.
+type queryRower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// connectedCount is the number of connections under appName that fenceSQL finds.
+func connectedCount(ctx context.Context, q queryRower, appName string) (int, error) {
+	var n int
+	if err := q.QueryRowContext(ctx, fenceSQL, appName).Scan(&n); err != nil {
+		return 0, fmt.Errorf("checking for a connected server: %w", err)
+	}
+	return n, nil
+}
+
 // begin opens a transaction, takes the start lock and runs the fence. The
 // caller commits or rolls back. The fence matters: a server connected under the
 // old key would write under it after the commit, and those values would be
@@ -99,13 +121,10 @@ func begin(ctx context.Context, db *sql.DB, fenced ...string) (*sql.Tx, *dbgen.Q
 		return nil, nil, fmt.Errorf("locking secrets: %w", err)
 	}
 	for _, name := range fenced {
-		var n int
-		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid()`,
-			name).Scan(&n)
+		n, err := connectedCount(ctx, tx, name)
 		if err != nil {
 			_ = tx.Rollback()
-			return nil, nil, fmt.Errorf("checking for a connected server: %w", err)
+			return nil, nil, err
 		}
 		if n == 0 {
 			continue
@@ -117,6 +136,34 @@ func begin(ctx context.Context, db *sql.DB, fenced ...string) (*sql.Tx, *dbgen.Q
 		return nil, nil, fmt.Errorf("%w (%d connection(s))", ErrServerConnected, n)
 	}
 	return tx, dbgen.New(tx), nil
+}
+
+// CheckFence is the read-only form of the fence begin runs: it refuses while a
+// running server (ServerAppName) is connected, and not for a waiting one. A
+// command calls it before it asks the operator for a secret. begin fences again
+// under the start lock, so this is an early refusal, not the guarantee.
+func CheckFence(ctx context.Context, db *sql.DB) error {
+	n, err := connectedCount(ctx, db, ServerAppName)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("%w (%d connection(s))", ErrServerConnected, n)
+	}
+	return nil
+}
+
+// CheckRowKeyID returns the key id the check row names, and whether there is a
+// row. It reads only. A command uses it to see that a rotation already committed.
+func CheckRowKeyID(ctx context.Context, db *sql.DB) (string, bool, error) {
+	check, err := dbgen.New(db).GetSecretKeyCheck(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("reading secret key check: %w", err)
+	}
+	return check.KeyID, true, nil
 }
 
 // record writes the audit entry for a secrets command, inside its transaction,

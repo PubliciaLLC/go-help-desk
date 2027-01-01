@@ -97,9 +97,9 @@ func (q *Queries) CountAuditLog(ctx context.Context, arg CountAuditLogParams) (i
 }
 
 const createAuditEntry = `-- name: CreateAuditEntry :exec
-INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id)
+INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9::text, $10::text, $11::uuid)
+        $9::text, $10::text, $11::uuid, $12::text)
 `
 
 type CreateAuditEntryParams struct {
@@ -114,11 +114,15 @@ type CreateAuditEntryParams struct {
 	Via            sql.NullString        `json:"via"`
 	CredentialKind sql.NullString        `json:"credential_kind"`
 	CredentialID   uuid.NullUUID         `json:"credential_id"`
+	ActorRole      sql.NullString        `json:"actor_role"`
 }
 
 // via, credential_kind and credential_id are where the write came from (see
 // audit.Provenance). All NULL when the write carried none, and NULL together or
 // not at all for the credential (audit_log_credential_pair_check).
+// actor_role is set only by the one writer that must pass it (an administrator
+// changing their own role, see userstore). Otherwise the stamp trigger (migration
+// 000098) fills it from the actor's role at the insert.
 func (q *Queries) CreateAuditEntry(ctx context.Context, arg CreateAuditEntryParams) error {
 	_, err := q.db.ExecContext(ctx, createAuditEntry,
 		arg.ID,
@@ -132,6 +136,7 @@ func (q *Queries) CreateAuditEntry(ctx context.Context, arg CreateAuditEntryPara
 		arg.Via,
 		arg.CredentialKind,
 		arg.CredentialID,
+		arg.ActorRole,
 	)
 	return err
 }
@@ -173,7 +178,7 @@ func (q *Queries) DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBat
 }
 
 const listAuditByEntity = `-- name: ListAuditByEntity :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles FROM audit_log
 WHERE entity_type = $1 AND entity_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3 OFFSET $4
@@ -212,6 +217,8 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 			&i.Via,
 			&i.CredentialKind,
 			&i.CredentialID,
+			&i.ActorRole,
+			&i.NamedRoles,
 		); err != nil {
 			return nil, err
 		}
@@ -227,7 +234,7 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 }
 
 const searchAuditLog = `-- name: SearchAuditLog :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
@@ -333,6 +340,8 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 			&i.Via,
 			&i.CredentialKind,
 			&i.CredentialID,
+			&i.ActorRole,
+			&i.NamedRoles,
 		); err != nil {
 			return nil, err
 		}
@@ -348,7 +357,7 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 }
 
 const searchAuditLogText = `-- name: SearchAuditLogText :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
@@ -464,6 +473,8 @@ func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogText
 			&i.Via,
 			&i.CredentialKind,
 			&i.CredentialID,
+			&i.ActorRole,
+			&i.NamedRoles,
 		); err != nil {
 			return nil, err
 		}

@@ -127,7 +127,7 @@ describe('MFA at the OIDC provider', () => {
 })
 
 describe('the OIDC form, saving and failing', () => {
-  const save = () => screen.getByRole('button', { name: 'Save changes' })
+  const save = () => screen.getByRole('button', { name: 'Save OIDC config' })
 
   it('shows the warning a save answers with, in place of "saved", and clears it on the next', async () => {
     mockOIDC()
@@ -160,11 +160,11 @@ describe('the OIDC form, saving and failing', () => {
     const get = vi.spyOn(api, 'get').mockRejectedValue(new Error('down'))
     renderWithQuery(<OIDCSettingsSection draft={draftOf()} />)
     expect((await screen.findByRole('alert')).textContent).toContain('OIDC settings')
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save OIDC config' })).toBeNull()
 
     get.mockRestore()
     mockOIDC()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByRole('button', { name: 'Save changes' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Save OIDC config' })).toBeTruthy()
   })
 })

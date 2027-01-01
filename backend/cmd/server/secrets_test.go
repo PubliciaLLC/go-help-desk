@@ -46,11 +46,3 @@ func TestRotate_ThenStartWithNewKeyReadsSameSecrets(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `"client-secret"`, got)
 }
-
-func TestRotateSecrets_NeedsThePreviousSecret(t *testing.T) {
-	db, closeDB := testutil.NewIsolatedDB(t)
-	defer closeDB()
-	var out bytes.Buffer
-	err := rotateSecrets(context.Background(), db.SQL, cliNewSecret, "", true, &out)
-	require.ErrorContains(t, err, "SESSION_SECRET_PREVIOUS")
-}

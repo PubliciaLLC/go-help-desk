@@ -186,7 +186,38 @@ Behind a reverse proxy, set `TRUSTED_PROXIES`: see [[env-vars#TRUSTED_PROXIES]] 
 
 The meaning, validation and refusals for each variable are in [[env-vars]] and [[configuration-loading]]. Two facts matter to an operator and are in `Load` and `.env.example`: a negative `AUTH_RATE_LIMIT_PER_MINUTE` or `ACTOR_RATE_LIMIT_PER_MINUTE` or `OAUTH_RATE_LIMIT_PER_MINUTE` stops the server at start, and `0` turns the limit off; `SETUP_TOKEN`, when set, must be at least 16 bytes. (src: backend/internal/config/config.go#Load) (src: docker/.env.example#"a negative value stops the server at start")
 
-Variables the server or its commands read that Compose does not forward: `SESSION_SECRET_PREVIOUS`, read by `rotate-secrets` from the environment of that one command (see [[cli-subcommands]]); `GHD_ALLOW_ZERO_AUTH_THROTTLE`, a switch for tests that lets `AUTH_THROTTLE_DELAY` be zero when it is `1`; and `TEST_DATABASE_URL` and `TEST_DATABASE_OPTIONAL`, read only by the tests. (src: backend/cmd/server/secrets.go#rotateSecrets) (src: backend/internal/config/config.go#Load) (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)
+Variables the server or its commands read that Compose does not forward: `SESSION_SECRET_PREVIOUS`, which `rotate-secrets` reads from the environment of that one command when it is the source of the old secret (see [[cli-subcommands]]); `GHD_ALLOW_ZERO_AUTH_THROTTLE`, a switch for tests that lets `AUTH_THROTTLE_DELAY` be zero when it is `1`; and `TEST_DATABASE_URL` and `TEST_DATABASE_OPTIONAL`, read only by the tests. (src: backend/cmd/server/secrets.go#rotateSecrets) (src: backend/internal/config/config.go#Load) (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)
+
+Changing `SESSION_SECRET` in Compose is three steps. Do it outside working hours, and ask people to save their work first: an open tab shows the maintenance screen at once, and unsent text is lost. Compose reads `docker/.env`, next to the compose file, for the new value. The old value is never written to that file.
+
+```sh
+# 1. Put the NEW value in docker/.env as SESSION_SECRET (keep the old value safe for step 2),
+#    then restart the app. It starts in maintenance mode and the site shows "Maintenance in progress".
+docker compose -f docker/docker-compose.yml up -d
+# 2. Re-seal the stored secrets. It asks for the OLD value at a hidden prompt. Dry run first, then --confirm.
+#    The prompt needs a terminal: `run` allocates one when you run it from a terminal, and -T turns that off.
+docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets
+docker compose -f docker/docker-compose.yml run --rm --no-deps app rotate-secrets --confirm
+# 3. Nothing else. The app leaves maintenance mode by itself, within a few seconds. Everyone signs in again.
+```
+
+A script has no terminal. Pipe the old value in as a file (`-T` turns the terminal off; `-` reads stdin, and `< old-secret.txt` feeds it from the script's own file):
+
+```sh
+docker compose -f docker/docker-compose.yml run --rm --no-deps -T app rotate-secrets --previous-secret-file - --confirm < old-secret.txt
+```
+
+`--previous-secret-file PATH` names a path inside the container, so it needs a bind mount that the container's user can read. The stdin form needs none.
+
+The environment form (`-e SESSION_SECRET_PREVIOUS`, with the value read from the host shell) also works, but it puts the value in `docker inspect` for that run's container and in `/proc/1/environ` of it while it runs. Compose also reads `docker/.env` when it resolves `-e SESSION_SECRET_PREVIOUS`, so do not keep the old value in that file either. Prefer the prompt or the file:
+
+```sh
+read -rs SESSION_SECRET_PREVIOUS && export SESSION_SECRET_PREVIOUS
+docker compose -f docker/docker-compose.yml run --rm --no-deps -T -e SESSION_SECRET_PREVIOUS app rotate-secrets --confirm
+unset SESSION_SECRET_PREVIOUS
+```
+
+(src: backend/cmd/server/secrets.go#secretsCommand) (in this change: backend/cmd/server/secrets_previous_test.go, TestSecretsCommand_RotatesFromEachSource)
 
 ### Variables only Compose or the scripts read
 
