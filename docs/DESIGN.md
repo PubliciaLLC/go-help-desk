@@ -11946,10 +11946,17 @@ on the existing webhook feature instead of as plugins.
   latest result and its history (above), not the outbox row, whose `last_error`
   holds only a class and a status. Delivery is at least once, so a receiver can
   see the same event twice.
-- **Email is on only with both `SMTP_HOST` and `SMTP_FROM`**
-  ([#456](https://github.com/PubliciaLLC/go-help-desk/issues/456)). The server
-  says which at startup: `email enabled`, `email disabled: SMTP_HOST and
-  SMTP_FROM are not set`, or a warning when exactly one of the two is set.
+- **One rule for "email is on"** (#456, [#872](https://github.com/PubliciaLLC/go-help-desk/issues/872)).
+  Mail is sent when a complete configuration is in force and the Send email
+  switch is on. The configuration comes from the environment when `SMTP_HOST`
+  or `SMTP_FROM` is set there (and then the saved settings are not used), else
+  from the saved settings, else there is none. The switch is stored as
+  `smtp_enabled`, and its absent row reads as on. Every caller asks the server's
+  one helper, `emailOn`; a failed read is a 500 for a decision and "off" for a
+  display, never "on". The server says which at startup: `email enabled`,
+  `email enabled (saved settings)`, `email switched off: nothing is sent`, or
+  the environment's own line (`email disabled: SMTP_HOST and SMTP_FROM are not
+  set`, or a warning when exactly one of the two is set).
 - **SMTP encryption** ([#455](https://github.com/PubliciaLLC/go-help-desk/issues/455)).
   There is no `SMTP_TLS` setting; the port and the credentials decide.
   - Port **465** uses TLS from the first byte (implicit TLS). Any other port
@@ -11993,8 +12000,11 @@ on the existing webhook feature instead of as plugins.
     the row failed at once, with no retries (a retry renders the same way), and
     keeps the error. It used to return success, so the row was deleted and the
     mail vanished.
-  - `GET /admin/security-warnings` carries an `email` object: whether email is
-    enabled and which of `SMTP_HOST` and `SMTP_FROM` is missing; whether signup
+  - `GET /admin/security-warnings` carries an `email` object: `enabled` (the
+    one rule above), `source` (`environment`, `settings` or `none`),
+    `switched_off`, `password_unreadable`, `stored_overridden`, and `missing`
+    (the environment variable that is unset, or both names when there is no
+    configuration); whether signup
     or guest submission is on with email off; and whether email rows are
     failing (retrying after an error, or failed within the last day) with the
     newest address-redacted error. This is where an AUTH or STARTTLS failure
