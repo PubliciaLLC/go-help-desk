@@ -170,6 +170,11 @@ func (s *Server) CreateTicket(ctx context.Context, v viewer.Viewer, req ticket.C
 // while email is off: the ticket is a guest's, and no link was mailed at creation (#858).
 const warnNoLinkSent = "no_link_sent"
 
+// warnNotifyNotSent is the reason for a change that asked to mail the new
+// requester and could not (email off, or a guest while guest submission is off),
+// so the change was made and no mail was queued (#1124).
+const warnNotifyNotSent = "notify_not_sent"
+
 // The door's guarantee as a surface takes it.
 var _ ticket.CreateDoor = (*Server)(nil).CreateTicket
 

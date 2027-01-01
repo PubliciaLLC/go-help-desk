@@ -69,7 +69,7 @@ func (s *Server) handleChangeRequester(w http.ResponseWriter, r *http.Request) {
 	}
 	var ws []ticket.Warning
 	if body.NotifyNewRequester && !notify {
-		ws = []ticket.Warning{{Field: "notify_new_requester", Reason: "notify_not_sent"}}
+		ws = []ticket.Warning{{Field: "notify_new_requester", Reason: warnNotifyNotSent}}
 	}
 	JSON(w, http.StatusOK, ticket.CreatedTicket{Ticket: viewerJSON(v, t), Warnings: ws})
 }
