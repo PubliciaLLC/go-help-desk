@@ -55,7 +55,7 @@ func newRelinkEnv(t *testing.T) (*relinkEnv, func()) {
 
 func setSAMLSubject(t *testing.T, h *harness, id uuid.UUID, subject string) {
 	t.Helper()
-	_, err := h.tx.ExecContext(context.Background(), `UPDATE users SET saml_subject = $2 WHERE id = $1`, id, subject)
+	_, err := h.tx.ExecContext(context.Background(), `UPDATE users SET saml_provider = $3, saml_subject = $2 WHERE id = $1`, id, subject, h.srv.SSOProvidersForTest().SAML)
 	require.NoError(t, err)
 }
 
@@ -392,7 +392,7 @@ func TestSAMLRelink_Expired(t *testing.T) {
 
 	s := e.prompted(t)
 	plantRelink(t, s, user.PendingSAMLRelink{
-		UserID: h.adminID, OldSubject: relinkOldSubject, NewSubject: relinkNewSubject,
+		UserID: h.adminID, Provider: h.srv.SSOProvidersForTest().SAML, OldSubject: relinkOldSubject, NewSubject: relinkNewSubject,
 		Until: time.Now().Add(-time.Second),
 	})
 	e.login(t, s)
@@ -429,7 +429,7 @@ func TestSAMLRelink_SSOSessionIsNotAProof(t *testing.T) {
 	who, ok := findUser(t, h, "sso-only@test.local")
 	require.True(t, ok)
 	plantRelink(t, s, user.PendingSAMLRelink{
-		UserID: who.ID, OldSubject: who.SAMLSubject, NewSubject: "planted-subject",
+		UserID: who.ID, Provider: who.SAMLProvider, OldSubject: who.SAMLSubject, NewSubject: "planted-subject",
 		Until: time.Now().Add(time.Minute),
 	})
 
@@ -453,9 +453,9 @@ func TestSAMLRelink_OIDCSignInThenPasskeyIsNotAProof(t *testing.T) {
 	key := addKey(t, h, h.adminID)
 	requirePasskeysFor(t, h, "admin")
 	const oidcSub = "admin-oidc-sub"
-	_, err := h.tx.ExecContext(context.Background(), `UPDATE users SET oidc_subject = $2 WHERE id = $1`, h.adminID, oidcSub)
-	require.NoError(t, err)
 	oh := newOIDCHarnessOn(t, h)
+	_, err := h.tx.ExecContext(context.Background(), `UPDATE users SET oidc_provider = $3, oidc_subject = $2 WHERE id = $1`, h.adminID, oidcSub, oh.idp.issuer())
+	require.NoError(t, err)
 
 	s := e.prompted(t)
 	_, ok := pendingRelink(t, h, s.jar)
@@ -545,7 +545,7 @@ func TestSAMLComplete_RelinkUnchangedForOthers(t *testing.T) {
 	}{
 		{"an administrator with no password", "saml-only-admin@test.local", func(t *testing.T, h *harness) uuid.UUID {
 			u, err := h.userSvc.Create(context.Background(), user.CreateUserInput{
-				Email: "saml-only-admin@test.local", DisplayName: "SAML Only", Role: user.RoleAdmin, SAMLSubject: "other-old-subject",
+				Email: "saml-only-admin@test.local", DisplayName: "SAML Only", Role: user.RoleAdmin, SAMLSubject: "other-old-subject", SAMLProvider: h.srv.SSOProvidersForTest().SAML,
 			})
 			require.NoError(t, err)
 			return u.ID

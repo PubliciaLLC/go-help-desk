@@ -32,7 +32,7 @@ func (e *samlEnv) seedDeleted(t *testing.T, kind, addr string) user.User {
 	case "local":
 		u, err = e.svc.Create(e.ctx, user.CreateUserInput{Email: addr, DisplayName: "Old Local", Role: user.RoleStaff, Password: "correct horse battery"})
 	case "saml":
-		u, err = e.svc.Create(e.ctx, user.CreateUserInput{Email: addr, DisplayName: "Old SAML", Role: user.RoleUser, SAMLSubject: "old-" + uuid.NewString()})
+		u, err = e.svc.Create(e.ctx, user.CreateUserInput{Email: addr, DisplayName: "Old SAML", Role: user.RoleUser, SAMLSubject: "old-" + uuid.NewString(), SAMLProvider: testIDP})
 	}
 	require.NoError(t, err)
 	require.NoError(t, e.svc.SoftDelete(e.ctx, u.ID, nil))
@@ -168,7 +168,7 @@ func TestAdminCreate_OverADeletedOIDCAccountLeavesTheOIDCSubjectFree(t *testing.
 	addr := uniqueAddr("oidc-gone")
 	sub := "oidc-sub-" + uuid.NewString()
 
-	first, err := e.svc.UpsertOIDCUser(e.ctx, sub, addr, "Oidc Person", nil)
+	first, err := e.svc.UpsertOIDCUser(e.ctx, testIDP, sub, addr, "Oidc Person", nil)
 	require.NoError(t, err)
 	require.NoError(t, e.svc.SoftDelete(e.ctx, first.ID, nil))
 
@@ -176,7 +176,7 @@ func TestAdminCreate_OverADeletedOIDCAccountLeavesTheOIDCSubjectFree(t *testing.
 	require.NoError(t, err)
 	require.Empty(t, e.row(t, first.ID).OIDCSubject, "the retired row must not keep a subject nobody else can claim")
 
-	again, err := e.svc.UpsertOIDCUser(e.ctx, sub, addr, "Oidc Person", nil)
+	again, err := e.svc.UpsertOIDCUser(e.ctx, testIDP, sub, addr, "Oidc Person", nil)
 	require.NoError(t, err, "the person can sign in with OIDC again")
 	require.Equal(t, created.ID, again.ID)
 }

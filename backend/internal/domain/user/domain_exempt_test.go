@@ -50,15 +50,15 @@ func TestSyncKnownIdentity_ExemptAdministrator(t *testing.T) {
 		signIn signIn
 	}{
 		"saml": {
-			seed: func(u *user.User) { u.SAMLSubject = "sub-ex" },
+			seed: func(u *user.User) { u.SAMLProvider, u.SAMLSubject = testIDP, "sub-ex" },
 			signIn: func(svc *user.Service, email string) (user.User, error) {
-				return svc.UpsertSAMLUser(context.Background(), "sub-ex", email, "New Name", list)
+				return svc.UpsertSAMLUser(context.Background(), testIDP, "sub-ex", email, "New Name", list)
 			},
 		},
 		"oidc": {
-			seed: func(u *user.User) { u.OIDCSubject = "sub-ex" },
+			seed: func(u *user.User) { u.OIDCProvider, u.OIDCSubject = testIDP, "sub-ex" },
 			signIn: func(svc *user.Service, email string) (user.User, error) {
-				return svc.UpsertOIDCUser(context.Background(), "sub-ex", email, "New Name", list)
+				return svc.UpsertOIDCUser(context.Background(), testIDP, "sub-ex", email, "New Name", list)
 			},
 		},
 	}
@@ -97,9 +97,9 @@ func TestSyncKnownIdentity_ExemptAdministrator(t *testing.T) {
 // store side of a relink is tested against Postgres).
 type relinkStore struct{ *fakeUserStore }
 
-func (r relinkStore) RelinkSAMLSubject(_ context.Context, id uuid.UUID, subject, _ string) (user.User, bool, error) {
+func (r relinkStore) RelinkSAMLSubject(_ context.Context, id uuid.UUID, provider, subject, _ string) (user.User, bool, error) {
 	u := r.byID[id]
-	u.SAMLSubject = subject
+	u.SAMLProvider, u.SAMLSubject = provider, subject
 	return u, true, nil
 }
 
@@ -117,11 +117,11 @@ func TestUpsertSAMLUser_RelinkExemptAdministrator(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := exemptAdmin("admin@elsewhere.example", tc.exempt)
-			u.SAMLSubject = "old-name-id"
+			u.SAMLProvider, u.SAMLSubject = testIDP, "old-name-id"
 			store := newFakeUserStore()
 			store.seed(u)
 			svc := user.NewService(relinkStore{store}, testCeiling)
-			got, err := svc.UpsertSAMLUser(context.Background(), "new-name-id", "admin@elsewhere.example", "Break Glass", list)
+			got, err := svc.UpsertSAMLUser(context.Background(), testIDP, "new-name-id", "admin@elsewhere.example", "Break Glass", list)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				return

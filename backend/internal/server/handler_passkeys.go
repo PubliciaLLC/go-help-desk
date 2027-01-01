@@ -528,7 +528,7 @@ func passkeyLoginSession(sd auth.SessionData, a *authmw.Actor, now time.Time, us
 	sd.ProvedWith = "passkey:" + used.String()
 	sd.PasskeyOwed = false
 	sd.PasskeyHeld = false
-	sd.ProvedAt = now
+	sd.ProvedAt, sd.ProvedBySSO = now, false
 	return sd
 }
 

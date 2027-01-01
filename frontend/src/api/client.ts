@@ -9,6 +9,8 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     /** The request was already sent again after a re-authentication. */
     _reauthRetried?: boolean
+    /** The server asks every time, for a proof given here (not through single sign-on). */
+    _localProof?: boolean
     /** The request was already sent again after a 401 that a rotation explains. */
     _sessionRetried?: boolean
     /** The request was already sent again after a refusal that a later proof explains. */
@@ -161,7 +163,7 @@ api.interceptors.response.use(
         config._lateResent = true
         return api.request(config)
       }
-      if (await reauth.request()) {
+      if (await reauth.request({ local: config._localProof })) {
         proofs++
         config._reauthRetried = true
         return api.request(config)

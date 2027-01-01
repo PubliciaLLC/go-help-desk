@@ -103,7 +103,7 @@ type Store interface {
 	// table of rows is run against both. A deleted account that holds the
 	// subject is retired in the same transaction (as CreateReleasingDeleted
 	// does) and its id returned; a live holder is ErrAccountLinkRefused.
-	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (applied bool, released []uuid.UUID, err error)
+	AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, provider, subject, displayName string) (applied bool, released []uuid.UUID, err error)
 	// ClearSSOBinding clears the SAML and OIDC subjects of a live account and
 	// says which were there. False means it did not apply: no such live account,
 	// or an administrator with no password, whose binding is their only way in.
@@ -151,18 +151,18 @@ type Store interface {
 	// that SAML created, and returns it. False means the row no longer meets
 	// that rule (deleted, disabled or changed meanwhile). An empty displayName
 	// leaves the stored name alone.
-	RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (User, bool, error)
+	RelinkSAMLSubject(ctx context.Context, id uuid.UUID, provider, subject, displayName string) (User, bool, error)
 	// RelinkSAMLSubjectFrom is RelinkSAMLSubject that also requires the account
 	// to hold oldSubject now, and no other account to hold subject: the write
 	// an administrator's confirmed relink makes. False means a row no longer
 	// meets that rule; nothing was written.
-	RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, oldSubject, subject, displayName string) (User, bool, error)
+	RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, provider, oldSubject, subject, displayName string) (User, bool, error)
 	// LinkSAMLSubject binds a SAML subject to a live, enabled local account that
 	// still holds email (ignoring case), is not an administrator or a service
 	// account and has no SAML or OIDC subject, and returns it. False means the
 	// row no longer meets that rule. An empty displayName leaves the stored
 	// name alone.
-	LinkSAMLSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (User, bool, error)
+	LinkSAMLSubject(ctx context.Context, id uuid.UUID, email, provider, subject, displayName string) (User, bool, error)
 	// CreateReleasingDeleted creates u after freeing u's address from a
 	// deleted row that holds it, in one transaction: the old row's address
 	// becomes deleted-<id>@invalid and its SAML and OIDC subjects are cleared, so the row,
@@ -183,8 +183,17 @@ type Store interface {
 	GetByIDs(ctx context.Context, ids []uuid.UUID) ([]User, error)
 	GetByIDAdmin(ctx context.Context, id uuid.UUID) (User, error)
 	GetByEmail(ctx context.Context, email string) (User, error)
-	GetBySAMLSubject(ctx context.Context, subject string) (User, error)
-	GetByOIDCSubject(ctx context.Context, subject string) (User, error)
+	GetBySAMLSubject(ctx context.Context, provider, subject string) (User, error)
+	GetByOIDCSubject(ctx context.Context, provider, subject string) (User, error)
+	// NameSAMLProvider gives the links recorded under a metadata source the
+	// entity ID that source holds (SAMLMetadataSource).
+	NameSAMLProvider(ctx context.Context, source, entityID string) error
+	// ClearSSOLinks clears the links of protocol made at provider, except those of
+	// administrators with no password, which it returns, and writes the audit
+	// entries in the same transaction.
+	ClearSSOLinks(ctx context.Context, protocol, provider string, actorID *uuid.UUID) (ClearedLinks, error)
+	// ListSSOLinks counts the linked people by protocol and provider.
+	ListSSOLinks(ctx context.Context) ([]SSOLinks, error)
 	// Update, SoftDelete and Disable below do NOT delete the account's API keys
 	// (C-03), and Update writes the role without doing so either. They are not
 	// the way to change a role, delete an account or disable one: those are

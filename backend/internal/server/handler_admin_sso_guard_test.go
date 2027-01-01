@@ -27,7 +27,7 @@ func createOIDCAdmin(t *testing.T, oh *oidcHarness, email, subject string) []*ht
 		Email:       email,
 		DisplayName: "OIDC Admin",
 		Role:        user.RoleAdmin,
-		OIDCSubject: subject,
+		OIDCSubject: subject, OIDCProvider: oh.idp.issuer(),
 	})
 	require.NoError(t, err)
 
@@ -241,7 +241,7 @@ func TestSaveSAMLConfig_WarnsEvenWhenOldMiddlewareIsStillLive(t *testing.T) {
 		Email:       "stale-live-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "stale-live-saml-admin-sub",
+		SAMLSubject: "stale-live-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 
@@ -288,7 +288,7 @@ func TestUpdateSettings_RefusesMalformedSAMLMetadataURLType(t *testing.T) {
 		Email:       "malformed-type-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "malformed-type-saml-admin-sub",
+		SAMLSubject: "malformed-type-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, "https://idp.test/metadata", validSAMLCert, validSAMLKey))
@@ -364,7 +364,7 @@ func TestUpdateSettings_RefusesNullSAMLField(t *testing.T) {
 		Email:       "null-field-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "null-field-saml-admin-sub",
+		SAMLSubject: "null-field-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, "https://idp.test/metadata", validSAMLCert, validSAMLKey))
@@ -549,7 +549,7 @@ func TestSaveSAMLConfig_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded(t *tes
 		Email:       "saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "saml-admin-sub",
+		SAMLSubject: "saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 
@@ -610,7 +610,7 @@ func TestSaveSAMLConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 		Email:       "field-complete-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "field-complete-saml-admin-sub",
+		SAMLSubject: "field-complete-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 
@@ -738,7 +738,7 @@ func TestUpdateSettings_SAMLFieldBlankWarnsWithoutRefusing(t *testing.T) {
 		Email:       "saml-admin-settings@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "saml-admin-settings-sub",
+		SAMLSubject: "saml-admin-settings-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 

@@ -268,6 +268,8 @@ var RouteCaps = map[string][]Cap{
 	"DELETE /api/v1/admin/oauth-clients/{id}":                                                  {AdminCredentialsSession},
 	"POST /api/v1/admin/oauth-clients/{id}/rotate-secret":                                      {AdminCredentialsSession},
 	"GET /api/v1/admin/oidc":                                                                   {AdminSSORead},
+	"DELETE /api/v1/admin/oidc/links":                                                          {AdminSSOWrite},
+	"DELETE /api/v1/admin/saml/links":                                                          {AdminSSOWrite},
 	"PUT /api/v1/admin/oidc":                                                                   {AdminSSOWrite},
 	"GET /api/v1/admin/plugins":                                                                {AdminOther},
 	"POST /api/v1/admin/plugins":                                                               {AdminOtherSession},

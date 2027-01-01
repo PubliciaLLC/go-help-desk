@@ -64,8 +64,10 @@ type Actor struct {
 	// ProvedAt: see auth.SessionData. Copied by SessionAuth and nothing else; a
 	// machine credential has none, and RequireRecentAuth refuses it by Machine.
 	ProvedAt time.Time
-	ClientID string // non-empty for OAuth2 bearer token requests
-	Scopes   []string
+	// ProvedBySSO: see auth.SessionData.
+	ProvedBySSO bool
+	ClientID    string // non-empty for OAuth2 bearer token requests
+	Scopes      []string
 	// Machine marks an API key or OAuth client — a credential acting on a
 	// person's behalf rather than the person themselves.
 	//
@@ -205,6 +207,7 @@ func SessionAuth(store sessions.Store) func(http.Handler) http.Handler {
 				PasskeyOwed:    sd.PasskeyOwed,
 				PasskeyHeld:    sd.PasskeyHeld,
 				ProvedAt:       sd.ProvedAt,
+				ProvedBySSO:    sd.ProvedBySSO,
 				CleanupOnly:    sd.CleanupOnly,
 
 				MustChangePassword:          sd.MustChangePassword,
