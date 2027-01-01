@@ -497,6 +497,7 @@ Each bullet is marked as in *API hardening*: **From 1.2** means a 1.2.x install 
 - **An administrator's "disconnect" of connections waits for an approval in flight.** `DELETE /admin/connections` (with or without `client`) now takes every account's row before it deletes, the lock an approval holds, so a person's Allow that is committing at that moment is deleted with the rest instead of surviving the disconnect. The request may wait for that approval to finish; nothing else changes, and the response and the audit entries are the same.
 - **Limits you may meet:** at most 20 connections per person (`too_many_connections`, with an opt-in box to replace the older ones to the same app); 1,000 apps that registered and were never approved (the oldest is deleted to make room, so registration is never refused for it; an app that still remembers it re-registers); never-used apps expire after 24 hours; a connection lasts 90 days and its refresh token 30 days idle. A cleanup runs every 10 minutes, starting 10 minutes after boot.
 - **Tightening the MFA policy does not end existing connections.** Use **Disconnect all connections** (Authentication → **Connected Apps**) when you want them gone.
+- **A redirect address registered or requested from this release must have a host the browser reads as a name or an address.** A host that looks like a number but is not a valid IPv4 address (`1.2.3.4.5`, `example.0x`, `08.1.1.1`) and a host with a label that starts with `-` are refused on registration and on an authorization request. Allow-list entries and redirects already stored are read as before, so nothing already allowed is refused by the list. A connection already registered with such a host is refused by the ban check, which fails closed; it cannot be banned by domain or host.
 - **Behind a development server** (Vite) the metadata is built from `BASE_URL`, so a real client lands on the embedded app and not on the dev server.
 
 #### What ends a person's connections (From 1.2)
@@ -1216,7 +1217,7 @@ Under **Admin → System → Branding** an administrator can upload one square i
 
 ### Administrators Can Edit the Wording of the Emails (#158)
 
-Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 28 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
+Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 30 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
 
 - **Still no ticket content.** A template may hold only words, `{{.Name}}` for a value the template has, and `{{if .Name}}...{{else}}...{{end}}`. The ticket emails can print the tracking number and the ticket link, the six SLA alert emails (#670) also a status phrase (`SLAStatus`, one of eight fixed phrases such as "Response breached; resolution at risk", never text anyone typed), the verification and reset emails their link, the header and footer the help desk's name. Anything else is refused with its line and column. Each mail must print its link outside any `if`, because a guest's link is replaced each time.
 - **Limits:** body 8 KiB, subject 200 bytes on one line.
@@ -1685,7 +1686,7 @@ A reporting account may upload 20 files an hour (staff are not limited), and any
 
 Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.
 
-Ticket mail that was given up on can be sent again: an administrator sees it under **System, Email** for the 30 days it is kept, with a **Send again** button.
+Ticket mail (and the CSV import's account-created mail, which is retried the same way) that was given up on can be sent again: an administrator sees it under **System, Email** for the 30 days it is kept, with a **Send again** button.
 
 ### Settings Are Now Pages Under System (#674)
 

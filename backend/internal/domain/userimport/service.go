@@ -252,7 +252,7 @@ func (s *Service) row(ctx context.Context, in ChunkInput, sub Submitted, c *Coun
 		return r
 	}
 	u, outcome, err := s.d.Accounts.CreateImported(context.WithoutCancel(ctx), user.ImportInput{
-		Email: v.Email, DisplayName: v.DisplayName, Role: v.Role, Mode: in.Mode,
+		Email: v.Email, DisplayName: v.DisplayName, Role: v.Role, Mode: in.Mode, Notify: in.Notify,
 	}, in.ActorID, in.ImportID)
 	if err != nil {
 		s.d.Log.ErrorContext(ctx, "creating an imported account failed",
@@ -298,8 +298,8 @@ func credentialMode(mode user.PasswordMode) string {
 }
 
 // summary writes the users_imported entry for a chunk. Its values are counts,
-// flags, a mode name and the ids of the accounts created: no address, name,
-// password or notify flag (nothing sends mail in this change).
+// flags, a mode name and the ids of the accounts created: no address, name or
+// password. notify says whether mail was queued for them.
 func (s *Service) summary(ctx context.Context, in ChunkInput, res ChunkResult) {
 	ids := []string{}
 	for _, r := range res.Rows {
@@ -322,6 +322,7 @@ func (s *Service) summary(ctx context.Context, in ChunkInput, res ChunkResult) {
 			"import_role_staff": c.ByRole[user.RoleStaff],
 			"import_user_ids":   strings.Join(ids, ","),
 			"credential_mode":   credentialMode(in.Mode),
+			"notify":            in.Notify,
 		},
 	})
 	if err != nil {

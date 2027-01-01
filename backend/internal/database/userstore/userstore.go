@@ -18,6 +18,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -65,7 +66,7 @@ func (s *Store) Create(ctx context.Context, u user.User) error {
 // for the first to commit, then matches nothing (the row's address has
 // changed), and its insert meets the first one's account: a unique violation
 // for the caller to report as "taken", not a fault.
-func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, scope user.ReleaseScope) ([]uuid.UUID, error) {
+func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, scope user.ReleaseScope, queue ...notification.NewRow) ([]uuid.UUID, error) {
 	var released []uuid.UUID
 	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
 		ids, err := q.ReleaseDeletedUserEmail(ctx, dbgen.ReleaseDeletedUserEmailParams{
@@ -77,7 +78,16 @@ func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, scope u
 		released = ids // none: nothing deleted held it
 		// A live holder, in any capitals, is refused by the unique index: every
 		// address is stored in lower case (migration 000090).
-		return create(ctx, q, s.key, u)
+		if err := create(ctx, q, s.key, u); err != nil {
+			return err
+		}
+		for _, r := range queue {
+			if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: r.ID, Channel: r.Channel, Event: r.Event,
+				DelaySeconds: int32(notification.QueueDelay(r.Channel) / time.Second)}); err != nil {
+				return fmt.Errorf("queueing %s notification: %w", r.Channel, err)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

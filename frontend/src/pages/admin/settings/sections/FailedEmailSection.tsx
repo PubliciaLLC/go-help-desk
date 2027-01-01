@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Section } from '@/pages/admin/settings/primitives'
 
-// The ticket mail the server gave up on. Shown only when there is some, and
+// The ticket and welcome mail the server gave up on. Shown only when there is some, and
 // after sending, so the result stays readable once the count is back to zero.
 export function FailedEmailSection() {
   const qc = useQueryClient()

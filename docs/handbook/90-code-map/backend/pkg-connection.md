@@ -26,7 +26,7 @@ The package runs the OAuth 2.1 authorization-code flow that lets an assistant ap
 ## Imports
 
 - Allowed: the standard library, `github.com/google/uuid`, and three domain packages: `audit` (entries), `auth` (only `auth.ParseScope`, in `rules.go`, which tells a help-desk scope from any other word of a scope string) and `user` (the account, its role and its state).
-- Forbidden: `internal/database`, `internal/dbgen`, `internal/server`, `internal/middleware`, `internal/mcp`, `internal/config`, and any other infrastructure package. Persistence is the `Store` and `Atomic` interfaces here, implemented by `backend/internal/database/connectionstore`. `log/slog` is imported only to redact inputs (`logvalue.go`). See [[layering-and-dependencies]].
+- Forbidden: `internal/database`, `internal/dbgen`, `internal/server`, `internal/middleware`, `internal/mcp`, `internal/config`, and any other infrastructure package. Persistence is the `Store` and `Atomic` interfaces here, implemented by `backend/internal/database/connectionstore`. `log/slog` is imported only to redact inputs (`logvalue.go`). The one module outside the standard library is `golang.org/x/net/publicsuffix`, imported only by `bans.go` for `RegistrableDomain` (the registrable domain of a host, with private suffixes). See [[layering-and-dependencies]].
 
 ## Key types and functions
 

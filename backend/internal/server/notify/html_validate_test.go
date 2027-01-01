@@ -248,7 +248,7 @@ func TestValidateHTML_Table(t *testing.T) {
 }
 
 func TestValidateHTML_ALinkVariableIsAcceptedAsAHrefInEveryMail(t *testing.T) {
-	for name, v := range map[string]string{"ticket_created": "TicketURL", "email_verification": "VerifyURL", "password_reset": "ResetURL"} {
+	for name, v := range map[string]string{"ticket_created": "TicketURL", "email_verification": "VerifyURL", "password_reset": "ResetURL", "account_created": "SignInURL", "account_created_sso": "SignInURL"} {
 		def := mustDef(t, name)
 		require.Empty(t, ValidateHTML(def, `<a href="{{.`+v+`}}">go</a>`), name)
 	}
@@ -333,7 +333,7 @@ func TestValidateHTML_ShellsNeedNoLinkAndMayUseSiteName(t *testing.T) {
 }
 
 func TestValidateHTML_AccountMailsRequireTheirOwnLink(t *testing.T) {
-	for name, v := range map[string]string{"email_verification": "VerifyURL", "password_reset": "ResetURL"} {
+	for name, v := range map[string]string{"email_verification": "VerifyURL", "password_reset": "ResetURL", "account_created": "SignInURL", "account_created_sso": "SignInURL"} {
 		def := mustDef(t, name)
 		require.Empty(t, ValidateHTML(def, fmt.Sprintf(`<a href="{{.%s}}">go</a>`, v)), name)
 		errs := ValidateHTML(def, `<p>no link</p>`)

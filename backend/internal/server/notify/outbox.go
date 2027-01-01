@@ -287,7 +287,8 @@ func (w *Worker) runOnce(ctx context.Context, channel string) (int, error) {
 
 func (w *Worker) maxAttempts(channel string) int {
 	switch channel {
-	case "email":
+	// Welcome mail rides out a relay that is down as ticket mail does (#876).
+	case "email", notification.ChannelWelcome:
 		return w.EmailAttempts
 	case notification.ChannelSLA:
 		return w.SLAAttempts
@@ -441,9 +442,10 @@ func (d *GuestLinkDispatcher) Dispatch(ctx context.Context, ev notification.Even
 	return d.next.Dispatch(ctx, sent)
 }
 
-// VerificationDispatcher is the outbox channel for the account email that
-// carries a link to follow: signup verification (#348) and password reset
-// (#451). A signup event names a pending registration and nothing else; send
+// VerificationDispatcher sends the account email that carries a link to follow:
+// signup verification (#348) and password reset (#451) on the "verification"
+// channel, and account created (#876, wired with WithAccountCreated) on the
+// "welcome" channel. A signup event names a pending registration and nothing else; send
 // reads the row, decides whether anyone is to be mailed, and mails the address
 // and token stored on it. A reset event names only the address that was typed;
 // the step wired with WithPasswordReset decides whether that address is to be
@@ -451,6 +453,8 @@ func (d *GuestLinkDispatcher) Dispatch(ctx context.Context, ev notification.Even
 type VerificationDispatcher struct {
 	send  func(context.Context, uuid.UUID) error
 	reset func(context.Context, notification.Event) error
+	// created sends the account-created mail.
+	created func(context.Context, notification.Event) error
 }
 
 // NewVerificationDispatcher sends through send, normally
@@ -467,6 +471,14 @@ func (d *VerificationDispatcher) WithPasswordReset(reset func(context.Context, n
 	return d
 }
 
+// WithAccountCreated sends the account-created mail through created, normally
+// AccountCreatedStep. Without it such a row fails, like a reset without its
+// step.
+func (d *VerificationDispatcher) WithAccountCreated(created func(context.Context, notification.Event) error) *VerificationDispatcher {
+	d.created = created
+	return d
+}
+
 func (d *VerificationDispatcher) Dispatch(ctx context.Context, ev notification.Event) error {
 	switch ev.Type {
 	case notification.EventPasswordResetRequested:
@@ -474,6 +486,11 @@ func (d *VerificationDispatcher) Dispatch(ctx context.Context, ev notification.E
 			return errors.New("password reset event with no step to send it")
 		}
 		return d.reset(ctx, ev)
+	case notification.EventAccountCreated:
+		if d.created == nil {
+			return errors.New("account created event with no step to send it")
+		}
+		return d.created(ctx, ev)
 	case notification.EventRegistrationVerify:
 	default:
 		return nil
