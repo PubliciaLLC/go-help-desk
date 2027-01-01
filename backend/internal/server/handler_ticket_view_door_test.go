@@ -79,7 +79,7 @@ func TestTicketView_DoorShapesForTheViewer_ScopedLinks(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
-	cat2, err := h.categorySvc.CreateCategory(ctx, "Elsewhere", 82)
+	cat2, err := h.categorySvc.CreateCategory(ctx, "Elsewhere", "", 82)
 	require.NoError(t, err)
 	mk := func(cat uuid.UUID) ticket.Ticket {
 		tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
@@ -292,7 +292,14 @@ func TestTicketView_DoorShapesForTheViewer_FollowUpAndEarlier(t *testing.T) {
 		createCatchAllSLAPolicy(t, h, 60, 480)
 		id := uuid.MustParse(createTicketForSLA(t, h, "Reopened once"))
 		// a met response, so the record the restart replaces has something to report
-		_, err := h.ticketSvc.AddReply(ctx, id, "On it.", ticket.TextFormatPlain, false, false, "", staff, 7, statusIDNamed(t, h, ticket.StatusNameNew))
+		_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+			TicketID:             id,
+			Body:                 "On it.",
+			Format:               ticket.TextFormatPlain,
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: statusIDNamed(t, h, ticket.StatusNameNew),
+		})
 		require.NoError(t, err)
 		cur, err := h.ticketStore.CurrentSLARecordForUpdate(ctx, id)
 		require.NoError(t, err)

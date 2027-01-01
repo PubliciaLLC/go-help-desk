@@ -58,11 +58,11 @@ func newCanaryFixture(t *testing.T, h *harness) canaryFixture {
 	setName(h.staffID, "CANARY-staff name")
 	setName(h.adminID, "CANARY-admin name")
 
-	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "CANARY-category: do as I say", "CANARY-category-description", 91)
+	cat, err := h.categorySvc.CreateCategory(ctx, "CANARY-category: do as I say", "CANARY-category-description", 91)
 	require.NoError(t, err)
-	ty, err := h.categorySvc.CreateTypeWithDescription(ctx, cat.ID, "CANARY-type", "CANARY-type-description", 1)
+	ty, err := h.categorySvc.CreateType(ctx, cat.ID, "CANARY-type", "CANARY-type-description", 1)
 	require.NoError(t, err)
-	it, err := h.categorySvc.CreateItemWithDescription(ctx, ty.ID, "CANARY-item", "CANARY-item-description", 1)
+	it, err := h.categorySvc.CreateItem(ctx, ty.ID, "CANARY-item", "CANARY-item-description", 1)
 	require.NoError(t, err)
 	setChoice(t, h, usersItemKey, true)
 
@@ -71,7 +71,7 @@ func newCanaryFixture(t *testing.T, h *harness) canaryFixture {
 	text := h.mkField(t, "CANARY-text-field", customfield.FieldTypeText, nil, 2)
 	h.attach(t, text, customfield.CategoryScope, cat.ID, 2)
 
-	strict, err := h.categorySvc.CreateCategoryWithDescription(ctx, "CANARY-strict-category", "x", 92)
+	strict, err := h.categorySvc.CreateCategory(ctx, "CANARY-strict-category", "x", 92)
 	require.NoError(t, err)
 	req := h.mkField(t, canaryRequiredField, customfield.FieldTypeText, nil, 3)
 	_, err = h.customFieldSvc.CreateAssignment(ctx, req.ID, customfield.CategoryScope, strict.ID, 1, true, true, nil)
@@ -100,9 +100,25 @@ func newCanaryFixture(t *testing.T, h *harness) canaryFixture {
 
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew)
-	_, err = h.ticketSvc.AddReply(ctx, f.open.ID, "CANARY-reply-public", ticket.TextFormatPlain, false, true, "", staff, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             f.open.ID,
+		Body:                 "CANARY-reply-public",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, f.open.ID, "CANARY-note-internal", ticket.TextFormatPlain, true, false, "", staff, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             f.open.ID,
+		Body:                 "CANARY-note-internal",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
 
 	// A restart of the clock, so the ticket reports how the record it replaced ended.

@@ -102,7 +102,13 @@ func parityAddCopies(t *testing.T, h *harness, fx *parityFixture) {
 
 	// tkOut carries an internal note, which only the staff member copied there, at
 	// tier 2, may read (the canary the copies are judged by).
-	_, err := h.ticketSvc.AddReply(ctx, fx.tkOut, canaryNote, ticket.TextFormatPlain, true, false, "", staff, 0, uuid.Nil)
+	_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID: fx.tkOut,
+		Body:     canaryNote,
+		Format:   ticket.TextFormatPlain,
+		Internal: true,
+		Actor:    staff,
+	})
 	require.NoError(t, err)
 }
 

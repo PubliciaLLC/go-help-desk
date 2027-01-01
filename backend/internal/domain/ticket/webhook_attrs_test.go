@@ -109,13 +109,30 @@ func TestWebhookEvents_CarryTheTicketAttrs(t *testing.T) {
 		}},
 		{"public reply", func(t *testing.T, h *harness) ticket.Ticket {
 			seeded := h.seedClassified(h.newStatus.ID)
-			_, err := h.svc.AddReply(ctx, seeded.ID, "r", ticket.TextFormatPlain, false, false, "x@example.com", staff, 30, h.newStatus.ID)
+			_, err := h.svc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             seeded.ID,
+				Body:                 "r",
+				Format:               ticket.TextFormatPlain,
+				ReporterEmail:        "x@example.com",
+				Actor:                staff,
+				ReopenWindowDays:     30,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			require.NoError(t, err)
 			return seeded
 		}},
 		{"internal note", func(t *testing.T, h *harness) ticket.Ticket {
 			seeded := h.seedClassified(h.newStatus.ID)
-			_, err := h.svc.AddReply(ctx, seeded.ID, "r", ticket.TextFormatPlain, true, false, "x@example.com", staff, 30, h.newStatus.ID)
+			_, err := h.svc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             seeded.ID,
+				Body:                 "r",
+				Format:               ticket.TextFormatPlain,
+				Internal:             true,
+				ReporterEmail:        "x@example.com",
+				Actor:                staff,
+				ReopenWindowDays:     30,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			require.NoError(t, err)
 			return seeded
 		}},
@@ -127,7 +144,15 @@ func TestWebhookEvents_CarryTheTicketAttrs(t *testing.T) {
 			seeded.ReporterUserID = &reporter
 			h.store.seed(seeded)
 			requester := ticket.Actor{UserID: &reporter, Role: user.RoleUser}
-			_, err := h.svc.AddReply(ctx, seeded.ID, "again", ticket.TextFormatPlain, false, false, "x@example.com", requester, 30, h.newStatus.ID)
+			_, err := h.svc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             seeded.ID,
+				Body:                 "again",
+				Format:               ticket.TextFormatPlain,
+				ReporterEmail:        "x@example.com",
+				Actor:                requester,
+				ReopenWindowDays:     30,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			require.NoError(t, err)
 			require.Contains(t, h.dispatcher.types(), notification.EventTicketReopened,
 				"the case must reopen, or it tests nothing about reopen")

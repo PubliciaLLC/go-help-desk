@@ -72,9 +72,22 @@ func TestAddReply_RefusesAnEmptyOrUnknownFormat(t *testing.T) {
 		seeded := h.seedResolved(reporter)
 		staff := ticket.Actor{UserID: &reporter, Role: user.RoleStaff}
 
-		_, err := h.svc.AddReply(context.Background(), seeded.ID, "x", f, false, false, "", staff, 7, h.newStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "x",
+			Format:               f,
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.ErrorIs(t, err, ticket.ErrInvalidTextFormat, "AddReply %q", f)
-		_, err = h.svc.AddGuestReply(context.Background(), seeded.ID, "x", f, 7, h.newStatus.ID)
+		_, err = h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "x",
+			Format:               f,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.ErrorIs(t, err, ticket.ErrInvalidTextFormat, "AddGuestReply %q", f)
 	}
 }
@@ -84,8 +97,14 @@ func TestAddReply_StoresTheFormatItWasGiven(t *testing.T) {
 		h := newHarness(t)
 		reporter := uuid.New()
 		seeded := h.seedResolved(reporter)
-		got, err := h.svc.AddReply(context.Background(), seeded.ID, "x", f, false, false, "",
-			ticket.Actor{UserID: &reporter, Role: user.RoleUser}, 30, h.newStatus.ID)
+		got, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "x",
+			Format:               f,
+			Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+			ReopenWindowDays:     30,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 		require.Equal(t, f, got.BodyFormat)
 	}
