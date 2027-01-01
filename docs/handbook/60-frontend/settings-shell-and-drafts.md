@@ -258,6 +258,18 @@ The nine pages, in `frontend/src/pages/admin/settings/`. The title and the `h2` 
 
 Unsent email is not part of the draft. It shows when `email.failed_count` in the security warnings is above 0: how many mails were given up on, and a button that asks first and then calls `POST /admin/email/resend-failed`. It shows how many were queued, or the refusal. The component is `FailedEmailSection`, newer than `verified_at` and so not cited.
 
+![The Mail server form with saved settings: Host, Port, Encryption, User name, Password and From address, with a Save button and a Remove these settings button, under the Send email switch](../assets/screenshots/70-system-email-mail-server-saved.png)
+
+*Screen: system settings, email, Sending, with no server in the environment and settings saved, signed in as Alex Rivera (admin), extras seed. Shot 70-system-email-mail-server-saved.png, captured at 7ca7e671078d.*
+
+![The Mail server form with the port changed to one nothing listens on, and the Send a test result in red: Could not connect to 127.0.0.1, check the host and port](../assets/screenshots/71-system-email-test-failed.png)
+
+*Screen: system settings, email, Sending, after a test that could not connect, signed in as Alex Rivera (admin), extras seed. Shot 71-system-email-test-failed.png, captured at 7ca7e671078d.*
+
+![The Mail server section when the environment names a server: its read-only details, and a grey box saying saved settings are not in use because the environment overrides them, with a Clear saved settings button](../assets/screenshots/72-system-email-saved-overridden.png)
+
+*Screen: system settings, email, Sending, with saved settings overridden by the environment, signed in as Alex Rivera (admin), extras seed. Shot 72-system-email-saved-overridden.png, captured at 7ca7e671078d.*
+
 ## Configuration
 
 Settings keys: the keys each section writes are in `frontend/src/pages/admin/settings/sections/`. The keys and their defaults are in [[settings-keys]]. The keys this note describes controls for are below; each range is the server's (`ValidTicketCCMaxPerTicket` and its neighbours, and the guest and per-file validators), and the field's own hint says the same. A key that is not stored reads as its default. The guest figure clamp is the per-file limit (rule 14). Environment variables: none read by the page, and neither the `email_required` message (rule 16) nor the email note (rule 41) names a variable. The Sending page names `SMTP_HOST` or `SMTP_FROM` only when the environment has one of them and not the other. See [[env-vars]].
