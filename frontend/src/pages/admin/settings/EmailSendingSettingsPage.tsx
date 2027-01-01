@@ -254,7 +254,7 @@ function Screen({ view }: { view: SMTPView }) {
           </div>
         </SettingRow>
         <div className="space-y-2 px-5 pb-4">
-          <p ref={statusRef} tabIndex={-1} role="status" className={status.good ? 'text-sm text-success-fg' : 'text-sm text-warning-fg'}>
+          <p ref={statusRef} tabIndex={-1} role="status" className={`wrap-anywhere text-sm ${status.good ? 'text-success-fg' : 'text-warning-fg'}`}>
             {status.text}
           </p>
           {!!sending.error && <p role="alert" className="text-sm text-danger-fg">{extractError(sending.error)}</p>}
@@ -282,7 +282,7 @@ function Screen({ view }: { view: SMTPView }) {
             </dl>
             {view.stored_overridden && (
               <div className="space-y-3 rounded-md bg-muted px-4 py-3 text-sm text-fg-muted">
-                <p>
+                <p className="wrap-anywhere">
                   Saved settings, not in use: the environment overrides them ({view.stored.host ?? 'no host'}, password{' '}
                   {view.stored.password_set ? 'saved' : 'not saved'}).
                 </p>
