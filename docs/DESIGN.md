@@ -1269,7 +1269,11 @@ they attempt answers `403` (owner default, R0 Q1).
   from the list at once. Reading one ticket by id (`GET /tickets/{id}`) admits a
   CC for every kind of credential, since that is the person's own access. The
   list rows are the requester's allowed fields, so they do not say which
-  tickets are CC'd (no badge in 1.3.0; the picker does that job).
+  tickets are CC'd (no badge in 1.3.0; the picker does that job). A staff member copied
+  on a ticket outside their scope opens it (and reads its internal notes only
+  where staff added them), but no ticket list or search returns it, because the
+  staff scope has no arm for a copy; once demoted, **Copied to me** lists it, and
+  its internal notes are neither read, searched nor excerpted.
 - **Who sees the list, and what of it.** Staff and administrators see every
   row: the address, the linked account's name and state, `added_by` and who
   added it. **The requester sees every address** on their ticket and which they
