@@ -847,7 +847,9 @@ docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt; --confi
 
 <p><strong>Who notices:</strong> anyone whose mail server does not offer encryption, or whose <code>SMTP_USER</code> is set for a server that does not log in. Read this one before you upgrade.</p>
 
-<p>There is no new setting. The rule depends on the port and on whether <code>SMTP_PASSWORD</code> is set:</p>
+<p>Outgoing mail can also be set on <strong>Admin → System → Email → Sending</strong>, when <code>docker/.env</code> sets neither <code>SMTP_HOST</code> nor <code>SMTP_FROM</code>. The <strong>Send email</strong> switch there pauses all mail, whatever the source. See <a href="admin-guide.html#admin-email-sending">the Sending page</a>.</p>
+
+<p>There is no new setting for this rule. It depends on the port and on whether a password is set (<code>SMTP_PASSWORD</code> in <code>docker/.env</code>, or one saved on the screen):</p>
 
 <ul>
   <li><strong>Password set:</strong> the connection must be encrypted. Port 465 is encrypted from the first byte. Any other port must offer STARTTLS. A password is never sent unencrypted, even to a private address.</li>
@@ -860,13 +862,13 @@ docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt; --confi
   <li><strong>A relay on localhost that takes a password without encryption.</strong> The send fails with <em>SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: refusing to send the password unencrypted</em>. Turn on STARTTLS (or TLS on port 465) on the relay, or drop the password if the relay does not need one for your network.</li>
   <li><strong>Mail without a password to a public server that has no STARTTLS.</strong> The send fails with <em>SMTP server does not offer STARTTLS and is not on a private address: refusing to send mail unencrypted</em>. Use a server that offers STARTTLS, or port 465.</li>
   <li><strong><code>SMTP_USER</code> set, but the server offers no AUTH.</strong> The send fails with <em>SMTP server does not offer AUTH but SMTP_USER is set</em>. Before, the mail was sent without logging in. Point at a server that offers AUTH, or remove <code>SMTP_USER</code> and <code>SMTP_PASSWORD</code> if the relay accepts your mail without a login.</li>
-  <li><strong>Turning on self-signup or guest submission while email is off.</strong> Saving the setting is refused with <code>400 email_required</code> when <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is unset. An install that already has either one on is not switched off and can still save other settings; it gets a warning in the admin panel instead.</li>
+  <li><strong>Turning on self-signup or guest submission while email is off.</strong> Saving the setting is refused with <code>400 email_required</code> while email is off: no complete mail server in force, or the Send email switch off. An install that already has either one on is not switched off and can still save other settings; it gets a warning in the admin panel instead.</li>
   <li><strong>A damaged email template.</strong> The message is marked failed at once, with no retries, and the error shows in the admin email warning. The shipped templates render, so this matters only for a damaged build, or for an edit an administrator saved that stopped working after an upgrade (see <a href="#email-templates">Editable email wording</a>).</li>
 </ol>
 
 <p>Port 465 now connects with TLS from the first byte. Before, it waited until the timeout, so no working setup changes.</p>
 
-<p><strong>How you see it.</strong> A failed send is retried for about an hour (a template error is not retried) and then marked failed. While any message is retrying, or failed within the last day, administrators see an email warning with the newest error, with any address replaced by <code>[address]</code>. The same warning lists which of <code>SMTP_HOST</code> and <code>SMTP_FROM</code> is unset, and whether signup or guest submission is on with email off. The server log says once at startup whether email is enabled, and warns when only one of the two is set. The warning is also in <code>GET /api/v1/admin/security-warnings</code>, as <code>email</code>.</p>
+<p><strong>How you see it.</strong> A failed send is retried for about an hour (a template error is not retried) and then marked failed. While any message is retrying, or failed within the last day, administrators see an email warning with the newest error, with any address replaced by <code>[address]</code>. The same warning says where the mail server comes from (<code>source</code>), whether the Send email switch is off (<code>switched_off</code>), which of <code>SMTP_HOST</code> and <code>SMTP_FROM</code> is unset, and whether signup or guest submission is on with email off. The server log says once at startup whether email is enabled (from the environment or from saved settings) or switched off, and warns when only one of the two variables is set. The warning is also in <code>GET /api/v1/admin/security-warnings</code>, as <code>email</code>.</p>
 
 <h2 id="password-age">Accounts on an old password hash must reset after 30 days</h2>
 
@@ -888,7 +890,7 @@ docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt; --confi
 
 <p><strong>Who notices:</strong> everyone who signs in with a password. This is new, and needs email.</p>
 
-<p>When the server can send email (<code>SMTP_HOST</code> and <code>SMTP_FROM</code> set), the sign-in page has a <strong>Forgot password?</strong> link. The person enters their address, is mailed a link, and chooses a new password. <code>GET /api/v1/auth/providers</code> reports <code>password_reset</code> so a client knows whether to offer it.</p>
+<p>When the server can send email (a complete mail server in force, and the Send email switch on), the sign-in page has a <strong>Forgot password?</strong> link. The person enters their address, is mailed a link, and chooses a new password. <code>GET /api/v1/auth/providers</code> reports <code>password_reset</code> so a client knows whether to offer it.</p>
 <ul>
   <li><strong>The answer never depends on the address.</strong> <code>POST /api/v1/auth/forgot-password</code> always answers <code>202</code>, whether or not the address has an account, and it answers <code>429</code> when a client asks too often and <code>503 email_not_configured</code> while email is off. An administrator setting a password directly still works and is the route when email is off.</li>
   <li><strong>The link</strong> works once, for 30 minutes, and a newer request replaces the older link. An account is mailed at most once every five minutes. Only a hash of each link is stored (a new table, added by migration 000049). The link is built from <code>BASE_URL</code>, never from the request.</li>
@@ -1026,7 +1028,7 @@ docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt; --confi
 
 <p><strong>Who notices:</strong> every staff member and administrator, once an administrator turns staff email on. On an upgraded install it starts off.</p>
 
-<p>1.2 never emailed staff. <strong>On an install upgraded from an earlier version (one that already has users), all four staff email overrides start as <em>Off for everyone</em>, so no staff email is sent until an administrator changes them under <em>Admin → System → Email → Notifications</em>.</strong> A fresh install is unchanged: each person's own switches start on. Migrations store the overrides as Off when they find existing users (000052 the first three, 000067 the SLA one), and an override an administrator had already stored is kept. Nothing is sent while email is not configured (<code>SMTP_HOST</code> and <code>SMTP_FROM</code>).</p>
+<p>1.2 never emailed staff. <strong>On an install upgraded from an earlier version (one that already has users), all four staff email overrides start as <em>Off for everyone</em>, so no staff email is sent until an administrator changes them under <em>Admin → System → Email → Notifications</em>.</strong> A fresh install is unchanged: each person's own switches start on. Migrations store the overrides as Off when they find existing users (000052 the first three, 000067 the SLA one), and an override an administrator had already stored is kept. Nothing is sent while email is off (no complete mail server in force, or the Send email switch off).</p>
 
 <ul>
   <li><strong>When:</strong> a ticket is assigned to you, a ticket is assigned to a group you belong to, and a requester (an account holder or a guest) replies on a ticket assigned to you. A requester's reply on a group ticket that nobody personally holds goes to the group's members. A reopen is mailed too (see <a href="#reopen">Reopening a ticket now does more</a>).</li>
