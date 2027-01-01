@@ -209,9 +209,9 @@ func (f *Filler) fillTable(ctx context.Context, t table, res *Result) error {
 	return nil
 }
 
-// pick returns the next unfilled ids after cursor, in id order. Rows that are
-// filled by a role change or another runner after this read are skipped by the
-// fill's own WHERE, which is why an empty read is the end.
+// pick returns the next unfilled ids after cursor, in id order. A row filled
+// after this read (by another runner) is skipped by the fill's own WHERE, and
+// an empty read is the end of the table.
 func (f *Filler) pick(ctx context.Context, t table, cursor uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := f.DB.QueryContext(ctx, t.pick, cursor, f.BatchSize)
 	if err != nil {

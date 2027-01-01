@@ -20,10 +20,9 @@
 --     once, and the fill validates them for the old rows when it finishes.
 --   * The fill drops the snapshot when it is done.
 --
--- Lock timeout: a lock this migration cannot get within five seconds makes it
--- fail and roll back. golang-migrate does not retry a failed migration, so the
--- server does not start until it is run again (a restart).
-SET LOCAL lock_timeout = '5s';
+-- It takes ACCESS EXCLUSIVE locks on audit_log and ticket_status_history for
+-- about a second, and waits for any transaction that holds them (a backup, a
+-- long report). No other migration sets a lock timeout, so this one does not.
 
 -- named_roles holds the role of each person the diff names under
 -- audit.UserIDKeys (assignee, follower, reporter), keyed by user id.

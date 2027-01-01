@@ -303,8 +303,10 @@ func TestFill_IsIdempotent(t *testing.T) {
 	require.Zero(t, res.Batches)
 }
 
-// TestFill_TwoRunnersAtOnce: two runners over one database fill every row once.
-// The advisory lock lets one run; the other reports the lock and waits.
+// TestFill_TwoRunnersAtOnce: two runners call Run at once over one database. One
+// holds the advisory lock for a pass; the other sees the lock, waits Retry, and
+// by then the fill is done, so it returns. Each row is stamped, and the result is
+// the same as for one runner.
 func TestFill_TwoRunnersAtOnce(t *testing.T) {
 	db, dsn := fresh(t)
 	user := person(t, db, "user")
@@ -505,4 +507,25 @@ func TestRoleChange_AfterTheFillIsUntouched(t *testing.T) {
 	fresh := entry(t, db, &user, "")
 	got, _ = roleOf(t, db, fresh)
 	require.Equal(t, "staff", got)
+}
+
+// TestFill_EntriesOfADeletedAccountFill: the snapshot holds every account, deleted
+// ones included, so an older entry by a deleted account (or a status row it made)
+// is stamped with the role the account held when the upgrade ran.
+func TestFill_EntriesOfADeletedAccountFill(t *testing.T) {
+	db, dsn := fresh(t)
+	gone := person(t, db, "staff")
+	e := entry(t, db, &gone, "")
+	h := statusRow(t, db, gone)
+	_, err := db.Exec(`UPDATE users SET deleted_at = now() WHERE id = $1`, gone)
+	require.NoError(t, err)
+	upgrade(t, dsn)
+
+	res, err := filler(db, 10).Pass(context.Background())
+	require.NoError(t, err)
+	require.True(t, res.Done)
+	got, ok := roleOf(t, db, e)
+	require.True(t, ok)
+	require.Equal(t, "staff", got, "a deleted account keeps its role on its entries")
+	require.Equal(t, "staff", statusRoleOf(t, db, h))
 }
