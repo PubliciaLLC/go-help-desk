@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -833,6 +835,47 @@ func TestSMTPTest_SourcesAndDraft(t *testing.T) {
 		require.Equal(t, before, delivered.Load())
 	})
 
+	t.Run("a draft to another host on the same port needs its password", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		pw := "saved-pw"
+		smtpSeed(t, h, "mail.example.test", port, "help@example.test", &pw, nil)
+		before := delivered.Load()
+		code, _, b := smtpTest(t, h, map[string]any{"to": "someone@example.test", "draft": map[string]any{"host": "other.example.test", "port": port, "from": "help@example.test", "security": "auto"}})
+		require.Equal(t, http.StatusBadRequest, code, string(b))
+		require.Equal(t, "smtp_password_required", errorCodeOf(t, b))
+		require.Equal(t, before, delivered.Load())
+	})
+
+	t.Run("a draft that clears the password sends without the saved one", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		pw := "stored-pw"
+		smtpSeed(t, h, "mail.example.test", 587, "help@example.test", &pw, nil)
+		before := delivered.Load()
+		code, out, b := smtpTest(t, h, map[string]any{"to": "someone@example.test", "draft": map[string]any{"host": "127.0.0.1", "port": port, "password": "", "from": "help@example.test", "security": "auto"}})
+		require.Equal(t, http.StatusOK, code, string(b))
+		require.True(t, out.OK, "the saved password belongs to another server and is not sent: %s", b)
+		require.Equal(t, "done", out.Stage)
+		require.Equal(t, before+1, delivered.Load())
+	})
+
+	t.Run("a bad recipient is refused before the budget is spent", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		for _, to := range []string{"", "a@example.test, b@example.test", "a@example.test\r\nBcc: x@evil.test", `"a b"@example.test`, `"<a@evil.test>"@example.com`} {
+			code, _, b := smtpTest(t, h, map[string]any{"to": to, "draft": map[string]any{"host": "127.0.0.1", "port": port, "from": "help@example.test", "security": "auto"}})
+			require.Equal(t, http.StatusBadRequest, code, "%q: %s", to, b)
+			require.Equal(t, "bad_request", errorCodeOf(t, b), to)
+		}
+		for i := 0; i < smtpTestLimit; i++ {
+			code, _, b := smtpTest(t, h, map[string]any{"to": "someone@example.test", "draft": map[string]any{"host": "127.0.0.1", "port": port, "from": "help@example.test", "security": "auto"}})
+			require.Equal(t, http.StatusOK, code, "a refused recipient spent no budget: %s", b)
+		}
+		// Only the five sends that went out are audited: a refusal writes no entry.
+		require.Len(t, actionsOfSMTP(smtpSettingAudit(t, h), "email_smtp_test_sent"), smtpTestLimit)
+	})
+
 	t.Run("an unreadable saved password answers without a dial", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
@@ -876,18 +919,23 @@ func TestSMTPTest_SourcesAndDraft(t *testing.T) {
 }
 
 // TestSMTPTest_LimitedToFive: the sixth send in the window is refused with
-// Retry-After, another administrator has a budget of their own.
+// Retry-After and does not reach the server, whoever it is to; another
+// administrator has a budget of their own. Each send names a different recipient.
 func TestSMTPTest_LimitedToFive(t *testing.T) {
-	h, cleanup := newEnvHarness(t, smtpEnvAt(closedPort))
+	port, delivered := startSMTPFake(t)
+	h, cleanup := newEnvHarness(t, smtpEnvAt(port))
 	defer cleanup()
 	for i := 0; i < smtpTestLimit; i++ {
-		code, _, b := smtpTest(t, h, map[string]any{"to": "someone@example.test"})
+		code, out, b := smtpTest(t, h, map[string]any{"to": fmt.Sprintf("user%d@example.test", i)})
 		require.Equal(t, http.StatusOK, code, "send %d: %s", i+1, b)
+		require.True(t, out.OK, "send %d: %s", i+1, b)
 	}
-	res := h.doAsAdminSession(t, http.MethodPost, smtpTestPath, map[string]any{"to": "someone@example.test"})
+	require.Equal(t, int32(smtpTestLimit), delivered.Load())
+	res := h.doAsAdminSession(t, http.MethodPost, smtpTestPath, map[string]any{"to": "sixth@example.test"})
 	b := readAll(t, res)
 	require.Equal(t, http.StatusTooManyRequests, res.StatusCode, string(b))
 	require.NotEmpty(t, res.Header.Get("Retry-After"))
+	require.Equal(t, int32(smtpTestLimit), delivered.Load(), "the refused send does not reach the server")
 
 	other, err := h.userSvc.Create(context.Background(), user.CreateUserInput{
 		Email: "second-admin@test.local", DisplayName: "Second Admin", Role: user.RoleAdmin, Password: "password",
@@ -896,6 +944,7 @@ func TestSMTPTest_LimitedToFive(t *testing.T) {
 	cookie := h.sessionCookieFor(t, auth.SessionData{UserID: other.ID, Role: user.RoleAdmin, MFAPassed: true})
 	res = h.doSession(t, cookie, http.MethodPost, smtpTestPath, map[string]any{"to": "someone@example.test"})
 	require.Equal(t, http.StatusOK, res.StatusCode, "another administrator is not limited: %s", readAll(t, res))
+	require.Equal(t, int32(smtpTestLimit+1), delivered.Load())
 }
 
 // TestSMTP_NoPasswordAnywhere: a marker password, from the environment, from the
@@ -939,6 +988,97 @@ func TestSMTP_NoPasswordAnywhere(t *testing.T) {
 	smtpSwitch(t, saved, false)
 	collect(smtpGetRaw(t, saved))
 	assertNoMarkers(t, saved, []string{storedMarker, draftMarker}, answers, logs.String())
+	for _, name := range []string{"relay", "mail.example.test", "someone@example.test", "help@example.test"} {
+		require.NotContains(t, logs.String(), name, "the log names a user, a host or an address")
+	}
+}
+
+// TestSMTP_AuditEntriesCarryOnlyKinds pins the exact keys of each outgoing-mail
+// entry, Before and After, and that no host, user name, sender or recipient is in
+// any of them.
+func TestSMTP_AuditEntriesCarryOnlyKinds(t *testing.T) {
+	port, _ := startSMTPFake(t)
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	put := func(body map[string]any) {
+		res := h.doAsAdminSession(t, http.MethodPut, smtpPath, body)
+		require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
+	}
+	put(map[string]any{"host": "mail.example.test", "port": 587, "user": "relay", "from": "help@example.test", "security": "auto", "password": "pw-one"})
+	put(map[string]any{"host": "mail.example.test", "port": 587, "user": "relay", "from": "help@example.test", "security": "starttls"})
+	smtpSwitch(t, h, false)
+	code, _, b := smtpTest(t, h, map[string]any{"to": "someone@example.test", "draft": map[string]any{"host": "127.0.0.1", "port": port, "password": "", "from": "help@example.test", "security": "auto"}})
+	require.Equal(t, http.StatusOK, code, string(b))
+	res := h.doAsAdminSession(t, http.MethodDelete, smtpPath, nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
+
+	entries := smtpSettingAudit(t, h)
+	keys := func(m map[string]any) []string {
+		out := []string{}
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	changed := actionsOfSMTP(entries, "email_smtp_changed")
+	require.Len(t, changed, 2)
+	require.Equal(t, []string{"smtp_security"}, keys(changed[0].Before))
+	require.Equal(t, []string{"credential_replaced", "smtp_security"}, keys(changed[0].After))
+	require.Equal(t, false, changed[0].After["credential_replaced"], "a save that keeps the password replaces nothing")
+	require.Nil(t, changed[1].Before, "the first save has nothing before it")
+	require.Equal(t, true, changed[1].After["credential_replaced"])
+	require.Nil(t, changed[1].Before["credential_replaced"])
+
+	removed := actionsOfSMTP(entries, "email_smtp_removed")
+	require.Len(t, removed, 1)
+	require.Equal(t, "starttls", removed[0].Before["smtp_security"])
+	require.Nil(t, removed[0].After)
+
+	switched := actionsOfSMTP(entries, "email_sending_switched")
+	require.Len(t, switched, 1)
+	require.Equal(t, []string{"enabled"}, keys(switched[0].Before))
+	require.Equal(t, true, switched[0].Before["enabled"], "the switch was on before")
+	require.Equal(t, []string{"enabled", "source"}, keys(switched[0].After))
+	require.Equal(t, false, switched[0].After["enabled"])
+	require.Equal(t, "settings", switched[0].After["source"])
+
+	tested := actionsOfSMTP(entries, "email_smtp_test_sent")
+	require.Len(t, tested, 1)
+	require.Nil(t, tested[0].Before)
+	require.Equal(t, []string{"smtp_security", "smtp_stage", "source"}, keys(tested[0].After))
+	require.Equal(t, "draft", tested[0].After["source"])
+	require.Equal(t, "done", tested[0].After["smtp_stage"])
+
+	all := smtpJSON(t, entries)
+	for _, forbidden := range []string{"mail.example.test", "relay", "help@example.test", "someone@example.test", "127.0.0.1", "pw-one"} {
+		require.NotContains(t, all, forbidden)
+	}
+}
+
+// TestPutSMTP_AuditFailureChangesNothing: the save and its entry commit together,
+// so an entry that cannot be written leaves the saved server as it was.
+func TestPutSMTP_AuditFailureChangesNothing(t *testing.T) {
+	h, cleanup := newCommittedHarness(t)
+	defer cleanup()
+	res := h.doAsAdminSession(t, http.MethodPut, smtpPath, map[string]any{"host": "mail.example.test", "port": 587, "from": "help@example.test", "security": "auto", "password": "pw-one"})
+	require.Equal(t, http.StatusOK, res.StatusCode, string(readAll(t, res)))
+
+	ctx := context.Background()
+	_, err := h.sqlDB.ExecContext(ctx, `CREATE OR REPLACE FUNCTION refuse_smtp_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit refused (test)'; END $$`)
+	require.NoError(t, err)
+	_, err = h.sqlDB.ExecContext(ctx, `CREATE TRIGGER refuse_smtp_audit BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.action = 'email_smtp_changed') EXECUTE FUNCTION refuse_smtp_audit()`)
+	require.NoError(t, err)
+
+	res = h.doAsAdminSession(t, http.MethodPut, smtpPath, map[string]any{"host": "other.example.test", "port": 587, "from": "help@example.test", "security": "auto", "password": "pw-two"})
+	require.Equal(t, http.StatusInternalServerError, res.StatusCode, string(readAll(t, res)))
+
+	got, _ := smtpGet(t, h)
+	require.NotNil(t, got.Stored.Host)
+	require.Equal(t, "mail.example.test", *got.Stored.Host, "the rows are as the refused save left them")
+	require.True(t, got.Stored.PasswordSet)
+	require.Len(t, actionsOfSMTP(smtpSettingAudit(t, h), "email_smtp_changed"), 1)
 }
 
 func smtpGetRaw(t *testing.T, h *harness) []byte {
