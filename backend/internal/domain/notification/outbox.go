@@ -47,7 +47,7 @@ type EmailHealth struct {
 // contract does not grow.
 type HealthReader interface {
 	EmailHealth(ctx context.Context) (EmailHealth, error)
-	// CountFailedEmail counts the ticket mail the worker gave up on.
+	// CountFailedEmail counts the ticket and welcome mail the worker gave up on.
 	CountFailedEmail(ctx context.Context) (int64, error)
 	// RequeueFailedEmail queues that mail again, its attempts starting over,
 	// and reports how many rows it was.

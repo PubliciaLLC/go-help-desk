@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children, ...rest }: any) => <a href={to} {...rest}>{children}</a>,
 }))
 
-import { AuthenticationSettingsPage } from './settings/AuthenticationSettingsPage'
+import { APISettingsPage } from './settings/AuthenticationSettingsPage'
 
 beforeEach(() => {
   useAuthStore.setState({
@@ -36,7 +36,7 @@ async function renderSettings(settings: Record<string, unknown>) {
   }) as any)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined } as any)
-  renderWithQuery(<AuthenticationSettingsPage />)
+  renderWithQuery(<APISettingsPage />)
   await screen.findByRole('heading', { name: 'Authentication' })
   await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
   return patch

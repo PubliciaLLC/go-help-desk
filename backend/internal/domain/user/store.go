@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
 // ErrNotFound is the sentinel every Store wraps when a lookup finds no row.
@@ -162,8 +164,10 @@ type Store interface {
 	// changed since they were deleted would otherwise never sign in again. It
 	// returns the ids of the rows it freed, none when there were none, and a
 	// unique-violation error or ErrEmailTaken when a live row holds the address
-	// (or another create got there first).
-	CreateReleasingDeleted(ctx context.Context, u User, scope ReleaseScope) (released []uuid.UUID, err error)
+	// (or another create got there first). queue is written to the notification
+	// outbox in the same transaction: the account and the mail about it (#876)
+	// commit together or not at all.
+	CreateReleasingDeleted(ctx context.Context, u User, scope ReleaseScope, queue ...notification.NewRow) (released []uuid.UUID, err error)
 
 	Create(ctx context.Context, u User) error
 	GetByID(ctx context.Context, id uuid.UUID) (User, error)

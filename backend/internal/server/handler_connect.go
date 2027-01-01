@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/net/publicsuffix"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -217,7 +216,7 @@ func (s *Server) ownHost() string {
 // returns it as parsed for the allow-list. It reads the URI again, as the
 // Service does: a row that no longer parses is not shown.
 func (s *Server) redirectOf(uri string) (connection.Redirect, redirectBlock, bool) {
-	red, err := connection.ParseRedirect(uri, s.ownHost())
+	red, err := connection.ParseStoredRedirect(uri, s.ownHost())
 	if err != nil {
 		return connection.Redirect{}, redirectBlock{}, false
 	}
@@ -228,7 +227,7 @@ func (s *Server) redirectOf(uri string) (connection.Redirect, redirectBlock, boo
 	host := displayHost(u)
 	b := redirectBlock{Kind: string(red.Kind), Host: host, URI: uri}
 	if red.Kind == connection.RedirectWeb {
-		b.RegistrableDomain = registrableDomain(strings.ToLower(u.Hostname()))
+		b.RegistrableDomain = connection.RegistrableDomain(strings.ToLower(u.Hostname()))
 	}
 	return red, b, true
 }
@@ -241,18 +240,6 @@ func displayHost(u *url.URL) string {
 		return "[" + h + "]"
 	}
 	return h
-}
-
-// registrableDomain is the part of a host its owner registered, from the public
-// suffix list WITH its private entries, so a tenant of a shared host
-// (evil.github.io) is the tenant and not the service. An address, a host that is
-// itself a suffix and a single label have none.
-func registrableDomain(host string) string {
-	d, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
-		return ""
-	}
-	return d
 }
 
 // handleConnectRequest is POST /connect/request: what is this request?

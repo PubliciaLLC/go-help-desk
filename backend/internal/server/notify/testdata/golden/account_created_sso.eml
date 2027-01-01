@@ -1,0 +1,13 @@
+From: <helpdesk@example.com>
+To: <to@example.com>
+Subject: Your account has been created
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+An account has been created for you. Sign in with your organisation's singl=
+e sign-on at the link below. You do not need a password here.
+
+https://help.example.com/login
+
+If you were not expecting this, you can ignore this email.

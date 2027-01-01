@@ -180,7 +180,7 @@ The struct has 21 `envconfig` tags, which is the count of variables the decoder 
 
 The field comments say 0 switches each limit off, and `Load` refuses a negative value for all three rate-limit variables (Rules 5, 6 and 17), so a negative number never reaches the limiter. The limiter treats any limit at or below zero as unlimited, which is why a typo is refused. (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (src: backend/internal/ratelimit/ratelimit.go#Limiter.TakeWithLimit)
 
-`SESSION_SECRET_PREVIOUS` is read by `cmd/server` with `os.Getenv` for the `rotate-secrets` command only, and `GHD_ALLOW_ZERO_AUTH_THROTTLE` is read by `Load` with `os.Getenv`; neither is a `Config` field.
+`SESSION_SECRET_PREVIOUS` is read by `cmd/server` with `os.LookupEnv` (in `secretsCommand`) for the `rotate-secrets` command only, as one source of the old secret, and `GHD_ALLOW_ZERO_AUTH_THROTTLE` is read by `Load` with `os.Getenv`; neither is a `Config` field.
 
 ## Events and audit
 

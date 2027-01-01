@@ -74,6 +74,16 @@ func (e Event) MailsStaff() bool {
 	return false
 }
 
+// ChannelVerification carries the account mail somebody is waiting for: signup
+// verification and password reset.
+const ChannelVerification = "verification"
+
+// ChannelWelcome carries the account-created mail of a CSV import (#876). It is
+// a channel of its own because each channel is sent on its own loop, so a large
+// import cannot hold up a reset or verification mail. It retries as ticket
+// mail does.
+const ChannelWelcome = "welcome"
+
 // ChannelSLA is not a message to anyone. Its row is queued with a new ticket,
 // in the ticket's transaction, so the ticket's SLA record can be retried if the
 // write that follows the commit fails (#1054).
@@ -114,8 +124,10 @@ func Carries(channel string, ev Event) bool {
 		// is sent (#696).
 		copies := len(ev.CCMail) > 0 || len(ev.CCAdded) > 0 || ev.CCNotifyRequester
 		return ev.Recipient != "" || ev.GuestLink || ev.StaffUserID != nil || copies || (len(ev.Kinds) > 0 && ev.MailsStaff())
-	case "verification":
+	case ChannelVerification:
 		return ev.Type == EventRegistrationVerify || ev.Type == EventPasswordResetRequested
+	case ChannelWelcome:
+		return ev.Type == EventAccountCreated
 	}
 	return true
 }

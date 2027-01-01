@@ -501,7 +501,7 @@ export function UserDetailPage() {
                     </Label>
                     <p className="text-xs text-fg-faint">
                       When this is on, this administrator can sign in through SAML or OIDC with an address that is not on the list in{' '}
-                      <Link to="/admin/settings/authentication" className="underline">Admin → System → Authentication → Allowed email domains</Link>
+                      <Link to="/admin/settings/authentication" className="underline">Admin → System → Authentication → General → Allowed email domains</Link>
                       . Use it for a break-glass account. Changing it asks you to confirm your identity.
                     </p>
                     {isOwnAccount && (

@@ -225,7 +225,7 @@ func TestValidate_TheSubjectFollowsTheSameRules(t *testing.T) {
 
 // ── the registry ─────────────────────────────────────────────────────────────
 
-func TestRegistry_HasTwentyEightContentTemplatesAndTwoShells(t *testing.T) {
+func TestRegistry_HasThirtyContentTemplatesAndTwoShells(t *testing.T) {
 	var content, shells []string
 	for _, d := range Templates() {
 		if d.Shell {
@@ -234,7 +234,7 @@ func TestRegistry_HasTwentyEightContentTemplatesAndTwoShells(t *testing.T) {
 			content = append(content, d.Name)
 		}
 	}
-	require.Len(t, content, 28, "25 mail templates, and the three copy mails (#696)")
+	require.Len(t, content, 30, "25 mail templates, the three copy mails (#696), and the two account-created mails (#876)")
 	require.Equal(t, []string{"_header", "_footer"}, shells)
 }
 
@@ -281,10 +281,12 @@ func TestRegistry_EveryDefaultPassesAndRendersAsTheFile(t *testing.T) {
 // a template means changing this table, which is a decision, not a side effect.
 func TestRegistry_VariableSetsArePinned(t *testing.T) {
 	want := map[string][]string{
-		"email_verification": {"VerifyURL"},
-		"password_reset":     {"ResetURL"},
-		"_header":            {"SiteName"},
-		"_footer":            {"SiteName"},
+		"email_verification":  {"VerifyURL"},
+		"password_reset":      {"ResetURL"},
+		"account_created":     {"SignInURL"},
+		"account_created_sso": {"SignInURL"},
+		"_header":             {"SiteName"},
+		"_footer":             {"SiteName"},
 	}
 	for _, n := range []string{
 		"ticket_created", "ticket_follow_up_created", "ticket_replied", "ticket_status_changed", "ticket_resolved", "ticket_reopened", "guest_link",
@@ -308,7 +310,7 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		sort.Strings(got)
 		require.Equal(t, want[def.Name], got, def.Name)
 	}
-	require.Len(t, want, 30)
+	require.Len(t, want, 32)
 }
 
 // The data the dispatcher actually hands a template has exactly the variables
@@ -364,6 +366,8 @@ func TestRegistry_GuestMailRequiresTicketURL(t *testing.T) {
 	}
 	require.Equal(t, "VerifyURL", mustDef(t, "email_verification").Required)
 	require.Equal(t, "ResetURL", mustDef(t, "password_reset").Required)
+	require.Equal(t, "SignInURL", mustDef(t, "account_created").Required)
+	require.Equal(t, "SignInURL", mustDef(t, "account_created_sso").Required)
 }
 
 // ── the shared header and footer ─────────────────────────────────────────────
@@ -419,6 +423,10 @@ func TestRender_ValuesAreNotParsed(t *testing.T) {
 }
 
 func TestSampleVars_AreSafeToMail(t *testing.T) {
+	require.Equal(t, "https://help.example.com/forgot-password",
+		SampleVars(mustDef(t, "account_created"), "https://help.example.com", "GHD")["SignInURL"])
+	require.Equal(t, "https://help.example.com/login",
+		SampleVars(mustDef(t, "account_created_sso"), "https://help.example.com", "GHD")["SignInURL"])
 	v := SampleVars(mustDef(t, "password_reset"), "https://help.example.com/", "GHD")
 	require.Equal(t, "https://help.example.com/reset-password#token=sample-not-a-real-link", v["ResetURL"])
 	v = SampleVars(mustDef(t, "email_verification"), "https://help.example.com", "GHD")

@@ -174,7 +174,7 @@ type Querier interface {
 	// accounts are not counted. An administrator is counted, unlike the old-hash
 	// count above: this is a number to show, not a reset to wait for.
 	CountFactorHoldersByRole(ctx context.Context) ([]CountFactorHoldersByRoleRow, error)
-	// Ticket mail the worker gave up on and RequeueFailedEmail would send again.
+	// Ticket and welcome mail the worker gave up on and RequeueFailedEmail would send again.
 	CountFailedEmail(ctx context.Context) (int64, error)
 	CountGrantsForUserClient(ctx context.Context, arg CountGrantsForUserClientParams) (int64, error)
 	// Only what a guest uploaded: staff and reporter files do not count toward the
@@ -557,7 +557,7 @@ type Querier interface {
 	// (§2.3). Only the copy rows are locked (FOR UPDATE OF c). The ticket row is read
 	// for its requester and is not locked, so a proof never queues behind a ticket.
 	EmailOnlyCCsForUpdate(ctx context.Context, email string) ([]EmailOnlyCCsForUpdateRow, error)
-	// What the admin email warning reads (#456): email and signup-verification rows that are retrying after
+	// What the admin email warning reads (#456): email, welcome (#876) and signup-verification rows that are retrying after
 	// an error, or gave up in the last day, and the newest of their error texts.
 	// Delivered rows are deleted, so a healthy mailer leaves nothing to count, and
 	// a failed row older than a day no longer says anything about now.
@@ -1549,7 +1549,8 @@ type Querier interface {
 	RequestHandleExists(ctx context.Context, handleHash string) (bool, error)
 	// attempts starts again, so the mail gets its full day of retries. created_at
 	// stays: a send removes only guest links older than it, so a mail sent days
-	// late leaves the links of newer mails working. Only ticket mail: a
+	// late leaves the links of newer mails working. Only ticket and welcome mail
+	// (a welcome row holds a user id, and the account is read again): a
 	// verification row is an old request for a link, and a webhook has Redeliver.
 	RequeueFailedEmail(ctx context.Context) (int64, error)
 	// Clears a key's budget, after a successful sign-in.

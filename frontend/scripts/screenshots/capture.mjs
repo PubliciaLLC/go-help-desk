@@ -1359,7 +1359,7 @@ const SHOTS = [
     // turns the switch off, so the instance ends as a working one. The service
     // provider's certificate does not exist before the save: the server makes it
     // there, which is what "Generated automatically" and its expiry show.
-    file: '56-system-authentication-saml.png', phase: 'extras', role: 'admin', path: '/admin/settings/authentication', vp: DESK,
+    file: '56-system-authentication-saml.png', phase: 'extras', role: 'admin', path: '/admin/settings/authentication/saml', vp: DESK,
     before: async (ctx) => {
       await clearSAML(ctx)
       await sendJSON(ctx, 'PUT', '/api/v1/admin/saml', { metadata_xml: IDP_METADATA, metadata_url: '' })

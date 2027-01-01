@@ -18,6 +18,11 @@ const PAGES = [
   '/admin/settings/attachments',
   '/admin/settings/guest-access',
   '/admin/settings/authentication',
+  '/admin/settings/authentication/saml',
+  '/admin/settings/authentication/oidc',
+  '/admin/settings/authentication/api',
+  '/admin/settings/authentication/mcp',
+  '/admin/settings/authentication/connected-apps',
   '/admin/settings/privacy',
 ]
 

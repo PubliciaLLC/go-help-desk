@@ -54,7 +54,9 @@ interface Seen { method: string; url: string }
 async function noHorizontalScroll(page: Page) {
   const wide = await page.evaluate(() => {
     const el = document.documentElement
+    // The tab bar scrolls sideways inside itself at this width, by design.
     const wider = [...document.querySelectorAll('main *')]
+      .filter((n) => !n.closest('nav[aria-label$="sections"]'))
       .filter((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 0.5 })
       .map((n) => n.tagName + '.' + String(n.className).slice(0, 50))
     return { page: el.scrollWidth - el.clientWidth, wider }
@@ -181,12 +183,18 @@ test.describe('Account -> Connected apps at 320px', () => {
 })
 
 test.describe('Authentication -> AI assistant connections at 320px', () => {
-  test('the list, the org-wide view and the switch fit, and Disconnect everyone names its app', async ({ page }) => {
-    const seen = await mockSettings(page)
-    await page.goto('/admin/settings/authentication')
+  test('the list and the allow-list fit on the AI / MCP tab', async ({ page }) => {
+    await mockSettings(page)
+    await page.goto('/admin/settings/authentication/mcp')
     await expect(page.getByRole('heading', { level: 2, name: 'AI assistant connections' })).toBeVisible()
-    await expect(page.getByRole('heading', { level: 2, name: 'Connected apps across the help desk' })).toBeVisible()
     await expect(page.getByRole('list', { name: 'Places an app may return to' }).getByRole('listitem')).toHaveCount(4)
+    await noHorizontalScroll(page)
+  })
+
+  test('the org-wide view fits, and Disconnect everyone names its app', async ({ page }) => {
+    const seen = await mockSettings(page)
+    await page.goto('/admin/settings/authentication/connected-apps')
+    await expect(page.getByRole('heading', { level: 2, name: 'Connected apps across the help desk' })).toBeVisible()
     await expect(page.getByText('2 connections').first()).toBeVisible()
     await noHorizontalScroll(page)
 
@@ -199,7 +207,7 @@ test.describe('Authentication -> AI assistant connections at 320px', () => {
 
   test('turning the switch off asks, and Yes sends the one call that names no app', async ({ page }) => {
     const seen = await mockSettings(page)
-    await page.goto('/admin/settings/authentication')
+    await page.goto('/admin/settings/authentication/mcp')
     await page.getByRole('switch', { name: 'Let people connect AI assistants with their own account' }).click()
     await page.getByRole('button', { name: 'Save changes' }).last().click()
     const dialog = page.getByRole('dialog', { name: 'Also disconnect all 3 connections?' })
@@ -215,7 +223,7 @@ test.describe('Authentication -> AI assistant connections at 320px', () => {
 
   test('an entry the server would refuse is refused on the page, with the reason', async ({ page }) => {
     const seen = await mockSettings(page)
-    await page.goto('/admin/settings/authentication')
+    await page.goto('/admin/settings/authentication/mcp')
     await page.getByRole('textbox', { name: 'Add a place an app may return to' }).fill('claude.ai:8443')
     await page.getByRole('button', { name: 'Add to the list' }).click()
     await expect(page.getByRole('alert')).toContainText('without a port')
@@ -284,14 +292,14 @@ const STATES: {
     },
   },
   {
-    name: 'Authentication, connections and org-wide view',
-    url: '/admin/settings/authentication',
+    name: 'Authentication, connected apps',
+    url: '/admin/settings/authentication/connected-apps',
     setup: (p, t) => mockSettings(p, t),
     ready: (p) => expect(p.getByRole('button', { name: 'Disconnect everyone from Claude' })).toBeVisible(),
   },
   {
     name: 'Authentication, the switch is disabled with its reason',
-    url: '/admin/settings/authentication',
+    url: '/admin/settings/authentication/mcp',
     setup: async (p, t) => {
       await mockSettings(p, t, { mcp_connections_enabled: false })
       await p.route('**/api/v1/admin/settings/policy', (route) =>
@@ -302,7 +310,7 @@ const STATES: {
   },
   {
     name: 'Authentication, the switch-off question',
-    url: '/admin/settings/authentication',
+    url: '/admin/settings/authentication/mcp',
     setup: (p, t) => mockSettings(p, t),
     ready: async (p) => {
       await p.getByRole('switch', { name: 'Let people connect AI assistants with their own account' }).click()
@@ -312,7 +320,7 @@ const STATES: {
   },
   {
     name: 'Authentication, Disconnect everyone dialog',
-    url: '/admin/settings/authentication',
+    url: '/admin/settings/authentication/connected-apps',
     setup: (p, t) => mockSettings(p, t),
     ready: async (p) => {
       await p.getByRole('button', { name: 'Disconnect everyone from Claude' }).click()

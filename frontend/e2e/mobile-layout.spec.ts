@@ -1065,6 +1065,11 @@ const ADMIN_PAGES: { name: string; path: string; ready: string | RegExp; short?:
   },
   { name: 'settings: guest access', path: '/admin/settings/guest-access', ready: 'Guest Access' },
   { name: 'settings: authentication', path: '/admin/settings/authentication', ready: 'Authentication' },
+  { name: 'settings: authentication SAML', path: '/admin/settings/authentication/saml', ready: 'Authentication' },
+  { name: 'settings: authentication OIDC', path: '/admin/settings/authentication/oidc', ready: 'Authentication' },
+  { name: 'settings: authentication API', path: '/admin/settings/authentication/api', ready: 'Authentication' },
+  { name: 'settings: authentication AI / MCP', path: '/admin/settings/authentication/mcp', ready: 'Authentication' },
+  { name: 'settings: authentication Connected Apps', path: '/admin/settings/authentication/connected-apps', ready: 'Authentication' },
   { name: 'settings: privacy', path: '/admin/settings/privacy', ready: 'Privacy' },
   {
     name: 'settings: attachments (limit above 25, scanner hint)', path: '/admin/settings/attachments', ready: 'File Attachments',
@@ -1100,7 +1105,7 @@ test.describe('#522: admin pages fit a phone', () => {
 test.describe('#522: the truncated SAML certificate line carries its full text', () => {
   test('title holds the whole PEM', async ({ page }) => {
     await mockAdminApi(page)
-    await page.goto('/admin/settings/authentication')
+    await page.goto('/admin/settings/authentication/saml')
     await page.getByRole('button', { name: 'Replace…' }).click()
     await page.locator('input[type="file"][accept=".pem,.crt,.cer"]').setInputFiles({
       name: 'sp.crt',
@@ -1114,7 +1119,7 @@ test.describe('#522: the truncated SAML certificate line carries its full text',
 
   test('the private key line has no title', async ({ page }) => {
     await mockAdminApi(page)
-    await page.goto('/admin/settings/authentication')
+    await page.goto('/admin/settings/authentication/saml')
     await page.getByRole('button', { name: 'Replace…' }).click()
     await page.locator('input[type="file"][accept=".pem,.key"]').setInputFiles({
       name: 'sp.key',
