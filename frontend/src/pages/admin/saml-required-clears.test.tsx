@@ -24,7 +24,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }))
 
-import { AuthenticationSettingsPage } from './settings/AuthenticationSettingsPage'
+import { SAMLSettingsPage } from './settings/AuthenticationSettingsPage'
 
 const TITLE = 'Staff and users cannot sign in: SAML is required but is not working'
 const TOGGLE = 'Require SAML for staff and users'
@@ -69,7 +69,7 @@ afterEach(() => vi.restoreAllMocks())
 async function openPage() {
   const user = userEvent.setup()
   // The page renders inside the app shell, which carries the server problems bar.
-  renderWithQuery(<AuthenticationSettingsPage />)
+  renderWithQuery(<SAMLSettingsPage />)
   const bar = await screen.findByRole('region', { name: 'Server notices' })
   expect(bar.textContent).toContain(TITLE)
   await screen.findByRole('switch', { name: TOGGLE })

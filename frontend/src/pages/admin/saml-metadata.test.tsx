@@ -21,7 +21,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }))
 
-import { AuthenticationSettingsPage } from './settings/AuthenticationSettingsPage'
+import { SAMLSettingsPage } from './settings/AuthenticationSettingsPage'
 
 const XML = '<?xml version="1.0"?>\n<EntityDescriptor entityID="https://idp.example.com"/>'
 const XML2 = '<EntityDescriptor entityID="https://other.example.com"/>'
@@ -65,7 +65,7 @@ afterEach(() => vi.restoreAllMocks())
 
 async function openSAML() {
   const user = userEvent.setup()
-  renderWithQuery(<AuthenticationSettingsPage />)
+  renderWithQuery(<SAMLSettingsPage />)
   await screen.findByRole('heading', { name: 'Authentication' })
   await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
   await screen.findByRole('button', { name: 'Save SAML config' })

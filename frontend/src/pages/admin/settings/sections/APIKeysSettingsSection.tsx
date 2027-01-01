@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { Section } from '@/components/admin/Section'
 import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
 import { LifetimeSlider } from '@/components/admin/LifetimeSlider'
@@ -10,7 +11,7 @@ export function APIKeysSettingsSection({ draft }: { draft: SettingsDraft }) {
       <SettingRow
         label="Staff may create their own API keys"
         settingKey="staff_can_create_api_keys"
-        description="When on, staff can create their own API keys under Account. Turning it off only stops staff creating new keys: keys that already exist keep working, and staff can still list and revoke their own. Administrators can always create keys, and can issue one on behalf of a staff member from Admin → API Keys. Requesters never own keys. A key acts as its owner and can carry only permissions that owner's role has. Off by default."
+        description="When on, staff can create their own API keys under Account. Turning it off only stops staff creating new keys: keys that already exist keep working, and staff can still list and revoke their own. Administrators can always create keys, and can issue one on behalf of a staff member from Admin → Integrations → API Keys. Requesters never own keys. A key acts as its owner and can carry only permissions that owner's role has. Off by default."
       >
         <Toggle
           label="Staff may create their own API keys"
@@ -31,6 +32,9 @@ export function APIKeysSettingsSection({ draft }: { draft: SettingsDraft }) {
           value={has('api_key_max_lifetime_years') ? num('api_key_max_lifetime_years') : undefined}
           onChange={(v) => setNum('api_key_max_lifetime_years', v)}
         />
+        <div>
+          <Link to="/admin/api-keys" className="text-sm underline">Open Integrations → API Keys</Link>
+        </div>
       </div>
     </Section>
   )

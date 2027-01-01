@@ -51,7 +51,7 @@ describe('adminHealthItems', () => {
       want: {
         id: 'passkey-suspended', severity: 'amber',
         text: 'The passkey requirement is suspended for admin, staff: passkeys are unavailable (BASE_URL is an IP address).',
-        href: '/admin/settings/authentication', place: 'Authentication → Multi-factor authentication', external: false,
+        href: '/admin/settings/authentication', place: 'Authentication → General → Multi-factor authentication', external: false,
       },
     },
     {
@@ -61,7 +61,7 @@ describe('adminHealthItems', () => {
       want: {
         id: 'saml-required-not-loaded', severity: 'red',
         text: 'SAML is required for staff and users but is not working, so they cannot sign in. Administrators can still sign in with a password.',
-        href: '/admin/settings/authentication', place: 'Authentication → SAML', external: false,
+        href: '/admin/settings/authentication/saml', place: 'Authentication → SAML', external: false,
       },
     },
     {

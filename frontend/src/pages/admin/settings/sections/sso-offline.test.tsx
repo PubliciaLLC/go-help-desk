@@ -18,7 +18,7 @@ afterEach(() => {
 })
 
 describe.each([
-  ['OIDC', OIDCSettingsSection, 'Save changes'],
+  ['OIDC', OIDCSettingsSection, 'Save OIDC config'],
   ['SAML', SAMLSettingsSection, 'Save SAML config'],
 ] as const)('the %s form opened offline', (_name, Section, save) => {
   it('waits for the configuration and offers no save', () => {

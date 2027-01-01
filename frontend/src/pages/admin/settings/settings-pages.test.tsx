@@ -20,7 +20,7 @@ import { EmailTemplatesSettingsPage } from './EmailTemplatesSettingsPage'
 import { EmailSendingSettingsPage } from './EmailSendingSettingsPage'
 import { AttachmentSettingsPage } from './AttachmentSettingsPage'
 import { GuestAccessSettingsPage } from './GuestAccessSettingsPage'
-import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
+import { AuthenticationSettingsPage, SAMLSettingsPage, OIDCSettingsPage, APISettingsPage, MCPSettingsPage, ConnectedAppsPage } from './AuthenticationSettingsPage'
 import { PrivacySettingsPage } from './PrivacySettingsPage'
 
 // #674: each settings page holds exactly its sections, saves only what was
@@ -50,7 +50,7 @@ const PAGES: PageDef[] = [
     path: '/admin/settings/authentication',
     Page: AuthenticationSettingsPage,
     h1: 'Authentication',
-    h2: ['SAML', 'OIDC / OpenID Connect', 'Allowed email domains', 'Multi-factor authentication', 'Passwords', 'Trusted networks', 'API keys', 'Registration', 'AI assistants (MCP)', 'AI assistant connections', 'Connected apps across the help desk'],
+    h2: ['Allowed email domains', 'Multi-factor authentication', 'Passwords', 'Trusted networks', 'Registration'],
   },
   {
     path: '/admin/settings/privacy',
@@ -59,6 +59,16 @@ const PAGES: PageDef[] = [
     h2: ['Ticket visibility', 'Available queue', 'Audit log', 'Privacy'],
   },
 ]
+
+// The other five Authentication tabs (#885). Appended, so the indices above hold.
+const AUTH_TABS_PAGES: PageDef[] = [
+  { path: '/admin/settings/authentication/saml', Page: SAMLSettingsPage, h1: 'Authentication', h2: ['SAML'] },
+  { path: '/admin/settings/authentication/oidc', Page: OIDCSettingsPage, h1: 'Authentication', h2: ['OIDC / OpenID Connect'] },
+  { path: '/admin/settings/authentication/api', Page: APISettingsPage, h1: 'Authentication', h2: ['API keys'] },
+  { path: '/admin/settings/authentication/mcp', Page: MCPSettingsPage, h1: 'Authentication', h2: ['AI assistants (MCP)', 'AI assistant connections'] },
+  { path: '/admin/settings/authentication/connected-apps', Page: ConnectedAppsPage, h1: 'Authentication', h2: ['Connected apps across the help desk'] },
+]
+PAGES.push(...AUTH_TABS_PAGES)
 
 const TEMPLATES: PageDef = {
   path: '/admin/settings/email/templates',
@@ -252,6 +262,57 @@ describe('a section that seeds at mount sees the stored value', () => {
   })
 })
 
+describe('the Authentication tabs', () => {
+  const TABS: [string, string][] = [
+    ['/admin/settings/authentication', 'General'],
+    ['/admin/settings/authentication/saml', 'SAML'],
+    ['/admin/settings/authentication/oidc', 'OIDC'],
+    ['/admin/settings/authentication/api', 'API'],
+    ['/admin/settings/authentication/mcp', 'AI / MCP'],
+    ['/admin/settings/authentication/connected-apps', 'Connected Apps'],
+  ]
+  const tabNav = () => screen.getByRole('navigation', { name: 'Authentication sections' })
+
+  it.each(TABS)('%s shows h1 Authentication, the six tabs, %s current', async (path, current) => {
+    renderAt(path)
+    await screen.findByRole('heading', { level: 1, name: 'Authentication' })
+    const links = within(tabNav()).getAllByRole('link')
+    expect(links.map((a) => a.textContent)).toEqual(['General', 'SAML', 'OIDC', 'API', 'AI / MCP', 'Connected Apps'])
+    for (const [, label] of TABS) {
+      const aria = within(tabNav()).getByRole('link', { name: label }).getAttribute('aria-current')
+      expect(aria).toBe(label === current ? 'page' : null)
+    }
+  })
+
+  it('Connected Apps has no Save changes button', async () => {
+    renderAt('/admin/settings/authentication/connected-apps')
+    await screen.findByRole('heading', { level: 2, name: 'Connected apps across the help desk' })
+    expect(screen.queryByRole('button', { name: /save changes/i })).toBeNull()
+  })
+
+  it('a dirty General asks before SAML opens; Stay keeps the edit', async () => {
+    const { router } = renderAt('/admin/settings/authentication')
+    await loaded(PAGES[6])
+    const box = screen.getByLabelText('Days before an old password must be reset')
+    await userEvent.clear(box)
+    await userEvent.type(box, '9')
+    await userEvent.click(within(tabNav()).getByRole('link', { name: 'SAML' }))
+    expect(await screen.findByText('Leave without saving?')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Stay' }))
+    await waitFor(() => expect(dialogTitle()).toBeNull())
+    expect(router.state.location.pathname).toBe('/admin/settings/authentication')
+    expect((screen.getByLabelText('Days before an old password must be reset') as HTMLInputElement).value).toBe('9')
+  })
+
+  it('a clean General opens SAML without asking', async () => {
+    renderAt('/admin/settings/authentication')
+    await loaded(PAGES[6])
+    await userEvent.click(within(tabNav()).getByRole('link', { name: 'SAML' }))
+    await loaded(PAGES[8])
+    expect(dialogTitle()).toBeNull()
+  })
+})
+
 describe('the leave guard', () => {
   it('prompts after an edit; Stay keeps the edit and the address', async () => {
     const { router } = renderAt('/admin/settings/general')
@@ -388,8 +449,8 @@ describe('the fields a password manager must not fill', () => {
   })
 
   it('OIDC client secret asks for a new password and no saved login', async () => {
-    renderAt('/admin/settings/authentication')
-    await loaded(PAGES[6])
+    renderAt('/admin/settings/authentication/oidc')
+    await loaded(PAGES[9])
     const el = await screen.findByPlaceholderText('Client secret')
     expect(el.getAttribute('type')).toBe('password')
     expect(el.getAttribute('autocomplete')).toBe('new-password')
@@ -400,8 +461,8 @@ describe('the fields a password manager must not fill', () => {
     ['Issuer URL', 'https://login.example.com'],
     ['Client ID', 'your-client-id'],
   ])('OIDC %s is not offered as a saved login', async (_name, placeholder) => {
-    renderAt('/admin/settings/authentication')
-    await loaded(PAGES[6])
+    renderAt('/admin/settings/authentication/oidc')
+    await loaded(PAGES[9])
     const el = await screen.findByPlaceholderText(placeholder)
     expect(el.getAttribute('autocomplete')).toBe('off')
     ignored(el)

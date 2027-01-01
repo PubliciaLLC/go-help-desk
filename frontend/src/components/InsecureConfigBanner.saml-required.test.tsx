@@ -65,7 +65,7 @@ describe('the SAML required but not loaded notice', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /details/i }))
     const link = screen.getByRole('link', { name: /System → Authentication → SAML/ })
-    expect(link.getAttribute('href')).toBe('/admin/settings/authentication')
+    expect(link.getAttribute('href')).toBe('/admin/settings/authentication/saml')
     expect(link.closest('p')?.textContent).toBe(paragraph)
   })
 

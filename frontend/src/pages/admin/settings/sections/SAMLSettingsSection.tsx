@@ -57,10 +57,14 @@ function formatDay(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
-function SAMLSection({ signRequests, onDirtyChange }: {
+function SAMLSection({ signRequests, onDirtyChange, onUnsavedChange }: {
   signRequests: boolean
   // Whether the form holds something "Save SAML config" has not sent yet.
   onDirtyChange: (dirty: boolean) => void
+  // The same, unless a save of this form is running (#885): a tab click then
+  // asks "Leave without saving?", and a save that leaves for an identity
+  // provider does not.
+  onUnsavedChange?: (unsaved: boolean) => void
 }) {
   const qc = useQueryClient()
   const certFileRef = useRef<HTMLInputElement>(null)
@@ -134,7 +138,7 @@ function SAMLSection({ signRequests, onDirtyChange }: {
       ...(replacing && keyPEM ? { key_pem: keyPEM } : {}),
       ...(providerMayChange && keepLinks && saml?.provider ? { keep_links_from: saml.provider } : {}),
     }),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       setSaved(true)
       setSaveError('')
       // The key is write-only: once saved it does not stay in the page, and the
@@ -147,7 +151,9 @@ function SAMLSection({ signRequests, onDirtyChange }: {
       setRegenerated(false)
       setWarning(res.warning ?? '')
       setTimeout(() => setSaved(false), 3000)
-      qc.invalidateQueries({ queryKey: ['admin', 'saml'] })
+      // Awaited: the save stays pending until the form holds the saved config,
+      // so a tab click just after it does not ask about what was just saved.
+      await qc.invalidateQueries({ queryKey: ['admin', 'saml'] })
       // The same save changed the saml_* settings the page's dump carries.
       qc.invalidateQueries({ queryKey: ['admin', 'settings'] })
       // Whether SAML is loaded decides the "SAML is required but is not working"
@@ -156,6 +162,9 @@ function SAMLSection({ signRequests, onDirtyChange }: {
     },
     onError: (err) => setSaveError(extractError(err)),
   })
+
+  const unsaved = dirty && !saveMutation.isPending
+  useEffect(() => onUnsavedChange?.(unsaved), [unsaved, onUnsavedChange])
 
   // A new pair, replacing the stored one. Sent alone: the server refuses it
   // together with an upload, and the metadata form's own edits are not part of
@@ -459,7 +468,10 @@ function ProviderRequiresSigned({ formDirty }: { formDirty: boolean }) {
   )
 }
 
-export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
+export function SAMLSettingsSection({ draft, onUnsavedChange }: {
+  draft: SettingsDraft
+  onUnsavedChange?: (unsaved: boolean) => void
+}) {
   const { bool, setBool, str, setStr, stored } = draft
   // On for good: the server refuses to turn it off.
   const signingOn = stored?.saml_sign_requests === true
@@ -471,7 +483,7 @@ export function SAMLSettingsSection({ draft }: { draft: SettingsDraft }) {
           <div className="px-5 pt-3 pb-0">
             <p className="text-xs font-medium uppercase tracking-wider text-fg-faint">SAML configuration</p>
           </div>
-          <SAMLSection signRequests={signingOn} onDirtyChange={setFormDirty} />
+          <SAMLSection signRequests={signingOn} onDirtyChange={setFormDirty} onUnsavedChange={onUnsavedChange} />
         </div>
         <div className="border-t">
           <SettingRow

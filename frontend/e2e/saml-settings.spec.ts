@@ -15,7 +15,7 @@ const WARNING =
 
 test('the SAML form and the IdP values are shown with the switch off, without sideways scroll', async ({ page }) => {
   await mockAdminApi(page)
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
 
   const toggle = page.getByRole('switch', { name: 'Require SAML for staff and users' })
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
@@ -37,7 +37,7 @@ test('Save sends saml_enabled and shows the warning the server returns', async (
     body = route.request().postDataJSON()
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ warning: WARNING }) })
   })
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
 
   await page.getByRole('switch', { name: 'Require SAML for staff and users' }).click()
   await page.getByRole('button', { name: 'Save changes' }).last().click()
@@ -57,7 +57,7 @@ test('the MFA profile is chosen with the page Save, and the warning is shown wit
     body = route.request().postDataJSON()
     await route.fulfill({ status: 204 })
   })
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
 
   const profile = page.getByLabel('MFA claims from your identity provider')
   await expect(profile).toHaveValue('none')
@@ -79,7 +79,7 @@ test('the OIDC MFA profile is chosen with the page Save, without sideways scroll
     body = route.request().postDataJSON()
     await route.fulfill({ status: 204 })
   })
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
 
   const profile = page.getByLabel('MFA claims from your OIDC provider')
   await expect(profile).toHaveValue('none')
@@ -96,7 +96,7 @@ test('the OIDC MFA profile is chosen with the page Save, without sideways scroll
 // request.
 test('the generated certificate is shown with its expiry and a download, and nothing to upload', async ({ page }) => {
   await mockAdminApi(page)
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
 
   await expect(page.getByText('Generated automatically')).toBeVisible()
   await expect(page.getByText(/Expires .*2036/)).toBeVisible()
@@ -112,7 +112,7 @@ test('the generated certificate is shown with its expiry and a download, and not
 
 test('Replace… reveals the upload controls and Cancel puts them away', async ({ page }) => {
   await mockAdminApi(page)
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
 
   await page.getByRole('button', { name: 'Replace…' }).click()
   await expect(page.getByRole('button', { name: 'Upload .pem / .crt' })).toBeVisible()
@@ -132,7 +132,7 @@ test('Regenerate asks first, then sends regenerate_cert alone', async ({ page })
     bodies.push(route.request().postDataJSON())
     await route.fulfill({ status: 204 })
   })
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
 
   await page.getByRole('button', { name: 'Regenerate' }).click()
   const dialog = page.getByRole('dialog')

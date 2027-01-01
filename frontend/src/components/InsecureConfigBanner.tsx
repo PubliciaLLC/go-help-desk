@@ -468,7 +468,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
         &quot;Require SAML for staff and users&quot; is on, so staff and users can sign in only with SAML, but {cause}{' '}
         Until that is fixed their password sign-in is refused and the login page has no SAML button. Administrators
         can still sign in with a password.{' '}
-        <a className="font-medium underline" href="/admin/settings/authentication">
+        <a className="font-medium underline" href="/admin/settings/authentication/saml">
           Open System → Authentication → SAML
         </a>{' '}
         to fix it, or turn off &quot;Require SAML for staff and users&quot; there. This goes away by itself once SAML
@@ -487,7 +487,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
         Your identity provider cannot check that a sign-in request came from this server unchanged, so SAML cannot be
         used to confirm it&apos;s you. Give the provider this server&apos;s certificate, then turn on &quot;Sign sign-in
         requests&quot; under{' '}
-        <a className="font-medium underline" href="/admin/settings/authentication">
+        <a className="font-medium underline" href="/admin/settings/authentication/saml">
           System → Authentication → SAML
         </a>
         , then have the provider refuse unsigned requests and confirm that on the same page. The upgrade notes have
@@ -505,7 +505,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
       <p className="mt-1">
         Until then SAML cannot be used to confirm it&apos;s you. Set your identity provider to refuse unsigned sign-in
         requests, then confirm it under{' '}
-        <a className="font-medium underline" href="/admin/settings/authentication">
+        <a className="font-medium underline" href="/admin/settings/authentication/saml">
           System → Authentication → SAML
         </a>
         .
@@ -595,8 +595,8 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
         localhost, for development) with no path. It is not, so assistants cannot connect, and the connections
         already made are refused until it is fixed. Set <code className={CODE}>BASE_URL</code> in{' '}
         <code className={CODE}>docker/.env</code> and restart the server, or{' '}
-        <a className="font-medium underline" href="/admin/settings/authentication">
-          turn connections off under System → Authentication
+        <a className="font-medium underline" href="/admin/settings/authentication/mcp">
+          turn connections off under System → Authentication → AI / MCP
         </a>
         .
       </p>

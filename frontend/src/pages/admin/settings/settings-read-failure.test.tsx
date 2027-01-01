@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { api } from '@/api/client'
 import { renderWithQuery } from '@/test/render'
 import { AttachmentSettingsPage } from './AttachmentSettingsPage'
-import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
+import { AuthenticationSettingsPage, SAMLSettingsPage, OIDCSettingsPage, APISettingsPage, MCPSettingsPage } from './AuthenticationSettingsPage'
 import { BrandingSettingsPage } from './BrandingSettingsPage'
 import { EmailSettingsPage } from './EmailSettingsPage'
 import { FeaturesSettingsPage } from './FeaturesSettingsPage'
@@ -27,6 +27,10 @@ vi.mock('@/components/Layout', () => ({ Layout: ({ children }: { children: React
 const PAGES: [string, ComponentType][] = [
   ['Attachments', AttachmentSettingsPage],
   ['Authentication', AuthenticationSettingsPage],
+  ['Authentication (SAML)', SAMLSettingsPage],
+  ['Authentication (OIDC)', OIDCSettingsPage],
+  ['Authentication (API)', APISettingsPage],
+  ['Authentication (AI / MCP)', MCPSettingsPage],
   ['Branding', BrandingSettingsPage],
   ['Email', EmailSettingsPage],
   ['Features', FeaturesSettingsPage],

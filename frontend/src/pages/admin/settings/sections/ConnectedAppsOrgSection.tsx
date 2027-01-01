@@ -64,7 +64,7 @@ export function ConnectedAppsOrgSection() {
       <div className="space-y-3 px-5 py-4">
         <p className="text-sm text-fg-faint">
           Every connection people have made, by app. To stop an app that is not what it says it is, disconnect everyone
-          from it here, then limit where apps may return to above so that it cannot come back.
+          from it here, then <Link to="/admin/settings/authentication/mcp" className="underline">limit where apps may return to</Link> on the AI / MCP tab so that it cannot come back.
         </p>
         {list.isLoading && <Spinner />}
         {list.isError && <p role="alert" className="text-sm text-danger-fg">{extractError(list.error)}</p>}

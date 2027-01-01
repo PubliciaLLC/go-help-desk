@@ -172,7 +172,7 @@ function ConnectionsStep({ settings, get, set, extra }: StepProps) {
   const mcpOn = settings.mcp_enabled !== false
   const base = extra.connectionsBaseURL
   let reason = ''
-  if (!mcpOn) reason = 'Turn on "AI assistants may use this help desk" under System, Authentication, first: connections are made to /mcp.'
+  if (!mcpOn) reason = 'Turn on "AI assistants may use this help desk" under System, Authentication, AI / MCP, first: connections are made to /mcp.'
   else if (base && !base.usable) reason = `This cannot be turned on: ${base.reason || 'BASE_URL is not an address an assistant can be sent to.'}`
   return (
     <div className="space-y-3">

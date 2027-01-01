@@ -59,7 +59,7 @@ export function adminHealthItems(
       severity: 'amber',
       text: `The passkey requirement is suspended for ${suspended.join(', ')}: passkeys are unavailable (${passkeys.reason}).`,
       href: '/admin/settings/authentication',
-      place: 'Authentication → Multi-factor authentication',
+      place: 'Authentication → General → Multi-factor authentication',
       external: false,
     })
   }
@@ -70,7 +70,7 @@ export function adminHealthItems(
       id: 'saml-required-not-loaded',
       severity: 'red',
       text: 'SAML is required for staff and users but is not working, so they cannot sign in. Administrators can still sign in with a password.',
-      href: '/admin/settings/authentication',
+      href: '/admin/settings/authentication/saml',
       place: 'Authentication → SAML',
       external: false,
     })
@@ -81,7 +81,7 @@ export function adminHealthItems(
       id: 'saml-requests-unsigned',
       severity: 'red',
       text: 'SAML is insecure: sign-in requests are not signed, and nobody can confirm it’s them through SAML. Turn signing on.',
-      href: '/admin/settings/authentication',
+      href: '/admin/settings/authentication/saml',
       place: 'Authentication → SAML',
       external: false,
     })
@@ -92,7 +92,7 @@ export function adminHealthItems(
       id: 'saml-signed-unconfirmed',
       severity: 'red',
       text: 'SAML is insecure: confirm that your identity provider requires signed requests',
-      href: '/admin/settings/authentication',
+      href: '/admin/settings/authentication/saml',
       place: 'Authentication → SAML',
       external: false,
     })

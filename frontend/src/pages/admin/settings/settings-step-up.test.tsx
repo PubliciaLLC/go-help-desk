@@ -7,7 +7,7 @@ import {
 import { api } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { GeneralSettingsPage } from './GeneralSettingsPage'
-import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
+import { AuthenticationSettingsPage, SAMLSettingsPage, OIDCSettingsPage } from './AuthenticationSettingsPage'
 import { PrivacySettingsPage } from './PrivacySettingsPage'
 import { AttachmentSettingsPage } from './AttachmentSettingsPage'
 import { EmailTemplatesSettingsPage } from './EmailTemplatesSettingsPage'
@@ -95,7 +95,10 @@ describe('the lock on step-up settings', () => {
 
   // Every save of the SAML and OIDC forms asks (Appendix B), whichever field
   // changed, so the save buttons carry the lock.
-  it.each(['Save SAML config', 'Save changes'])('is beside the %s button of the sign-in provider forms', async (label) => {
+  it.each([
+    ['/admin/settings/authentication/saml', SAMLSettingsPage, 'Save SAML config'],
+    ['/admin/settings/authentication/oidc', OIDCSettingsPage, 'Save OIDC config'],
+  ])('is beside the %s button of the sign-in provider forms (%s)', async (path, Page, label) => {
     policy = {
       step_up: [
         'saml_enabled', 'saml_metadata_url', 'saml_metadata_xml', 'saml_cert_pem', 'saml_key_pem',
@@ -103,17 +106,13 @@ describe('the lock on step-up settings', () => {
       ],
       server_kept: [],
     }
-    renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
-    // The page has its own "Save changes" bar too: the one with the lock is the provider form's.
+    renderPage(path, Page)
     await screen.findByRole('button', { name: label })
-    await waitFor(() => {
-      const buttons = screen.getAllByRole('button', { name: label })
-      expect(buttons.some((b) => within(b.parentElement!).queryByRole('img', { name: LOCK }) !== null)).toBe(true)
-    })
+    expect(within(screen.getByRole('button', { name: label }).parentElement!).queryByRole('img', { name: LOCK })).not.toBeNull()
   })
 
   it('is not beside the provider save buttons when the policy does not list their keys', async () => {
-    renderPage('/admin/settings/authentication', AuthenticationSettingsPage)
+    renderPage('/admin/settings/authentication/saml', SAMLSettingsPage)
     const button = await screen.findByRole('button', { name: 'Save SAML config' })
     expect(within(button.parentElement!).queryByRole('img', { name: LOCK })).toBeNull()
   })

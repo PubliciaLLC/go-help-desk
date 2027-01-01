@@ -22,7 +22,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }))
 
-import { AuthenticationSettingsPage } from './settings/AuthenticationSettingsPage'
+import { SAMLSettingsPage } from './settings/AuthenticationSettingsPage'
 
 const ENTITY_ID = 'https://hd.example.com/api/v1/auth/saml/metadata'
 const ACS = 'https://hd.example.com/api/v1/auth/saml/acs'
@@ -71,7 +71,7 @@ afterEach(() => vi.restoreAllMocks())
 
 async function openPage() {
   const user = userEvent.setup()
-  const view = renderWithQuery(<AuthenticationSettingsPage />)
+  const view = renderWithQuery(<SAMLSettingsPage />)
   await screen.findByRole('heading', { name: 'Authentication' })
   await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
   await screen.findByRole('switch', { name: TOGGLE })
@@ -79,7 +79,7 @@ async function openPage() {
 }
 
 const toggle = () => screen.getByRole('switch', { name: TOGGLE })
-// The page's own Save: the last one, since the OIDC section has a Save changes of its own above it.
+// The page's own Save: the last one, since the SAML form has a Save of its own above it.
 const pageSave = () => screen.getAllByRole('button', { name: 'Save changes' }).at(-1)!
 
 // The page holds other textareas now (the allowed email domains list is its own
@@ -174,14 +174,14 @@ describe('SAML section', () => {
 
   it('keeps a switch that was set and not saved when Save SAML config is followed by a settings refetch', async () => {
     // The save changes what the server holds: the new URL, and (so the test can
-    // tell the refetch has reached the page) a second, visible setting.
+    // tell the refetch has reached the page) a second, visible setting on this tab.
     vi.spyOn(api, 'put').mockImplementation((() => {
-      settings = { ...settings, saml_metadata_url: 'https://idp.example.com/metadata', password_rehash_grace_days: 45 }
+      settings = { ...settings, saml_metadata_url: 'https://idp.example.com/metadata', saml_mfa_profile: 'standard' }
       return Promise.resolve({ data: undefined })
     }) as never)
     const { user } = await openPage()
-    const days = () => screen.getByLabelText('Days before an old password must be reset') as HTMLInputElement
-    expect(days().value).toBe('30')
+    const days = () => screen.getByLabelText('MFA claims from your identity provider') as HTMLSelectElement
+    expect(days().value).toBe('none')
 
     await user.click(toggle())
     expect(toggle().getAttribute('aria-checked')).toBe('true')
@@ -189,7 +189,7 @@ describe('SAML section', () => {
     await user.click(screen.getByRole('button', { name: 'Save SAML config' }))
 
     // The SAML save refetches the settings by itself, and the page has them.
-    await waitFor(() => expect(days().value).toBe('45'))
+    await waitFor(() => expect(days().value).toBe('standard'))
     expect(toggle().getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('button', { name: 'Save SAML config' })).toBeTruthy()
     expect(screen.getByLabelText('IdP metadata URL')).toBeTruthy()
@@ -437,25 +437,11 @@ describe('MFA at the identity provider', () => {
   })
 
   // Stage 4: the OIDC twin, its own setting in the same draft.
-  it('offers the OIDC profile beside, and saves it with the same page Save', async () => {
-    const put = vi.spyOn(api, 'put').mockResolvedValue({ data: undefined })
-    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined })
-    const { user } = await openPage()
-    const oidc = screen.getByLabelText('MFA claims from your OIDC provider') as HTMLSelectElement
-    expect(oidc.value).toBe('none')
-    expect(Array.from(oidc.options).map((o) => o.value)).toEqual(['none', 'standard', 'factors'])
-
-    await user.selectOptions(oidc, 'factors')
-    await user.click(pageSave())
-    await waitFor(() => expect(patch).toHaveBeenCalled())
-    expect(patch.mock.calls[0][1]).toEqual({ oidc_mfa_profile: 'factors' })
-    expect(put).not.toHaveBeenCalled()
-  })
-
-  it('warns against a hard-coded MFA claim on the SAML and the OIDC sections', async () => {
+  // The OIDC profile select and its warning are on the OIDC tab: OIDCSettingsSection.test.tsx.
+  it('warns against a hard-coded MFA claim in the SAML section', async () => {
     await openPage()
     const warnings = screen.getAllByText(/never configure your identity provider to send an MFA claim unconditionally/i)
-    expect(warnings).toHaveLength(2)
+    expect(warnings).toHaveLength(1)
   })
 
   // Both metadata keys would be sent blank from a form that was never read.

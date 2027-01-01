@@ -28,7 +28,7 @@ test.describe('at 320px', () => {
     await page.getByRole('button', { name: /details/i }).click()
     await expect(bar).toContainText('Administrators can still sign in with a password')
     const link = bar.getByRole('link', { name: /System → Authentication → SAML/ })
-    await expect(link).toHaveAttribute('href', '/admin/settings/authentication')
+    await expect(link).toHaveAttribute('href', '/admin/settings/authentication/saml')
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth), 'the page scrolls sideways at 320px').toBeLessThanOrEqual(320)
   })
@@ -44,7 +44,7 @@ test.describe('at 320px', () => {
     // Red: something is broken now.
     await expect(card.getByRole('listitem')).toHaveClass(/border-danger-border/)
     const link = card.getByRole('link', { name: 'Authentication → SAML' })
-    await expect(link).toHaveAttribute('href', '/admin/settings/authentication')
+    await expect(link).toHaveAttribute('href', '/admin/settings/authentication/saml')
 
     await link.click()
     await expect(page).toHaveURL(/\/admin\/settings\/authentication$/)
@@ -60,7 +60,7 @@ test('it goes away by itself when Save SAML config loads SAML', async ({ page })
     await page.route('**/api/v1/admin/security-warnings', (r) => r.fulfill({ json: QUIET }))
     await route.fulfill({ status: 204, body: '' })
   })
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
   const bar = page.getByRole('region', { name: 'Server notices' })
   await expect(bar).toContainText(TITLE)
 
@@ -76,7 +76,7 @@ test('it goes away by itself when the page Save turns the requirement off', asyn
     await page.route('**/api/v1/admin/security-warnings', (r) => r.fulfill({ json: QUIET }))
     await route.fulfill({ status: 204, body: '' })
   })
-  await page.goto('/admin/settings/authentication')
+  await page.goto('/admin/settings/authentication/saml')
   const bar = page.getByRole('region', { name: 'Server notices' })
   await expect(bar).toContainText(TITLE)
 
