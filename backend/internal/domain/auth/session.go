@@ -22,11 +22,11 @@ type SessionData struct {
 	Role      user.Role
 	MFAPassed bool
 
-	// FactorVerified: this session proved a second factor (TOTP, passkey, a factor
-	// just enrolled, or an MFA-asserting identity provider). MFAPassed is also true
-	// when none was owed, and such a session must not replace a factor the account has
-	// since gained (#333). Only adding or removing a factor reads it. False on old
-	// sessions, which fails closed (TestMFA_PasswordAloneCannotReEnrol).
+	// FactorVerified: this session proved a second factor (TOTP, passkey, a
+	// factor just enrolled, or an MFA-asserting identity provider). MFAPassed is
+	// also true when none was owed, and such a session must not replace a factor
+	// the account has since gained (#333). Only adding or removing a factor
+	// reads it. False on old sessions, which fails closed.
 	FactorVerified bool
 
 	// PasskeyOwed: this sign-in must end with a passkey, so a TOTP code proves a
@@ -37,11 +37,11 @@ type SessionData struct {
 	// TestPasskeyLoginFinish_ClearsPasskeyOwed).
 	PasskeyOwed bool
 
-	// PasskeyHeld: the passkey owed is one the account ALREADY had, so the session may
-	// neither register nor delete a passkey. Otherwise a TOTP code or IdP assertion
-	// would buy a new authenticator without the owner's key. Set, carried and cleared
-	// with PasskeyOwed; admin remove-key or Reset MFA is the way back for a lost key
-	// (TestOwed_PasskeyHeld).
+	// PasskeyHeld: the passkey owed is one the account ALREADY had
+	// (TestOwed_PasskeyHeld), so the session may neither register nor delete a
+	// passkey. Otherwise a TOTP code or IdP assertion would buy a new
+	// authenticator without the owner's key. Set, carried and cleared with
+	// PasskeyOwed; admin remove-key or Reset MFA is the way back for a lost key.
 	PasskeyHeld bool
 
 	// MustChangePassword mirrors users.must_change_password as of sign-in

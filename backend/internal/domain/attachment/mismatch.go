@@ -47,12 +47,14 @@ func IsTextExtension(ext string) bool {
 	return textExt[normaliseExt(ext)]
 }
 
-// IsMismatch reports whether content contradicts the upload's extension. A mismatch
-// is recorded and shown, never blocked (TestIsMismatch). Only three rules relax it:
-// .jpeg is .jpg; a text extension matches any inert text; content the detector
-// cannot place under a text extension is not a mismatch (under a binary one it is).
-// If an ordinary file still fires, widen a rule; do not soften the flag, or staff
-// learn to click past it.
+// IsMismatch reports whether content contradicts the upload's extension. What
+// happens to a mismatch is the upload handler's choice: some are refused (415)
+// by default (TestUpload_AContentMismatchIsRefusedUnlessTheOperatorChoseWrap).
+// Only three rules relax the comparison (TestIsMismatch): .jpeg is .jpg; a text
+// extension matches any inert text; content the detector cannot place under a
+// text extension is not a mismatch (under a binary one it is). If an ordinary
+// file still fires, widen a rule; do not soften the flag, or staff learn to
+// click past it.
 func IsMismatch(claimedExt, detectedExt, detectedMIME string) bool {
 	claimed := normaliseExt(claimedExt)
 	detected := normaliseExt(detectedExt)

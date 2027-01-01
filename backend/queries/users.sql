@@ -39,9 +39,8 @@ SELECT * FROM users WHERE email = lower($1) AND deleted_at IS NULL AND NOT servi
 
 -- name: EmailIsTaken :one
 -- Whether any row holds this address, INCLUDING a deleted one: the unique
--- constraint covers every row. Do not use GetUserByEmail for this, or a signup for
--- a deleted account's address fails only at the verification link
--- (TestRegister_ADeletedAccountStillOwnsItsAddress).
+-- constraint covers every row. Do not use GetUserByEmail for this, or a signup
+-- for a deleted account's address fails only at the verification link.
 SELECT EXISTS (SELECT 1 FROM users WHERE email = lower($1));
 
 -- name: GetUserBySAMLSubject :one
@@ -89,10 +88,9 @@ SELECT upd.id, upd.session_epoch, (SELECT count(*) FROM connections)::bigint AS 
 
 -- name: UnlockUser :one
 -- The account half of /app/server unlock (#497), in ClearFactors' transaction:
--- re-enable, clear the TOTP lockout, install the generated password and require a
--- change; also end MCP connections. No row for a deleted account. The sign-in
--- throttle only delays and ends within a minute, so it is not cleared
--- (TestLifecycle_ConnectionRevocationAudited).
+-- re-enable, clear the TOTP lockout, install the generated password and require
+-- a change; also end MCP connections. No row for a deleted account. The sign-in
+-- throttle only delays and ends within a minute, so it is not cleared.
 WITH upd AS (
     UPDATE users
     SET disabled = false,
@@ -213,14 +211,18 @@ WHERE u.deleted_at IS NULL
 ORDER BY u.display_name;
 
 -- name: DisableUserUnlessLastAdmin :one
--- Disables a user unless no active administrator would remain, deleting their keys
--- and MCP connections in the same statement (C-03). userstore.lifecycleWrite then
--- sweeps both in the same transaction, for creates that were in flight, and audits.
+-- Disables a user unless no active administrator would remain, deleting their
+-- keys and MCP connections in the same statement (C-03).
+-- userstore.lifecycleWrite then sweeps both in the same transaction, for creates
+-- that were in flight, and audits. The sweep works only because every create
+-- path locks the user row (a key create reads it FOR SHARE), which this UPDATE
+-- waits for.
 --
--- Count and write in ONE statement, locking ALL active administrator rows (ORDER BY
--- id): split, or locking only the others, racing removals left none
--- (TestLastAdminGuard_SerialisesTwoRemovals). can_sign_in (user.StrandedAdmins)
--- only narrows the count. The target has its own deleted_at IS NULL, not disabled.
+-- Count and write in ONE statement, locking ALL active administrator rows (ORDER
+-- BY id, so two of these cannot deadlock): split, or locking only the others,
+-- racing removals left none (TestLastAdminGuard_SerialisesTwoRemovals).
+-- can_sign_in (user.StrandedAdmins) only narrows the count. The target has its
+-- own deleted_at IS NULL, not disabled.
 --
 -- BEFORE ADDING PASSWORDLESS SIGN-IN, READ THIS. This guard says nothing about
 -- removing an administrator's last credential. That is safe only while a password is
@@ -487,9 +489,10 @@ WHERE email = lower(sqlc.arg(email)) AND deleted_at IS NULL AND disabled = FALSE
 
 -- name: SetFirstUserMFA :execrows
 -- First enrolment only: writes only if the account still has no TOTP (#338). A
--- concurrent UPDATE re-evaluates this WHERE, so exactly one confirm wins; zero rows
--- means someone else enrolled. Rotation uses SetUserMFA. The step is the one the
--- code matched (S-21; TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins).
+-- concurrent UPDATE re-evaluates this WHERE, so exactly one confirm wins
+-- (TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins); zero rows means
+-- someone else enrolled. Rotation uses SetUserMFA. The step is the one the code
+-- matched (S-21).
 UPDATE users
 SET mfa_secret = $2, mfa_fp = $3, mfa_enabled = true, totp_last_step = sqlc.arg(totp_last_step)::bigint, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL AND NOT mfa_enabled;
@@ -612,9 +615,10 @@ WHERE id = sqlc.arg(id)
 
 -- name: ClaimMFAAttempt :one
 -- Spends one TOTP attempt BEFORE the code is checked, in one UPDATE so parallel
--- requests serialise. Still locked: count rises, deadline does NOT move. Expired:
--- reset to one. Otherwise count, and lock at the budget, each lock twice the last up
--- to max_lock_seconds; only a correct code clears mfa_lock_count
+-- requests serialise. Still locked: count rises, deadline does NOT move.
+-- Expired: reset to one. Otherwise count, and lock at the budget, each lock
+-- twice the last up to max_lock_seconds; mfa_lock_count is the locks since a
+-- correct code; an expired lock does not clear it.
 -- (TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts,
 -- TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway).
 UPDATE users
@@ -693,9 +697,10 @@ RETURNING *;
 
 -- name: RelinkSAMLSubjectFrom :one
 -- The relink an administrator confirms with a password (DESIGN: SAML, step 2):
--- RelinkSAMLSubject plus a compare-and-swap on the subject held at the prompt, so a
--- stale prompt writes nothing. No other account, deleted included, may hold the new
--- subject. Writes subject and name only (TestRelinkSAMLSubjectFrom).
+-- RelinkSAMLSubject plus a compare-and-swap on the subject held at the prompt,
+-- so a stale prompt writes nothing (TestRelinkSAMLSubjectFrom). No other
+-- account, deleted included, may hold the new subject. Writes subject and name
+-- only.
 UPDATE users
 SET saml_subject = sqlc.arg('saml_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
@@ -734,12 +739,11 @@ WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: ClearSSOBinding :one
--- Clears both SSO subjects of a live account so the next sign-in relinks by address,
--- and returns which were there for the audit. Nothing else changes. Not for an
--- administrator with no password: it is their only way in and admins are never
--- linked; asked in the statement so it holds under a race
--- (TestClearSSOLinks_LeavesAnAdministratorWithNoPassword). No row: missing, deleted
--- or refused.
+-- Clears both SSO subjects of a live account so the next sign-in relinks by
+-- address, and returns which were there for the audit. Nothing else changes. Not
+-- for an administrator with no password: it is their only way in and admins are
+-- never linked; asked in the statement so it holds under a race. No row:
+-- missing, deleted or refused.
 UPDATE users u
 SET saml_subject = '', oidc_subject = '', saml_provider = '', oidc_provider = '', updated_at = now()
 FROM (SELECT o.id, o.saml_subject, o.oidc_subject FROM users o WHERE o.id = sqlc.arg('id') FOR UPDATE) old
@@ -835,10 +839,11 @@ WHERE u.oidc_subject <> '' AND u.oidc_provider = sqlc.arg('old_provider')
 
 -- name: ReleaseDeletedUserEmail :many
 -- Frees a deleted account's address ('deleted-<id>@invalid') and clears its SSO
--- subjects, which are unique across all rows; the row keeps its id and history. Only
--- deleted rows. created_by 'saml' or 'oidc' narrows to rows that provider created;
--- empty (admin create) frees any. A deleted row holding oidc_subject is freed
--- whatever its address. Every id returns for audit
+-- subjects (the OIDC one is unique per provider across every row, deleted
+-- included); the row keeps its id and history. Only deleted rows. created_by
+-- 'saml' or 'oidc' narrows to rows that provider created; empty (admin create)
+-- frees any. A deleted row holding oidc_subject is freed whatever its address
+-- (an empty subject frees none). Every id returns for audit
 -- (TestAdminCreate_OverDeletedRowReleasesTheAddress).
 UPDATE users
 SET email = 'deleted-' || id::text || '@invalid',

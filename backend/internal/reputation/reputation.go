@@ -38,11 +38,11 @@ const (
 	// detections".
 	Unavailable State = "unavailable"
 
-	// Known: a named feed has this hash catalogued; the file is not scanned. It is the
-	// one state where reassurance is right, as a feed made a positive claim. "known",
-	// NOT "known good": NSRL catalogues hacking tools too, while PolySwarm's
-	// microsoft_windows is a signature assertion. A renderer must show WHICH feed is
-	// speaking (KnownFeeds; TestKnown_WithNoFeedIsNotKnown).
+	// Known: a named feed has this hash catalogued; the file is not scanned. It
+	// is the one state where reassurance is right, as a feed made a positive
+	// claim. "known", NOT "known good": NSRL catalogues hacking tools too, while
+	// PolySwarm's microsoft_windows is a signature assertion. A renderer must
+	// show WHICH feed is speaking (KnownFeeds).
 	Known State = "known"
 )
 
@@ -58,9 +58,9 @@ const (
 	ProviderCIRCL        = "circl"
 )
 
-// providerFacts is everything known about a service by name alone. One table so that
-// adding a provider forces every question to be answered; a name with no entry fails
-// closed (TestProviderNames_HoldsEveryValidProvider).
+// providerFacts is everything known about a service by name alone. One table so
+// that adding a provider forces every question to be answered; a name with no
+// entry fails closed.
 type providerFacts struct {
 	// displayName is the name as a person reads it, and it is what attributes
 	// a verdict on screen.
@@ -151,10 +151,10 @@ func (s State) known() bool {
 	return false
 }
 
-// Reputation is one provider's answer about one hash. Detected, Total and ThreatName
-// mean something only for Detected or Clean; otherwise zero means "not recorded",
-// never "nothing found", and the column is NULL. Known is never scanned, so it has
-// no counts (TestPolySwarm_NullDetectionsIsNotZeroOfZero).
+// Reputation is one provider's answer about one hash. Detected, Total and
+// ThreatName mean something only for Detected or Clean; otherwise zero means
+// "not recorded", never "nothing found", and the column is NULL. Known is never
+// scanned, so it has no counts.
 type Reputation struct {
 	State      State
 	Detected   int    // engines flagging it

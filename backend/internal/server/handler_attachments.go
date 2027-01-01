@@ -157,10 +157,11 @@ func decodedSizeWithin(data []byte, maxPixels, maxBytes int64) error {
 		}
 		need = b
 	case "png":
-		// A grayscale PNG with a tRNS chunk decodes four times wider than DecodeConfig's
-		// colour model says: it stops at IDAT and ignores transparency, while the decoder
-		// builds NRGBA or NRGBA64. Only grayscale moves; truecolor and paletted cost the
-		// same either way (TestDecodedSizeWithin_CountsBytesAndNotJustPixels).
+		// A grayscale PNG with a tRNS chunk decodes four times wider than
+		// DecodeConfig's colour model says: it stops at IDAT and ignores
+		// transparency, while the decoder builds NRGBA or NRGBA64. Only
+		// grayscale moves; truecolor and paletted cost the same either way
+		// (TestPNGBudget_GrayscaleWithTransparencyIsCostedProperly).
 		if pngUsesTransparency(data) {
 			switch cfg.ColorModel {
 			case color.GrayModel:
@@ -381,10 +382,9 @@ func isJPEGFrameHeader(m byte) bool {
 }
 
 // imageWork bounds how many images are decoded at once: four slots of at most
-// maxDecodedBytes, about 400 MB plus encoder allocations. A slot holder must stay
-// inside that figure. Package-level on purpose, against the usual rule: it protects
-// the process's memory, which two Servers share
-// (TestImageDecoders_ShareOneLimit, TestWithImageSlot_ReleasesOnPanic).
+// maxDecodedBytes, about 400 MB plus encoder allocations. A slot holder must
+// stay inside that figure. Package-level on purpose, against the usual rule: it
+// protects the process's memory, which two Servers share.
 var imageWork = make(chan struct{}, 4)
 
 // compressImage re-encodes a supported raster image, returning the bytes and the
@@ -552,11 +552,13 @@ func tooLargeMessage(maxBytes int64) string {
 }
 
 // storeUploadedAttachment is everything past authorisation for both an
-// authenticated and a guest upload. It extends the read deadline (transferTimeout),
-// best effort. maxBytes is this caller's per-file limit; guestCap above zero is the
-// guest per-ticket cap, enforced inside the insert's transaction (#445). actor is
-// rechecked before the row is written: a close that wins is 404 for a guest, 409
-// for a reporter (TestUpload_AGuestUploadLosingTheRaceToTheCloseIsTheGenericNotFound).
+// authenticated and a guest upload. It extends the read deadline
+// (transferTimeout), best effort. maxBytes is this caller's per-file limit;
+// guestCap above zero is the guest per-ticket cap, enforced inside the insert's
+// transaction (#445). actor is rechecked before the row is written: a close that
+// wins is 404 for a guest, 409 for a reporter
+// (TestUpload_AGuestUploadLosingTheRaceToTheCloseIsTheGenericNotFound,
+// TestUpload_AReporterUploadLosingTheRaceToTheCloseIsConflict).
 func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor, maxBytes int64, guestCap, reopenDays int) {
 	// Before the body is read: a directory that cannot be written to would
 	// otherwise be discovered after the file was parsed, scanned and hashed,
@@ -606,10 +608,12 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 	defer func() { release() }()
 
-	// Cap the body before parsing: ParseMultipartForm's argument is a memory limit, and
-	// the rest spills to disk without one. The extra megabyte is multipart framing, so
-	// a file of exactly maxBytes is refused by the size check with its own message
-	// (TestUpload_AnOversizedBodyIsRefusedWithoutBeingSwallowed).
+	// Cap the body before parsing: ParseMultipartForm's argument is a memory
+	// limit, and the rest spills to disk without one
+	// (TestUpload_AnOversizedBodyIsRefusedWithoutBeingSwallowed). The extra
+	// megabyte is multipart framing, so a file of exactly maxBytes gets through
+	// to the size check, which accepts it and refuses a larger one with its own
+	// message.
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
 
 	if err := r.ParseMultipartForm(multipartMemoryBytes); err != nil {
@@ -711,9 +715,10 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	mismatch := attachment.IsMismatch(ext, detectedExt, detectedMime)
 
 	// Judge a contradiction only for shipped extensions (see shippedExt): on an
-	// operator-added one such as .htm it would be a false sentence about an ordinary
-	// file. nil, not false, because "no contradiction" is a claim too; detected_mime
-	// still records the content (TestUpload_RecordsWhetherTheContentMatchedTheName).
+	// operator-added one such as .htm it would be a false sentence about an
+	// ordinary file. nil, not false, because "no contradiction" is a claim too;
+	// detected_mime still records the content
+	// (TestUpload_AnOperatorAddedTypeIsNotRefusedForMatchingItsName).
 	var judged *bool
 	if shippedExt(ext) {
 		judged = &mismatch
@@ -1039,10 +1044,10 @@ func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *htt
 			}
 
 		default:
-			// The reason goes to the operator's log, not the caller, and carries no API key.
-			// WARN is for what the operator must fix; our own refusals (allowance spent, out of
-			// time budget) are the system working as configured
-			// (TestAddReputation_DoesNotWarnOnceThePageAllowanceIsSpent).
+			// The reason goes to the operator's log, not the caller, and carries
+			// no API key. WARN is for what the operator must fix; our own
+			// refusals (allowance spent, out of time budget) are the system
+			// working as configured.
 			level := slog.LevelWarn
 			if errors.Is(err, reputation.ErrRateLimited) ||
 				errors.Is(err, reputation.ErrQuotaExceeded) ||
@@ -1163,11 +1168,15 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Refuse a request that wants to render this: browsers ignore the download headers
-	// for <img src> and CSS url(). Allow only an empty Sec-Fetch-Dest (fetch, <a
-	// download>), "document", or none (curl and older browsers, a known gap). Keep it an
-	// allow list. It cannot stop script that fetches the bytes and renders them
-	// (TestAttachmentDownload_RefusesToBeRendered; DESIGN.md, #165).
+	// Refuse a request that wants to render this: browsers ignore the download
+	// headers for <img src> and CSS url(). Ask the browser: it fills
+	// Sec-Fetch-Dest and page script cannot forge it. A test scanning our source
+	// for <img> is not enough; review walked past it five ways. Allow only an
+	// empty Sec-Fetch-Dest (fetch, <a download>), "document", or none (curl and
+	// older browsers, a known gap). Keep it an allow list, so a destination
+	// invented later is refused. It cannot stop script that fetches the bytes
+	// and renders them (TestAttachmentDownload_RefusesToBeRendered; DESIGN.md,
+	// #165).
 	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" && dest != "empty" {
 		Error(w, http.StatusForbidden, "not_downloadable",
 			"attachments can only be downloaded, not rendered in the page")

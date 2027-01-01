@@ -456,9 +456,8 @@ func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID 
 }
 
 // EmailIsTaken reports whether an address belongs to any account, deleted ones
-// included: the unique constraint covers every row. Do not use GetByEmail here, it
-// hides deleted accounts and a signup would fail only at the end
-// (TestRegister_ADeletedAccountStillOwnsItsAddress).
+// included: the unique constraint covers every row. Do not use GetByEmail here,
+// it hides deleted accounts and a signup would fail only at the end.
 func (s *Service) EmailIsTaken(ctx context.Context, email string) (bool, error) {
 	addr, err := ValidateEmail(email)
 	if err != nil {
@@ -550,11 +549,11 @@ func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User
 }
 
 // VerifyPasswordForSignIn is VerifyPassword for the sign-in form (from: see
-// checkTurns). With samlEnabled a non-administrator's right password returns
-// ErrLocalAuthNotAllowed at the cost of a wrong one (S-19). After the grace period
-// an old-cost hash returns ErrPasswordResetRequired, except for administrators
-// (#453). The account comes back with every error it was found for, else zero
-// (TestVerifyPasswordForSignIn_AfterDeadlineRefusesOldHash).
+// checkTurns). With samlEnabled a non-administrator's correct password returns
+// ErrLocalAuthNotAllowed at the cost of a wrong one (S-19). After the grace
+// period an old-cost hash returns ErrPasswordResetRequired, except for
+// administrators (#453). The account comes back with every error it was found
+// for, else zero (TestVerifyPasswordForSignIn_AfterDeadlineRefusesOldHash).
 func (s *Service) VerifyPasswordForSignIn(ctx context.Context, from SignInClient, email, plain string, samlEnabled bool) (User, error) {
 	return s.verifyPassword(ctx, s.signIns, from, email, plain, true, samlEnabled)
 }
@@ -1412,9 +1411,9 @@ func (s *Service) RecordPasskeyCloneSuspected(ctx context.Context, userID, passk
 }
 
 // refuseServiceAccount answers ErrServiceAccount before an administrator's reset
-// does any work, so no reset of nothing is recorded; the database would refuse the
-// write anyway (users_service_account_inert). A failed lookup is left for the write
-// that follows to report (TestServiceUser_WritesThatGiveAWayInAreRefused).
+// does any work, so no reset of nothing is recorded; the database would refuse
+// the write anyway (users_service_account_inert). A failed lookup is left for
+// the write that follows to report.
 func (s *Service) refuseServiceAccount(ctx context.Context, id uuid.UUID) error {
 	if u, err := s.store.GetByIDAdmin(ctx, id); err == nil && u.ServiceAccount {
 		return ErrServiceAccount

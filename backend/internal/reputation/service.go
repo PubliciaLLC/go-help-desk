@@ -9,10 +9,10 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// ManualRefreshFloor is the shortest interval between staff-triggered re-checks of
-// a hash. It applies whatever the configured interval, "never" included, so a
-// button cannot burn the operator's quota
-// (TestService_RefreshIsRefusedInsideTheWeeklyFloor).
+// ManualRefreshFloor is the shortest interval between staff-triggered re-checks
+// of a hash (TestService_RefreshIsRefusedInsideTheWeeklyFloor). It applies
+// whatever the configured interval, "never" included, so a button cannot burn
+// the operator's quota.
 const ManualRefreshFloor = 7 * 24 * time.Hour
 
 // The two refusals a manual re-check can come back with. Both are ordinary
@@ -90,9 +90,9 @@ func (s *Service) Provider() string { return s.provider.Name() }
 // on it, so the two cannot drift apart.
 func final(s State) bool { return s == Detected || s == Known }
 
-// GetOrLookup returns the stored verdict, fetching if there is none or it is older
-// than RefreshAfter and the budget allows. A detection and a "known" file never
-// expire (TestService_AVerdictPastTheIntervalIsRefetched,
+// GetOrLookup returns the stored verdict, fetching if there is none or it is
+// RefreshAfter old or older and the budget allows. A detection and a "known"
+// file never expire (TestService_AVerdictPastTheIntervalIsRefetched,
 // TestService_ADetectionNeverExpires).
 func (s *Service) GetOrLookup(ctx context.Context, sha256 string) (Reputation, error) {
 	provider := s.provider.Name()
@@ -182,9 +182,9 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// lookup spends budget, asks the provider and stores the answer, through Group when
-// set. GetOrLookup and the manual re-check share it so both spend and store by the
-// same rules (TestService_UnavailableIsNeverStored).
+// lookup spends budget, asks the provider and stores the answer, through Group
+// when set. GetOrLookup and the manual re-check share it so both spend and store
+// by the same rules.
 func (s *Service) lookup(ctx context.Context, sha256 string) (Reputation, error) {
 	if s.Group == nil {
 		return s.doLookup(ctx, sha256)

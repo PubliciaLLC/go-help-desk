@@ -183,9 +183,10 @@ type ClaimMFAAttemptRow struct {
 }
 
 // Spends one TOTP attempt BEFORE the code is checked, in one UPDATE so parallel
-// requests serialise. Still locked: count rises, deadline does NOT move. Expired:
-// reset to one. Otherwise count, and lock at the budget, each lock twice the last up
-// to max_lock_seconds; only a correct code clears mfa_lock_count
+// requests serialise. Still locked: count rises, deadline does NOT move.
+// Expired: reset to one. Otherwise count, and lock at the budget, each lock
+// twice the last up to max_lock_seconds; mfa_lock_count is the locks since a
+// correct code; an expired lock does not clear it.
 // (TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts,
 // TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway).
 func (q *Queries) ClaimMFAAttempt(ctx context.Context, arg ClaimMFAAttemptParams) (ClaimMFAAttemptRow, error) {
@@ -336,12 +337,11 @@ type ClearSSOBindingRow struct {
 	HadOidc bool `json:"had_oidc"`
 }
 
-// Clears both SSO subjects of a live account so the next sign-in relinks by address,
-// and returns which were there for the audit. Nothing else changes. Not for an
-// administrator with no password: it is their only way in and admins are never
-// linked; asked in the statement so it holds under a race
-// (TestClearSSOLinks_LeavesAnAdministratorWithNoPassword). No row: missing, deleted
-// or refused.
+// Clears both SSO subjects of a live account so the next sign-in relinks by
+// address, and returns which were there for the audit. Nothing else changes. Not
+// for an administrator with no password: it is their only way in and admins are
+// never linked; asked in the statement so it holds under a race. No row:
+// missing, deleted or refused.
 func (q *Queries) ClearSSOBinding(ctx context.Context, id uuid.UUID) (ClearSSOBindingRow, error) {
 	row := q.db.QueryRowContext(ctx, clearSSOBinding, id)
 	var i ClearSSOBindingRow
@@ -611,14 +611,18 @@ type DisableUserUnlessLastAdminRow struct {
 	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
-// Disables a user unless no active administrator would remain, deleting their keys
-// and MCP connections in the same statement (C-03). userstore.lifecycleWrite then
-// sweeps both in the same transaction, for creates that were in flight, and audits.
+// Disables a user unless no active administrator would remain, deleting their
+// keys and MCP connections in the same statement (C-03).
+// userstore.lifecycleWrite then sweeps both in the same transaction, for creates
+// that were in flight, and audits. The sweep works only because every create
+// path locks the user row (a key create reads it FOR SHARE), which this UPDATE
+// waits for.
 //
-// Count and write in ONE statement, locking ALL active administrator rows (ORDER BY
-// id): split, or locking only the others, racing removals left none
-// (TestLastAdminGuard_SerialisesTwoRemovals). can_sign_in (user.StrandedAdmins)
-// only narrows the count. The target has its own deleted_at IS NULL, not disabled.
+// Count and write in ONE statement, locking ALL active administrator rows (ORDER
+// BY id, so two of these cannot deadlock): split, or locking only the others,
+// racing removals left none (TestLastAdminGuard_SerialisesTwoRemovals).
+// can_sign_in (user.StrandedAdmins) only narrows the count. The target has its
+// own deleted_at IS NULL, not disabled.
 //
 // BEFORE ADDING PASSWORDLESS SIGN-IN, READ THIS. This guard says nothing about
 // removing an administrator's last credential. That is safe only while a password is
@@ -638,9 +642,8 @@ SELECT EXISTS (SELECT 1 FROM users WHERE email = lower($1))
 `
 
 // Whether any row holds this address, INCLUDING a deleted one: the unique
-// constraint covers every row. Do not use GetUserByEmail for this, or a signup for
-// a deleted account's address fails only at the verification link
-// (TestRegister_ADeletedAccountStillOwnsItsAddress).
+// constraint covers every row. Do not use GetUserByEmail for this, or a signup
+// for a deleted account's address fails only at the verification link.
 func (q *Queries) EmailIsTaken(ctx context.Context, lower string) (bool, error) {
 	row := q.db.QueryRowContext(ctx, emailIsTaken, lower)
 	var exists bool
@@ -1928,10 +1931,11 @@ type ReleaseDeletedUserEmailParams struct {
 }
 
 // Frees a deleted account's address ('deleted-<id>@invalid') and clears its SSO
-// subjects, which are unique across all rows; the row keeps its id and history. Only
-// deleted rows. created_by 'saml' or 'oidc' narrows to rows that provider created;
-// empty (admin create) frees any. A deleted row holding oidc_subject is freed
-// whatever its address. Every id returns for audit
+// subjects (the OIDC one is unique per provider across every row, deleted
+// included); the row keeps its id and history. Only deleted rows. created_by
+// 'saml' or 'oidc' narrows to rows that provider created; empty (admin create)
+// frees any. A deleted row holding oidc_subject is freed whatever its address
+// (an empty subject frees none). Every id returns for audit
 // (TestAdminCreate_OverDeletedRowReleasesTheAddress).
 func (q *Queries) ReleaseDeletedUserEmail(ctx context.Context, arg ReleaseDeletedUserEmailParams) ([]uuid.UUID, error) {
 	rows, err := q.db.QueryContext(ctx, releaseDeletedUserEmail,
@@ -2055,9 +2059,10 @@ type RelinkSAMLSubjectFromParams struct {
 }
 
 // The relink an administrator confirms with a password (DESIGN: SAML, step 2):
-// RelinkSAMLSubject plus a compare-and-swap on the subject held at the prompt, so a
-// stale prompt writes nothing. No other account, deleted included, may hold the new
-// subject. Writes subject and name only (TestRelinkSAMLSubjectFrom).
+// RelinkSAMLSubject plus a compare-and-swap on the subject held at the prompt,
+// so a stale prompt writes nothing (TestRelinkSAMLSubjectFrom). No other
+// account, deleted included, may hold the new subject. Writes subject and name
+// only.
 func (q *Queries) RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubjectFromParams) (User, error) {
 	row := q.db.QueryRowContext(ctx, relinkSAMLSubjectFrom,
 		arg.SamlSubject,
@@ -2252,9 +2257,10 @@ type SetFirstUserMFAParams struct {
 }
 
 // First enrolment only: writes only if the account still has no TOTP (#338). A
-// concurrent UPDATE re-evaluates this WHERE, so exactly one confirm wins; zero rows
-// means someone else enrolled. Rotation uses SetUserMFA. The step is the one the
-// code matched (S-21; TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins).
+// concurrent UPDATE re-evaluates this WHERE, so exactly one confirm wins
+// (TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins); zero rows means
+// someone else enrolled. Rotation uses SetUserMFA. The step is the one the code
+// matched (S-21).
 func (q *Queries) SetFirstUserMFA(ctx context.Context, arg SetFirstUserMFAParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setFirstUserMFA,
 		arg.ID,
@@ -2656,10 +2662,9 @@ type UnlockUserRow struct {
 }
 
 // The account half of /app/server unlock (#497), in ClearFactors' transaction:
-// re-enable, clear the TOTP lockout, install the generated password and require a
-// change; also end MCP connections. No row for a deleted account. The sign-in
-// throttle only delays and ends within a minute, so it is not cleared
-// (TestLifecycle_ConnectionRevocationAudited).
+// re-enable, clear the TOTP lockout, install the generated password and require
+// a change; also end MCP connections. No row for a deleted account. The sign-in
+// throttle only delays and ends within a minute, so it is not cleared.
 func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) (UnlockUserRow, error) {
 	row := q.db.QueryRowContext(ctx, unlockUser, arg.ID, arg.PasswordHash)
 	var i UnlockUserRow

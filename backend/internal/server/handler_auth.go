@@ -179,12 +179,13 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// countFailedSignIn counts a failed password against the address's budget, logs it,
-// and writes login_throttled when this failure spent the window. false means it has
-// answered the refusal; the caller stops. userID is uuid.Nil for no account: logged,
-// never audited. Never log the limiter key (a dictionary-attackable hash), the typed
-// address or the password (TestLoginThrottle_AuditsOnceWhenTheBudgetIsSpent,
-// TestLoginThrottle_NonexistentAddressIsNeverAudited).
+// countFailedSignIn counts a failed password against the address's budget, logs
+// it, and writes login_throttled when this failure spent the window. false means
+// it has answered the refusal; the caller stops. userID is uuid.Nil for no
+// account: logged, never audited
+// (TestLoginThrottle_NonexistentAddressIsNeverAudited). One entry per window
+// (TestLoginThrottle_AuditsOnceWhenTheBudgetIsSpent). Never log the limiter key
+// (a dictionary-attackable hash), the typed address or the password.
 func (s *Server) countFailedSignIn(w http.ResponseWriter, r *http.Request, key string, userID uuid.UUID) bool {
 	ctx := r.Context()
 	tk, err := s.loginLimiter.Take(ctx, key)
@@ -452,12 +453,13 @@ func afterTOTPEnrol(prev auth.SessionData, a *authmw.Actor, proved string) auth.
 	return afterTOTPFields(prev, a, proved)
 }
 
-// GET /api/v1/auth/saml/login starts a fresh IdP sign-in. Call HandleStartAuthFlow,
-// not mw.ServeHTTP (404s this path, #390) or /saml/complete (a stale "token" cookie
-// would answer). Replace r.URL with the bare path /saml/complete: never build it
-// from Host or r.TLS (TestSAMLLogin_IgnoresHostAndForwardedHeaders).
-// Only "reauth=1" is read from the query (C-02): ForceAuthn, recorded with the
-// request ID so that only that assertion counts as proof (TestSAMLReauth_ForceAuthnSent).
+// GET /api/v1/auth/saml/login starts a fresh IdP sign-in. Call
+// HandleStartAuthFlow, not mw.ServeHTTP (404s this path, #390) or /saml/complete
+// (a stale "token" cookie would answer). Replace r.URL with the bare path
+// /saml/complete: never build it from Host or r.TLS
+// (TestSAMLLogin_IgnoresHostAndForwardedHeaders). Only "reauth=1" is read from
+// the query (C-02): ForceAuthn (TestSAMLReauth_ForceAuthnSent), recorded with
+// the request ID so that only that assertion counts as proof.
 func (s *Server) handleSAMLLogin(w http.ResponseWriter, r *http.Request) {
 	mw := s.samlHTTP()
 	if mw == nil {
@@ -697,10 +699,10 @@ func (s *Server) handleSAMLSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		// Every refusal the upsert can make (disabled, no subject, no email, ...) is the
-		// person's to be told, not a 500. The table is the OIDC callback's
-		// (ssoRefusalCode), redirected because a browser is here. Anything else is a fault
-		// (TestSAMLSignIn_DisabledAccountIsRefused).
+		// Every refusal the upsert can make (disabled, no subject, no email, ...)
+		// is the person's to be told, not a 500. The table is the OIDC
+		// callback's (ssoRefusalCode), redirected because a browser is here.
+		// Anything else is a fault.
 		if code, ok := ssoRefusalCode(err, "invalid_assertion"); ok {
 			loginRefused(w, r, code)
 		} else {
@@ -840,11 +842,10 @@ func firstNonEmpty(vals ...string) string {
 
 // writeSession stores sd under a NEWLY MINTED id. Do not reuse the incoming id:
 // across a privilege change that is session fixation
-// (TestSessionFixation_IdRotatesOnPrivilegeChange).
-// It is a re-mint: epoch and end come from the session replaced, so one landing
-// after a recovery is dead on arrival. A sign-in uses startSession instead, which
-// alone gives a new lifetime
-// (TestEpoch_ASessionReMintedByARequestInFlightAcrossARecoveryIsRefused).
+// (TestSessionFixation_IdRotatesOnPrivilegeChange). It is a re-mint: epoch and
+// end come from the session replaced, so one landing after a recovery is dead on
+// arrival. A sign-in uses startSession instead, which alone gives a new
+// lifetime.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, sd auth.SessionData) error {
 	_, err := s.rotateSession(w, r, sd)
 	return err
@@ -921,9 +922,9 @@ func (s *Server) startFreshSession(w http.ResponseWriter, r *http.Request, sd au
 
 // mintSession stores sd under a new id, replacing the request's row (see
 // writeSession). If that row is already gone the session was ended in flight:
-// refuse (errSessionEnded, 401) and write nothing, or it would be revived. Check and
-// replace are one store transaction (Rotate)
-// (TestChangePassword_FromSessionEndedInFlightWritesNothing).
+// refuse (errSessionEnded, 401) and write nothing, or it would be revived. Check
+// and replace are one store transaction (Rotate)
+// (TestEpoch_ASessionReMintedByARequestInFlightAcrossARecoveryIsRefused).
 func (s *Server) mintSession(w http.ResponseWriter, r *http.Request, session *sessions.Session, sd auth.SessionData) error {
 	if sd.UserID != uuid.Nil {
 		if sd.EndsAt.IsZero() {

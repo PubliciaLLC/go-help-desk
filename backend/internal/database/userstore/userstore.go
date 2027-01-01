@@ -337,10 +337,10 @@ func (s *Store) Enable(ctx context.Context, id uuid.UUID) error {
 
 // ClearFactors removes the account's authenticator and every passkey and ends
 // every session in one statement (see the ClearFactors query), and returns how
-// many passkeys went. Its MCP connections end in the same transaction, with a
-// sweep and the connections_revoked entry. actorID is nil for the server console;
-// reason is user.ConnReasonMFAReset or user.ConnReasonUnlocked (TestClearFactors,
-// TestLifecycle_ConnectionRevocationAudited).
+// many passkeys went (TestClearFactors). Its MCP connections end in the same
+// transaction, with a sweep and the connections_revoked entry. actorID is nil
+// for the server console; reason is user.ConnReasonMFAReset or
+// user.ConnReasonUnlocked.
 func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (int, error) {
 	var passkeys int
 	applied, _, err := s.lifecycleWrite(ctx, id, actorID, reason,
@@ -394,11 +394,11 @@ func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string,
 }
 
 // AdminSetPassword stores hash and, in the same transaction, ends the account's
-// MCP connections with their connections_revoked entry. With revokeKeys every API
-// key the account owns goes too, after the statement holds the account's row, so a
-// key insert that was waiting on the row is deleted as well. Keep it in this
-// transaction: as a separate step a failure could skip it
-// (TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey).
+// MCP connections with their connections_revoked entry. With revokeKeys every
+// API key the account owns goes too, after the statement holds the account's
+// row, so a key insert that was waiting on the row is deleted as well. Keep it
+// in this transaction: as a separate step a failure could skip it
+// (TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing).
 func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, revokeKeys bool) error {
 	var sweepKeys func(q *dbgen.Queries) (int64, error)
 	if revokeKeys {
@@ -495,11 +495,12 @@ func (s *Store) LookupRequesterByEmail(ctx context.Context, email string) (user.
 }
 
 // DisableUnlessLastAdmin, SoftDeleteUnlessLastAdmin and SetRoleUnlessLastAdmin
-// check and write in one statement, so two racing cannot both be allowed. Each
-// reports whether it applied and how many API keys went (C-03); keepScopes is the
-// NEW role's ceiling (empty: every key goes). canSignIn is the administrators with
-// a way in (user.StrandedAdmins): removing one needs another. Keys and audit entry
-// commit with the change, or nothing does (TestLastAdminGuard_SerialisesTwoRemovals).
+// check and write in one statement, so two racing cannot both be allowed
+// (TestLastAdminGuard_SerialisesTwoRemovals). Each reports whether it applied
+// and how many API keys went (C-03); keepScopes is the NEW role's ceiling
+// (empty: every key goes). canSignIn is the administrators with a way in
+// (user.StrandedAdmins): removing one needs another. Keys and audit entry commit
+// with the change, or nothing does.
 func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonDisabled,
 		func(q *dbgen.Queries) (int64, int64, error) {
@@ -651,9 +652,10 @@ func (s *Store) sweepConnections(ctx context.Context, id uuid.UUID) func(q *dbge
 //
 // Keep the retry (dbretry, as txrunner.InTx, more than one attempt: #508). These
 // statements lock every administrator row first and can deadlock with an
-// assignment writing its audit row; without it a disable fails with a 500 and does
-// nothing (TestLifecycleWrite_Attempts). Without a database handle (tests) the
-// steps run in the caller's transaction.
+// assignment writing its audit row; without it a disable fails with a 500 and
+// does nothing (TestLifecycleWrite_Attempts). Without a database handle (server
+// unlock, and the tests) the steps run on the Queries given, in the caller's
+// transaction.
 func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string,
 	first func(q *dbgen.Queries) (keys, connections int64, err error),
 	sweepKeys, sweepConnections func(q *dbgen.Queries) (int64, error)) (bool, int64, error) {
@@ -777,12 +779,13 @@ func (s *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, 
 	return 0, user.ErrSessionStale
 }
 
-// passwordChangeMayWrite is an own password change's check under the account's row
-// lock: the proved hash and epoch first (user.ErrCurrentPasswordChanged, then
-// user.ErrSessionStale), then that the caller's session is still a live row. The
-// session check is needed because the first factor moves no epoch, so a session
-// ended by id mid-request would pass. A deleted account answers sql.ErrNoRows
-// (TestEpoch_AnOwnPasswordChangeInFlightAcrossAResetChangesNothing).
+// passwordChangeMayWrite is an own password change's check under the account's
+// row lock: the proved hash and epoch first (user.ErrCurrentPasswordChanged,
+// then user.ErrSessionStale), then that the caller's session is still a live
+// row. The session check is needed because the first factor moves no epoch, so a
+// session ended by id mid-request would pass
+// (TestChangePassword_FromSessionEndedInFlightWritesNothing). A deleted account
+// answers sql.ErrNoRows.
 func passwordChangeMayWrite(ctx context.Context, q *dbgen.Queries, id uuid.UUID, from user.PasswordProof) error {
 	if err := q.LockUserForConnectionEnd(ctx, id); err != nil {
 		return fmt.Errorf("locking the account: %w", err)

@@ -22,8 +22,11 @@ import (
 // TestSaveOIDCConfig_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded).
 //
 // Every route that changes SSO reachability must call it: both SSO PUT endpoints
-// and the settings PATCH. domains is the allowed-domain list the decision is made
-// under: the stored one, or the one the PATCH body carries.
+// and the settings PATCH. The PUT endpoints pass providers actually built from
+// the candidate config (buildSAMLMiddleware, buildOIDCProvider), so the decision
+// reflects what will happen, not an optimistic guess. domains is the
+// allowed-domain list the decision is made under: the stored one, or the one the
+// PATCH body carries.
 //
 // Not atomic with the setting write, unlike the *UnlessLastAdmin statements: a
 // narrow race accepted for an infrequent administrator action, since closing it
