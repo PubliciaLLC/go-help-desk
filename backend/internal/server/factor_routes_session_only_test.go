@@ -11,6 +11,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -33,7 +34,7 @@ var factorSessionOnlyExempt = map[string]string{
 // gives AccountSecurity, with any "#variant" suffix dropped.
 func accountSecurityKeys() map[string]bool {
 	out := map[string]bool{}
-	for k, caps := range capability.RouteCaps {
+	for k, caps := range captest.RouteCaps {
 		base, _, _ := strings.Cut(k, "#")
 		if slices.Contains(caps, capability.AccountSecurity) {
 			out[base] = true

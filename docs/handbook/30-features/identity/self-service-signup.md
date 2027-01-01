@@ -122,7 +122,7 @@ Caption: the life of a pending registration. Drawn from `Service.Register`, `Ser
 | GET | `/api/v1/auth/verify-email` | lookupVerification | anyone (`AuthSignIn`) |
 | POST | `/api/v1/auth/verify-email` | verifyEmail | anyone (`AuthSignIn`) |
 
-Capability rows: `AuthSignUp` and `AuthSignIn` in `backend/internal/domain/capability/table.go`. Route mapping: `RouteCaps` in `backend/internal/domain/capability/routes.go#RouteCaps`. The routes are in `backend/internal/server/routes.go#Server.authRouter`.
+Capability rows: `AuthSignUp` and `AuthSignIn` in `backend/internal/domain/capability/table.go`. Route mapping: `RouteCaps` in `backend/internal/domain/capability/captest/routes.go#RouteCaps`. The routes are in `backend/internal/server/routes.go#Server.authRouter`.
 
 Error codes of this surface: `403 signup_disabled`; `202` for every accepted signup; `422 domain_not_allowed`; `400 bad_request` for an invalid address; `429` from the limiter; `422 token_invalid`, `422 token_expired`; `403 signup_disabled` from both verify-email routes while signup is off or `saml_enabled` is on; `422 domain_not_allowed` from them for an address no longer admitted; `400 display_name_required`, `400 password_too_short`, `400 password_too_long`; `500 internal_error`.
 

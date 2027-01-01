@@ -1,4 +1,8 @@
-package capability
+package captest
+
+import (
+	. "github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+)
 
 // EveryPersona is the Persona of an Exception that holds for all of them.
 const EveryPersona Persona = -1

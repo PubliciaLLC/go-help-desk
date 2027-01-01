@@ -8,8 +8,8 @@ import "github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 // scope a machine credential carries (ToolScopes). A test in package mcp holds
 // this map and the registered tools to each other, name for name.
 //
-// The routes' half is RouteCaps (routes.go) and the tools' REST twins are Twins
-// (twins.go). A tool is named here and in ToolScopes, in the table's MCP column,
+// The routes' half is captest.RouteCaps and the tools' REST twins are
+// captest.Twins. A tool is named here and in ToolScopes, in the table's MCP column,
 // in the server's registration and annotations, and by a Twin; tests hold every
 // one of them to this map (TestCapability_EveryRouteAndToolHasACap,
 // TestTwins_*, and in package mcp TestToolCaps_*), so adding a tool is a row

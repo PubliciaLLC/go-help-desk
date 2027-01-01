@@ -22,7 +22,7 @@ aliases: [capability package, capability table package]
 
 ## Responsibility
 
-The package is the one table of what each kind of caller may do. Each row is a capability, each column one of six personas, and each cell says whether the persona reaches the capability, and under what condition. The package also holds the route map (which REST route needs which capability), the MCP tool map and the scope each tool needs, the twin list (which MCP tool mirrors which REST route), the declared departures from the table, and the gates that open a cell while a setting is on. It answers "may this viewer do this?" for a role, from the CC column when the viewer is a copy recipient. It does not read a setting itself, and it does not check an object: a cell that depends on the object is answered with nil here, and the object check (`ticket.CanView` and its neighbours) decides. The parity tests hold the table, the router and the MCP tools to one another. At 075d1109 there are 22 profiles, 20 gate keys, 11 MCP tools and twins and 1 quirk (counted by running a throwaway test in the package, not copied). (src: backend/internal/domain/capability/capability.go#Caps) (src: backend/internal/domain/capability/routes.go#RouteCaps)
+The package is the one table of what each kind of caller may do. Each row is a capability, each column one of six personas, and each cell says whether the persona reaches the capability, and under what condition. The package also holds the MCP tool map and the scope each tool needs. The subpackage `captest`, which only tests import, holds the route map (which REST route needs which capability), the twin list (which MCP tool mirrors which REST route), the declared departures from the table, and the gates that open a cell while a setting is on. It answers "may this viewer do this?" for a role, from the CC column when the viewer is a copy recipient. It does not read a setting itself, and it does not check an object: a cell that depends on the object is answered with nil here, and the object check (`ticket.CanView` and its neighbours) decides. The parity tests hold the table, the router and the MCP tools to one another. At 075d1109 there are 22 profiles, 20 gate keys, 11 MCP tools and twins and 1 quirk (counted by running a throwaway test in the package, not copied). (src: backend/internal/domain/capability/capability.go#Caps) (src: backend/internal/domain/capability/routes.go#RouteCaps)
 
 See also [[copy-reach]] for what a copy recipient sees at each copy reach.
 
@@ -103,12 +103,12 @@ The table does not repeat the 110 `Cap` constants (see [[capability-table]]), th
 ## Tests
 
 - `backend/internal/domain/capability/capability_test.go`: the table's shape, the accessors, `Require` (including the CC column, `TestRequire_ACopyReadsTheCCColumn` and `TestRequire_ACopyAndTheCCColumnAgree`), the refusal words and the gate keys on the cells.
-- `backend/internal/domain/capability/routes_test.go`: the route map, the anonymous routes, the exceptions and the profiles.
-- `backend/internal/domain/capability/doors_test.go`: the doors, the guest routes and the object-checked paths.
+- `backend/internal/domain/capability/captest/routes_test.go`: the route map, the anonymous routes, the exceptions and the profiles.
+- `backend/internal/domain/capability/captest/doors_test.go`: the doors, the guest routes and the object-checked paths.
 - `backend/internal/domain/capability/tools_test.go`: the tool map and the no-tool gate.
-- `backend/internal/domain/capability/twins_test.go`: the twins and their declared differences.
-- `backend/internal/domain/capability/gates_test.go`: the gate answers, the profiles and the audit mask.
-- `backend/internal/domain/capability/departures_test.go`: the traced exceptions and quirks.
+- `backend/internal/domain/capability/captest/twins_test.go`: the twins and their declared differences.
+- `backend/internal/domain/capability/captest/gates_test.go`: the gate answers, the profiles and the audit mask.
+- `backend/internal/domain/capability/captest/departures_test.go`: the traced exceptions and quirks.
 - `backend/internal/domain/capability/connections_test.go`: the connection cells.
 - `backend/internal/domain/capability/capability_test.go` (`TestPersonaOf`, `TestCapability_CCEqualsRequesterOffTicket`, `TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower`) and `gates_test.go` (`TestProfiles_CopyProfilesOpenTheirSwitches`): the CC column and the copy profiles.
 

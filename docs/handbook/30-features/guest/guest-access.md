@@ -516,7 +516,7 @@ origin), `SMTP_HOST` and `SMTP_FROM` (email on) (src: backend/internal/config/co
 - `backend/internal/server/handler_guest_attachment_limits_test.go#TestGuestUploadLimits_RefusedAttemptsHaveTheirOwnBudget`: the refusal budget.
 - `backend/internal/server/handler_guest_reply_budget_test.go#TestGuestReply_OwnLinkIsBudgetedPerTicket`: 20 replies an hour per guest ticket.
 - `backend/internal/server/handler_follow_up_requester_test.go#TestGuestFollowUp_EveryRefusalIsTheGenericNotFound`: follow-up refusals.
-- `backend/internal/domain/capability/doors_test.go#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404`: ten routes, each gated with a 404 Exception.
+- `backend/internal/domain/capability/captest/doors_test.go#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404`: ten routes, each gated with a 404 Exception.
 
 ## Rebuild checklist
 

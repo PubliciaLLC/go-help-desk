@@ -1,4 +1,4 @@
-package capability_test
+package captest_test
 
 import (
 	"strings"
@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 func cellOf(t *testing.T, c capability.Cap, p capability.Persona) capability.Rule {
@@ -24,17 +25,17 @@ var neverADoor = []capability.Cap{
 }
 
 func TestRouteCaps_NoBodyCapIsADoor(t *testing.T) {
-	for key := range capability.RouteCaps {
-		door, ok := capability.Door(key)
+	for key := range captest.RouteCaps {
+		door, ok := captest.Door(key)
 		require.True(t, ok, key)
 		require.NotContains(t, neverADoor, door, "%s: %s says what an answer carries, it is not a door", key, door)
 	}
 	// Door and BodyCaps are the first cap and the rest.
-	door, _ := capability.Door("GET /api/v1/categories")
+	door, _ := captest.Door("GET /api/v1/categories")
 	require.Equal(t, capability.CatalogueCategories, door)
-	require.Equal(t, []capability.Cap{capability.CatalogueArchived}, capability.BodyCaps("GET /api/v1/categories"))
-	require.Empty(t, capability.BodyCaps("GET /api/v1/site"))
-	_, ok := capability.Door("GET /api/v1/no/such")
+	require.Equal(t, []capability.Cap{capability.CatalogueArchived}, captest.BodyCaps("GET /api/v1/categories"))
+	require.Empty(t, captest.BodyCaps("GET /api/v1/site"))
+	_, ok := captest.Door("GET /api/v1/no/such")
 	require.False(t, ok)
 }
 
@@ -42,7 +43,7 @@ func TestRouteCaps_NoBodyCapIsADoor(t *testing.T) {
 // the key refuses.
 func TestRouteCaps_TheDoorsTheReviewsFound(t *testing.T) {
 	first := func(key string) capability.Cap {
-		c, ok := capability.Door(key)
+		c, ok := captest.Door(key)
 		require.True(t, ok, key)
 		return c
 	}
@@ -61,18 +62,18 @@ func TestRouteCaps_TheDoorsTheReviewsFound(t *testing.T) {
 		"GET /api/v1/categories/{id}/types",
 		"GET /api/v1/categories/{id}/types/{typeId}/items",
 	} {
-		_, hasVariant := capability.RouteCaps[base+"#archived"]
+		_, hasVariant := captest.RouteCaps[base+"#archived"]
 		require.False(t, hasVariant, "%s#archived is not a request", base)
-		require.Equal(t, []capability.Cap{capability.CatalogueArchived}, capability.BodyCaps(base), base)
+		require.Equal(t, []capability.Cap{capability.CatalogueArchived}, captest.BodyCaps(base), base)
 	}
 
 	// The status timeline reads no setting: staff get it with the ticket in
 	// reach. The audit feed is the same door, and its diff and its follow entries
 	// are what the two settings change in the answer.
 	require.Equal(t, capability.TicketHistory, first("GET /api/v1/tickets/{id}/history"))
-	require.Equal(t, []capability.Cap{capability.AuditRequesterNames}, capability.BodyCaps("GET /api/v1/tickets/{id}/history"))
+	require.Equal(t, []capability.Cap{capability.AuditRequesterNames}, captest.BodyCaps("GET /api/v1/tickets/{id}/history"))
 	require.Equal(t, capability.TicketAudit, first("GET /api/v1/tickets/{id}/audit"))
-	require.Equal(t, []capability.Cap{capability.TicketAuditDiff, capability.TicketAuditFollow, capability.AuditRequesterNames}, capability.BodyCaps("GET /api/v1/tickets/{id}/audit"))
+	require.Equal(t, []capability.Cap{capability.TicketAuditDiff, capability.TicketAuditFollow, capability.AuditRequesterNames}, captest.BodyCaps("GET /api/v1/tickets/{id}/audit"))
 	for _, c := range []capability.Cap{capability.TicketHistory, capability.TicketAudit} {
 		for _, p := range []capability.Persona{capability.Staff, capability.Admin} {
 			require.Empty(t, cellOf(t, c, p).Gate, "%s / %s is a door and reads no setting", c, p)
@@ -95,23 +96,23 @@ func TestRouteCaps_TheDoorsTheReviewsFound(t *testing.T) {
 // alternative to the gate's refusal for every caller.
 func TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404(t *testing.T) {
 	n := 0
-	for key := range capability.RouteCaps {
-		route, variant := capability.SplitKey(key)
+	for key := range captest.RouteCaps {
+		route, variant := captest.SplitKey(key)
 		if !strings.Contains(route, "/api/v1/guest/") || variant != "" {
 			continue // a variant is the route called a particular way, and has the cell of its own capability
 		}
 		n++
-		door, _ := capability.Door(key)
+		door, _ := captest.Door(key)
 		g := cellOf(t, door, capability.Guest)
 		require.NotEmpty(t, g.Gate, "%s: the guest cell of %s has no gate, and the route answers 404 while guest submission is off", key, door)
 		require.Contains(t, []string{"guest_submission_enabled", "guest_attachments_enabled"}, g.Gate, key)
-		require.True(t, capability.GateOpen("guests_attach", g.Gate, capability.Guest), "%s: a run opens %s", key, g.Gate)
-		require.False(t, capability.GateOpen(capability.BaseProfile, g.Gate, capability.Guest), "%s: the base is closed", key)
+		require.True(t, captest.GateOpen("guests_attach", g.Gate, capability.Guest), "%s: a run opens %s", key, g.Gate)
+		require.False(t, captest.GateOpen(captest.BaseProfile, g.Gate, capability.Guest), "%s: the base is closed", key)
 
 		found := false
-		for _, e := range capability.Exceptions {
-			if e.Route == key && e.Cap == door && e.Persona == capability.EveryPersona && e.Answer == "404:not_found" &&
-				len(e.When.Gates) == 1 && e.When.Gates[0] == (capability.GateState{Gate: g.Gate, Open: false}) {
+		for _, e := range captest.Exceptions {
+			if e.Route == key && e.Cap == door && e.Persona == captest.EveryPersona && e.Answer == "404:not_found" &&
+				len(e.When.Gates) == 1 && e.When.Gates[0] == (captest.GateState{Gate: g.Gate, Open: false}) {
 				found = true
 			}
 		}
@@ -150,8 +151,8 @@ func TestObjectChecked_IsThePathUnderATicket(t *testing.T) {
 		{"GET /api/v1/admin/audit", false},
 	}
 	for _, tc := range cases {
-		require.Equal(t, tc.want, capability.ObjectChecked(tc.key), tc.key)
-		answer, ok := capability.OutOfReach(tc.key)
+		require.Equal(t, tc.want, captest.ObjectChecked(tc.key), tc.key)
+		answer, ok := captest.OutOfReach(tc.key)
 		require.Equal(t, tc.want, ok, tc.key)
 		if ok {
 			require.Equal(t, "404:not_found", answer, tc.key)
@@ -167,9 +168,9 @@ func TestObjectChecked_IsThePathUnderATicket(t *testing.T) {
 		"PUT /api/v1/tickets/{id}/followers/{userId}", "DELETE /api/v1/tickets/{id}/followers/{userId}",
 		"POST /api/v1/tickets/{id}/attachments/{attachId}/reputation", "POST /api/v1/tickets/{id}/close", "POST /api/v1/tickets/{id}/reopen",
 	} {
-		_, known := capability.RouteCaps[key]
+		_, known := captest.RouteCaps[key]
 		require.True(t, known, key)
-		require.True(t, capability.ObjectChecked(key), key)
+		require.True(t, captest.ObjectChecked(key), key)
 	}
 }
 
@@ -214,13 +215,13 @@ var variantDoors = map[string]capability.Cap{
 
 func TestRouteCaps_AVariantKeepsItsRoutesDoorUnlessItIsDeclared(t *testing.T) {
 	got := map[string]capability.Cap{}
-	for key := range capability.RouteCaps {
-		route, variant := capability.SplitKey(key)
+	for key := range captest.RouteCaps {
+		route, variant := captest.SplitKey(key)
 		if variant == "" {
 			continue
 		}
-		vd, _ := capability.Door(key)
-		bd, ok := capability.Door(route)
+		vd, _ := captest.Door(key)
+		bd, ok := captest.Door(route)
 		require.True(t, ok, key)
 		if vd != bd {
 			got[key] = vd

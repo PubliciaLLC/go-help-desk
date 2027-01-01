@@ -507,12 +507,12 @@ The table raises no event and writes no audit entry. Three body capabilities (`t
 - `backend/internal/domain/capability/capability_test.go#TestRequire_Semantics`, `#TestRequire_TheCellIsThePersonas`, `#TestRequire_ACopyReadsTheCCColumn`, `#TestRequire_ACopyAndTheCCColumnAgree`, `#TestAllowed`, `#TestPersonaOf`: what the functions answer.
 - `backend/internal/domain/capability/capability_test.go#TestCapability_RefusalWordsOnTheCells`, `#TestCapability_CloseWordsOnEveryRefusedCell`, `#TestCapability_FieldEditWordsOnTheRequesterAndCCCells`, `#TestCapability_RowsForTheRoutesWithNone`: specific cells.
 - `backend/internal/domain/capability/capability_test.go#TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower`, `#TestCapability_CCEqualsRequesterOffTicket`, and `backend/internal/domain/ticket/access_test.go#TestAccess_Table`: the CC column and who reads it.
-- `backend/internal/domain/capability/routes_test.go#TestCapability_EveryRouteAndToolHasACap`, `#TestCapability_NoOrphanRows`, `#TestReachOf`, `#TestCapability_ExceptionsNameRealCells`: the maps.
-- `backend/internal/domain/capability/doors_test.go#TestRouteCaps_NoBodyCapIsADoor`, `#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404`, `#TestObjectChecked_IsThePathUnderATicket`: doors and the guest routes.
-- `backend/internal/domain/capability/gates_test.go#TestGateOpen_Answers`, `#TestProfiles_CopyProfilesOpenTheirSwitches`: gates and profiles.
-- `backend/internal/domain/capability/departures_test.go#TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing`: the Exceptions against the code.
+- `backend/internal/domain/capability/captest/routes_test.go#TestCapability_EveryRouteAndToolHasACap`, `#TestCapability_NoOrphanRows`, `#TestReachOf`, `#TestCapability_ExceptionsNameRealCells`: the maps.
+- `backend/internal/domain/capability/captest/doors_test.go#TestRouteCaps_NoBodyCapIsADoor`, `#TestGuestRoutes_AreGatedOnGuestSubmissionAndSay404`, `#TestObjectChecked_IsThePathUnderATicket`: doors and the guest routes.
+- `backend/internal/domain/capability/captest/gates_test.go#TestGateOpen_Answers`, `#TestProfiles_CopyProfilesOpenTheirSwitches`: gates and profiles.
+- `backend/internal/domain/capability/captest/departures_test.go#TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing`: the Exceptions against the code.
 - `backend/internal/domain/capability/tools_test.go#TestToolCaps_AreRowsThatNameTheirTool`, `#TestToolCaps_NoToolCapIsGatedForAnMCPPersona`: the tools.
-- `backend/internal/domain/capability/twins_test.go#TestTwins_NameRealRoutesAndToolsAndShareTheirDoor`: the twins.
+- `backend/internal/domain/capability/captest/twins_test.go#TestTwins_NameRealRoutesAndToolsAndShareTheirDoor`: the twins.
 - `backend/internal/server/capability_routes_test.go#TestCapability_EveryRouteHasACap`, `#TestCapability_RouteCapsAgreeWithRoutePolicy`, `#TestCapability_BaseDoorsAdmitWhatTheRouterAdmits`, `#TestCapability_ObjectCheckedIsWhatTheRouterDoes`: the table against the real router.
 - `backend/internal/server/route_policy_test.go#TestRoutePolicy_EveryMachineRouteIsListed`, `#TestRoutePolicy_StepUpCounts`: the route policy.
 - `backend/internal/server/parity_leakguard_test.go#TestParityMatrix_GoldenAgreesWithCapabilityTable`: the live answers against the cells.
