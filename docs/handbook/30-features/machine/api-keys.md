@@ -111,8 +111,7 @@ Out: the OAuth client credentials and service users ([[oauth-clients-and-service
 ## Edge cases
 
 1. A 26th key for an account is refused with `409 too_many_keys`. (test: backend/internal/database/authstore/create_key_test.go#TestCreateAPIKey_CapAt25)
-2. Expired keys count toward the 25-key cap. (src: backend/queries/auth.sql:55)
-   > [!question] No test pins this.
+2. Expired keys count toward the 25-key cap. (src: backend/queries/auth.sql:55) (Added after verified_at: `TestCreateAPIKey_ExpiredKeysCount` (`backend/internal/database/authstore/create_key_test.go`).)
 3. A key whose create commits while a disable, a delete, a demotion to requester, or a demotion whose ceiling does not hold the key's scopes is waiting for the owner's row is deleted by that change's second `DELETE`, and counted in the number of keys the change reports. A key the new ceiling does hold survives a demotion. (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
 4. An expired key answers as if no credential were sent. (test: backend/internal/middleware/auth_test.go#TestAPIKeyAuth_ExpiredKey_PassesThrough)
 5. A key whose owner is disabled answers `401` on an ordinary route, the same as no credential. (test: backend/internal/server/handler_me_apikeys_test.go#TestMeAPIKeys_DisablingTheOwnerStopsTheKey)
@@ -230,6 +229,7 @@ Not applicable: no MCP tool creates, lists or revokes a key. A key reaches MCP o
 ### UI
 
 - `frontend/src/pages/admin/APIKeysPage.tsx`: the administrator's page at `/admin/api-keys` (route guard `requireAdmin`, in `frontend/src/router.tsx`). It lists every key with its owner.
+- The key form's "Issue for" box searches for a person by name or email from two characters on. Staff can be chosen; matching administrators are listed greyed with the reason, and requesters and service accounts are not listed. Left empty, the key is the administrator's own. (Added after verified_at: `OwnerPicker` in `frontend/src/components/admin/OwnerPicker.tsx`.) (Added after verified_at: `lists staff first, then administrators greyed, and never requesters or service accounts` (`frontend/src/components/admin/OwnerPicker.test.tsx`), `does not search for one character` (`frontend/src/components/admin/OwnerPicker.test.tsx`).)
 - `frontend/src/components/ApiKeysSection.tsx`: the section on the Account page (`frontend/src/pages/AccountPage.tsx`) that creates and lists a person's own keys.
 - `frontend/src/api/apikeys.ts`: the client for the `/me` routes. `frontend/src/api/admin.ts` holds the administrator's calls.
 

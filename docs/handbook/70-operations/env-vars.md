@@ -355,11 +355,7 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 - Type bool, parsed by `strconv.ParseBool`. Default `false`. Compose default `false`. (src: backend/internal/config/config.go#Config) (src: docker/docker-compose.yml:187)
 - When `true`, `run` writes the `sla_enabled` setting to true at every start, and a failure to write stops the start (`pre-enabling SLA tracking`). It never writes false. (src: backend/cmd/server/main.go#run)
-- The feature is then governed by the setting, which an administrator turns on and off; the setting is read live. A test pins that the setting alone enables the sweep, with the variable unset. (test: backend/cmd/server/sla_wiring_test.go#TestSLAFullyActivatesFromTheDBSettingAloneNoEnvVar) (spec: DESIGN.md, section "SLA Tracking (v1)")
-
-The test above covers the setting alone, not the variable.
-
-> [!question] No test pins this.
+- The feature is then governed by the setting, which an administrator turns on and off; the setting is read live. A test pins that the setting alone enables the sweep, with the variable unset. (test: backend/cmd/server/sla_wiring_test.go#TestSLAFullyActivatesFromTheDBSettingAloneNoEnvVar) (spec: DESIGN.md, section "SLA Tracking (v1)") The variable itself sets the stored setting at start. (Added after verified_at: `TestRun_StartEffects` (`backend/cmd/server/start_effects_test.go`).)
 
 ### ATTACHMENT_DIR
 

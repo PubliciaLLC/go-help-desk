@@ -85,7 +85,7 @@ func TestCapability_VariantsHaveTheirRoute(t *testing.T) {
 var noDoor = map[capability.Cap]string{
 	capability.MCPUse:       "served by /mcp, which is not under /api/v1: the switch is mcp_enabled",
 	capability.MCPToolsList: "the MCP tools/list answer: counted by the tool filter, not a route",
-	capability.ListRelation: "the picker's relation= variant: WP-12 adds its route",
+	capability.ListRelation: "the relation= filter of GET /tickets: refused by the list filter's own rule, not through this table",
 }
 
 func TestCapability_NoOrphanRows(t *testing.T) {

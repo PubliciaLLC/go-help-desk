@@ -917,7 +917,7 @@ choose RSA-OAEP.
 After the upgrade, SAML sign-in works as before, but it cannot be used for "Confirm it's you", and administrators see a notice, until these steps are done. Do them in this order. A new install signs its requests already: do steps 2, 4 and 5 when you set SAML up, and step 6 when you replace the certificate.
 
 1. Sign in as an administrator with a password. If every administrator uses only SAML, run `docker compose exec app /app/server unlock <email>` for one of them: it prints a one-time password, clears that account's second factors and ends its sessions.
-2. Under **Admin → System → Authentication**, check that the certificate is RSA (the generated one is) and give it to the identity provider: upload the file from **Download certificate**, or import `<BASE_URL>/api/v1/auth/saml/metadata`. Do **not** require signed requests there yet.
+2. Under **Admin → System → Authentication**, check that the certificate is RSA (the generated one is) and give it to the identity provider: upload the file from **Download certificate**. Importing `<BASE_URL>/api/v1/auth/saml/metadata` does not do this at this step: the metadata lists the certificate as a signing certificate only while **Sign sign-in requests** is on, so if you register it by import, import (or re-import) after step 3. Do **not** require signed requests there yet.
 3. Turn on **Sign sign-in requests** and save. It asks you to confirm it's you. Once on it stays on. Sign in through SAML in a private window to check, keeping your administrator session open. With several replicas, restart the others or wait an hour: each reloads hourly. A provider that cannot accept signed requests: run `docker compose exec app /app/server saml-signing-off`, then restart the app.
 4. Set the identity provider to **require** signed requests and to refuse unsigned ones. Signing alone does not protect you. Sign in in a private window again.
 
@@ -928,14 +928,14 @@ After the upgrade, SAML sign-in works as before, but it cannot be used for "Conf
    | Okta | Signed requests, with the signature certificate uploaded | vendor documentation |
    | Google Workspace, AD FS | not checked | |
 
-5. In the same settings, press **My provider requires signed requests**. With Keycloak, upgrade it to 26.8.3 or later first: earlier versions do not reliably ask the person again. Until then leave this unconfirmed, and use a password or OIDC to confirm it's you. SAML can now be used to confirm it's you, and the notice goes away. A change to the provider's entity ID or sign-on addresses, or to your `BASE_URL`, asks you to confirm again.
+5. In the same settings, press **My provider requires signed requests**. With Keycloak, upgrade it to 26.8.3 or later first (earlier versions do not reliably ask the person again), and turn on the client setting **Include AuthnStatement**, which sends the authentication time a confirmation needs. Until then leave this unconfirmed, and use a password or OIDC to confirm it's you. SAML can now be used to confirm it's you, and the notice goes away. A change to the provider's entity ID or sign-on addresses, or to your `BASE_URL`, asks you to confirm again.
 6. Before you replace the certificate later (**Regenerate** or an upload), give the provider the new one; until it has it, it refuses sign-ins.
 
 **Optional, for Keycloak: check the real sign-in time.** Keycloak's `AuthnInstant` is the time it wrote the answer, not the time the person signed in. To have the help desk check the sign-in time as well:
 
-1. In Keycloak, open the client's dedicated scope and add a mapper of type **User Session Note**: note `AUTH_TIME`, SAML attribute name and friendly name both `auth_time`, name format Basic.
+1. In Keycloak, open the client's dedicated scope and add a mapper of type **User Session Note**. Give it a **Name** (for example `auth_time`), set **User Session Note Attribute** to `AUTH_TIME`, set **SAML Attribute Name** and **Friendly Name** to `auth_time`, and set the name format to Basic.
 2. Under **Admin → System → Authentication**, enter `auth_time` as the **Sign-in time attribute** and save. It asks you to confirm it's you.
-3. In a private window, sign in through SAML and confirm it's you once. If it is refused, clear the field in the session you still have open. If nobody can confirm any more, run `server unlock <email>` as in step 1 above.
+3. In a private window, sign in through SAML as an administrator, then create an API key under **API Keys** → **Add new key**. It asks you to confirm it's you: choose **Sign in again with your identity provider**, and delete the key afterwards. If the confirmation is refused, clear the field in the session you still have open. If nobody can confirm any more, run `docker compose exec app /app/server unlock <email>` for an administrator: it prints a one-time password, clears that account's second factors and ends its sessions.
 
 From then on a confirmation through SAML needs that attribute: one value, in seconds since 1970. This does not replace the version requirement.
 

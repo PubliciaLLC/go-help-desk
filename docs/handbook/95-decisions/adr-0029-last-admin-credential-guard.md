@@ -135,7 +135,7 @@ Several nearby guards were added in the single sign-on work (#818, #819). Each i
 > CLAUDE.md says the guard is "correct only while a password is always a way in." The code allows an administrator with no password in two ways (see Context). DESIGN acknowledges password-less local accounts and federated accounts with no password. The guard does not count sign-in ability, so an instance can have administrators who cannot sign in and still pass the guard. Owner decision needed: either the rule becomes "an administrator must have a password or a working federated sign-in" (and the creation and promotion paths are changed), or the guard counts only administrators who can sign in, or the current state is accepted and recorded as an accepted risk in [[accepted-risks]].
 
 > [!question] No test pins this.
-> No test asserts that the guard counts only administrators who can sign in. No test asserts that a password-less administrator can or cannot be created through `POST /admin/users`.
+> The guard counting only administrators who can sign in is tested. No test asserts that a password-less administrator can or cannot be created through `POST /admin/users`. (Added after verified_at: `TestLastAdministrator_CountsOnlyThoseWhoCanSignIn` (`backend/internal/domain/user/last_admin_usable_test.go`), `TestLastAdministrator_ASecondOneWhoCannotSignInDoesNotCount` (`backend/internal/server/last_admin_test.go`).)
 
 > [!question] No test pins this.
 > When no active administrator exists at all, the SQL refuses a disable, delete or demotion of any live target, including a staff account, because the count is over other administrators. The domain fake refuses only an administrator target. No test pins the zero-administrator case.

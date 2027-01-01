@@ -215,9 +215,6 @@ No event and no audit entry. A search only reads.
 
 ## Open questions
 
-> [!question] The tracking arm does not escape `%` and `_` (rule 6). A search for `_` matches any single character in the tracking number. DESIGN.md does not say whether this is wanted. The list-filter `requester` does escape them.
-
 > [!question] The limit of 2,000 newest matching replies (rule 14) is not pinned by any test. The value is a constant. Should a test hold it?
 
 > [!question] A search that asks for replies is answered without the reply arm when the index is not ready or the time limit passes, and the page says so. A common word can still miss an older ticket when the cap is reached, because filters apply after the cap. DESIGN.md states this. No test pins the case where a filter applies after the cap.
-
