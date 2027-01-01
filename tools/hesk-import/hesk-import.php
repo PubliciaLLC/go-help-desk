@@ -3181,7 +3181,10 @@ function ghd_preflight_rest_checks()
         }
     } else {
         $G['email_on'] = null;
-        warn_msg('cannot read email settings (' . error_message($sec) . '); check that email is off yourself');
+        if (empty($C['allow_email'])) {
+            stop(EX_REFUSED, 'cannot read the email settings of Go Help Desk (' . error_message($sec) . '). The importer will not guess: every imported ticket could mail its requester. Fix the error and run again, or pass --allow-email if you have checked yourself that email is off.');
+        }
+        warn_msg('cannot read email settings (' . error_message($sec) . '); --allow-email was given, so the importer goes on without knowing whether email is on');
     }
     $hooks = api('GET', '/admin/webhooks');
     if (ok2xx($hooks) && is_array($hooks['json'])) {

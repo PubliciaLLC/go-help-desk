@@ -260,6 +260,7 @@ Run it again after you widen the allowed types in GHD. A second run uploads noth
 | `refusing ... without --yes` | 3 | Add `--yes`, or run the dry run again to see the plan. |
 | `no target for: category "X"` | 3 | Fix the category in `hesk-map.json`, or set `--fallback-category`. |
 | `email is on in Go Help Desk` | 3 | Unset SMTP and restart GHD. Do not pass `--allow-email` unless you accept the mail. |
+| `cannot read the email settings of Go Help Desk` | 3 | The app could not say whether email is on (for example a database error on its side). Fix that and run again. Pass `--allow-email` only if you have checked that email is off or you accept the mail. |
 | `guest submission is off` | 3 | Two causes. (a) Email is on and `--allow-email` was given: turn email off (step 6), or turn guest submission on. (b) A GHD build before the #858 fix refused a guest ticket with email off. Then, on that build, use the order SMTP on, guest submission on, SMTP off and restart, and run again (section 2, step 6, older builds). The current build needs none of this. |
 | `the state file belongs to another target` | 2 | Use a new `--state` file for a new target. |
 | `401 ... key is revoked or expired` | 5 | Create a new key and restart with the same `--state`. |
