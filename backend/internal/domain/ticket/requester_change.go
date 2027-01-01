@@ -91,8 +91,10 @@ func (r Requester) kind() string {
 // cannot forget it. Any status: it changes no status, writes no status
 // timestamp (updated_at is set) and reopens nothing. One transaction holds the
 // row, the guest links revoked for an address that is no longer the requester's,
-// the removal of a copy that is now the requester, and their audit entries. It
-// raises no event and mails nobody. A change to the same requester writes
+// the removal of a copy that is now the requester, and their audit entries. When
+// notify is set and there is a new person to tell (not the same person, not the
+// actor), it also queues one ticket.requester_changed event, which the worker
+// makes into the new requester's mail. A change to the same requester writes
 // nothing.
 //
 // The domain does not resolve an address to an account. A typed address that
@@ -104,7 +106,7 @@ func (r Requester) kind() string {
 // domain checks only the role: a zero-value Actor counts as staff-side, by the
 // codebase convention (staffSide), so a caller must pass the real actor, and
 // the route must have checked that the actor can see the ticket.
-func (s *Service) ChangeRequester(ctx context.Context, ticketID uuid.UUID, to Requester, actor Actor) (Ticket, error) {
+func (s *Service) ChangeRequester(ctx context.Context, ticketID uuid.UUID, to Requester, actor Actor, notify bool) (Ticket, error) {
 	if !actor.staffSide() {
 		return Ticket{}, ErrForbidden
 	}
@@ -113,9 +115,9 @@ func (s *Service) ChangeRequester(ctx context.Context, ticketID uuid.UUID, to Re
 		return Ticket{}, err
 	}
 	var out Ticket
-	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, _ *notification.Changes) error {
+	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		var err error
-		out, err = s.changeRequesterInTx(ctx, st, au, ticketID, to, actor)
+		out, err = s.changeRequesterInTx(ctx, st, au, ch, ticketID, to, actor, notify)
 		return err
 	}); err != nil {
 		return Ticket{}, err
@@ -123,8 +125,8 @@ func (s *Service) ChangeRequester(ctx context.Context, ticketID uuid.UUID, to Re
 	return out, nil
 }
 
-func (s *Service) changeRequesterInTx(ctx context.Context, st Store, au audit.Store,
-	ticketID uuid.UUID, to Requester, actor Actor) (Ticket, error) {
+func (s *Service) changeRequesterInTx(ctx context.Context, st Store, au audit.Store, ch *notification.Changes,
+	ticketID uuid.UUID, to Requester, actor Actor, notify bool) (Ticket, error) {
 	now := time.Now()
 	t, err := st.GetByIDForUpdate(ctx, ticketID)
 	if err != nil {
@@ -150,22 +152,42 @@ func (s *Service) changeRequesterInTx(ctx context.Context, st Store, au audit.St
 	t.GuestName, t.GuestPhone = to.GuestName, to.GuestPhone
 	t.UpdatedAt = now
 
+	// The same address with a new name or phone is the same person.
+	samePerson := from.GuestEmail != nil && to.GuestEmail != nil && strings.EqualFold(*from.GuestEmail, *to.GuestEmail)
+
 	// A guest's links are for one address. Once the ticket is for another, the
 	// old address's links must stop working, whatever the status. A name or
 	// phone change for the same address keeps them.
-	if from.GuestEmail != nil && (to.GuestEmail == nil || !strings.EqualFold(*from.GuestEmail, *to.GuestEmail)) {
+	if from.GuestEmail != nil && !samePerson {
 		if err := st.DeleteGuestTokensForTicket(ctx, t.ID, time.Time{}); err != nil {
 			return Ticket{}, fmt.Errorf("revoking the old requester's links: %w", err)
 		}
 	}
 
+	// Nobody is mailed about their own action.
+	self := to.UserID != nil && actor.UserID != nil && *to.UserID == *actor.UserID
+	var recipient string
+	if notify && !samePerson && !self {
+		if recipient, err = s.requesterAddressFor(ctx, to); err != nil {
+			return Ticket{}, err
+		}
+	}
+
 	before := map[string]any{"reporter_user_id": idString(from.UserID), "requester_kind": from.kind()}
-	after := map[string]any{"reporter_user_id": idString(to.UserID), "requester_kind": to.kind()}
+	after := map[string]any{"reporter_user_id": idString(to.UserID), "requester_kind": to.kind(), "notified": recipient != ""}
 	if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, AuditActionRequesterChanged, before, after)); err != nil {
 		return Ticket{}, fmt.Errorf("auditing requester change: %w", err)
 	}
 	if err := s.dropCopiesOfRequester(ctx, st, au, t, to, actor); err != nil {
 		return Ticket{}, err
+	}
+	if recipient != "" {
+		// The mail is made from this event when the worker takes it. The guest
+		// link is minted then, never here: the raw token is not stored.
+		ev := raiseOn(t, actor, now)
+		ev.Kinds = []notification.EventType{notification.EventTicketRequesterChanged}
+		ev.Recipient, ev.GuestLink = recipient, hasGuestRecipient(t)
+		ch.Raise(ev)
 	}
 	return t, nil
 }

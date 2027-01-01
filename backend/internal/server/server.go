@@ -1337,6 +1337,9 @@ func (s *Server) handleGetSiteConfig(w http.ResponseWriter, r *http.Request) {
 		// a Type and an Item. What opening /submit shows anyone anyway.
 		"guests_show_types": guestLevels.Types,
 		"guests_show_items": guestLevels.Items,
+		// Whether the instance can mail (#1124): the change dialog offers "Notify the
+		// new requester" only when it can. Public, as the switches above are.
+		"email_enabled": s.cfg.EmailEnabled(),
 	}
 	// A copy's link uploads on its own switch (S8), so the limits are offered
 	// while either switch is on: a copy-only instance needs the size to show

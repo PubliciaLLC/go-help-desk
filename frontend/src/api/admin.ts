@@ -27,6 +27,9 @@ export interface SiteConfig {
   version: string
   // Whether the instance accepts tickets from visitors with no account.
   guest_submission_enabled?: boolean
+  // Whether the instance can send mail (#1124): the change dialog offers "Notify
+  // the new requester" only while this is true.
+  email_enabled?: boolean
   // Whether a guest may attach files (#445), and the limit that actually
   // applies per file in bytes: the lower of the guest setting and the
   // instance-wide maximum. The size is absent while attaching is off.

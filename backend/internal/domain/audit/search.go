@@ -20,7 +20,7 @@ var searchSpellings = []string{
 	"email_release_reason", "enabled", "events", "expires_at",
 	"field_name", "field_type", "filter", "follow_up_of", "follower_user_id", "forced_reopen", "group_name",
 	"host", "icon_background", "icon_sha256", "icon_source_size", "icon_version", "id", "internal", "item_id", "max_length", "message_layouts",
-	"key_linked", "link_type", "key_revocation_reason", "keys_revoked", "locked_once_resolved", "node_deleted", "on_behalf", "option_value", "os_user", "owner_user_id",
+	"key_linked", "link_type", "key_revocation_reason", "keys_revoked", "locked_once_resolved", "node_deleted", "notified", "on_behalf", "option_value", "os_user", "owner_user_id",
 	"passkey_id", "passkeys_removed", "payload_format", "position", "previous_sla_record_id", "previous_user_id", "priority",
 	"priority_change_reason", "redirect_host", "redirect_kind", "replaced_by_user_id", "reply_id", "requester_kind", "requester_name_mask", "reporter_user_id", "required_on_new", "required_to_resolve", "retired",
 	"oidc_subject_changed", "saml_subject_changed", "scope_id", "scope_path", "scope_type", "scopes", "service_user_id", "sessions_revoked",

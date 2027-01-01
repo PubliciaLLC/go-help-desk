@@ -11,6 +11,14 @@ import (
 
 // ticket.cc_added is internal: a name the change carries for the copy mail,
 // never a webhook event and never in the order a hook is told kinds in (#696).
+// ticket.requester_changed is internal too: the new requester's mail, never a
+// webhook event (#1124).
+func TestEventTicketRequesterChanged_IsInternal(t *testing.T) {
+	require.False(t, slices.Contains(KindOrder, EventTicketRequesterChanged), "not in KindOrder")
+	require.False(t, slices.Contains(WebhookEvents, EventTicketRequesterChanged), "not in WebhookEvents")
+	require.False(t, IsWebhookEvent(string(EventTicketRequesterChanged)), "a hook cannot name it")
+}
+
 func TestEventTicketCCAdded_IsInternal(t *testing.T) {
 	require.False(t, slices.Contains(KindOrder, EventTicketCCAdded), "not in KindOrder")
 	require.False(t, slices.Contains(WebhookEvents, EventTicketCCAdded), "not in WebhookEvents")
@@ -34,6 +42,12 @@ func TestCarries_CCRowsReachTheEmailChannel(t *testing.T) {
 		{"copies never go to a webhook", "webhook",
 			Event{Type: EventTicketCCAdded, Kinds: []EventType{EventTicketCCAdded}, CCAdded: []uuid.UUID{id}}, false},
 		{"nothing to send", "email", Event{Type: EventTicketCCAdded}, false},
+		{"requester changed, the new requester", "email",
+			Event{Type: EventTicketRequesterChanged, Kinds: []EventType{EventTicketRequesterChanged}, Recipient: "new.test"}, true},
+		{"requester changed is never a webhook", "webhook",
+			Event{Type: EventTicketRequesterChanged, Kinds: []EventType{EventTicketRequesterChanged}}, false},
+		{"requester changed, nobody to mail", "email",
+			Event{Type: EventTicketRequesterChanged, Kinds: []EventType{EventTicketRequesterChanged}}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
