@@ -960,7 +960,7 @@ func parityStrictKeys(e *parityEnv) (found []parityStrictKey, unreached []string
 // TestParityBodies_StrictJSON holds every route that takes a JSON body to the
 // rules of decodeJSON (C-12, H5.3): the body it is sent plus one member it does
 // not declare is 400 unknown_field, and the same body with another Content-Type
-// is 415. The three routes whose body is optional (decodeOptionalJSON) accept
+// is 415. The five routes whose body is optional (decodeOptionalJSON) accept
 // none. It is sent by the first caller that reaches the route's own code.
 func TestParityBodies_StrictJSON(t *testing.T) {
 	e, cleanup := newParityEnv(t)
