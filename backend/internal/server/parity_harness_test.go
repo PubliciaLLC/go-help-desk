@@ -23,6 +23,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
@@ -205,7 +206,7 @@ func parityMCPDead(c parityCaller, profile string) bool {
 	case "none", "guest", "cc_link", "disabled_key", "demoted_key", "demoted_connection":
 		return true
 	case "connection":
-		return !capability.GateOpen(profile, "mcp_connections_enabled", c.Persona)
+		return !captest.GateOpen(profile, "mcp_connections_enabled", c.Persona)
 	}
 	return false
 }
@@ -776,10 +777,10 @@ func (e *parityEnv) withProfile(name string, fn func()) {
 
 // paritySets is the settings a profile changes.
 func paritySets(name string) (map[string]string, bool) {
-	if name == capability.BaseProfile {
+	if name == captest.BaseProfile {
 		return nil, true
 	}
-	for _, p := range capability.Profiles {
+	for _, p := range captest.Profiles {
 		if p.Name == name {
 			return p.Sets, true
 		}

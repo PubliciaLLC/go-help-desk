@@ -1,4 +1,4 @@
-package capability_test
+package captest_test
 
 import (
 	"strings"
@@ -7,13 +7,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 // Every MCP tool has exactly one REST twin, named by routes that exist, and the
 // capability the tool mirrors is the one its twin's door asks.
 func TestTwins_NameRealRoutesAndToolsAndShareTheirDoor(t *testing.T) {
 	seen := map[string]bool{}
-	for _, tw := range capability.Twins {
+	for _, tw := range captest.Twins {
 		require.False(t, seen[tw.Tool], "%s has two twins", tw.Tool)
 		seen[tw.Tool] = true
 
@@ -23,7 +24,7 @@ func TestTwins_NameRealRoutesAndToolsAndShareTheirDoor(t *testing.T) {
 
 		door := false
 		for _, key := range tw.Routes {
-			caps, ok := capability.RouteCaps[key]
+			caps, ok := captest.RouteCaps[key]
 			require.True(t, ok, "%s: %q is not a route key", tw.Tool, key)
 			if caps[0] == c {
 				door = true
@@ -39,7 +40,7 @@ func TestTwins_NameRealRoutesAndToolsAndShareTheirDoor(t *testing.T) {
 // Every difference between a tool and its twin is declared with its reason, and
 // the one every tool has (the untrusted-text wrapper) is on every twin.
 func TestTwins_EveryDifferenceSaysWhy(t *testing.T) {
-	for _, tw := range capability.Twins {
+	for _, tw := range captest.Twins {
 		require.NotEmpty(t, tw.Differs, tw.Tool)
 		wrapped := false
 		what := map[string]bool{}
@@ -48,7 +49,7 @@ func TestTwins_EveryDifferenceSaysWhy(t *testing.T) {
 			require.NotEmpty(t, strings.TrimSpace(d.Why), "%s / %s: says why", tw.Tool, d.What)
 			require.False(t, what[d.What], "%s declares %q twice", tw.Tool, d.What)
 			what[d.What] = true
-			wrapped = wrapped || d.What == capability.UntrustedText.What
+			wrapped = wrapped || d.What == captest.UntrustedText.What
 		}
 		require.True(t, wrapped, "%s does not declare the untrusted-text wrapper", tw.Tool)
 	}
@@ -58,7 +59,7 @@ func TestTwins_EveryDifferenceSaysWhy(t *testing.T) {
 // values for must not leave one of these undeclared.
 func TestTwins_TheKnownDifferencesAreDeclared(t *testing.T) {
 	declared := map[string]string{}
-	for _, tw := range capability.Twins {
+	for _, tw := range captest.Twins {
 		for _, d := range tw.Differs {
 			declared[tw.Tool+"/"+d.What] = d.Why
 		}
@@ -85,15 +86,15 @@ func TestTwins_TheKnownDifferencesAreDeclared(t *testing.T) {
 	require.Contains(t, declared["list_tickets/row keys"], "can_reopen")
 }
 
-func twinOf(t *testing.T, tool string) capability.Twin {
+func twinOf(t *testing.T, tool string) captest.Twin {
 	t.Helper()
-	for _, tw := range capability.Twins {
+	for _, tw := range captest.Twins {
 		if tw.Tool == tool {
 			return tw
 		}
 	}
 	t.Fatalf("no twin for %s", tool)
-	return capability.Twin{}
+	return captest.Twin{}
 }
 
 // Review S4 (Opus), N5 and N6 (Fable): what the tools do that their twins' routes
@@ -124,7 +125,7 @@ func TestTwins_TheReviewsFindingsAreDeclaredAndTheirRoutesExist(t *testing.T) {
 		"POST /api/v1/tickets/{id}/resolve", "POST /api/v1/tickets/{id}/close", "POST /api/v1/tickets/{id}/reopen",
 	} {
 		require.Contains(t, st.Routes, key)
-		_, ok := capability.RouteCaps[key]
+		_, ok := captest.RouteCaps[key]
 		require.True(t, ok, key)
 	}
 	var words string
@@ -141,7 +142,7 @@ func TestTwins_TheReviewsFindingsAreDeclaredAndTheirRoutesExist(t *testing.T) {
 	// calls it, scope=visible.
 	lt := twinOf(t, "list_tickets")
 	require.Equal(t, []string{"GET /api/v1/tickets#?scope=visible"}, lt.Routes)
-	caps, ok := capability.RouteCaps[lt.Routes[0]]
+	caps, ok := captest.RouteCaps[lt.Routes[0]]
 	require.True(t, ok)
 	require.Equal(t, capability.ListOwn, caps[0])
 }

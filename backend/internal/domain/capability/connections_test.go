@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 )
 
@@ -69,11 +70,11 @@ func TestConnectionCaps_MachineIsToldToUseASession(t *testing.T) {
 // The profile is real, flips the one setting, and the gate reads it.
 func TestConnectionCaps_ProfileOpensTheGate(t *testing.T) {
 	for _, p := range []capability.Persona{capability.Anonymous, capability.Guest, capability.Requester, capability.Staff, capability.Admin} {
-		require.False(t, capability.GateOpen(capability.BaseProfile, connectionsGate, p), "absent is off: the matrix database never went through /setup")
-		require.True(t, capability.GateOpen("connections_on", connectionsGate, p), p.String())
-		require.False(t, capability.GateOpen("mcp_off", connectionsGate, p), "MCP off is mcp_enabled's gate, not this one")
+		require.False(t, captest.GateOpen(captest.BaseProfile, connectionsGate, p), "absent is off: the matrix database never went through /setup")
+		require.True(t, captest.GateOpen("connections_on", connectionsGate, p), p.String())
+		require.False(t, captest.GateOpen("mcp_off", connectionsGate, p), "MCP off is mcp_enabled's gate, not this one")
 	}
-	v, ok := capability.SettingValue("connections_on", connectionsGate)
+	v, ok := captest.SettingValue("connections_on", connectionsGate)
 	require.True(t, ok)
 	require.Equal(t, "true", v)
 }

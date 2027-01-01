@@ -254,12 +254,12 @@ Generated from the code_sources of every note by `go run ./tools/handbookcheck -
 | `backend/internal/domain/capability/**` | [[adr-0015-capability-table]], [[capability-table]], [[pkg-capability]] |
 | `backend/internal/domain/capability/capability.go` | [[adr-0014-fail-closed-defaults]], [[copy-recipients]], [[parity-harness]], [[personas-and-roles]], [[threat-model]], [[viewer-layer]] |
 | `backend/internal/domain/capability/caps.go` | [[copy-recipients]], [[follow-ups-and-linked-tickets]], [[parity-harness]], [[ticket-model-and-statuses]], [[ticket-submission-by-role]] |
-| `backend/internal/domain/capability/exceptions.go` | [[copy-recipients]], [[parity-harness]] |
-| `backend/internal/domain/capability/gates.go` | [[copy-recipients]], [[parity-harness]] |
-| `backend/internal/domain/capability/routes.go` | [[copy-reach]], [[copy-recipients]], [[parity-harness]], [[route-map]] |
+| `backend/internal/domain/capability/captest/exceptions.go` | [[copy-recipients]], [[parity-harness]] |
+| `backend/internal/domain/capability/captest/gates.go` | [[copy-recipients]], [[parity-harness]] |
+| `backend/internal/domain/capability/captest/routes.go` | [[copy-reach]], [[copy-recipients]], [[parity-harness]], [[route-map]] |
+| `backend/internal/domain/capability/captest/twins.go` | [[mcp-server]], [[mcp-tools]], [[parity-harness]] |
 | `backend/internal/domain/capability/table.go` | [[copy-recipients]], [[mcp-server]], [[mcp-tools]], [[parity-harness]], [[ticket-submission-by-role]] |
 | `backend/internal/domain/capability/tools.go` | [[adr-0020-mcp-mirrors-the-person]], [[auth-methods-and-scopes]], [[follow-ups-and-linked-tickets]], [[mcp-server]], [[mcp-tools]], [[parity-harness]], [[product-and-scope]], [[ticket-model-and-statuses]] |
-| `backend/internal/domain/capability/twins.go` | [[mcp-server]], [[mcp-tools]], [[parity-harness]] |
 | `backend/internal/domain/catalogue/**` | [[cti-classification]], [[pkg-catalogue]] |
 | `backend/internal/domain/catalogue/catalogue.go` | [[threat-model]], [[viewer-layer]] |
 | `backend/internal/domain/category/**` | [[cti-classification]], [[pkg-category]] |

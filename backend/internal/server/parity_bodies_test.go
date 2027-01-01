@@ -18,6 +18,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -509,7 +510,7 @@ func parityRequest(key string, c parityCaller, fx *parityFixture) (parityReq, bo
 
 // parityBuild is the request of a key, skipped or not.
 func parityBuild(key string, c parityCaller, fx *parityFixture) parityReq {
-	route, variant := capability.SplitKey(key)
+	route, variant := captest.SplitKey(key)
 	method, path, _ := strings.Cut(route, " ")
 	segs := strings.Split(path, "/")
 	for i, s := range segs {
@@ -683,8 +684,8 @@ func parityParam(prev, name, route, variant string, c parityCaller, fx *parityFi
 
 // parityRouteKeys is every RouteCaps key, sorted: the rows of a caller's cross product.
 func parityRouteKeys() []string {
-	keys := make([]string, 0, len(capability.RouteCaps))
-	for k := range capability.RouteCaps {
+	keys := make([]string, 0, len(captest.RouteCaps))
+	for k := range captest.RouteCaps {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -699,7 +700,7 @@ func parityRouteKeys() []string {
 // half-signed-in session and a machine credential on a session-only route are
 // answered before any handler reads the body.
 func parityOfRouteClass(c parityCaller, key, profile string) bool {
-	route, _ := capability.SplitKey(key)
+	route, _ := captest.SplitKey(key)
 	switch parityRouteClass[route] {
 	case "guest":
 		return c.Persona == capability.Guest
@@ -710,7 +711,7 @@ func parityOfRouteClass(c parityCaller, key, profile string) bool {
 	case c.ID == "half", parityNoRESTCredential(c):
 		return false
 	case c.Persona == capability.Anonymous || c.Persona == capability.Guest:
-		return parityCatalogue(route) && capability.GateOpen(profile, "guest_submission_enabled", c.Persona)
+		return parityCatalogue(route) && captest.GateOpen(profile, "guest_submission_enabled", c.Persona)
 	case (c.Kind == "key" || c.Kind == "demoted_admin_key") && !parityKeyHolds(c.Scopes, parityScopesFor(key)):
 		return false
 	case parityRouteClass[route] == "session" && c.Machine:
@@ -871,7 +872,7 @@ func parityOutOfGroup(c parityCaller) bool { return c.Out || c.ID == "demoted_ad
 // today, and any profile that sets ticket_scope_enforced later. The harness asks this,
 // not the profile's name, so a profile that enforces scope is covered without a change here.
 func parityScopeEnforced(profile string) bool {
-	return capability.GateOpen(profile, "ticket_scope_enforced", capability.Staff)
+	return captest.GateOpen(profile, "ticket_scope_enforced", capability.Staff)
 }
 
 // parityOutOfReach is whether the caller is sent a ticket it cannot open, in the run
@@ -913,10 +914,10 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 	if !parityOfRouteClass(c, key, profile) {
 		return nil
 	}
-	if (parityOutOfReach(c, profile) || (parityOutOfGroup(c) && parityScopeEnforced(profile))) && capability.ObjectChecked(key) {
+	if (parityOutOfReach(c, profile) || (parityOutOfGroup(c) && parityScopeEnforced(profile))) && captest.ObjectChecked(key) {
 		return nil
 	}
-	route, variant := capability.SplitKey(key)
+	route, variant := captest.SplitKey(key)
 	// The column the row is judged in, as the guard reads it (parityJudge): a copy is the
 	// CC column on its ticket's keys (PersonaFor), and the declared answers' For reads it too.
 	persona := parityPersonaOf(c, key, profile)
@@ -926,7 +927,7 @@ func parityBodyFault(c parityCaller, key, profile, class string) []string {
 	if !ok || parityState(rules, profile, persona, c.Machine) != "open" {
 		return nil // a refusing or closed cell has its own guard
 	}
-	for _, e := range capability.Exceptions {
+	for _, e := range captest.Exceptions {
 		// An Exception that names the link's state holds only for that link: a guest's own
 		// 404 is not a copy's (a copy's link with copy recipients off answers 404, a guest's
 		// own link on the same route is a body fault).

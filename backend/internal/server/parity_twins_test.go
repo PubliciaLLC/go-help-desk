@@ -13,10 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/customfield"
 )
 
-// The twins (DESIGN H5.4, capability.Twins): every MCP tool has a REST route that
+// The twins (DESIGN H5.4, captest.Twins): every MCP tool has a REST route that
 // answers the same question, and the two must not disagree about who may see what.
 // For each tool call of the MCP matrix and each caller, the tool's answer is held
 // to its twin's: the same decision (a tool answers when the route does and refuses
@@ -601,8 +602,8 @@ func twinExcuse(k mcpKey, path, side string) int {
 // twinProfiles are the runs the twins are compared in: the base, and the profiles
 // whose setting changes what either side answers.
 func twinProfiles() []string {
-	out := []string{capability.BaseProfile}
-	for _, p := range capability.Profiles {
+	out := []string{captest.BaseProfile}
+	for _, p := range captest.Profiles {
 		if p.Name != "mcp_off" {
 			out = append(out, p.Name)
 		}
@@ -640,7 +641,7 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 				dropped += r.Dropped
 			}
 		}
-		if profile == capability.BaseProfile {
+		if profile == captest.BaseProfile {
 			run()
 		} else {
 			e.withProfile(profile, run)
@@ -673,9 +674,9 @@ func TestParityTwins_ToolAndRESTTwinAgree(t *testing.T) {
 
 func TestParityTwins_EveryDeclaredDifferenceIsAccountedFor(t *testing.T) {
 	declared := map[string]bool{}
-	for _, tw := range capability.Twins {
+	for _, tw := range captest.Twins {
 		for _, d := range tw.Differs {
-			if d.What == capability.UntrustedText.What {
+			if d.What == captest.UntrustedText.What {
 				continue // every answer is unwrapped before it is compared, and TestMCPResultKeys_* holds the wrapper
 			}
 			require.NotEmpty(t, d.Why, "%s/%s", tw.Tool, d.What)

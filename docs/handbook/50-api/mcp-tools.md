@@ -10,7 +10,7 @@ code_sources:
   - backend/internal/mcp/server.go
   - backend/internal/mcp/envelope.go
   - backend/internal/domain/capability/tools.go
-  - backend/internal/domain/capability/twins.go
+  - backend/internal/domain/capability/captest/twins.go
   - backend/internal/domain/capability/table.go
 design_sections:
   - MCP Interface
@@ -141,7 +141,7 @@ What each argument does to the ticket is in the chapters: [[ticket-submission-by
 
 #### REST twins and declared differences
 
-From `capability.Twins`; every twin also has the `untrusted_text` difference (rule 8). (src: backend/internal/domain/capability/twins.go#Twins)
+From `captest.Twins`; every twin also has the `untrusted_text` difference (rule 8). (src: backend/internal/domain/capability/twins.go#Twins)
 
 | Tool | REST twin | Declared differences besides `untrusted_text` |
 |---|---|---|
@@ -187,7 +187,7 @@ provenance `mcp`; see [[mcp-server]] and [[audit]].
 - `backend/internal/mcp/envelope_test.go#TestToolAnnotations`: annotations.
 - `backend/internal/mcp/envelope_test.go#TestEveryToolSchemaForbidsAdditionalProperties`: schemas.
 - `backend/internal/mcp/arg_types_test.go#TestArguments_WrongTypeIsRefusedNotIgnored`: argument types.
-- `backend/internal/domain/capability/twins_test.go`: the twins (see [[parity-matrix]]).
+- `backend/internal/domain/capability/captest/twins_test.go`: the twins (see [[parity-matrix]]).
 
 ## Rebuild checklist
 

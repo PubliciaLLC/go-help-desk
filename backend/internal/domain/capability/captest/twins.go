@@ -1,4 +1,4 @@
-package capability
+package captest
 
 // A Twin is an MCP tool and the REST route or routes that answer the same
 // question. The parity matrix compares them (the key sets, and the values where

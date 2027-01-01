@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability/captest"
 )
 
 // The unit tests of what step 2d added to the leak guard (parityJudge): a session
@@ -122,7 +123,7 @@ func TestParityJudge_AnExceptionIsNeededOnlyWhereTheCellDepartsFromIt(t *testing
 	require.NotEmpty(t, bad, "a Yes cell answers a 409 only where something declares it (R.21: the judge reads every 4xx of an open cell), and the requester's Exception is not staff's")
 	bad, _ = parityJudge(staff, "POST /api/v1/tickets#priority", "base", "2xx", "", "")
 	require.Empty(t, bad)
-	_ = capability.Exceptions
+	_ = captest.Exceptions
 }
 
 func TestParityJudge_ExercisedIsWhatARowAnswers(t *testing.T) {

@@ -20,7 +20,7 @@ code_sources:
   - backend/internal/server/handler_me_cc_link.go
   - backend/internal/server/cc_mail.go
   - backend/internal/server/doors.go
-  - backend/internal/domain/capability/routes.go
+  - backend/internal/domain/capability/captest/routes.go
   - frontend/src/lib/copyPosition.ts
   - frontend/src/pages/admin/settings/guestPosition.ts
   - frontend/src/pages/admin/settings/GuestPositionGroup.tsx
@@ -121,7 +121,7 @@ Caption: the three reaches and each surface that reads them. (src: backend/inter
 30. The parity matrix runs five copy profiles. `cc_on` sets the copy switch, guest submission and both upload switches (reach `All`). `cc_guest_only` sets the copy switch and `guest_cc_enabled` (reach `AccountTickets`). `cc_uploads_off` is `cc_on` without the copy upload switch. `cc_scope_on` sets the copy switch, `guest_cc_enabled` and `ticket_scope_enforced`, so staff outside their scope are copies on an account's ticket. `cc_off_position` sets only the copy switch: the guest position is Off, reach `None`, and it is the only profile in that state. (src: backend/internal/domain/capability/routes.go#Profiles) (test: backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches)
 31. In `cc_off_position` the copy persona's gate `ticket_cc_enabled` is open, and the guest gates `guest_cc_enabled` and `guest_submission_enabled` are closed. (src: backend/internal/domain/capability/routes.go#Profiles) (test: backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches)
 32. The matrix records one known disagreement in the Off profile: `POST /api/v1/me/cc-link` for the copy persona. The cell is open for the CC column, and the route answers the generic `404` because a copy reaches nothing there; the judge reads the 404 as a request the route does not accept. (src: backend/internal/server/parity_leakguard_test.go#parityKnownDisagreements) (spec: DESIGN.md, section "Ticket CC recipients")
-33. `capability.Profiles` holds 22 profiles: fifteen settings profiles, the five copy profiles, `connections_on` and `signup_on`. (src: backend/internal/domain/capability/routes.go#Profiles) (test: backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches)
+33. `captest.Profiles` holds 22 profiles: fifteen settings profiles, the five copy profiles, `connections_on` and `signup_on`. (src: backend/internal/domain/capability/routes.go#Profiles) (test: backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches)
 
 ### The requester's reply budget (#558) and the budgets a copy is charged
 
@@ -227,7 +227,7 @@ A change of reach writes nothing and raises no event: it changes what the next r
 - `backend/internal/server/handler_me_cc_link_test.go`, `backend/internal/server/handler_guest_cc_link_test.go`: the converted link and the guest routes.
 - `backend/internal/server/handler_ccs_routes_test.go`: the add and create refusals.
 - `backend/internal/server/handler_requester_reply_budget_test.go`: the requester's reply budget.
-- `backend/internal/domain/capability/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches`: the five copy profiles.
+- `backend/internal/domain/capability/captest/gates_test.go#TestProfiles_CopyProfilesOpenTheirSwitches`: the five copy profiles.
 - `frontend/src/lib/copyPosition.test.ts`, `frontend/src/pages/admin/settings/guestPosition.test.ts`, `frontend/src/pages/admin/settings/GuestPositionGroup.test.tsx`: the picker and the radio group.
 
 ## Rebuild checklist

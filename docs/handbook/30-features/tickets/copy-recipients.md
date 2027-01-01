@@ -51,9 +51,9 @@ code_sources:
   - backend/internal/domain/capability/table.go
   - backend/internal/domain/viewer/viewer.go
   - backend/internal/domain/capability/caps.go
-  - backend/internal/domain/capability/routes.go
-  - backend/internal/domain/capability/exceptions.go
-  - backend/internal/domain/capability/gates.go
+  - backend/internal/domain/capability/captest/routes.go
+  - backend/internal/domain/capability/captest/exceptions.go
+  - backend/internal/domain/capability/captest/gates.go
   - frontend/src/components/ticket/CCChips.tsx
   - frontend/src/components/ticket/CopiedOnCard.tsx
   - frontend/src/components/ticket/GuestCopies.tsx
@@ -420,8 +420,8 @@ Capability rows (eight, in `backend/internal/domain/capability/caps.go`): `ticke
 `ticket.ccs.read`, `ticket.ccs.add`, `ticket.ccs.remove`, `ticket.ccs.grant_reply` (the `can_reply` input
 of `addTicketCCs` and the `cc_can_reply` input of `createTicket`), `ticket.create.cc` (copies at creation, the `POST /tickets#cc` cell),
 `list.relation` (the `listTickets` row's `relation` filter) and `account.cc_link`. The cell
-for each route is `backend/internal/domain/capability/routes.go#RouteCaps`. The exceptions that close a
-cell for a copy or in a position are in `backend/internal/domain/capability/exceptions.go#Exceptions`.
+for each route is `backend/internal/domain/capability/captest/routes.go#RouteCaps`. The exceptions that close a
+cell for a copy or in a position are in `backend/internal/domain/capability/captest/exceptions.go#Exceptions`.
 
 ### MCP tools
 
@@ -544,7 +544,7 @@ Their subjects use `backend/internal/server/notify/templates.go#subjectRef`.
 - `backend/internal/server/handler_ccs_routes_test.go#TestCCRoutes_OffClosesCopiesToRequestersOnly`: Off for requesters, staff unaffected.
 - `backend/internal/server/handler_ccs_faults_test.go#TestCCRoutes_AnUnreadableSwitchIs500NotTurnedOff`: an unreadable switch is a 500.
 - `backend/internal/server/handler_guest_cc_link_test.go#TestGuestPosition_EverySiteByPrincipal`: the position gates every guest route by principal.
-- `backend/internal/domain/capability/routes.go#Profiles`: the parity profiles `cc_on`, `cc_guest_only`, `cc_uploads_off`, `cc_scope_on` (copy switch and Copy recipients only, with scope enforced) and `cc_off_position` (the copy switch on in the position Off: a copy reaches no ticket and a requester may not copy; the only profile in that state) that the parity matrix runs the copy callers under.
+- `backend/internal/domain/capability/captest/routes.go#Profiles`: the parity profiles `cc_on`, `cc_guest_only`, `cc_uploads_off`, `cc_scope_on` (copy switch and Copy recipients only, with scope enforced) and `cc_off_position` (the copy switch on in the position Off: a copy reaches no ticket and a requester may not copy; the only profile in that state) that the parity matrix runs the copy callers under.
 
 ## Rebuild checklist
 

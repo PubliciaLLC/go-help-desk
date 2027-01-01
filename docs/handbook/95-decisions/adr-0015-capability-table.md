@@ -26,7 +26,7 @@ Before 1.3.0, each handler and each tool compared the caller's role with a const
 
 ## Decision
 
-`internal/domain/capability` holds every capability against every persona, as Go data. Nothing is stored in the database, and there is no editor.
+`internal/domain/capability` holds every capability against every persona, as Go data. Nothing is stored in the database, and there is no editor. What only tests read (`RouteCaps`, the gates, `Exceptions`, `Quirks` and `Twins`) is in `internal/domain/capability/captest`.
 
 - **Capabilities.** The package declares 110 `Cap` constants, in `caps.go`, and `table.go` has one row for each (110 rows). Seven were added by the copy-recipient work (#737): `TicketCCsRead`, `TicketCCsAdd`, `TicketCCsRemove`, `TicketCCsGrantReply`, `TicketCreateCC`, `ListRelation` and `AccountCCLink`. One more came with the SAML relink confirmation: `AuthSAMLRelink` (`POST /auth/saml/relink`), whose cells are refused to anonymous and guest and session-only to the other four personas. The count is from a grep of `Cap = "` in `caps.go` at 075d1109 and from `len(Caps())` (109 at 8e0829e9). (src: backend/internal/domain/capability/capability.go#Cap) (src: backend/internal/domain/capability/caps.go#TicketCCsRead) (src: backend/internal/domain/capability/caps.go#AccountCCLink) (src: backend/internal/domain/capability/caps.go#AuthSAMLRelink)
 - **Personas.** Six columns: anonymous, guest, requester, CC, staff and administrator. (src: backend/internal/domain/capability/capability.go#Persona) CC is a per-ticket party, not a kind of viewer. (src: backend/internal/domain/capability/capability.go#Party)
@@ -73,8 +73,8 @@ The specification says the built-in roles are the only personas, and that this i
 - `backend/internal/domain/capability/capability_test.go#TestCapability_TableIsTotal`: every capability has a row for every persona.
 - `backend/internal/domain/capability/capability_test.go#TestCapability_EveryConstantIsARow`: every `Cap` constant has a row.
 - `backend/internal/domain/capability/capability_test.go#TestRequire_Semantics`: what `Require` answers for each cell.
-- `backend/internal/domain/capability/departures_test.go#TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing`: every declared departure is traced to a file and name in the code, and every traced departure is declared.
-- `backend/internal/domain/capability/routes_test.go#TestCapability_ExceptionsNameRealCells`: each declared departure names a real cell.
+- `backend/internal/domain/capability/captest/departures_test.go#TestExceptions_EveryOneIsTracedToTheCodeAndNoneIsMissing`: every declared departure is traced to a file and name in the code, and every traced departure is declared.
+- `backend/internal/domain/capability/captest/routes_test.go#TestCapability_ExceptionsNameRealCells`: each declared departure names a real cell.
 - `backend/internal/domain/capability/capability_test.go#TestCapability_CCEqualsRequesterOffTicket`: off a ticket the CC column answers as the requester's.
 - `backend/internal/domain/capability/capability_test.go#TestCapability_CCColumnOnTicketKeysIsTheRequestersOrNarrower`: on a ticket's own keys the CC cell is the requester's or narrower, with the three intended differences pinned by name.
 

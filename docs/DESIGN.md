@@ -11079,20 +11079,22 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (220) and
+**Routes and tools.** The route map, the gates, the declared departures and the
+tools' REST twins are read only by tests and live in
+`internal/domain/capability/captest`. `RouteCaps` maps every route `routePolicy` lists (220) and
 53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
 body members; `GET /admin/audit?via=`) to the capabilities it exercises. **The
 first capability of a key is its door**: its cell, for the caller's persona,
-decides whether the call is let through (`capability.Door(key)`). Any further
+decides whether the call is let through (`captest.Door(key)`). Any further
 capability says what the answer carries (`ticket.staff_view`,
 `ticket.internal_notes.read`, `catalogue.archived`, `ticket.audit.diff`,
 `ticket.audit.follow`) or which further rule the request meets
 (`text.default_format`, `list.default_scope`); those are read from the body with
-canary values, never from the status (`capability.BodyCaps(key)`, and none of
+canary values, never from the status (`captest.BodyCaps(key)`, and none of
 them is ever a door). A variant is never reachable by a caller its route refuses.
-`capability.ObjectChecked(key)` says a key lies under `/tickets/{id}`, where the
+`captest.ObjectChecked(key)` says a key lies under `/tickets/{id}`, where the
 router's `requireTicketAccess` answers `404 not_found` before the group's role
 check to a caller who cannot open the ticket (`OutOfReach`): staff out of scope
 (only while `ticket_scope_enforced` is on) and a requester who is not the
