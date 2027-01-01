@@ -312,6 +312,8 @@ var RouteCaps = map[string][]Cap{
 	"POST /api/v1/admin/tags/{id}/restore":                                                     {AdminOther},
 	"GET /api/v1/admin/users":                                                                  {AdminUsers},
 	"POST /api/v1/admin/users":                                                                 {AdminUsersWrite},
+	"POST /api/v1/admin/users/import":                                                          {AdminUsersWrite},
+	"POST /api/v1/admin/users/import/preview":                                                  {AdminUsersWrite},
 	"DELETE /api/v1/admin/users/{id}":                                                          {AdminUsersWrite},
 	"GET /api/v1/admin/users/{id}":                                                             {AdminUsers},
 	"PATCH /api/v1/admin/users/{id}":                                                           {AdminUsersWrite},

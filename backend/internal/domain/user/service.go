@@ -198,6 +198,9 @@ func WithLogger(log *slog.Logger) Option {
 	}
 }
 
+// auditWriteTimeout bounds one best-effort audit write.
+const auditWriteTimeout = 5 * time.Second
+
 // writeAuditEntry records e if an audit store was configured. A failure is logged
 // and swallowed on purpose: the entry gates nothing, and a reset that applied must
 // not be reported as failed (audit.Store; docs/code-conventions.md, "Error
@@ -208,6 +211,9 @@ func (s *Service) writeAuditEntry(ctx context.Context, e audit.Entry) {
 	}
 	e.ID = uuid.New()
 	e.CreatedAt = time.Now()
+	// Callers detach ctx from the request, which also drops any deadline.
+	ctx, cancel := context.WithTimeout(ctx, auditWriteTimeout)
+	defer cancel()
 	if err := s.audit.Create(ctx, e); err != nil {
 		s.log.ErrorContext(ctx, "writing audit entry failed",
 			"entity_type", e.EntityType, "entity_id", e.EntityID, "action", e.Action, "error", err)

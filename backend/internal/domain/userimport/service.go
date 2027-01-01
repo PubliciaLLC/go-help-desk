@@ -25,6 +25,12 @@ const MaxChunkRows = 25
 // (Deps.Budget when that is zero).
 const DefaultBudget = 15 * time.Second
 
+// DefaultOpTimeout bounds one create, one summary write and one settings read
+// (Deps.OpTimeout when that is zero). Creates and the summary are detached from
+// the request, so without it one waiting on a lock would never end, and neither
+// would the caller's turn to run a chunk.
+const DefaultOpTimeout = 5 * time.Second
+
 // ResultExists is a row whose address a live account already holds. Only the
 // store can say so, so Parse never sets it; Chunk does.
 const ResultExists Result = "exists"
@@ -69,8 +75,10 @@ func NoneAvailable(ssoAvailable bool) (bool, string) {
 	return true, ""
 }
 
-// Accounts creates one account for an import row. *user.Service satisfies it.
+// Accounts looks an address up and creates one account for an import row.
+// *user.Service satisfies it.
 type Accounts interface {
+	ImportClassify(ctx context.Context, email string) (user.Holder, error)
 	CreateImported(ctx context.Context, in user.ImportInput, actorID, importID uuid.UUID) (user.User, user.ImportOutcome, error)
 }
 
@@ -91,6 +99,8 @@ type Deps struct {
 	// Budget is how long a chunk may run before it stops between rows; zero is
 	// DefaultBudget.
 	Budget time.Duration
+	// OpTimeout is DefaultOpTimeout when zero.
+	OpTimeout time.Duration
 	// Now is the clock the budget reads; nil is time.Now. Tests inject one.
 	Now func() time.Time
 }
@@ -102,6 +112,9 @@ type Service struct{ d Deps }
 func NewService(d Deps) *Service {
 	if d.Budget == 0 {
 		d.Budget = DefaultBudget
+	}
+	if d.OpTimeout == 0 {
+		d.OpTimeout = DefaultOpTimeout
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -186,17 +199,8 @@ func (s *Service) Chunk(ctx context.Context, in ChunkInput) (ChunkResult, error)
 	if in.DefaultRole != user.RoleUser && in.DefaultRole != user.RoleStaff {
 		return res, ErrBadDefaultRole
 	}
-	if err := s.checkMode(ctx, in.Mode); err != nil {
+	if err := s.check(ctx, in); err != nil {
 		return res, err
-	}
-	if in.Notify {
-		on, err := s.d.EmailOn(ctx)
-		if err != nil {
-			return res, fmt.Errorf("reading the email setting: %w", err)
-		}
-		if !on {
-			return res, ErrEmailDisabled
-		}
 	}
 	start := s.d.Now()
 	var stop error
@@ -213,6 +217,32 @@ func (s *Service) Chunk(ctx context.Context, in ChunkInput) (ChunkResult, error)
 	}
 	s.summary(ctx, in, res)
 	return res, stop
+}
+
+// check asks the instance's settings whether the chunk may run at all.
+func (s *Service) check(ctx context.Context, in ChunkInput) error {
+	ctx, cancel := context.WithTimeout(ctx, s.d.OpTimeout)
+	defer cancel()
+	if err := s.checkMode(ctx, in.Mode); err != nil {
+		return err
+	}
+	if !in.Notify {
+		return nil
+	}
+	on, err := s.d.EmailOn(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the email setting: %w", err)
+	}
+	if !on {
+		return ErrEmailDisabled
+	}
+	return nil
+}
+
+// detached is a write's context: the caller hanging up does not stop it, and
+// OpTimeout does.
+func (s *Service) detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), s.d.OpTimeout)
 }
 
 func (s *Service) checkMode(ctx context.Context, mode user.PasswordMode) error {
@@ -251,7 +281,9 @@ func (s *Service) row(ctx context.Context, in ChunkInput, sub Submitted, c *Coun
 		c.Errors++
 		return r
 	}
-	u, outcome, err := s.d.Accounts.CreateImported(context.WithoutCancel(ctx), user.ImportInput{
+	createCtx, cancel := s.detached(ctx)
+	defer cancel()
+	u, outcome, err := s.d.Accounts.CreateImported(createCtx, user.ImportInput{
 		Email: v.Email, DisplayName: v.DisplayName, Role: v.Role, Mode: in.Mode, Notify: in.Notify,
 	}, in.ActorID, in.ImportID)
 	if err != nil {
@@ -309,7 +341,9 @@ func (s *Service) summary(ctx context.Context, in ChunkInput, res ChunkResult) {
 	}
 	actor := in.ActorID
 	c := res.Counts
-	err := s.d.Audit.Create(context.WithoutCancel(ctx), audit.Entry{
+	writeCtx, cancel := s.detached(ctx)
+	defer cancel()
+	err := s.d.Audit.Create(writeCtx, audit.Entry{
 		ID: uuid.New(), ActorID: &actor, EntityType: "user_import", EntityID: in.ImportID,
 		Action: "users_imported", CreatedAt: s.d.Now(),
 		After: map[string]any{
@@ -323,6 +357,9 @@ func (s *Service) summary(ctx context.Context, in ChunkInput, res ChunkResult) {
 			"import_user_ids":   strings.Join(ids, ","),
 			"credential_mode":   credentialMode(in.Mode),
 			"notify":            in.Notify,
+			// Also the entry's own id; written here so that a search for the
+			// import finds the summary beside its user_created entries.
+			"import_id": in.ImportID.String(),
 		},
 	})
 	if err != nil {
