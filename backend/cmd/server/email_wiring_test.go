@@ -1,0 +1,172 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
+)
+
+// Every SMTP field of the environment reaches the outgoing-mail reader, the
+// password included.
+func TestSMTPEnv_CarriesEveryField(t *testing.T) {
+	cfg := &config.Config{SMTPHost: "mail.example.com", SMTPPort: 2525, SMTPUser: "u",
+		SMTPPassword: "pw-from-env", SMTPFrom: "h@example.com"}
+	e := smtpEnv(cfg)
+	require.Equal(t, "mail.example.com", e.Host)
+	require.Equal(t, 2525, e.Port)
+	require.Equal(t, "u", e.User)
+	require.Equal(t, "pw-from-env", e.Password.Reveal())
+	require.Equal(t, "h@example.com", e.From)
+}
+
+// fixedMail answers every read with one state.
+func fixedMail(e admin.EffectiveEmail) notify.EmailConfig {
+	return func(context.Context) (admin.EffectiveEmail, error) { return e, nil }
+}
+
+func switchedOff() admin.EffectiveEmail {
+	off := false
+	return admin.EffectiveSMTP(admin.SMTPEnv{Host: "mail.example.com", From: "h@example.com"}, admin.StoredSMTP{Enabled: &off})
+}
+
+func switchedOn() admin.EffectiveEmail {
+	return admin.EffectiveSMTP(admin.SMTPEnv{Host: "mail.example.com", From: "h@example.com"}, admin.StoredSMTP{})
+}
+
+// countSender counts what reaches the sender.
+type countSender struct{ n int }
+
+func (c *countSender) Dispatch(context.Context, notification.Event) error { c.n++; return nil }
+
+// With the switch off, the email channel mints no guest link, spends no copy
+// budget and sends nothing. With it on, each step runs once.
+func TestEmailChannel_SwitchOffMintsNothingAndSendsNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		eff  admin.EffectiveEmail
+		want int
+	}{"off": {switchedOff(), 0}, "on": {switchedOn(), 1}} {
+		t.Run(name, func(t *testing.T) {
+			sender := &countSender{}
+			var guest, cc int
+			ch := emailChannel(fixedMail(tc.eff), sender, nil, nil,
+				func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+					guest++
+					return ev, true, nil
+				},
+				func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+					cc++
+					return ev, true, nil
+				})
+			ev := notification.Event{Type: notification.EventTicketReplied, TicketID: uuid.New(),
+				GuestLink: true, Recipient: "guest@example.com", CCMail: []uuid.UUID{uuid.New()}}
+			require.NoError(t, ch.Dispatch(context.Background(), ev))
+			require.Equal(t, tc.want, guest, "guest links minted")
+			require.Equal(t, tc.want, cc, "copy steps run")
+			require.Equal(t, tc.want, sender.n, "sent")
+		})
+	}
+}
+
+// The verification channel is gated before its step, with the switch off.
+func TestVerificationChannel_GatedWhileOff(t *testing.T) {
+	ev := notification.Event{Type: notification.EventRegistrationVerify,
+		Payload: map[string]any{"pending_id": uuid.NewString()}}
+	for name, tc := range map[string]struct {
+		eff  admin.EffectiveEmail
+		want int
+	}{"off": {switchedOff(), 0}, "on": {switchedOn(), 1}} {
+		t.Run(name, func(t *testing.T) {
+			var steps int
+			ch := verificationChannel(fixedMail(tc.eff),
+				func(context.Context, uuid.UUID) error { steps++; return nil }, nil)
+			require.NoError(t, ch.Dispatch(context.Background(), ev))
+			require.Equal(t, tc.want, steps)
+		})
+	}
+}
+
+// captureMail is a minimal SMTP server: it accepts one message and reports it.
+func captureMail(t *testing.T) (port int, got chan string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	got = make(chan string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		r := bufio.NewReader(conn)
+		say := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
+		say("220 test ESMTP")
+		var msg strings.Builder
+		inData := false
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if inData {
+				if line == ".\r\n" {
+					inData = false
+					say("250 queued")
+					continue
+				}
+				msg.WriteString(line)
+				continue
+			}
+			switch strings.ToUpper(strings.Fields(line + " x")[0]) {
+			case "EHLO", "HELO":
+				say("250 test")
+			case "DATA":
+				say("354 go")
+				inData = true
+			case "QUIT":
+				say("221 bye")
+				got <- msg.String()
+				return
+			default:
+				say("250 ok")
+			}
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port, got
+}
+
+// With the switch on, a verification mail reaches a real server through the
+// real dispatcher, configured from the environment.
+func TestVerificationMail_ArrivesWhenSwitchedOn(t *testing.T) {
+	port, got := captureMail(t)
+	cfg := &config.Config{SMTPHost: "127.0.0.1", SMTPPort: port, SMTPFrom: "helpdesk@example.com",
+		BaseURL: "https://help.example.com"}
+	src := fixedMail(admin.EffectiveSMTP(smtpEnv(cfg), admin.StoredSMTP{}))
+	disp, err := notify.NewEmailDispatcher(cfg, src)
+	require.NoError(t, err)
+	ch := verificationChannel(src, func(ctx context.Context, _ uuid.UUID) error {
+		return disp.SendVerificationEmail(ctx, "to@example.com", "tok", cfg.BaseURL)
+	}, nil)
+	ev := notification.Event{Type: notification.EventRegistrationVerify,
+		Payload: map[string]any{"pending_id": uuid.NewString()}}
+	require.NoError(t, ch.Dispatch(context.Background(), ev))
+	select {
+	case msg := <-got:
+		require.Contains(t, msg, "To: <to@example.com>")
+		require.Contains(t, msg, "tok")
+	case <-time.After(10 * time.Second):
+		t.Fatal("no mail reached the server")
+	}
+}

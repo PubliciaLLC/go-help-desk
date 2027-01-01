@@ -151,3 +151,32 @@ func smtpOf(t *testing.T, d *EmailDispatcher) admin.SMTPConfig {
 func onEffective() admin.EffectiveEmail {
 	return admin.EffectiveSMTP(admin.SMTPEnv{Host: "smtp.example.com", From: "desk@example.com"}, admin.StoredSMTP{})
 }
+
+// The template test send with an unreadable password fails and sends nothing.
+func TestEmailDispatcher_SendTestUnreadablePasswordFails(t *testing.T) {
+	addr, got := captureSMTP(t)
+	eff := settingsEffective(t, addr, admin.SecurityAuto, admin.SMTPSecret{})
+	eff.PasswordUnreadable = true
+	d, err := NewEmailDispatcher(testBase(), fixedSource(eff))
+	require.NoError(t, err)
+	require.ErrorIs(t, d.SendTest(context.Background(), "to@example.com", Preview{Subject: "s", Body: "b"}), ErrSMTPPasswordUnreadable)
+	select {
+	case <-got:
+		t.Fatal("a test was sent without the stored password")
+	default:
+	}
+}
+
+// A failed read is the same error through the dispatcher: one message, and the
+// type the template handler answers with a fixed 500.
+func TestEmailDispatcher_SettingsReadErrorIsTyped(t *testing.T) {
+	boom := errors.New("reading outgoing email settings: database unavailable")
+	d, err := NewEmailDispatcher(testBase(), func(context.Context) (admin.EffectiveEmail, error) {
+		return admin.EffectiveEmail{}, boom
+	})
+	require.NoError(t, err)
+	err = d.SendTest(context.Background(), "to@example.com", Preview{Subject: "s", Body: "b"})
+	require.EqualError(t, err, boom.Error())
+	var rd SettingsReadError
+	require.ErrorAs(t, err, &rd)
+}

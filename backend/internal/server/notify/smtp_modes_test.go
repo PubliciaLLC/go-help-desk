@@ -83,10 +83,11 @@ func TestSecurityModes(t *testing.T) {
 	}
 }
 
-// The dial guard checks the address the connection reached, and refuses the
-// ranges no SMTP server lives in before a byte is exchanged. dialAs stands a
-// loopback server in for an address the resolver could have returned, which is
-// the case of a name that resolves to link-local and then is refused.
+// The post-connect check: the connection reached the address, and it is
+// refused before a byte is exchanged. dialAs makes a loopback server look as if
+// it were at the address. The refusal before the connect is the Control hook,
+// tested in smtp_fixes_test.go, and a name that resolves to a refused address
+// then a loopback one is tested there too.
 func TestSMTPDialGuard(t *testing.T) {
 	for _, ip := range []string{"169.254.169.254", "fe80::1", "100.100.100.200", "fd00:ec2::254", "0.0.0.0", "224.0.0.1", "ff02::1"} {
 		t.Run("refused "+ip, func(t *testing.T) {

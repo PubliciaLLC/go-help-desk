@@ -76,3 +76,50 @@ func TestEmailOffGate_PassesWhenOn(t *testing.T) {
 	require.NoError(t, NewEmailOffGate(next, fixedSource(on)).Dispatch(context.Background(), sampleEvent()))
 	require.Equal(t, 1, next.count())
 }
+
+// A saved password that does not open is checked before anything is minted: the
+// row is retried, and no guest link is rotated for mail that cannot be sent.
+func TestEmailOffGate_UnreadablePasswordMintsNothing(t *testing.T) {
+	eff := admin.EffectiveSMTP(admin.SMTPEnv{}, admin.StoredSMTP{Host: "mail.example.com", From: "h@example.com", PasswordUnreadable: true})
+	require.True(t, eff.On(), "the configuration is complete: only the password is not")
+	next := &recorder{}
+	var guest int
+	ch := NewEmailOffGate(NewEmailChannel(next, nil, nil,
+		func(_ context.Context, ev notification.Event) (notification.Event, bool, error) {
+			guest++
+			return ev, true, nil
+		}, nil), fixedSource(eff))
+	err := ch.Dispatch(context.Background(), sampleEvent())
+	require.ErrorIs(t, err, ErrSMTPPasswordUnreadable)
+	require.NotErrorIs(t, err, ErrPermanent)
+	require.Zero(t, guest, "a guest link was rotated for mail that cannot be sent")
+	require.Zero(t, next.count())
+}
+
+// The gate reads the source on every dispatch: one gate, two states.
+func TestEmailOffGate_DoesNotCacheTheSource(t *testing.T) {
+	cur := onEffective()
+	next := &recorder{}
+	g := NewEmailOffGate(next, func(context.Context) (admin.EffectiveEmail, error) { return cur, nil })
+	require.NoError(t, g.Dispatch(context.Background(), sampleEvent()))
+	require.Equal(t, 1, next.count())
+
+	cur = offEffective()
+	require.NoError(t, g.Dispatch(context.Background(), sampleEvent()))
+	require.Equal(t, 1, next.count(), "the switch went off: nothing more is sent")
+
+	cur = onEffective()
+	require.NoError(t, g.Dispatch(context.Background(), sampleEvent()))
+	require.Equal(t, 2, next.count(), "the switch went back on")
+}
+
+// A failed read is returned as it is: one prefix, and the cause reachable.
+func TestEmailOffGate_ReadErrorKeepsOneMessage(t *testing.T) {
+	boom := errors.New("reading outgoing email settings: database unavailable")
+	g := NewEmailOffGate(&recorder{}, func(context.Context) (admin.EffectiveEmail, error) { return admin.EffectiveEmail{}, boom })
+	err := g.Dispatch(context.Background(), sampleEvent())
+	require.EqualError(t, err, boom.Error(), "no second prefix")
+	require.ErrorIs(t, err, boom)
+	var rd SettingsReadError
+	require.ErrorAs(t, err, &rd)
+}
