@@ -270,12 +270,7 @@ func run(ctx context.Context) error {
 	// does not catch it. Refusing to boot would be hostile to anyone kicking
 	// the tyres, so this is loud instead — at ERROR, repeated, and surfaced to
 	// administrators in the UI via /api/v1/admin/security-warnings.
-	if insecure := cfg.InsecureSecrets(); len(insecure) > 0 {
-		slog.Error("INSECURE CONFIGURATION: example secrets are in use",
-			"secrets", insecure,
-			"impact", "anyone can forge sessions or API tokens for this instance",
-			"fix", "generate real values with: openssl rand -base64 32")
-	}
+	emitInsecureWarning(slog.Default(), cfg.InsecureSecrets())
 
 	// ── Secrets key ───────────────────────────────────────────────────────────
 	// After the logger, so a refusal is a JSON ERROR line like every other
@@ -863,6 +858,28 @@ func emitOriginLine(log *slog.Logger, accepted, baseURL string) {
 		return
 	}
 	log.Warn("BASE_URL has no usable origin: every request that carries an Origin header is refused", "base_url", baseURL)
+}
+
+// sessionSecretStepsURL is the documentation section on changing SESSION_SECRET
+// (#891). The website provides the anchor.
+const sessionSecretStepsURL = "https://gohelpdesk.org/docs/getting-started#change-session-secret"
+
+// emitInsecureWarning logs the ERROR for example secrets, if there are any. The
+// fix for SESSION_SECRET says what changing it takes: the values stored in the
+// database are sealed under it, so a restart alone leaves the server waiting for
+// `server rotate-secrets`.
+func emitInsecureWarning(log *slog.Logger, insecure []string) {
+	if len(insecure) == 0 {
+		return
+	}
+	fix := "generate real values with: openssl rand -base64 32"
+	if slices.Contains(insecure, "SESSION_SECRET") {
+		fix += "; changing SESSION_SECRET once secrets are stored needs `server rotate-secrets --confirm` with the old value: " + sessionSecretStepsURL
+	}
+	log.Error("INSECURE CONFIGURATION: example secrets are in use",
+		"secrets", insecure,
+		"impact", "anyone can forge sessions or API tokens for this instance",
+		"fix", fix)
 }
 
 // emitScanWarning says whether this instance is scanning attachments, and on
