@@ -13,7 +13,7 @@ import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { PlusIcon, SearchIcon } from 'lucide-react'
+import { PlusIcon, SearchIcon, UploadIcon } from 'lucide-react'
 import type { Role } from '@/api/types'
 
 const ROLES: Role[] = ['admin', 'staff', 'user']
@@ -137,6 +137,10 @@ export function UsersPage() {
               <option value="people">People</option>
               <option value="service">Service accounts</option>
             </Select>
+            <Button variant="outline" onClick={() => navigate({ to: '/admin/users/import' })}>
+              <UploadIcon className="mr-2 h-4 w-4" />
+              Import users
+            </Button>
             <Button onClick={() => setShowCreate(!showCreate)}>
               <PlusIcon className="mr-2 h-4 w-4" />
               Add User

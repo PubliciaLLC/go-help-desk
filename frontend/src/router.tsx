@@ -34,6 +34,7 @@ import { kpiSearchFromRecord, kpiSearchToRecord } from '@/lib/kpi'
 const AfterUpgradePage = lazyRouteComponent(() => import('@/pages/AfterUpgradePage'), 'AfterUpgradePage')
 const ReportsPage = lazyRouteComponent(() => import('@/pages/ReportsPage'), 'ReportsPage')
 const UsersPage = lazyRouteComponent(() => import('@/pages/admin/UsersPage'), 'UsersPage')
+const ImportUsersPage = lazyRouteComponent(() => import('@/pages/admin/ImportUsersPage'), 'ImportUsersPage')
 const UserDetailPage = lazyRouteComponent(() => import('@/pages/admin/UserDetailPage'), 'UserDetailPage')
 const GroupsPage = lazyRouteComponent(() => import('@/pages/admin/GroupsPage'), 'GroupsPage')
 const CategoriesPage = lazyRouteComponent(() => import('@/pages/admin/CategoriesPage'), 'CategoriesPage')
@@ -238,6 +239,13 @@ const adminUsersRoute = createRoute({
   path: '/admin/users',
   beforeLoad: requireAdmin,
   component: UsersPage,
+})
+
+const adminUsersImportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin/users/import',
+  beforeLoad: requireAdmin,
+  component: ImportUsersPage,
 })
 
 const adminUserDetailRoute = createRoute({
@@ -545,6 +553,7 @@ export const router = createRouter({
     ticketDetailRoute,
     accountRoute,
     adminUsersRoute,
+    adminUsersImportRoute,
     adminUserDetailRoute,
     adminGroupsRoute,
     adminRolesRoute,
