@@ -286,7 +286,7 @@ Not applicable: the dashboard reads only. It raises no event and writes no audit
 ## Security notes
 
 - **One visibility rule.** Every count, row and trend day is computed from `TicketVisibility`, and every count and row also through `ResolveQueue` and the list query's `WHERE`; the trend carries a copy of the visibility block. The SQL drift test fails the build when any copy of the block differs from the list's in anything but comments and whitespace. See [[viewer-layer]] and [[adr-0013-viewer-layer]].
-- **Copies.** A requester's dashboard never reaches a ticket they are only copied on (rule 21), and a copy recipient's reply does not move the `awaiting_my_reply` count (rule 22). See [[copy-recipients]].
+- **Copies.** A requester's dashboard never reaches a ticket they are only copied on (rule 21), and a copy recipient's public reply counts for `awaiting_my_reply` as the requester's does (rule 22). See [[copy-recipients]].
 - **Requesters.** A requester gets one count over their own tickets and nothing else; the `awaiting_reply` filter that would disclose author roles is staff-only (see [[ticket-list-views-and-filters]]), and no requester cell sets it.
 - **Reopen instant.** `last_reopened_at` is not on the ticket object; it is sent only as `since` on a `reopened` row, and only to staff and administrators.
 - **Time zone input.** `tz` is limited to 64 bytes of a fixed character set before it reaches Postgres, and Postgres receives it as a bind parameter.
