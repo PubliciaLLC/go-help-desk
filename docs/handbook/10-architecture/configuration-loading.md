@@ -108,7 +108,7 @@ by `Load`, and `SESSION_SECRET_PREVIOUS` by the `rotate-secrets` command only, w
 | `APP_ENV` | string | `production` | no | none | Has no effect; when present at all, start logs that it is ignored. `Config.IsDevelopment` has no caller outside its own package. |
 | `LOG_LEVEL` | string | `info` | no | `run`: `slog.Level` text (rule 20) | Log threshold. |
 | `GHD_ALLOW_ZERO_AUTH_THROTTLE` | string | unset | no | `Load` | `1` allows `AUTH_THROTTLE_DELAY=0`. Test-only and undocumented. |
-| `SESSION_SECRET_PREVIOUS` | string | unset | no | `rotate-secrets` only | The old `SESSION_SECRET`, read by `rotate-secrets` and by nothing else; the server never reads it. |
+| `SESSION_SECRET_PREVIOUS` | string | unset | no | `rotate-secrets` only | The old `SESSION_SECRET` for `rotate-secrets`, when it is the one source given (the prompt, a file and a flag are the others); no other command and not the server reads it. |
 
 The Go defaults of `AUTH_RATE_LIMIT_PER_MINUTE` (10), `AUTH_THROTTLE_DELAY` (1s) and `LOG_LEVEL`
 (info) are `envconfig` tag defaults that no Go test reads back from `Load`; the Compose file's

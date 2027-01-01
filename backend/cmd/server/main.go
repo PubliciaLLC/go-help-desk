@@ -99,9 +99,9 @@ func main() {
 	if len(os.Args) > 1 && slices.Contains(secretsSubcommands, os.Args[1]) {
 		// Operator commands on the secrets at rest: one run, then exit, so a
 		// refused or failed change never starts a server (see secrets.go).
-		if err := secretsCommand(context.Background(), os.Args[1], os.Args[2:], os.Stdout); err != nil {
+		if err := secretsCommand(context.Background(), os.Args[1], os.Args[2:], processIO()); err != nil {
 			slog.Error(os.Args[1], "error", err)
-			os.Exit(1)
+			os.Exit(secretsExitCode(err))
 		}
 		return
 	}

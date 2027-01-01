@@ -419,8 +419,9 @@ func mismatchError(stored, current string) error {
 	return verdictError{kind: ErrKeyMismatch, msg: fmt.Sprintf("SESSION_SECRET does not open this database's stored secrets "+
 		"(stored key id %s, this SESSION_SECRET's key id %s). Nothing was changed. "+
 		"If SESSION_SECRET was changed by mistake, set it back. To change it on purpose, run "+
-		"`server rotate-secrets` with SESSION_SECRET set to the new value and SESSION_SECRET_PREVIOUS "+
-		"to the old one. If the old value is lost, run `server adopt-secrets-key`, which discards "+
+		"`server rotate-secrets --confirm` and give it the old SESSION_SECRET at its prompt or with "+
+		"--previous-secret-file; the old value never goes in .env. Waiting servers start by themselves "+
+		"once it has run. If the old value is lost, run `server adopt-secrets-key`, which discards "+
 		"the stored secrets that cannot be read (it lists them first)",
 		stored, current)}
 }
