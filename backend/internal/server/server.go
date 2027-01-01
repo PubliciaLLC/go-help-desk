@@ -770,9 +770,9 @@ func New(
 	// The last-administrator guard counts who can sign in, and the server is what
 	// knows which providers are loaded.
 	if users != nil {
-		users.SetSSOReach(func(ctx context.Context) (saml, oidc bool, domains []string, err error) {
+		users.SetSSOReach(func(ctx context.Context) (p user.SSOProviders, domains []string, err error) {
 			domains, err = adminSvc.ReadAllowedEmailDomains(ctx)
-			return s.samlReachableNow(), s.oidcReachableNow(), domains, err
+			return s.ssoProvidersNow(), domains, err
 		})
 	}
 	for _, opt := range opts {
@@ -1596,6 +1596,9 @@ func (s *Server) reloadSAMLLocked(ctx context.Context, c samlSettings, load saml
 	_, mw, commit, err := s.buildSAMLMiddleware(ctx, c, load)
 	if !commit {
 		return err
+	}
+	if err := s.nameSAMLProvider(ctx, c, mw); err != nil {
+		return err // not loaded: the links it would be asked about have no name yet
 	}
 	s.commitSAMLMiddleware(mw, c)
 	if mw != nil {

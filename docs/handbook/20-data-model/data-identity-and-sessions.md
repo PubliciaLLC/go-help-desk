@@ -110,11 +110,13 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 | `mfa_secret` | `text` | no | `''` | none | The TOTP secret, sealed at rest by the start-up seal (see Security notes). | "000001" |
 | `mfa_enabled` | `boolean` | no | `false` | none | Whether a TOTP factor is confirmed. | "000001" |
 | `saml_subject` | `text` | no | `''` | partial unique index `users_saml_subject_idx` over live accounts | The SAML NameID that the account signs in with. | "000001" |
+| `saml_provider` | `text` | no | `''` | in `users_saml_subject_idx` | The entity ID of the SAML provider the NameID came from. | "000095" |
 | `created_at` | `timestamptz` | no | `now()` | none | When the row was made. | "000001" |
 | `updated_at` | `timestamptz` | no | `now()` | none | Set on insert. Most later statements set it again; eight leave it alone (see Rule 29). | "000001" |
 | `deleted_at` | `timestamptz` | yes | none | none | Soft delete. NULL means live. | "000001" |
 | `disabled` | `boolean` | no | `false` | none | An administrator's suspension. The row still exists and can be enabled again. | "000010" |
 | `oidc_subject` | `text` | no | `''` | partial unique index `users_oidc_subject_idx` where `oidc_subject <> ''` | The OIDC subject that the account signs in with. | "000015" (index "000017") |
+| `oidc_provider` | `text` | no | `''` | in `users_oidc_subject_idx` | The issuer the OIDC subject came from. | "000095" |
 | `mfa_failed_attempts` | `integer` | no | `0` | none | Failed TOTP attempts in the current window. | "000018" |
 | `mfa_locked_until` | `timestamptz` | yes | none | none | The time until which TOTP is refused. NULL means no lock. | "000018" |
 | `mfa_lock_count` | `integer` | no | `0` | none | Locks since the last accepted code or reset; sets how long the next one lasts. | "000094" |
@@ -131,7 +133,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 | `mfa_fp` | `text` | no | `''` | CHECK `users_mfa_fp_matches_secret`: `(mfa_secret = '') = (mfa_fp = '')` | The first 16 hex characters of the SHA-256 of the plaintext TOTP secret, kept beside the sealed secret so a session can compare factors. The writers compute it in Go (`auth.TOTPFingerprint`) and write it in the statement that writes the secret. Empty when there is no secret. (src: backend/internal/database/migrations/000078_secrets_at_rest.up.sql:18) (src: backend/internal/domain/auth/session.go#TOTPFingerprint) | "000078" |
 
 - **Primary key**: `id` (`users_pkey`).
-- **Indexes**: `users_email_key` (unique on `email`); `users_oidc_subject_idx` (unique, partial, `oidc_subject <> ''`, so two accounts cannot hold one OIDC subject); `users_saml_subject_idx` (unique, partial, `saml_subject <> '' AND deleted_at IS NULL`, migration `000093`: one live account per SAML NameID; a deleted account may keep one). The `000001` index `users_email_idx` was dropped by `000021` because the unique constraint already indexes `email`. (src: backend/internal/database/migrations/000001_init.up.sql:12) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000017_oidc_subject_unique.up.sql:4) (src: backend/internal/database/migrations/000021_search_indexes.up.sql:40)
+- **Indexes**: `users_email_key` (unique on `email`); `users_oidc_subject_idx` (unique on `(oidc_provider, oidc_subject)`, partial, `oidc_subject <> ''`, so two accounts cannot hold one subject of one provider); `users_saml_subject_idx` (unique on `(saml_provider, saml_subject)`, partial, `saml_subject <> '' AND deleted_at IS NULL`: one live account per NameID of a provider; a deleted account may keep one). Migration `000095` added the provider to both. The `000001` index `users_email_idx` was dropped by `000021` because the unique constraint already indexes `email`. (src: backend/internal/database/migrations/000001_init.up.sql:12) (src: backend/internal/database/migrations/000001_init.up.sql:25) (src: backend/internal/database/migrations/000017_oidc_subject_unique.up.sql:4) (src: backend/internal/database/migrations/000021_search_indexes.up.sql:40)
 - **Foreign keys owned**: none.
 - **Foreign keys that point here**: 18, fifteen from other groups and three from this one (the ON DELETE action is what the database does on a hard delete, which the application never runs):
   - `group_members.user_id`, CASCADE (see [[data-catalogue-and-groups]]). (src: backend/internal/database/migrations/000001_init.up.sql:66)
@@ -175,7 +177,7 @@ One row is one account: a person in the `admin`, `staff` or `user` role, or a se
 
 ### users: what the database enforces and what the application enforces
 
-The database enforces: unique `email`, with the lower-case CHECK, so unique ignoring case over every row; unique `oidc_subject` among non-empty values; the role list; the theme list; the service-user rule; the domain exemption only on an administrator; the TOTP secret and fingerprint pairing; not-null on every column.
+The database enforces: unique `email`, with the lower-case CHECK, so unique ignoring case over every row; unique `(oidc_provider, oidc_subject)` among non-empty subjects; the role list; the theme list; the service-user rule; the domain exemption only on an administrator; the TOTP secret and fingerprint pairing; not-null on every column.
 
 The application enforces, and the database does not: ASCII bare addresses (`user.ValidateEmail`, which also lower-cases; the database then refuses any other spelling); the last-administrator guard (inside the statements `DisableUserUnlessLastAdmin`, `SoftDeleteUserUnlessLastAdmin` and `SetUserRoleUnlessLastAdmin`, not as a constraint); the password length rules; the bcrypt cost; the TOTP lockout; and the rule that a session loads only while the account's epoch equals its own.
 
@@ -382,7 +384,7 @@ The schema enforces these (numbered and cited). Rules that only the application 
 2. A user's email is unique over every row, and, because the column holds only lower case (rule 30), unique ignoring case. (src: backend/internal/database/migrations/000001_init.up.sql:12) (src: backend/internal/database/migrations/000090_email_lower_case.up.sql:57) (test: backend/internal/database/migration_000090_email_lower_case_test.go#TestMigration090_UniqueIgnoringCaseOverDeletedRows)
 3. The role is `admin`, `staff` or `user`, and nothing else. (src: backend/internal/database/migrations/000001_init.up.sql:14)
 4. A service user holds no password, no TOTP secret, no SAML or OIDC subject and is not an administrator. (src: backend/internal/database/migrations/000041_oauth_client_service_users.up.sql:10) (spec: DESIGN.md, section "OAuth Clients and Service Users")
-5. A user's OIDC subject is unique among non-empty values. (src: backend/internal/database/migrations/000017_oidc_subject_unique.up.sql:4)
+5. A user's OIDC subject is unique among non-empty values of one provider (migration `000095`). (src: backend/internal/database/migrations/000017_oidc_subject_unique.up.sql:4)
 6. A session row belongs to at most one account, and deleting the account deletes its sessions. (src: backend/internal/database/migrations/000020_sessions.up.sql:20)
 7. A passkey's credential id is unique across all accounts, and deleting its account deletes the passkey. (src: backend/internal/database/migrations/000029_webauthn_credentials.up.sql:30) (src: backend/internal/database/migrations/000029_webauthn_credentials.up.sql:16)
 8. A spent SAML hand-over or SAML assertion is recorded once, by the hash of its spend key, and the hash is exactly 32 bytes. (src: backend/internal/database/migrations/000035_spent_saml_handovers.up.sql:15) (test: backend/internal/database/sessionstore/sessionstore_test.go#TestStore_SpendSAMLHandover_ConcurrentSpendsExactlyOneWins)

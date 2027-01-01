@@ -15,15 +15,15 @@ import (
 func TestSAMLSubject_OneLiveAccount(t *testing.T) {
 	writes := map[string]func(e *samlEnv, u user.User, subject string) (bool, error){
 		"link": func(e *samlEnv, u user.User, subject string) (bool, error) {
-			_, ok, err := e.store.LinkSAMLSubject(e.ctx, u.ID, u.Email, subject, "")
+			_, ok, err := e.store.LinkSAMLSubject(e.ctx, u.ID, u.Email, testIDP, subject, "")
 			return ok, err
 		},
 		"relink": func(e *samlEnv, u user.User, subject string) (bool, error) {
-			_, err := e.tx.ExecContext(e.ctx, `UPDATE users SET saml_subject = $2 WHERE id = $1`, u.ID, "was-"+u.ID.String())
+			_, err := e.tx.ExecContext(e.ctx, `UPDATE users SET saml_provider = 'https://idp.test', saml_subject = $2 WHERE id = $1`, u.ID, "was-"+u.ID.String())
 			if err != nil {
 				return false, err
 			}
-			_, ok, err := e.store.RelinkSAMLSubject(e.ctx, u.ID, subject, "")
+			_, ok, err := e.store.RelinkSAMLSubject(e.ctx, u.ID, testIDP, subject, "")
 			return ok, err
 		},
 	}
@@ -33,7 +33,7 @@ func TestSAMLSubject_OneLiveAccount(t *testing.T) {
 				e := newSAMLEnv(t)
 				subject := "one-" + uuid.NewString()
 				holder := e.localWithRole(t, uniqueAddr("holder"), user.RoleUser)
-				e.exec(t, `UPDATE users SET saml_subject = $2 WHERE id = $1`, holder.ID, subject)
+				e.exec(t, `UPDATE users SET saml_provider = 'https://idp.test', saml_subject = $2 WHERE id = $1`, holder.ID, subject)
 				if deleted {
 					require.NoError(t, e.svc.SoftDelete(e.ctx, holder.ID, nil))
 				}

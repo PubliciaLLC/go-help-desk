@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { EarlierProviderLinks, KeepLinks } from '@/pages/admin/settings/sections/SSOLinks'
 import { SSOMFAClaimWarning } from '@/pages/admin/settings/sections/SSOMFAClaimWarning'
 import { cn } from '@/lib/utils'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
@@ -74,6 +75,7 @@ function SAMLSection({ signRequests, onDirtyChange }: {
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState(false)
   const [warning, setWarning] = useState('')
+  const [keepLinks, setKeepLinks] = useState(false)
   // The administrator is replacing the generated pair with their own: only
   // then are the upload controls on the page.
   const [replacing, setReplacing] = useState(false)
@@ -104,11 +106,11 @@ function SAMLSection({ signRequests, onDirtyChange }: {
   }, [saml])
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const dirty = !!saml && (
-    (metadataSource === 'url'
-      ? metadataURL !== saml.metadata_url || !!saml.metadata_xml
-      : metadataXML !== saml.metadata_xml) || (replacing && !!(certPEM || keyPEM))
-  )
+  // New metadata can name another provider; which one, only the server can read.
+  const providerMayChange = !!saml && (metadataSource === 'url'
+    ? metadataURL !== saml.metadata_url || !!saml.metadata_xml
+    : metadataXML !== saml.metadata_xml)
+  const dirty = providerMayChange || (replacing && !!(certPEM || keyPEM))
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
 
   function readFile(file: File, setter: (v: string) => void) {
@@ -130,6 +132,7 @@ function SAMLSection({ signRequests, onDirtyChange }: {
       metadata_xml: metadataSource === 'xml' ? metadataXML : '',
       ...(replacing && certPEM ? { cert_pem: certPEM } : {}),
       ...(replacing && keyPEM ? { key_pem: keyPEM } : {}),
+      ...(providerMayChange && keepLinks && saml?.provider ? { keep_links_from: saml.provider } : {}),
     }),
     onSuccess: (res) => {
       setSaved(true)
@@ -139,6 +142,7 @@ function SAMLSection({ signRequests, onDirtyChange }: {
       // controls go away with it.
       setCertPEM('')
       setKeyPEM('')
+      setKeepLinks(false)
       setReplacing(false)
       setRegenerated(false)
       setWarning(res.warning ?? '')
@@ -375,6 +379,13 @@ function SAMLSection({ signRequests, onDirtyChange }: {
         error={regenerateError}
         onConfirm={() => regenerateMutation.mutate()}
       />
+
+      {providerMayChange && (
+        <KeepLinks links={saml?.links} current={saml?.provider ?? ''} checked={keepLinks} onChange={setKeepLinks} />
+      )}
+      {/* Set up but not loaded: which provider is in use is not known. */}
+      <EarlierProviderLinks protocol="saml" links={saml?.links}
+        current={saml?.provider || (saml?.metadata_url || saml?.metadata_xml ? undefined : '')} />
 
       <div className="flex items-center gap-3 pt-1">
         <Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>

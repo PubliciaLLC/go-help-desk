@@ -128,7 +128,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 
 	t.Run("AdoptOIDCSubject", func(t *testing.T) {
 		u := seed(t)
-		applied, _, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, "sub-"+uuid.NewString(), "From The IdP")
+		applied, _, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, testIDP, "sub-"+uuid.NewString(), "From The IdP")
 		require.NoError(t, err)
 		require.True(t, applied)
 
@@ -169,12 +169,12 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 				require.NoError(t, err)
 			}},
 			{"already federates via SAML", func(t *testing.T, id uuid.UUID) {
-				_, err := db.SQL.Exec(`UPDATE users SET saml_subject = $2 WHERE id = $1`,
+				_, err := db.SQL.Exec(`UPDATE users SET saml_provider = 'https://idp.test', saml_subject = $2 WHERE id = $1`,
 					id, "saml-"+uuid.NewString())
 				require.NoError(t, err)
 			}},
 			{"bound to another OIDC subject", func(t *testing.T, id uuid.UUID) {
-				_, err := db.SQL.Exec(`UPDATE users SET oidc_subject = $2 WHERE id = $1`,
+				_, err := db.SQL.Exec(`UPDATE users SET oidc_provider = 'https://idp.test', oidc_subject = $2 WHERE id = $1`,
 					id, "other-"+uuid.NewString())
 				require.NoError(t, err)
 			}},
@@ -186,7 +186,7 @@ func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 				tc.change(t, u.ID)
 
 				subject := "sub-" + uuid.NewString()
-				applied, _, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, subject, "From The IdP")
+				applied, _, err := store.AdoptOIDCSubject(ctx, u.ID, u.Email, testIDP, subject, "From The IdP")
 				require.NoError(t, err)
 				require.False(t, applied, "the account was adopted anyway")
 

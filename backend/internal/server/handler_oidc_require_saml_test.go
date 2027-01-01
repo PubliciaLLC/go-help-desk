@@ -42,7 +42,7 @@ func TestOIDCCallback_RequireSAML(t *testing.T) {
 					Email:       email,
 					DisplayName: "SSO Person",
 					Role:        tc.role,
-					OIDCSubject: "sso-sub",
+					OIDCSubject: "sso-sub", OIDCProvider: oh.idp.issuer(),
 				})
 				require.NoError(t, err)
 			}
@@ -100,7 +100,7 @@ func TestOIDCCallback_RequireSAML_DoesNotAdoptALocalAccount(t *testing.T) {
 func createFederated(t *testing.T, oh *oidcHarness, email string, role user.Role, sub string) user.User {
 	t.Helper()
 	u, err := oh.userSvc.Create(context.Background(), user.CreateUserInput{
-		Email: email, DisplayName: "Federated", Role: role, OIDCSubject: sub,
+		Email: email, DisplayName: "Federated", Role: role, OIDCSubject: sub, OIDCProvider: oh.idp.issuer(),
 	})
 	require.NoError(t, err)
 	return u

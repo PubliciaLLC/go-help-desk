@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewjam/saml"
 	"github.com/crewjam/saml/samlsp"
 	"github.com/gorilla/sessions"
 	"github.com/stretchr/testify/require"
@@ -49,10 +50,15 @@ func TestSAMLReauth_NamedAttributeDecides(t *testing.T) {
 				cfg:      &config.Config{BaseURL: "https://help.example.com"},
 				adminSvc: admin.NewService(store),
 				sessions: noSession{},
+				// The provider the assertion below names, loaded.
+				samlHandler: &samlsp.Middleware{ServiceProvider: saml.ServiceProvider{
+					IDPMetadata: &saml.EntityDescriptor{EntityID: "https://idp.example.com"},
+				}},
 			}
 			attrs := samlsp.Attributes{
 				auth.SAMLAuthnInstantAttr: {now.UTC().Format(time.RFC3339)},
 				"ghd:reauth":              {"1"},
+				"ghd:provider":            {"https://idp.example.com"},
 			}
 			if tc.values != nil {
 				attrs["auth_time"] = tc.values

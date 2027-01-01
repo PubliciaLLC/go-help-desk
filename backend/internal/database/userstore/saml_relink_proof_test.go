@@ -109,7 +109,7 @@ func TestSAMLSignIn_RelinkProofDecidedAfterDisabledAndDomain(t *testing.T) {
 	t.Run("address off the list", func(t *testing.T) {
 		e := newSAMLEnv(t)
 		admin := e.samlAdmin(t, "pw-dom", "m-old", true)
-		_, err := e.svc.UpsertSAMLUser(e.ctx, "m-new", admin.Email, "Name", []string{"other.example"})
+		_, err := e.svc.UpsertSAMLUser(e.ctx, testIDP, "m-new", admin.Email, "Name", []string{"other.example"})
 		require.ErrorIs(t, err, user.ErrDomainNotAllowed)
 		require.NotErrorIs(t, err, user.ErrSAMLRelinkNeedsProof)
 	})
@@ -147,7 +147,7 @@ func TestRelinkSAMLSubjectFrom(t *testing.T) {
 			tc.mutate(t, e, first.ID)
 			before := e.row(t, first.ID)
 
-			got, ok, err := e.store.RelinkSAMLSubjectFrom(e.ctx, first.ID, tc.old, "from-new", "New Name")
+			got, ok, err := e.store.RelinkSAMLSubjectFrom(e.ctx, first.ID, testIDP, tc.old, "from-new", "New Name")
 			require.NoError(t, err)
 			require.Equal(t, tc.want, ok)
 			after := e.row(t, first.ID)
@@ -165,7 +165,7 @@ func TestRelinkSAMLSubjectFrom(t *testing.T) {
 		e := newSAMLEnv(t)
 		id := uuid.New()
 		e.exec(t, `INSERT INTO users (id, email, display_name, role, service_account) VALUES ($1, $2, 'Service', 'staff', true)`, id, uniqueAddr("svc"))
-		_, ok, err := e.store.RelinkSAMLSubjectFrom(e.ctx, id, "", "from-new", "")
+		_, ok, err := e.store.RelinkSAMLSubjectFrom(e.ctx, id, testIDP, "", "from-new", "")
 		require.NoError(t, err)
 		require.False(t, ok)
 	})
@@ -182,7 +182,7 @@ func TestConfirmSAMLRelink(t *testing.T) {
 		e := newSAMLEnv(t)
 		admin := e.samlAdmin(t, "confirm", "c-old", true)
 		return fx{e, admin, user.PendingSAMLRelink{
-			UserID: admin.ID, OldSubject: "c-old", NewSubject: "c-new", DisplayName: "New Name", Until: now.Add(10 * time.Minute),
+			UserID: admin.ID, Provider: testIDP, OldSubject: "c-old", NewSubject: "c-new", DisplayName: "New Name", Until: now.Add(10 * time.Minute),
 		}}
 	}
 	cases := []struct {
@@ -198,7 +198,7 @@ func TestConfirmSAMLRelink(t *testing.T) {
 			return f.admin.ID, nil
 		}, user.ErrSAMLRelinkStale, false},
 		{"old subject changed meanwhile", func(t *testing.T, f *fx) (uuid.UUID, []string) {
-			f.e.exec(t, `UPDATE users SET saml_subject = 'someone-else' WHERE id = $1`, f.admin.ID)
+			f.e.exec(t, `UPDATE users SET saml_provider = 'https://idp.test', saml_subject = 'someone-else' WHERE id = $1`, f.admin.ID)
 			return f.admin.ID, nil
 		}, user.ErrSAMLRelinkStale, false},
 		{"disabled meanwhile", func(t *testing.T, f *fx) (uuid.UUID, []string) {
