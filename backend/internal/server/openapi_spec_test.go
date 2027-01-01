@@ -235,8 +235,8 @@ func routeOnlyServer(keys map[string]probeKey) *Server {
 		}
 		return auth.APIKey{Scopes: k.scopes}, user.User{ID: uuid.New(), Role: k.role}, true, nil
 	})
-	return New(&config.Config{JWTSecret: probeJWTSecret}, probeSessionStore{}, nil, &ticket.Service{},
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, lookup, probeOAuthClients{}, nil, nil, nil, nil)
+	return build(Deps{Config: &config.Config{JWTSecret: probeJWTSecret}, Sessions: probeSessionStore{}, Tickets: &ticket.Service{},
+		APIKeyLookup: lookup, OAuthClients: probeOAuthClients{}})
 }
 
 var chiParamRegexp = regexp.MustCompile(`\{([^}:]+):[^}]*\}`)

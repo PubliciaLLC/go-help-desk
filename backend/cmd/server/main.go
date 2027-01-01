@@ -571,26 +571,28 @@ func run(ctx context.Context) error {
 	connectionSvc := connection.NewService(connectionstore.New(q), connectionstore.NewRunner(sqlDB),
 		connection.Config{Issuer: issuer}, time.Now)
 
-	srv := server.New(
-		cfg,
-		sessionStore,
-		userSvc,
-		ticketSvc,
-		categorySvc,
-		passkeySvc,
-		passkeyStore,
-		groupSvc,
-		tagSvc,
-		adminSvc,
-		customFieldSvc,
-		slaPolicySvc,
-		pluginRegistry,
-		apiKeyLookup,
-		authStore,
-		authStore,
-		registrationSvc,
-		cannedResponseSvc,
-		report.NewService(tStore),
+	srv, err := server.New(
+		server.Deps{
+			Config:          cfg,
+			Sessions:        sessionStore,
+			Users:           userSvc,
+			Tickets:         ticketSvc,
+			Categories:      categorySvc,
+			Passkeys:        passkeySvc,
+			PasskeyStore:    passkeyStore,
+			Groups:          groupSvc,
+			Tags:            tagSvc,
+			Admin:           adminSvc,
+			CustomFields:    customFieldSvc,
+			SLAPolicies:     slaPolicySvc,
+			Plugins:         pluginRegistry,
+			APIKeyLookup:    apiKeyLookup,
+			OAuthClients:    authStore,
+			AuthStore:       authStore,
+			Registration:    registrationSvc,
+			CannedResponses: cannedResponseSvc,
+			Reports:         report.NewService(tStore),
+		},
 		// The verdict cache. The provider and the API key are not passed:
 		// both are settings an operator can change while this process runs,
 		// so they are read per request. The Budget that holds the counters is
@@ -609,6 +611,9 @@ func run(ctx context.Context) error {
 		server.WithSetupStore(setupstore.New(q, sqlDB)),
 		server.WithConnections(connectionSvc),
 	)
+	if err != nil {
+		return fmt.Errorf("building server: %w", err)
+	}
 
 	// What the start found about the stored secrets, for the security warnings.
 	srv.SetSecretsAtRest(atRep)

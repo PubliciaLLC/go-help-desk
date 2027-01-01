@@ -28,10 +28,11 @@ func TestGuestWrites_CountAgainstTheSignedInAccountsBudget(t *testing.T) {
 	// One write per minute for the account, counted in memory. follow-up has no
 	// limiter of its own and answers 404 without a token, so the budget is the
 	// only thing that can answer 429 here.
-	s := New(&config.Config{JWTSecret: probeJWTSecret, ActorRateLimitPerMinute: 1}, oneAccountSessionStore{uid: uuid.New()}, nil, &ticket.Service{},
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, bool, error) {
-			return auth.APIKey{}, user.User{}, false, nil
-		}), probeOAuthClients{}, nil, nil, nil, nil, WithRateLimitStore(newMemRateStore()))
+	lookup := authmw.APIKeyAuthFunc(func(context.Context, string) (auth.APIKey, user.User, bool, error) {
+		return auth.APIKey{}, user.User{}, false, nil
+	})
+	s := build(Deps{Config: &config.Config{JWTSecret: probeJWTSecret, ActorRateLimitPerMinute: 1}, Sessions: oneAccountSessionStore{uid: uuid.New()},
+		Tickets: &ticket.Service{}, APIKeyLookup: lookup, OAuthClients: probeOAuthClients{}}, WithRateLimitStore(newMemRateStore()))
 
 	first := httptest.NewRecorder()
 	s.ServeHTTP(first, guestPost("staff:mfa"))
