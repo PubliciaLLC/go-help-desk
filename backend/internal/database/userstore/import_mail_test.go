@@ -18,7 +18,7 @@ func (e *samlEnv) queuedFor(t *testing.T, id uuid.UUID) int {
 	t.Helper()
 	var n int
 	require.NoError(t, e.db.QueryRowContext(e.ctx,
-		`SELECT count(*) FROM notification_outbox WHERE channel = 'verification'
+		`SELECT count(*) FROM notification_outbox WHERE channel = 'welcome'
 		   AND event->>'type' = 'account.created' AND event->'payload'->>'user_id' = $1`, id.String()).Scan(&n))
 	return n
 }
@@ -55,7 +55,7 @@ func TestImport_AccountAndItsMailCommitTogether(t *testing.T) {
 	addr := uniqueAddr("import-atomic")
 	u := user.User{ID: uuid.New(), Email: addr, DisplayName: "Ada", Role: user.RoleUser}
 	_, err := e.store.CreateReleasingDeleted(e.ctx, u, user.ReleaseAnyDeleted,
-		notification.NewRow{ID: uuid.New(), Channel: notification.ChannelVerification, Event: []byte("not json")})
+		notification.NewRow{ID: uuid.New(), Channel: notification.ChannelWelcome, Event: []byte("not json")})
 	require.Error(t, err)
 	_, err = e.store.GetByEmailAnyState(e.ctx, addr)
 	require.ErrorIs(t, err, user.ErrNotFound)

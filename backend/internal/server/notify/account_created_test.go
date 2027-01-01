@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -123,3 +124,47 @@ func TestSendAccountCreatedEmail_SendsNothingWhenEmailIsOff(t *testing.T) {
 	d.src = fixedSource(offEffective())
 	require.NoError(t, d.SendAccountCreatedEmail(context.Background(), "to@example.com", false))
 }
+
+// A welcome backlog, even one stuck in a send, holds up no reset or signup
+// mail: each channel is claimed and sent on its own loop.
+func TestWorker_WelcomeMailDoesNotDelayVerification(t *testing.T) {
+	store := newFakeOutbox()
+	ctx := context.Background()
+	for range 20 {
+		body, err := encodeEvent(accountEvent(uuid.New(), false))
+		require.NoError(t, err)
+		require.NoError(t, store.Enqueue(ctx, uuid.New(), notification.ChannelWelcome, body))
+	}
+	release := make(chan struct{})
+	reset := make(chan struct{})
+	w := newTestWorker(store, map[string]notification.Dispatcher{
+		notification.ChannelWelcome:      dispatchFunc(func(context.Context, notification.Event) error { <-release; return nil }),
+		notification.ChannelVerification: dispatchFunc(func(context.Context, notification.Event) error { close(reset); return nil }),
+	})
+	body, err := encodeEvent(resetEvent())
+	require.NoError(t, err)
+	require.NoError(t, store.Enqueue(ctx, uuid.New(), notification.ChannelVerification, body))
+
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { w.Run(runCtx); close(done) }()
+	defer func() { stop(); close(release); <-done }()
+	select {
+	case <-reset:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reset mail waited behind the welcome mail")
+	}
+}
+
+// Welcome mail rides out a relay that is down exactly as ticket mail does
+// (#876): the same attempts, about a day.
+func TestWorker_WelcomeMailRetriesLikeTicketMail(t *testing.T) {
+	w := NewWorker(newFakeOutbox(), nil, quietLog())
+	require.Equal(t, w.maxAttempts("email"), w.maxAttempts(notification.ChannelWelcome))
+	require.Equal(t, w.EmailAttempts, w.maxAttempts(notification.ChannelWelcome))
+	require.Greater(t, w.maxAttempts(notification.ChannelWelcome), w.maxAttempts(notification.ChannelVerification))
+}
+
+type dispatchFunc func(context.Context, notification.Event) error
+
+func (f dispatchFunc) Dispatch(ctx context.Context, ev notification.Event) error { return f(ctx, ev) }

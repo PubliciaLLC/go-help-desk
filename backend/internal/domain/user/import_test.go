@@ -432,7 +432,7 @@ func TestCreateImported_Notify(t *testing.T) {
 				}
 				return
 			}
-			if len(st.queued) != 1 || st.queued[0].Channel != notification.ChannelVerification || st.queued[0].ID == uuid.Nil {
+			if len(st.queued) != 1 || st.queued[0].Channel != notification.ChannelWelcome || st.queued[0].ID == uuid.Nil {
 				t.Fatalf("queued = %+v", st.queued)
 			}
 			body := string(st.queued[0].Event)

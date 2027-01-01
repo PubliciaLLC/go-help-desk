@@ -99,8 +99,8 @@ const (
 // EventAccountCreated queues the mail that tells an imported person their
 // account exists (#876). Its payload is {"user_id": "<uuid>", "sso": bool}: no
 // address, name or credential. The account is read when the mail is sent. It is
-// written in the transaction that creates the account, travels on
-// "verification" with the other account mail, and is never a webhook event.
+// written in the transaction that creates the account, travels on its own
+// "welcome" channel, and is never a webhook event.
 const EventAccountCreated EventType = "account.created"
 
 // IsSLA reports whether e is one of the two events the SLA sweep raises.

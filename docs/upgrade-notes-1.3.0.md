@@ -1685,7 +1685,7 @@ A reporting account may upload 20 files an hour (staff are not limited), and any
 
 Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.
 
-Ticket mail that was given up on can be sent again: an administrator sees it under **System, Email** for the 30 days it is kept, with a **Send again** button.
+Ticket mail (and the CSV import's account-created mail, which is retried the same way) that was given up on can be sent again: an administrator sees it under **System, Email** for the 30 days it is kept, with a **Send again** button.
 
 ### Settings Are Now Pages Under System (#674)
 

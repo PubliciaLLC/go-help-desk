@@ -139,7 +139,7 @@ func accountCreatedRow(id uuid.UUID, sso bool) (notification.NewRow, error) {
 	if err != nil {
 		return notification.NewRow{}, fmt.Errorf("encoding the account-created event: %w", err)
 	}
-	return notification.NewRow{ID: uuid.New(), Channel: notification.ChannelVerification, Event: body}, nil
+	return notification.NewRow{ID: uuid.New(), Channel: notification.ChannelWelcome, Event: body}, nil
 }
 
 // liveHolder reports whether a live account (any role, disabled or a service

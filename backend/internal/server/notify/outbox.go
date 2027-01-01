@@ -287,7 +287,8 @@ func (w *Worker) runOnce(ctx context.Context, channel string) (int, error) {
 
 func (w *Worker) maxAttempts(channel string) int {
 	switch channel {
-	case "email":
+	// Welcome mail rides out a relay that is down as ticket mail does (#876).
+	case "email", notification.ChannelWelcome:
 		return w.EmailAttempts
 	case notification.ChannelSLA:
 		return w.SLAAttempts
@@ -441,9 +442,10 @@ func (d *GuestLinkDispatcher) Dispatch(ctx context.Context, ev notification.Even
 	return d.next.Dispatch(ctx, sent)
 }
 
-// VerificationDispatcher is the outbox channel for the account email that
-// carries a link to follow: signup verification (#348), password reset (#451)
-// and account created (#876, wired with WithAccountCreated). A signup event names a pending registration and nothing else; send
+// VerificationDispatcher sends the account email that carries a link to follow:
+// signup verification (#348) and password reset (#451) on the "verification"
+// channel, and account created (#876, wired with WithAccountCreated) on the
+// "welcome" channel. A signup event names a pending registration and nothing else; send
 // reads the row, decides whether anyone is to be mailed, and mails the address
 // and token stored on it. A reset event names only the address that was typed;
 // the step wired with WithPasswordReset decides whether that address is to be
