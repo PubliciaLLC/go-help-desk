@@ -15,6 +15,10 @@ interface InsecureConfigBannerProps {
 // or absent; the notice then simply returns on each load, which is harmless.
 const DISMISSED_UPDATE_KEY = 'ghd.update-notice-dismissed'
 
+// The documentation section on changing SESSION_SECRET (#891). The website
+// provides this anchor; see the PR description for the page it must sit on.
+const SESSION_SECRET_STEPS_URL = 'https://gohelpdesk.org/docs/getting-started#change-session-secret'
+
 function readDismissedUpdate(): string | null {
   try {
     return localStorage.getItem(DISMISSED_UPDATE_KEY)
@@ -166,6 +170,11 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
     })
   }
   if (insecure.length > 0) {
+    // #891: SESSION_SECRET also seals the stored secrets, so changing it needs
+    // `server rotate-secrets`, not only a restart. The other values keep the
+    // old sentence.
+    const sessionSecret = insecure.includes('SESSION_SECRET')
+    const others = insecure.filter((s) => s !== 'SESSION_SECRET')
     notices.push({
       id: 'insecure-secrets',
       severity: 'failure',
@@ -177,11 +186,32 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             Insecure configuration: {insecure.join(' and ')} {insecure.length === 1 ? 'is' : 'are'} set
             to an example value from the repository.
           </p>
-          <p className="mt-1">
-            Anyone can forge sessions or API tokens for this instance. Generate real values with{' '}
-            <code className={CODE}>openssl rand -base64 32</code> and restart. Changing{' '}
-            {insecure.length === 1 ? 'it' : 'them'} signs everyone out once.
-          </p>
+          {sessionSecret ? (
+            <>
+              <p className="mt-1">
+                Anyone can forge sessions or API tokens for this instance. Generate real values with{' '}
+                <code className={CODE}>openssl rand -base64 32</code>, but do not only replace SESSION_SECRET and restart:
+                secrets saved in the database are sealed under the old SESSION_SECRET, so the server waits in
+                maintenance mode until you run <code className={CODE}>server rotate-secrets --confirm</code> and
+                give it the old value at its prompt or with <code className={CODE}>--previous-secret-file</code>.
+                Everyone is signed out.
+              </p>
+              <p className="mt-1">
+                <a className="font-medium underline [overflow-wrap:anywhere]" href={SESSION_SECRET_STEPS_URL} target="_blank" rel="noopener noreferrer">
+                  {SESSION_SECRET_STEPS_URL}
+                </a>
+              </p>
+              {others.length > 0 && (
+                <p className="mt-1">Changing {others.join(' and ')} signs everyone out once.</p>
+              )}
+            </>
+          ) : (
+            <p className="mt-1">
+              Anyone can forge sessions or API tokens for this instance. Generate real values with{' '}
+              <code className={CODE}>openssl rand -base64 32</code> and restart. Changing{' '}
+              {insecure.length === 1 ? 'it' : 'them'} signs everyone out once.
+            </p>
+          )}
         </>
       ),
     })
