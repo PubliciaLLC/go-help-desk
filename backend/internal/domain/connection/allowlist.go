@@ -70,7 +70,7 @@ func ParseAllowList(raw []byte, present bool) (AllowList, error) {
 		}
 		switch {
 		case strings.Contains(s, "://"):
-			if _, err := ParseRedirect(s, ""); err != nil {
+			if _, err := ParseStoredRedirect(s, ""); err != nil {
 				return bad("entry is not a redirect URI")
 			}
 			if strings.HasSuffix(s, "/") {
