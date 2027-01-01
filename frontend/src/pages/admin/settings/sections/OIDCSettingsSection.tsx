@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { Section } from '@/components/admin/Section'
 import { QueryError } from '@/components/QueryError'
 import { SettingRow, StepUpLock, Toggle } from '@/pages/admin/settings/primitives'
+import { EarlierProviderLinks, KeepLinks } from '@/pages/admin/settings/sections/SSOLinks'
 import { SSOMFAClaimWarning } from '@/pages/admin/settings/sections/SSOMFAClaimWarning'
 import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 
@@ -24,6 +25,7 @@ function OIDCSection() {
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState(false)
   const [warning, setWarning] = useState('')
+  const [keepLinks, setKeepLinks] = useState(false)
 
   const query = useQuery({
     queryKey: ['admin', 'oidc'],
@@ -44,6 +46,8 @@ function OIDCSection() {
   }, [oidc])
   /* eslint-enable react-hooks/set-state-in-effect */
 
+  const issuerChanged = !!oidc?.issuer_url && issuerURL !== '' && issuerURL !== oidc.issuer_url
+
   const saveMutation = useMutation({
     mutationFn: () =>
       saveOIDCConfig({
@@ -51,12 +55,14 @@ function OIDCSection() {
         issuer_url: issuerURL,
         client_id: clientID,
         client_secret: clientSecret,
+        ...(issuerChanged && keepLinks ? { keep_links_from: oidc.issuer_url } : {}),
       }),
     onSuccess: (res) => {
       setSaved(true)
       setSaveError('')
       setWarning(res.warning ?? '')
       setClientSecret('')
+      setKeepLinks(false)
       qc.invalidateQueries({ queryKey: ['admin', 'oidc'] })
       // The same save changed the oidc_* settings the page's dump carries.
       qc.invalidateQueries({ queryKey: ['admin', 'settings'] })
@@ -216,6 +222,11 @@ function OIDCSection() {
           </p>
         </div>
       )}
+
+      {issuerChanged && (
+        <KeepLinks links={oidc.links} current={oidc.issuer_url} checked={keepLinks} onChange={setKeepLinks} />
+      )}
+      <EarlierProviderLinks protocol="oidc" links={oidc?.links} current={oidc?.issuer_url ?? ''} />
 
       <div className="flex items-center gap-3 pt-2">
         <Button

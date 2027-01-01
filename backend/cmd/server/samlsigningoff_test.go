@@ -48,7 +48,7 @@ func TestUnlock_GivesASAMLOnlyAdministratorAPassword(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, admin.NewService(adminstore.New(f.q)).SetBool(ctx, admin.KeySAMLEnabled, true))
 	u := user.User{ID: uuid.New(), Email: "sso-" + uuid.NewString() + "@test.local", DisplayName: "SSO Admin",
-		Role: user.RoleAdmin, SAMLSubject: "sso-" + uuid.NewString()}
+		Role: user.RoleAdmin, SAMLSubject: "sso-" + uuid.NewString(), SAMLProvider: "https://idp.test"}
 	require.NoError(t, f.users.Create(ctx, u))
 
 	var out bytes.Buffer

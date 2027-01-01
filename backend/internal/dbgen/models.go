@@ -514,6 +514,8 @@ type User struct {
 	MfaFp               string        `json:"mfa_fp"`
 	DomainExempt        bool          `json:"domain_exempt"`
 	MfaLockCount        int32         `json:"mfa_lock_count"`
+	SamlProvider        string        `json:"saml_provider"`
+	OidcProvider        string        `json:"oidc_provider"`
 }
 
 type WebauthnCredential struct {

@@ -82,7 +82,7 @@ func bodyErrorCode(body string) string {
 // has an identity provider subject and no password.
 func makeSSOOnly(t *testing.T, h *harness, email string) {
 	t.Helper()
-	_, err := h.tx.Exec(`UPDATE users SET password_hash = '', oidc_subject = 'oidc-' || id::text WHERE email = $1`, email)
+	_, err := h.tx.Exec(`UPDATE users SET password_hash = '', oidc_provider = $2, oidc_subject = 'oidc-' || id::text WHERE email = $1`, email, h.srv.SSOProvidersForTest().OIDC)
 	require.NoError(t, err)
 }
 

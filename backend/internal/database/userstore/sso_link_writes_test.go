@@ -27,7 +27,8 @@ type ssoLinkWrite struct {
 	// bind runs the write for id, as the account holding email, to subject.
 	bind func(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error)
 	// subjectOf reads back the subject this write binds.
-	subjectOf func(u user.User) string
+	subjectOf  func(u user.User) string
+	providerOf func(u user.User) string
 	// setOwn and setOther put a subject of this provider, or of the other one, on a row.
 	setOwn, setOther string // column names
 }
@@ -39,17 +40,19 @@ func ssoLinkWrites() []ssoLinkWrite {
 			bind: func(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error) {
 				return adoptOIDC(e, id, email, subject, displayName)
 			},
-			subjectOf: func(u user.User) string { return u.OIDCSubject },
-			setOwn:    "oidc_subject", setOther: "saml_subject",
+			subjectOf:  func(u user.User) string { return u.OIDCSubject },
+			providerOf: func(u user.User) string { return u.OIDCProvider },
+			setOwn:     "oidc_subject", setOther: "saml_subject",
 		},
 		{
 			name: "saml",
 			bind: func(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error) {
-				_, ok, err := e.store.LinkSAMLSubject(e.ctx, id, email, subject, displayName)
+				_, ok, err := e.store.LinkSAMLSubject(e.ctx, id, email, testIDP, subject, displayName)
 				return ok, err
 			},
-			subjectOf: func(u user.User) string { return u.SAMLSubject },
-			setOwn:    "saml_subject", setOther: "oidc_subject",
+			subjectOf:  func(u user.User) string { return u.SAMLSubject },
+			providerOf: func(u user.User) string { return u.SAMLProvider },
+			setOwn:     "saml_subject", setOther: "oidc_subject",
 		},
 	}
 }
@@ -128,9 +131,11 @@ func TestLinkWritesAskTheSameRules(t *testing.T) {
 						return
 					}
 					require.Equal(t, "the-subject", w.subjectOf(after))
+					require.Equal(t, testIDP, w.providerOf(after))
 					require.Equal(t, "Name From The IdP", after.DisplayName)
-					// The subject and the name, and nothing else.
+					// The subject, its provider and the name, and nothing else.
 					after.OIDCSubject, after.SAMLSubject = before.OIDCSubject, before.SAMLSubject
+					after.OIDCProvider, after.SAMLProvider = before.OIDCProvider, before.SAMLProvider
 					after.DisplayName, after.UpdatedAt = before.DisplayName, before.UpdatedAt
 					require.Equal(t, before, after, "the write touched more than the subject and the name")
 				})
@@ -147,6 +152,6 @@ func seedLinkableStaff(t *testing.T, e *samlEnv, _ ssoLinkWrite, addr string) uu
 // adoptOIDC is the one place the OIDC write is called, so its signature is
 // written once in this file.
 func adoptOIDC(e *samlEnv, id uuid.UUID, email, subject, displayName string) (bool, error) {
-	applied, _, err := e.store.AdoptOIDCSubject(e.ctx, id, email, subject, displayName)
+	applied, _, err := e.store.AdoptOIDCSubject(e.ctx, id, email, testIDP, subject, displayName)
 	return applied, err
 }

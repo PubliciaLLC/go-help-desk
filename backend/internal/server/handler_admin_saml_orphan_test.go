@@ -22,7 +22,7 @@ func TestSaveSAMLConfig_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	ctx := context.Background()
 
 	only, err := h.userSvc.Create(ctx, user.CreateUserInput{
-		Email: "sole-saml-admin@test.local", DisplayName: "SAML Admin", Role: user.RoleAdmin, SAMLSubject: "sole-saml-admin-sub",
+		Email: "sole-saml-admin@test.local", DisplayName: "SAML Admin", Role: user.RoleAdmin, SAMLSubject: "sole-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 	cookie := h.sessionOf(t, only)

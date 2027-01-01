@@ -106,7 +106,7 @@ type ssoDriver struct {
 	setup func(t *testing.T, h *harness) ssoIdP
 	// bindOwn and bindOther put a subject of this protocol, or of the other one,
 	// on an account about to be created.
-	bindOwn, bindOther func(in *user.CreateUserInput, subject string)
+	bindOwn, bindOther func(in *user.CreateUserInput, p user.SSOProviders, subject string)
 	// own and other read them back.
 	own, other func(u user.User) string
 	// linkedAction and relinkedAction are the audit actions of a link and of a
@@ -126,8 +126,12 @@ var ssoDrivers = []ssoDriver{
 		setup: func(t *testing.T, h *harness) ssoIdP {
 			return samlParityIdP{h: h, idp: samlIdPFor(t, h)}
 		},
-		bindOwn:        func(in *user.CreateUserInput, s string) { in.SAMLSubject = s },
-		bindOther:      func(in *user.CreateUserInput, s string) { in.OIDCSubject = s },
+		bindOwn: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
+			in.SAMLProvider, in.SAMLSubject = p.SAML, s
+		},
+		bindOther: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
+			in.OIDCProvider, in.OIDCSubject = p.OIDC, s
+		},
 		own:            func(u user.User) string { return u.SAMLSubject },
 		other:          func(u user.User) string { return u.OIDCSubject },
 		linkedAction:   "saml_linked",
@@ -139,8 +143,12 @@ var ssoDrivers = []ssoDriver{
 		setup: func(t *testing.T, h *harness) ssoIdP {
 			return oidcParityIdP{oh: newOIDCHarnessOn(t, h)}
 		},
-		bindOwn:        func(in *user.CreateUserInput, s string) { in.OIDCSubject = s },
-		bindOther:      func(in *user.CreateUserInput, s string) { in.SAMLSubject = s },
+		bindOwn: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
+			in.OIDCProvider, in.OIDCSubject = p.OIDC, s
+		},
+		bindOther: func(in *user.CreateUserInput, p user.SSOProviders, s string) {
+			in.SAMLProvider, in.SAMLSubject = p.SAML, s
+		},
 		own:            func(u user.User) string { return u.OIDCSubject },
 		other:          func(u user.User) string { return u.SAMLSubject },
 		linkedAction:   "oidc_linked",
@@ -290,7 +298,7 @@ func (e *ssoEnv) newFederated(t *testing.T, email, subject string) user.User {
 	t.Helper()
 	return e.newLocal(t, email, user.RoleUser, func(in *user.CreateUserInput) {
 		in.Password = ""
-		e.d.bindOwn(in, subject)
+		e.d.bindOwn(in, e.h.srv.SSOProvidersForTest(), subject)
 	})
 }
 
@@ -512,7 +520,7 @@ func ssoRows() []ssoRow {
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newLocal(t, "other-idp@test.local", user.RoleUser, func(in *user.CreateUserInput) {
 					in.Password = ""
-					e.d.bindOther(in, "the-other-idp-subject")
+					e.d.bindOther(in, e.h.srv.SSOProvidersForTest(), "the-other-idp-subject")
 				})
 			},
 			saml: ssoWant{code: codeLinkRefused, check: otherBindingKept},
@@ -582,7 +590,7 @@ func ssoRows() []ssoRow {
 			seed: func(t *testing.T, e *ssoEnv) {
 				e.held = e.newLocal(t, "deleted-other@test.local", user.RoleUser, func(in *user.CreateUserInput) {
 					in.Password = ""
-					e.d.bindOther(in, "the-other-deleted-subject")
+					e.d.bindOther(in, e.h.srv.SSOProvidersForTest(), "the-other-deleted-subject")
 				})
 				require.NoError(t, e.h.userSvc.SoftDelete(context.Background(), e.held.ID, nil))
 			},

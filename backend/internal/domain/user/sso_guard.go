@@ -28,9 +28,24 @@ var ErrOwnAccount = errors.New("another administrator must change this on your a
 // account that is not an administrator. Only an administrator can hold it.
 var ErrExemptNeedsAdmin = fmt.Errorf("%w: only an administrator can be exempt from the allowed-domain list", ErrValidation)
 
+// SSOProviders is the identity provider each protocol signs people in through:
+// SAML's entity ID and OIDC's issuer, "" when that protocol does not answer.
+//
+// SAMLKept and OIDCKept are for a save that says a provider is only renamed: the
+// name whose links move to the new one in the same write, "" for none.
+type SSOProviders struct {
+	SAML, OIDC         string
+	SAMLKept, OIDCKept string
+}
+
+// usable is whether a link (subject at provider) signs in through now.
+func usable(subject, provider, now, kept string) bool {
+	return subject != "" && now != "" && (provider == now || (kept != "" && provider == kept))
+}
+
 // StrandedAdmins reports which of the given active administrators would have
-// no way to authenticate if SAML's reachability becomes samlReachable and
-// OIDC's becomes oidcReachable, with domains as the allowed-domain list. See #300.
+// no way to authenticate with p as the providers and domains as the
+// allowed-domain list. See #300.
 //
 // The last-administrator guard (ErrLastAdmin, and the *UnlessLastAdmin
 // statements) refuses to disable, demote or delete the sole administrator,
@@ -45,7 +60,8 @@ var ErrExemptNeedsAdmin = fmt.Errorf("%w: only an administrator can be exempt fr
 // subject is only a viable channel while its own provider is reachable: an
 // account with an OIDCSubject and no password has no way in the moment OIDC
 // stops answering, whatever SAML's state is, because that subject was never
-// bound to SAML.
+// bound to SAML. The same holds when OIDC answers but is another provider: a
+// link belongs to the provider it was made with.
 //
 // Deliberately does not consult MFA (TOTP, and passkeys where that lands): a
 // second factor is never a way IN on its own — it gates a session that has
@@ -57,13 +73,13 @@ var ErrExemptNeedsAdmin = fmt.Errorf("%w: only an administrator can be exempt fr
 // in only while the list admits the account (AdmitsDomain: an exempt
 // administrator is always admitted, and an empty list admits everyone). A
 // password is never judged by the list.
-func StrandedAdmins(admins []User, samlReachable, oidcReachable bool, domains []string) []User {
+func StrandedAdmins(admins []User, p SSOProviders, domains []string) []User {
 	var stranded []User
 	for _, u := range admins {
 		hasPassword := u.PasswordHash != ""
 		admitted := AdmitsDomain(u, u.Email, domains)
-		hasSAML := u.SAMLSubject != "" && samlReachable && admitted
-		hasOIDC := u.OIDCSubject != "" && oidcReachable && admitted
+		hasSAML := usable(u.SAMLSubject, u.SAMLProvider, p.SAML, p.SAMLKept) && admitted
+		hasOIDC := usable(u.OIDCSubject, u.OIDCProvider, p.OIDC, p.OIDCKept) && admitted
 		if !hasPassword && !hasSAML && !hasOIDC {
 			stranded = append(stranded, u)
 		}
@@ -92,7 +108,7 @@ func DomainExcludedAdmins(admins []User, domains []string) []User {
 
 // SSOReach reports which providers a person can sign in through now, and the
 // allowed-domain list every single sign-on is asked.
-type SSOReach func(ctx context.Context) (saml, oidc bool, domains []string, err error)
+type SSOReach func(ctx context.Context) (p SSOProviders, domains []string, err error)
 
 // SetSSOReach wires it: the server holds the loaded providers. Called once at
 // start-up, before the service takes requests. Without it the last-administrator
@@ -115,13 +131,13 @@ func (s *Service) adminsWhoCanSignIn(ctx context.Context, id uuid.UUID) ([]uuid.
 	if !slices.ContainsFunc(admins, func(u User) bool { return u.ID == id }) {
 		return nil, nil
 	}
-	saml, oidc, domains, err := s.ssoReach(ctx)
+	p, domains, err := s.ssoReach(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading what single sign-on admits: %w", err)
 	}
 	var ids []uuid.UUID
 	for _, u := range admins {
-		if len(StrandedAdmins([]User{u}, saml, oidc, domains)) == 0 {
+		if len(StrandedAdmins([]User{u}, p, domains)) == 0 {
 			ids = append(ids, u.ID)
 		}
 	}

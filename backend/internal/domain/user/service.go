@@ -236,6 +236,9 @@ type CreateUserInput struct {
 	Password    string // plain text; hashed by Create; empty if federated-only
 	SAMLSubject string // empty if local-only
 	OIDCSubject string // empty if not OIDC
+	// The provider each subject belongs to; required with one.
+	SAMLProvider string
+	OIDCProvider string
 }
 
 // Create validates and persists a new user, hashing the password if provided.
@@ -296,12 +299,14 @@ func (s *Service) releaseAudit(ctx context.Context, released []uuid.UUID, replac
 // newUser validates in and builds the row, hashing the password if given.
 func (s *Service) newUser(in CreateUserInput) (User, error) {
 	u := User{
-		ID:          uuid.New(),
-		Email:       strings.TrimSpace(in.Email), // Validate normalises it
-		DisplayName: strings.TrimSpace(in.DisplayName),
-		Role:        in.Role,
-		SAMLSubject: in.SAMLSubject,
-		OIDCSubject: in.OIDCSubject,
+		ID:           uuid.New(),
+		Email:        strings.TrimSpace(in.Email), // Validate normalises it
+		DisplayName:  strings.TrimSpace(in.DisplayName),
+		Role:         in.Role,
+		SAMLSubject:  in.SAMLSubject,
+		OIDCSubject:  in.OIDCSubject,
+		SAMLProvider: in.SAMLProvider,
+		OIDCProvider: in.OIDCProvider,
 		// What the column's default gives the row, so the create answers
 		// (setup, the New user form) say "device" and not "" (#709).
 		Theme:     ThemeDevice,
@@ -1000,21 +1005,23 @@ func ASCIIDomain(domain string) string {
 // GetBySAMLSubject returns the live account bound to a SAML NameID, or
 // ErrNotFound. Like GetByOIDCSubject it reads nothing else, so a caller can ask
 // who a sign-in would be before UpsertSAMLUser provisions or updates anything.
-func (s *Service) GetBySAMLSubject(ctx context.Context, subject string) (User, error) {
-	return s.store.GetBySAMLSubject(ctx, strings.TrimSpace(subject))
+func (s *Service) GetBySAMLSubject(ctx context.Context, provider, subject string) (User, error) {
+	return s.store.GetBySAMLSubject(ctx, provider, strings.TrimSpace(subject))
 }
 
 // GetByOIDCSubject returns the live account bound to an OIDC subject, or
 // ErrNotFound. It reads and writes nothing else, so a caller can ask who a
 // sign-in would be before UpsertOIDCUser provisions or adopts anything.
-func (s *Service) GetByOIDCSubject(ctx context.Context, subject string) (User, error) {
-	return s.store.GetByOIDCSubject(ctx, strings.TrimSpace(subject))
+func (s *Service) GetByOIDCSubject(ctx context.Context, provider, subject string) (User, error) {
+	return s.store.GetByOIDCSubject(ctx, provider, strings.TrimSpace(subject))
 }
 
 // UpsertOIDCUser creates or updates a user record from an OIDC identity.
 //
-// The "sub" claim is the primary key: it is immutable and scoped to the
-// provider. Email is only a secondary lookup key, used to link an account that
+// The issuer (provider) and the "sub" claim together are the primary key: a sub is
+// immutable, and unique only within its provider. An account linked at another
+// provider is refused until an administrator clears that link (linkRefusal).
+// Email is only a secondary lookup key, used to link an account that
 // already exists locally the first time its owner logs in through the IdP, and
 // only when that account may be linked (see linkRefusal, the rule SAML asks too).
 // An address a deleted OIDC-created account holds is a new person's
@@ -1032,6 +1039,7 @@ func (s *Service) GetByOIDCSubject(ctx context.Context, subject string) (User, e
 // is new.
 func (s *Service) UpsertOIDCUser(
 	ctx context.Context,
+	provider string,
 	oidcSubject string,
 	email string,
 	displayName string,
@@ -1053,12 +1061,12 @@ func (s *Service) UpsertOIDCUser(
 	// take, which is what the person is told (as for SAML). This is also what a
 	// subject the index already holds on a deleted row comes to.
 	return retryLostRace(ErrEmailTaken, func() (User, error) {
-		return s.upsertOIDCOnce(ctx, oidcSubject, email, displayName, allowedDomains)
+		return s.upsertOIDCOnce(ctx, provider, oidcSubject, email, displayName, allowedDomains)
 	})
 }
 
-func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displayName string, allowedDomains []string) (User, error) {
-	u, err := s.store.GetByOIDCSubject(ctx, oidcSubject)
+func (s *Service) upsertOIDCOnce(ctx context.Context, provider, oidcSubject, email, displayName string, allowedDomains []string) (User, error) {
+	u, err := s.store.GetByOIDCSubject(ctx, provider, oidcSubject)
 	switch {
 	case err == nil:
 		// Known identity: the profile is synced from the claims we were given.
@@ -1092,7 +1100,7 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 		// Create below retires the old row's address and subject (the rule SAML
 		// asks too).
 	case err == nil:
-		if holder.OIDCSubject == oidcSubject && holder.DeletedAt == nil {
+		if holder.OIDCProvider == provider && holder.OIDCSubject == oidcSubject && holder.DeletedAt == nil {
 			// The subject lookup above missed and the account has it now: this
 			// person's other request linked it in between. Decide again; the
 			// next pass finds it by its subject. A deleted row that holds it is
@@ -1116,14 +1124,14 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 		// A deleted account that holds the subject (the same person, deleted and
 		// back with an address a live local account holds) is retired in the same
 		// write, as the create path retires it, and audited the same way below.
-		applied, released, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, oidcSubject, displayName)
+		applied, released, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, provider, oidcSubject, displayName)
 		if err != nil {
 			return User{}, fmt.Errorf("linking OIDC subject to user: %w", err)
 		}
 		if !applied {
 			return User{}, errLostRace
 		}
-		holder.OIDCSubject = oidcSubject
+		holder.OIDCProvider, holder.OIDCSubject = provider, oidcSubject
 		if displayName != "" {
 			holder.DisplayName = displayName
 		}
@@ -1138,10 +1146,11 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 	// covers a subject that is new (see above); a deleted account's address is
 	// retired in the same transaction that creates the new one.
 	u, err = s.newUser(CreateUserInput{
-		Email:       addr,
-		DisplayName: displayName,
-		Role:        RoleUser,
-		OIDCSubject: oidcSubject,
+		Email:        addr,
+		DisplayName:  displayName,
+		Role:         RoleUser,
+		OIDCSubject:  oidcSubject,
+		OIDCProvider: provider,
 	})
 	if err != nil {
 		return User{}, err
@@ -1166,12 +1175,15 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, oidcSubject, email, displa
 // a live local account that may be linked is linked (step 5, linkRefusal); else
 // create; any other holder of the address is refused.
 //
+// provider is the entity ID of the identity provider that signed the assertion; a
+// subject is looked up only among the links made with it.
+//
 // allowedDomains is asked on every sign-in, as the OIDC callback asks it.
-func (s *Service) UpsertSAMLUser(ctx context.Context, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
+func (s *Service) UpsertSAMLUser(ctx context.Context, provider, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
 	// Still changing underneath after three passes: the address is not ours to
 	// take, which is what the person is told.
 	return retryLostRace(ErrEmailTaken, func() (User, error) {
-		return s.upsertSAMLOnce(ctx, samlSubject, email, displayName, allowedDomains)
+		return s.upsertSAMLOnce(ctx, provider, samlSubject, email, displayName, allowedDomains)
 	})
 }
 
@@ -1180,14 +1192,14 @@ func (s *Service) UpsertSAMLUser(ctx context.Context, samlSubject, email, displa
 // administrator (they keep password and OIDC sign-in under Require SAML), not an
 // account that federates through OIDC, and so on. The domain allowlist applies,
 // as it does to a new account. Credentials, sessions and the role are untouched.
-func (s *Service) linkLocalAccount(ctx context.Context, holder User, samlSubject, displayName string, allowedDomains []string) (User, error) {
+func (s *Service) linkLocalAccount(ctx context.Context, holder User, provider, samlSubject, displayName string, allowedDomains []string) (User, error) {
 	if err := linkRefusal(holder, idpSAML, samlSubject); err != nil {
 		return User{}, err
 	}
 	if !AdmitsDomain(holder, holder.Email, allowedDomains) {
 		return User{}, ErrDomainNotAllowed
 	}
-	linked, ok, err := s.store.LinkSAMLSubject(ctx, holder.ID, holder.Email, samlSubject, displayName)
+	linked, ok, err := s.store.LinkSAMLSubject(ctx, holder.ID, holder.Email, provider, samlSubject, displayName)
 	if err != nil {
 		return User{}, err
 	}
@@ -1198,7 +1210,7 @@ func (s *Service) linkLocalAccount(ctx context.Context, holder User, samlSubject
 	return linked, nil
 }
 
-func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
+func (s *Service) upsertSAMLOnce(ctx context.Context, provider, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
 	samlSubject = strings.TrimSpace(samlSubject)
 	email = strings.TrimSpace(email) // ValidateEmail normalises it
 	displayName = strings.TrimSpace(displayName)
@@ -1212,7 +1224,7 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 		return User{}, ErrSubjectRequired
 	}
 
-	u, err := s.store.GetBySAMLSubject(ctx, samlSubject)
+	u, err := s.store.GetBySAMLSubject(ctx, provider, samlSubject)
 	switch {
 	case err == nil:
 		// Known identity: the profile is synced from the attributes we were given.
@@ -1239,7 +1251,7 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 				// A local account: linkRefusal says whether its owner's first SAML
 				// sign-in may take it (step 5). A service account and a deleted
 				// local account are refused there, and keep their address.
-				return s.linkLocalAccount(ctx, holder, samlSubject, displayName, allowedDomains)
+				return s.linkLocalAccount(ctx, holder, provider, samlSubject, displayName, allowedDomains)
 			case holder.DeletedAt == nil:
 				// The same person under a NameID the account does not know: an IdP
 				// that sends a different one each time, or an account made before
@@ -1250,6 +1262,11 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 				if !AdmitsDomain(holder, addr, allowedDomains) {
 					return User{}, ErrDomainNotAllowed
 				}
+				if holder.SAMLProvider != provider {
+					// Not a new NameID: another provider. An administrator clears
+					// the old link first.
+					return User{}, fmt.Errorf("%w: the account is linked at another identity provider", ErrAccountLinkRefused)
+				}
 				if relinkNeedsLocalProof(holder) {
 					// Nothing is written and nobody is signed in: the server parks
 					// the new NameID and the administrator confirms it with their
@@ -1257,7 +1274,7 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 					s.writeRelinkPromptAudit(ctx, holder)
 					return holder, ErrSAMLRelinkNeedsProof
 				}
-				relinked, ok, err := s.store.RelinkSAMLSubject(ctx, holder.ID, samlSubject, displayName)
+				relinked, ok, err := s.store.RelinkSAMLSubject(ctx, holder.ID, provider, samlSubject, displayName)
 				if err != nil {
 					return User{}, err
 				}
@@ -1280,10 +1297,11 @@ func (s *Service) upsertSAMLOnce(ctx context.Context, samlSubject, email, displa
 	// address" must not be reported as "your domain is not allowed". Then the
 	// domain restriction, before creating.
 	u, err = s.newUser(CreateUserInput{
-		Email:       email,
-		DisplayName: displayName,
-		Role:        RoleUser,
-		SAMLSubject: samlSubject,
+		Email:        email,
+		DisplayName:  displayName,
+		Role:         RoleUser,
+		SAMLSubject:  samlSubject,
+		SAMLProvider: provider,
 	})
 	if err != nil {
 		return User{}, err

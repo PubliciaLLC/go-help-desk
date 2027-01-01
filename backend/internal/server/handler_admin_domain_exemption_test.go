@@ -202,7 +202,7 @@ func TestAdminClearsDomainExemption_Guards(t *testing.T) {
 		require.NoError(t, oh.userSvc.SetRole(ctx, oh.adminID, user.RoleStaff, nil))
 		// The target is an SSO-only administrator too; the caller is exempt and so a way in only while exempt.
 		target, err := oh.userSvc.Create(ctx, user.CreateUserInput{
-			Email: "target@other.example", DisplayName: "Target", Role: user.RoleAdmin, OIDCSubject: "target-sub",
+			Email: "target@other.example", DisplayName: "Target", Role: user.RoleAdmin, OIDCSubject: "target-sub", OIDCProvider: oh.idp.issuer(),
 		})
 		require.NoError(t, err)
 		setExempt(t, oh.harness, target.ID, true)

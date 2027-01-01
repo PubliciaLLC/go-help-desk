@@ -20,9 +20,9 @@ func oidcUser(email, subject string) user.User {
 		Email:       email,
 		DisplayName: email,
 		Role:        user.RoleUser,
-		OIDCSubject: subject,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		OIDCSubject: subject, OIDCProvider: testIDP,
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 }
 
@@ -83,13 +83,13 @@ func TestGetUserByOIDCSubject_ExcludesSoftDeleted(t *testing.T) {
 	u := oidcUser("deleted@example.com", "deleted-sub")
 	require.NoError(t, s.Create(ctx, u))
 
-	got, err := s.GetByOIDCSubject(ctx, "deleted-sub")
+	got, err := s.GetByOIDCSubject(ctx, testIDP, "deleted-sub")
 	require.NoError(t, err)
 	require.Equal(t, u.ID, got.ID)
 
 	require.NoError(t, s.SoftDelete(ctx, u.ID))
 
-	_, err = s.GetByOIDCSubject(ctx, "deleted-sub")
+	_, err = s.GetByOIDCSubject(ctx, testIDP, "deleted-sub")
 	require.ErrorIs(t, err, userstore.ErrNotFound,
 		"a soft-deleted account must not be reachable by OIDC subject")
 }
@@ -107,7 +107,7 @@ func TestGetUserByOIDCSubject_EmptySubjectNeverMatches(t *testing.T) {
 
 	require.NoError(t, s.Create(ctx, oidcUser("plain-local@example.com", "")))
 
-	_, err := s.GetByOIDCSubject(ctx, "")
+	_, err := s.GetByOIDCSubject(ctx, testIDP, "")
 	require.ErrorIs(t, err, userstore.ErrNotFound,
 		"an empty OIDC subject must never match an account")
 }
@@ -130,7 +130,7 @@ func TestUserStore_OIDCSubjectRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "roundtrip-sub", byID.OIDCSubject)
 
-	bySub, err := s.GetByOIDCSubject(ctx, "roundtrip-sub")
+	bySub, err := s.GetByOIDCSubject(ctx, testIDP, "roundtrip-sub")
 	require.NoError(t, err)
 	require.Equal(t, u.ID, bySub.ID)
 	require.Equal(t, user.RoleUser, bySub.Role)

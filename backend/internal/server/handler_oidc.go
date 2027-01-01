@@ -253,7 +253,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// person already holds as it was.
 	if sd.ReauthRequested {
 		code, err := reauthRefusal(r.Context(), sd.UserID, claims.AuthenticatedAt(), time.Now(), func(ctx context.Context) (user.User, error) {
-			return s.users.GetByOIDCSubject(ctx, claims.Subject)
+			return s.users.GetByOIDCSubject(ctx, provider.Issuer, claims.Subject)
 		})
 		if err != nil {
 			failInternal(err)
@@ -291,7 +291,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// the list passes it (user.AdmitsDomain), and the Require SAML check below
 	// reuses the same read. No account is the zero User, and is judged like a
 	// new person. A blank subject finds nothing and is reported below.
-	known, err := s.users.GetByOIDCSubject(r.Context(), claims.Subject)
+	known, err := s.users.GetByOIDCSubject(r.Context(), provider.Issuer, claims.Subject)
 	switch {
 	case err == nil:
 	case errors.Is(err, user.ErrNotFound):
@@ -349,6 +349,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	u, err := s.users.UpsertOIDCUser(
 		r.Context(),
+		provider.Issuer,
 		claims.Subject,
 		email,
 		name,

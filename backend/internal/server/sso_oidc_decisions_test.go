@@ -788,7 +788,7 @@ func TestAdminSSOSignInAfterAClearIsRefused(t *testing.T) {
 			in := user.CreateUserInput{
 				Email: "pw-admin@test.local", DisplayName: "PW Admin", Role: user.RoleAdmin, Password: "password",
 			}
-			d.bindOwn(&in, "the-old-subject")
+			d.bindOwn(&in, h.srv.SSOProvidersForTest(), "the-old-subject")
 			u, err := h.userSvc.Create(ctx, in)
 			require.NoError(t, err)
 

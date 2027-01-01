@@ -133,7 +133,7 @@ func TestUserEmailDoors_StoreLookupsLowerTheInput(t *testing.T) {
 	t.Run("LinkSAMLSubject binds the local account", func(t *testing.T) {
 		e := newEmailCaseEnv(t)
 		id := e.insert(t, "boss@example.com", "staff", "")
-		got, applied, err := e.store.LinkSAMLSubject(ctx, id, typed, "name-id", "Boss")
+		got, applied, err := e.store.LinkSAMLSubject(ctx, id, typed, testIDP, "name-id", "Boss")
 		require.NoError(t, err)
 		require.True(t, applied)
 		require.Equal(t, "name-id", got.SAMLSubject)
@@ -142,7 +142,7 @@ func TestUserEmailDoors_StoreLookupsLowerTheInput(t *testing.T) {
 	t.Run("AdoptOIDCSubject binds the local account", func(t *testing.T) {
 		e := newEmailCaseEnv(t)
 		id := e.insert(t, "boss@example.com", "staff", "")
-		applied, _, err := e.store.AdoptOIDCSubject(ctx, id, typed, "oidc-sub", "Boss")
+		applied, _, err := e.store.AdoptOIDCSubject(ctx, id, typed, testIDP, "oidc-sub", "Boss")
 		require.NoError(t, err)
 		require.True(t, applied)
 	})

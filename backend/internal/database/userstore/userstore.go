@@ -14,6 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
@@ -68,7 +69,7 @@ func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, scope u
 	var released []uuid.UUID
 	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
 		ids, err := q.ReleaseDeletedUserEmail(ctx, dbgen.ReleaseDeletedUserEmailParams{
-			Email: u.Email, CreatedBy: string(scope), OidcSubject: u.OIDCSubject,
+			Email: u.Email, CreatedBy: string(scope), OidcProvider: u.OIDCProvider, OidcSubject: u.OIDCSubject,
 		})
 		if err != nil {
 			return fmt.Errorf("releasing deleted address: %w", err)
@@ -94,9 +95,9 @@ func (s *Store) GetByEmailAnyState(ctx context.Context, email string) (user.User
 }
 
 // RelinkSAMLSubject: see the RelinkSAMLSubject query.
-func (s *Store) RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, displayName string) (user.User, bool, error) {
+func (s *Store) RelinkSAMLSubject(ctx context.Context, id uuid.UUID, provider, subject, displayName string) (user.User, bool, error) {
 	row, err := s.q.RelinkSAMLSubject(ctx, dbgen.RelinkSAMLSubjectParams{
-		ID: id, SamlSubject: subject,
+		ID: id, SamlProvider: provider, SamlSubject: subject,
 		DisplayName: sql.NullString{String: displayName, Valid: displayName != ""},
 	})
 	switch {
@@ -109,9 +110,9 @@ func (s *Store) RelinkSAMLSubject(ctx context.Context, id uuid.UUID, subject, di
 }
 
 // RelinkSAMLSubjectFrom: see the RelinkSAMLSubjectFrom query.
-func (s *Store) RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, oldSubject, subject, displayName string) (user.User, bool, error) {
+func (s *Store) RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, provider, oldSubject, subject, displayName string) (user.User, bool, error) {
 	row, err := s.q.RelinkSAMLSubjectFrom(ctx, dbgen.RelinkSAMLSubjectFromParams{
-		ID: id, OldSubject: oldSubject, SamlSubject: subject,
+		ID: id, SamlProvider: provider, OldSubject: oldSubject, SamlSubject: subject,
 		DisplayName: sql.NullString{String: displayName, Valid: displayName != ""},
 	})
 	switch {
@@ -124,9 +125,9 @@ func (s *Store) RelinkSAMLSubjectFrom(ctx context.Context, id uuid.UUID, oldSubj
 }
 
 // LinkSAMLSubject: see the LinkLocalUserToSAMLSubject query.
-func (s *Store) LinkSAMLSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (user.User, bool, error) {
+func (s *Store) LinkSAMLSubject(ctx context.Context, id uuid.UUID, email, provider, subject, displayName string) (user.User, bool, error) {
 	row, err := s.q.LinkLocalUserToSAMLSubject(ctx, dbgen.LinkLocalUserToSAMLSubjectParams{
-		ID: id, Email: email, SamlSubject: subject,
+		ID: id, Email: email, SamlProvider: provider, SamlSubject: subject,
 		DisplayName: sql.NullString{String: displayName, Valid: displayName != ""},
 	})
 	switch {
@@ -153,6 +154,8 @@ func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) e
 		MfaEnabled:   u.MFAEnabled,
 		SamlSubject:  u.SAMLSubject,
 		OidcSubject:  u.OIDCSubject,
+		SamlProvider: u.SAMLProvider,
+		OidcProvider: u.OIDCProvider,
 		CreatedAt:    u.CreatedAt,
 		UpdatedAt:    u.UpdatedAt,
 		MfaFp:        fp,
@@ -205,17 +208,17 @@ func (s *Store) ServiceAccountName(ctx context.Context, email string) (string, e
 	return name, nil
 }
 
-func (s *Store) GetBySAMLSubject(ctx context.Context, subject string) (user.User, error) {
-	row, err := s.q.GetUserBySAMLSubject(ctx, subject)
+func (s *Store) GetBySAMLSubject(ctx context.Context, provider, subject string) (user.User, error) {
+	row, err := s.q.GetUserBySAMLSubject(ctx, dbgen.GetUserBySAMLSubjectParams{SamlProvider: provider, SamlSubject: subject})
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user by SAML subject", subject)
 	}
 	return s.fromRow(row), nil
 }
 
-func (s *Store) GetByOIDCSubject(ctx context.Context, subject string) (user.User, error) {
+func (s *Store) GetByOIDCSubject(ctx context.Context, provider, subject string) (user.User, error) {
 
-	row, err := s.q.GetUserByOIDCSubject(ctx, subject)
+	row, err := s.q.GetUserByOIDCSubject(ctx, dbgen.GetUserByOIDCSubjectParams{OidcProvider: provider, OidcSubject: subject})
 
 	if err != nil {
 		return user.User{}, wrapNotFound(err, "user by OIDC subject", subject)
@@ -239,10 +242,76 @@ func (s *Store) Update(ctx context.Context, u user.User) error {
 		MfaEnabled:   u.MFAEnabled,
 		SamlSubject:  u.SAMLSubject,
 		OidcSubject:  u.OIDCSubject,
+		SamlProvider: u.SAMLProvider,
+		OidcProvider: u.OIDCProvider,
 		UpdatedAt:    time.Now(),
 		MfaFp:        fp,
 	})
 	return inertViolation(err)
+}
+
+// NameSAMLProvider: see the NameSAMLProvider query.
+func (s *Store) NameSAMLProvider(ctx context.Context, source, entityID string) error {
+	if _, err := s.q.NameSAMLProvider(ctx, dbgen.NameSAMLProviderParams{Source: source, EntityID: entityID}); err != nil {
+		return fmt.Errorf("naming the SAML provider of existing links: %w", err)
+	}
+	return nil
+}
+
+// ClearSSOLinks: see the ClearSAMLLinks query. Accounts linked at a retired
+// provider are few enough, and this rare enough, for one entry each.
+func (s *Store) ClearSSOLinks(ctx context.Context, protocol, provider string, actorID *uuid.UUID) (user.ClearedLinks, error) {
+	var out user.ClearedLinks
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		clear, kept, flag := q.ClearSAMLLinks, q.ListSAMLLinkedWithoutPassword, "saml_subject_changed"
+		if protocol == "oidc" {
+			clear, kept, flag = q.ClearOIDCLinks, q.ListOIDCLinkedWithoutPassword, "oidc_subject_changed"
+		}
+		ids, err := clear(ctx, provider)
+		if err != nil {
+			return fmt.Errorf("clearing single sign-on links: %w", err)
+		}
+		rows, err := kept(ctx, provider)
+		if err != nil {
+			return fmt.Errorf("listing the links kept: %w", err)
+		}
+		out = user.ClearedLinks{Cleared: len(ids)}
+		for _, r := range rows {
+			out.Kept = append(out.Kept, s.fromRow(r))
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		entries := auditstore.New(q)
+		for _, id := range ids {
+			if err := entries.Create(ctx, audit.Entry{
+				ID: uuid.New(), ActorID: actorID, EntityType: "user", EntityID: id, Action: "sso_binding_cleared",
+				After: map[string]any{flag: true}, CreatedAt: time.Now(),
+			}); err != nil {
+				return fmt.Errorf("auditing a cleared link: %w", err)
+			}
+		}
+		return entries.Create(ctx, audit.Entry{
+			ID: uuid.New(), ActorID: actorID, EntityType: "setting", EntityID: admin.SecuritySettingsEntityID,
+			Action: "sso_links_cleared", After: map[string]any{"auth": protocol, "count": len(ids)}, CreatedAt: time.Now(),
+		})
+	})
+	if err != nil {
+		return user.ClearedLinks{}, err
+	}
+	return out, nil
+}
+
+func (s *Store) ListSSOLinks(ctx context.Context) ([]user.SSOLinks, error) {
+	rows, err := s.q.ListSSOLinks(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("counting single sign-on links: %w", err)
+	}
+	out := make([]user.SSOLinks, len(rows))
+	for i, r := range rows {
+		out[i] = user.SSOLinks{Protocol: r.Protocol, Provider: r.Provider, Accounts: int(r.Accounts)}
+	}
+	return out, nil
 }
 
 // samlSubjectTaken is the database's refusal to give a second live account a
@@ -908,17 +977,17 @@ func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayN
 // deleted ones included, so without it a returning person whose address now
 // belongs to a live local account would be refused for ever. When the account
 // is not adopted after all, the retirement is rolled back with it.
-func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, subject, displayName string) (bool, []uuid.UUID, error) {
+func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, provider, subject, displayName string) (bool, []uuid.UUID, error) {
 	name := sql.NullString{String: displayName, Valid: displayName != ""}
 	var released []uuid.UUID
 	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
-		ids, err := q.ReleaseDeletedOIDCSubject(ctx, subject)
+		ids, err := q.ReleaseDeletedOIDCSubject(ctx, dbgen.ReleaseDeletedOIDCSubjectParams{OidcProvider: provider, OidcSubject: subject})
 		if err != nil {
 			return fmt.Errorf("releasing deleted subject: %w", err)
 		}
 		released = ids
 		_, err = q.AdoptUserByOIDCSubject(ctx, dbgen.AdoptUserByOIDCSubjectParams{
-			ID: id, Email: email, OidcSubject: subject, DisplayName: name,
+			ID: id, Email: email, OidcProvider: provider, OidcSubject: subject, DisplayName: name,
 		})
 		return err
 	})
@@ -1077,6 +1146,8 @@ func convertRow(k *atrest.Key, r dbgen.User) user.User {
 		MFAEnabled:         r.MfaEnabled,
 		SAMLSubject:        r.SamlSubject,
 		OIDCSubject:        r.OidcSubject,
+		SAMLProvider:       r.SamlProvider,
+		OIDCProvider:       r.OidcProvider,
 		Disabled:           r.Disabled,
 		ServiceAccount:     r.ServiceAccount,
 		MustChangePassword: r.MustChangePassword,

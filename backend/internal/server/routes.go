@@ -419,12 +419,16 @@ func (s *Server) adminRouter() *chi.Mux {
 		// Changing it is the takeover.
 		r.With(authmw.DenyMachineCredentials).Get("/", s.handleGetSAMLConfig)
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/", s.handleSaveSAMLConfig)
+		// Unlinks everybody at a provider that is no longer used. Asks for a proof
+		// every time, given here (RequireLocalProof); audited.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireLocalProof(time.Now)).Delete("/links", s.handleClearSAMLLinks)
 	})
 
 	r.Route("/oidc", func(r chi.Router) {
 		r.Use(authmw.RequireResource(auth.ResourceSettings))
 		r.With(authmw.DenyMachineCredentials).Get("/", s.handleGetOIDCConfig)
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/", s.handleSaveOIDCConfig)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireLocalProof(time.Now)).Delete("/links", s.handleClearOIDCLinks)
 	})
 
 	r.Route("/plugins", func(r chi.Router) {
