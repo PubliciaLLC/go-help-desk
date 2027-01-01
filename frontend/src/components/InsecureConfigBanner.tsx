@@ -15,6 +15,17 @@ interface InsecureConfigBannerProps {
 // or absent; the notice then simply returns on each load, which is harmless.
 const DISMISSED_UPDATE_KEY = 'ghd.update-notice-dismissed'
 
+// The documentation section on changing SESSION_SECRET (#891). The website
+// provides it: docs/getting-started.html, with id="change-session-secret".
+const SESSION_SECRET_STEPS_URL = 'https://gohelpdesk.org/docs/getting-started#change-session-secret'
+
+// What each insecure value really exposes (#891). Named, so a notice that lists
+// both says which impact goes with which value.
+const INSECURE_IMPACT: Record<string, string> = {
+  SESSION_SECRET: 'Anyone who knows SESSION_SECRET can forge sign-in sessions, and anyone with a copy of the database can read the secrets stored in it.',
+  JWT_SECRET: 'Anyone who knows JWT_SECRET can forge OAuth access tokens.',
+}
+
 function readDismissedUpdate(): string | null {
   try {
     return localStorage.getItem(DISMISSED_UPDATE_KEY)
@@ -166,6 +177,14 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
     })
   }
   if (insecure.length > 0) {
+    // #891: SESSION_SECRET also seals the stored secrets, so changing it needs
+    // `server rotate-secrets` when any are saved, not only a restart.
+    // JWT_SECRET signs only OAuth access tokens, so changing it signs nobody out.
+    const sessionSecret = insecure.includes('SESSION_SECRET')
+    const impact = insecure.map((name) => INSECURE_IMPACT[name]).filter(Boolean).join(' ')
+    const jwtChanged = insecure.includes('JWT_SECRET') ? (
+      <p className="mt-1">Changing JWT_SECRET only makes OAuth clients fetch new access tokens; nobody is signed out.</p>
+    ) : null
     notices.push({
       id: 'insecure-secrets',
       severity: 'failure',
@@ -177,11 +196,30 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
             Insecure configuration: {insecure.join(' and ')} {insecure.length === 1 ? 'is' : 'are'} set
             to an example value from the repository.
           </p>
-          <p className="mt-1">
-            Anyone can forge sessions or API tokens for this instance. Generate real values with{' '}
-            <code className={CODE}>openssl rand -base64 32</code> and restart. Changing{' '}
-            {insecure.length === 1 ? 'it' : 'them'} signs everyone out once.
-          </p>
+          {sessionSecret ? (
+            <>
+              <p className="mt-1">
+                {impact} Generate real values with <code className={CODE}>openssl rand -base64 32</code>. Keep the
+                old value. If any secret is saved in the database, it is sealed under the old SESSION_SECRET: set the
+                new one, restart, and the server waits in maintenance mode until you run{' '}
+                <code className={CODE}>server rotate-secrets --confirm</code> and give it the old value (at its
+                prompt or with <code className={CODE}>--previous-secret-file</code>). Everyone is signed out.
+              </p>
+              <p className="mt-1">
+                <a className="font-medium underline [overflow-wrap:anywhere]" href={SESSION_SECRET_STEPS_URL} target="_blank" rel="noopener noreferrer">
+                  {SESSION_SECRET_STEPS_URL}
+                </a>
+              </p>
+              {jwtChanged}
+            </>
+          ) : (
+            <>
+              <p className="mt-1">
+                {impact} Generate real values with <code className={CODE}>openssl rand -base64 32</code> and restart.
+              </p>
+              {jwtChanged}
+            </>
+          )}
         </>
       ),
     })
