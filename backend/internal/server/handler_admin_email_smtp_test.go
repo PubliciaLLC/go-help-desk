@@ -847,6 +847,20 @@ func TestSMTPTest_SourcesAndDraft(t *testing.T) {
 		require.Equal(t, before, delivered.Load())
 	})
 
+	t.Run("an unreadable saved password, in force, answers without a dial", func(t *testing.T) {
+		h, cleanup := newHarness(t)
+		defer cleanup()
+		pw := "saved-pw"
+		smtpSeed(t, h, "127.0.0.1", port, "help@example.test", &pw, nil)
+		h.srv.SetAdminServiceForTest(admin.NewService(unsealedSMTP{h.adminStore}))
+		before := delivered.Load()
+		code, out, b := smtpTest(t, h, to)
+		require.Equal(t, http.StatusOK, code, string(b))
+		require.False(t, out.OK)
+		require.Equal(t, "auth", out.Stage)
+		require.Equal(t, before, delivered.Load(), "the server in force is not dialled without its password")
+	})
+
 	t.Run("not configured is refused and spends no budget", func(t *testing.T) {
 		h, cleanup := newHarness(t)
 		defer cleanup()
