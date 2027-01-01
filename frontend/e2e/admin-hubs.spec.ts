@@ -18,6 +18,9 @@ const HUBS = [
   { name: 'Integrations', tabs: [['API Keys', '/admin/api-keys'], ['OAuth Clients', '/admin/oauth-clients'], ['Webhooks', '/admin/webhooks']] },
 ] as const
 
+// A page's heading is its tab's label, except here.
+const HEADINGS: Record<string, string> = { Statuses: 'Ticket Statuses' }
+
 // Safari on macOS skips links with a bare Tab unless full keyboard access is on.
 const tabKey = (browserName: string) => (browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab')
 
@@ -37,9 +40,13 @@ test.describe('every hub page shows its tabs and every tab opens its page', () =
         await expect(tab(page, hub.name, label)).toHaveAttribute('aria-current', 'page')
         await expect(bar(page, hub.name).locator('[aria-current]')).toHaveCount(1)
         // The page's own heading is under the bar, not replaced by the hub name.
-        await expect(page.locator('main h1').first()).toBeVisible()
+        // By name: pages load on demand, and until this one has, the address and
+        // the bar already say it while the previous page is still on screen. A
+        // box measured then is null if the pages swap under it.
+        const heading = page.locator('main').getByRole('heading', { level: 1, name: HEADINGS[label] ?? label, exact: true })
+        await expect(heading).toBeVisible()
         const barBox = await bar(page, hub.name).boundingBox()
-        const h1Box = await page.locator('main h1').first().boundingBox()
+        const h1Box = await heading.boundingBox()
         expect(barBox!.y, `${label}: the bar is above the heading`).toBeLessThan(h1Box!.y)
       }
     })
