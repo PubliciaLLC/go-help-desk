@@ -382,7 +382,7 @@ their own entries; see [[audit]].
 
 - `backend/internal/middleware/reauth_test.go#TestRecentAuth_Window`: the window's edges and the clock skew (DB-free).
 - `backend/internal/middleware/reauth_test.go#TestRequireRecentAuth_Refusals`: the three refusals, from the middleware and the function (DB-free).
-- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 26 always, 3 conditional (DB-free).
+- `backend/internal/server/route_policy_test.go#TestRoutePolicy_StepUpCounts`: 28 always, 3 conditional (DB-free).
 - `backend/internal/server/route_rules_test.go#TestRoutes_AlwaysAskForAFreshProof`: twenty-seven of the twenty-eight always-ask routes refuse a stale session; the other has its own test (rule 9).
 - `backend/internal/server/stepup_signin_test.go#TestProvedAt_EnrolmentNeverRefreshesIt`: enrolment is not a proof.
 - `backend/internal/server/stepup_sso_test.go#TestOIDCReauth_FreshAuthTimeProves`: a fresh provider time proves.

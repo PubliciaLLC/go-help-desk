@@ -12404,7 +12404,8 @@ paths:
         reported exists and left alone, so sending a chunk again is safe. A chunk
         that spends its time budget stops between rows and answers 200 with the
         rows that ran; send the others again. One generate chunk runs at a time
-        on the server; a caller that waits too long is answered 429.
+        on the server, and each administrator may have one running or waiting; a
+        further request, or one that waits too long, is answered 429.
         Confirm keeps no state, so the preview's 1,000-row file limit is not
         enforced here.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
@@ -12508,7 +12509,7 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
-          description: rate_limited. Another generate chunk is running and this one's wait ran out, or the caller's write budget is spent. Retry-After says how long.
+          description: rate_limited. A generate chunk of this administrator is already running or waiting, or another's is running and this one's wait ran out, or the caller's write budget is spent. Retry-After says how long.
           content:
             application/json:
               schema:

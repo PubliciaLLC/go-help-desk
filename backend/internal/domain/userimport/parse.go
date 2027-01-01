@@ -13,9 +13,8 @@
 // ReasonDisplayNameInvalid cannot come out of Parse; it stays in the
 // vocabulary as a second line of defence for callers of ValidateRow.
 //
-// No Reason quotes a role or a name, and none quotes more than 40 runes of an
-// address. That no-echo guarantee covers the Reason texts and columns three and
-// later. Email and DisplayName hold what was typed, up to the stored-copy rules
+// A row's Reason is a fixed message (with a line number for a duplicate): it
+// never repeats the address, name or role that was typed. Email and DisplayName hold what was typed, up to the stored-copy rules
 // (64 runes for a refused row; the full value for a created one). A value typed
 // into column one or two, a password in the email column say, is therefore
 // shown to the administrator who uploaded the file: that is inherent in a
@@ -53,12 +52,8 @@ const (
 	MaxCellBytes        = 1024
 )
 
-// Runes kept from a cell: a stored copy for display, and the most of an address
-// a Reason quotes.
-const (
-	storeRunes = 64
-	echoRunes  = 40
-)
+// storeRunes is the most kept of a cell in a stored copy for display.
+const storeRunes = 64
 
 const fieldTooLongReason = "a cell is longer than 1,024 bytes"
 
@@ -672,12 +667,12 @@ func checkName(name string) (ReasonCode, string) {
 	return "", ""
 }
 
-// invalidEmailReason quotes at most echoRunes of the address.
+// invalidEmailReason says why without repeating what was typed.
 func invalidEmailReason(email string) string {
 	if email == "" {
 		return "email is required"
 	}
-	return fmt.Sprintf("%q is not an email address", clip(email, echoRunes))
+	return "not an email address"
 }
 
 // refuse marks a row refused. The stored copies are clipped, so a refused row

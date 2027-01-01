@@ -342,9 +342,11 @@ type Server struct {
 	uploadTurns *turns
 
 	// imports is the CSV user import (#876); importHashTurns lets one of its
-	// password-generating chunks run at a time.
-	imports         *userimport.Service
-	importHashTurns *turns
+	// password-generating chunks run at a time, and importActorTurns gives each
+	// administrator one place in that queue.
+	imports          *userimport.Service
+	importHashTurns  *turns
+	importActorTurns *turns
 
 	// diskHold is the disk space the uploads in progress may still take.
 	diskHold diskHold
@@ -890,6 +892,7 @@ func build(d Deps, opts ...Option) *Server {
 	s.machineListTurns = newTurns(machineListsPerAccount, listsWaiting, listWait)
 	s.uploadTurns = newTurns(uploadsAtOnce, uploadsWaiting, uploadWait)
 	s.importHashTurns = newTurns(1, importHashWaiting, importHashWait)
+	s.importActorTurns = newTurns(1, 0, importHashWait)
 	// After the options: WithAuditStore is one.
 	s.imports = userimport.NewService(s.importDeps())
 	s.origin = newOriginGuard(cfg.BaseURL)

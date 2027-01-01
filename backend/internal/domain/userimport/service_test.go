@@ -31,6 +31,8 @@ type fakeAccounts struct {
 	fn   func(in user.ImportInput) (user.User, user.ImportOutcome, error)
 	// onCall, when set, runs before each call returns (a test moves a clock).
 	onCall func()
+	// stuck makes each create wait for its context to end.
+	stuck bool
 	// holder answers ImportClassify; nil answers that nobody holds the address.
 	holder     func(email string) (user.Holder, error)
 	classified []string
@@ -44,8 +46,12 @@ func (f *fakeAccounts) ImportClassify(_ context.Context, email string) (user.Hol
 	return f.holder(email)
 }
 
-func (f *fakeAccounts) CreateImported(_ context.Context, in user.ImportInput, actor, importID uuid.UUID) (user.User, user.ImportOutcome, error) {
+func (f *fakeAccounts) CreateImported(ctx context.Context, in user.ImportInput, actor, importID uuid.UUID) (user.User, user.ImportOutcome, error) {
 	f.seen = append(f.seen, seenCall{in: in, actor: actor, importID: importID})
+	if f.stuck {
+		<-ctx.Done()
+		return user.User{}, "", ctx.Err()
+	}
 	if f.onCall != nil {
 		f.onCall()
 	}

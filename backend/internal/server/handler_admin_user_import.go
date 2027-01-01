@@ -24,11 +24,10 @@ import (
 // the browser sends back. The file, the rows and what a store says about a row
 // are never logged or echoed in an error.
 
-// A generate chunk is up to 25 bcrypt hashes, and ActorLimit alone would let
-// one session send hundreds of chunks at once and starve sign-ins. So one
-// generate chunk runs at a time per process, whoever sends it. The wait plus
-// the chunk's 15 s budget and its last row stays inside the server's 30 s
-// write timeout.
+// A generate chunk is up to 25 bcrypt hashes, so one runs at a time per
+// process, and each administrator has one place, running or waiting: parallel
+// requests of one person leave the queue to the others. The wait, the chunk's
+// 15 s budget and its last row (5 s at most) fit the 30 s write timeout.
 const (
 	importHashWaiting = 4
 	importHashWait    = 10 * time.Second
@@ -45,6 +44,22 @@ func (s *Server) importDeps() userimport.Deps {
 		SAMLRequired: func(ctx context.Context) (bool, error) { return s.adminSvc.ReadSAMLEnabled(ctx) },
 		SSOAvailable: s.importSSOAvailable,
 	}
+}
+
+// importTurn takes actor's turn to run a generate chunk. With a nil error the
+// caller must call release. errNoTurn: this administrator already has a chunk
+// running or waiting, or the queue was full, or the wait ran out.
+func (s *Server) importTurn(ctx context.Context, actor uuid.UUID) (release func(), err error) {
+	leave, err := s.importActorTurns.take(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.importHashTurns.take(ctx, uuid.Nil)
+	if err != nil {
+		leave()
+		return nil, err
+	}
+	return func() { done(); leave() }, nil
 }
 
 // importSSOAvailable says whether an account without a password could sign in.
@@ -233,7 +248,7 @@ func (s *Server) handleImportConfirm(w http.ResponseWriter, r *http.Request) {
 		in.Rows[i] = userimport.Submitted{Line: row.Line, Email: row.Email, DisplayName: row.DisplayName, Role: row.Role}
 	}
 	if mode == user.PasswordGenerated {
-		done, err := s.importHashTurns.take(r.Context(), uuid.Nil)
+		done, err := s.importTurn(r.Context(), in.ActorID)
 		if errors.Is(err, errNoTurn) {
 			tooManyAttempts(w, importHashWait)
 			return
