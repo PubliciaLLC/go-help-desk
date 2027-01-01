@@ -161,7 +161,7 @@
 </ul>
 
 <h3 id="auth-forgot-password">Forgot password</h3>
-<p>When the server can send email (<code>SMTP_HOST</code> and <code>SMTP_FROM</code> are set), the sign-in page shows a <em>Forgot password?</em> link. The person enters their address and is mailed a link to choose a new password.</p>
+<p>When the server can send email (a complete mail server is set up, and the <strong>Send email</strong> switch is on), the sign-in page shows a <em>Forgot password?</em> link. The person enters their address and is mailed a link to choose a new password.</p>
 <ul>
   <li><strong>The answer is always the same.</strong> The page says "If that address has an account, we have emailed it a link to choose a new password", whether or not the address has an account, so it does not reveal who has one (<code>POST /api/v1/auth/forgot-password</code> always answers <code>202</code>).</li>
   <li><strong>The link works once and for 30 minutes.</strong> A newer request replaces the older link. An account is mailed at most once every five minutes, however many requests arrive. A link is built from <code>BASE_URL</code>, never from the request, so make sure <code>BASE_URL</code> is the address people use.</li>
@@ -175,7 +175,7 @@
 <p>Accounts are created in one of four ways:</p>
 <ul>
   <li><strong>Admin-created</strong>: an administrator clicks <em>Add User</em> under <em>Admin → People → Users</em> and assigns any role.</li>
-  <li><strong>Self-service signup</strong>: only when <em>Allow self-service signup</em> is on, which it is not by default, and only while email is set up (turning it on is refused with <code>400 email_required</code> while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is unset). Signup is limited to the <em>Allowed email domains</em> (judged by the domain of the address as it will be stored, so <code>&lt;a@x.com&gt;</code> and <code>A@X.COM</code> both count as <code>x.com</code>). With that list empty, signup is refused unless <em>Allow open registration</em> is on; a non-empty list overrides open registration. A signup page at <code>/signup</code> asks only for an email address and sends a verification link, valid for 24 hours. The display name and password are chosen when the link is opened. A self-registered account gets the <em>User</em> role.</li>
+  <li><strong>Self-service signup</strong>: only when <em>Allow self-service signup</em> is on, which it is not by default, and only while email is set up (turning it on is refused with <code>400 email_required</code> while email is off: no complete mail server in force, or the Send email switch off). Signup is limited to the <em>Allowed email domains</em> (judged by the domain of the address as it will be stored, so <code>&lt;a@x.com&gt;</code> and <code>A@X.COM</code> both count as <code>x.com</code>). With that list empty, signup is refused unless <em>Allow open registration</em> is on; a non-empty list overrides open registration. A signup page at <code>/signup</code> asks only for an email address and sends a verification link, valid for 24 hours. The display name and password are chosen when the link is opened. A self-registered account gets the <em>User</em> role.</li>
   <li><strong>SAML or OIDC</strong>: an account is created at the first sign-in through the identity provider. See <a href="#auth-saml">SAML 2.0</a> and <a href="#auth-oidc">OIDC</a>.</li>
   <li><strong>First-run setup</strong>: the first administrator, created at <code>/setup</code> on an empty database.</li>
 </ul>
@@ -589,7 +589,7 @@
   <li><strong>Copy recipients only</strong>: people without an account can be copied on tickets and use the link they are emailed to read and reply. The public form at <code>/submit</code> stays closed.</li>
   <li><strong>Guest submission</strong>: anyone can file a ticket with the public form and follow it by email link. It includes copy recipients.</li>
 </ul>
-<p>Links are emailed, so the help desk needs email: turning on guest submission is refused with <code>400 email_required</code> while <code>SMTP_HOST</code> or <code>SMTP_FROM</code> is unset.</p>
+<p>Links are emailed, so the help desk needs email: turning on guest submission is refused with <code>400 email_required</code> while email is off (no complete mail server in force, or the Send email switch off).</p>
 
 <p>A guest is not an account. There is no guest password, no guest session and no guest role — <strong>possession of a private link is the whole credential</strong>, and possession of the mailbox it was sent to is what earns it.</p>
 
