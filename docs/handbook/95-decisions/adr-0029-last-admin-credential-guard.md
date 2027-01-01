@@ -124,7 +124,7 @@ Several nearby guards were added in the single sign-on work (#818, #819). Each i
 - **Reset MFA clears the TOTP failure lock (S-34).** `ClearFactors` now also sets `mfa_failed_attempts = 0` and `mfa_locked_until = NULL`, because a kept lock refused the re-enrolment the reset exists for. This is still not a guard on credentials: the statement removes factors and the guard does not refuse it. (src: backend/queries/users.sql:760)
 - **An administrator's password reset is temporary.** `AdminSetPassword` sets `must_change_password`, so the account must change the password at its next sign-in. No path clears an existing password hash, as before. (src: backend/queries/users.sql:809)
 
-#888 (1.3.0 beta): a role change also stamps, in its own transaction, the role the changed person held before it onto the unfilled audit entries that name them or that they wrote, so the change never makes one of those entries read as if it had always been under the new role. The guard itself is unchanged. (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin)
+#888 (1.3.0 beta): a role change writes no audit row beyond its own `user.role_changed` entry. The stamps of the older audit entries come from a snapshot of the roles taken when the upgrade ran, so the change cannot make an older entry read as if it had always been under the new role. The guard itself is unchanged.
 
 ## Consequences
 
