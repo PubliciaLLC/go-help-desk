@@ -203,7 +203,7 @@ func TestRawLockOrder_BothLocksBeforeLinkAvoidsDeadlock(t *testing.T) {
 		defer func() { _ = tx.Rollback() }()
 
 		// Same comparison production code uses (ResolveAsDuplicate in
-		// internal/domain/ticket/service.go), so this test mirrors the fix
+		// internal/domain/ticket/status.go), so this test mirrors the fix
 		// exactly rather than merely some consistent order.
 		first, second := sourceID, targetID
 		if bytes.Compare(second[:], first[:]) < 0 {

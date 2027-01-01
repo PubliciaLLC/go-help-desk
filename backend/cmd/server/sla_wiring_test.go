@@ -166,7 +166,7 @@ func discardLogger() *slog.Logger {
 // ── loggingSLA (fix #4: the discarded error is logged at the boundary) ──────
 
 // ticket.Service discards every SLA bookkeeping error with `_ =` (see
-// service.go's RecordFirstResponse/RecordResolved call sites) because a
+// the RecordFirstResponse/RecordResolved call sites in domain/ticket) because a
 // metrics failure must not fail the ticket operation it describes. CLAUDE.md
 // requires that domain code not log, so loggingSLA is what reports these at
 // the boundary instead — this test is the proof that it actually does, for

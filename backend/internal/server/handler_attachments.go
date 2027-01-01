@@ -644,48 +644,8 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 
 	origName := header.Filename
 
-	// The filename must be storable in a Postgres TEXT column: valid UTF-8 and no NUL
-	// (NUL is valid UTF-8, and filename*= can smuggle one in). Check before any work,
-	// or it fails at the insert with a 500 (#169,
-	// TestUpload_RefusesAFilenameThatIsNotText, TestUpload_RefusesANULInTheFilename).
-	if !utf8.ValidString(origName) || strings.ContainsRune(origName, 0) {
-		Error(w, http.StatusBadRequest, "invalid_filename",
-			"filename must be valid UTF-8 and contain no NUL")
-		return
-	}
-
-	// No character that makes the name display as something else: C0/C1 controls
-	// (terminal escapes, CR LF) and bidi overrides, which make an executable look like
-	// a document. The download header strips ASCII controls, but the ticket page, logs
-	// and archive entry names cannot sanitise (TestDeceptiveRune).
-	if i := strings.IndexFunc(origName, deceptiveRune); i >= 0 {
-		Error(w, http.StatusBadRequest, "invalid_filename",
-			"filename contains a control or text-direction character")
-		return
-	}
-
-	// Bound the length: a ZIP entry name is a 16-bit field and the writer silently
-	// truncates past it, producing an unreadable archive. 255 bytes is what most
-	// filesystems accept (TestUpload_RefusesAFilenameNoArchiveCouldHold).
-	if len(origName) > maxFilenameBytes {
-		Error(w, http.StatusBadRequest, "invalid_filename",
-			fmt.Sprintf("filename must be %d bytes or fewer", maxFilenameBytes))
-		return
-	}
-
-	// The accepted types are the operator's setting, read per upload. Checked on the
-	// claimed extension before the body is read or scanned, so a refused type is
-	// refused as a type and costs nothing
-	// (TestUpload_TheTypeIsRefusedBeforeTheContentIsLookedAt).
-	ext := strings.ToLower(filepath.Ext(origName))
-	allowed := s.adminSvc.AllowedTypes(r.Context())
-	if !allowed[ext] {
-		what := ext + " files"
-		if ext == "" {
-			what = "files with no extension"
-		}
-		Error(w, http.StatusUnsupportedMediaType, "unsupported_type",
-			"this instance does not accept "+what)
+	ext, allowed, ok := s.checkUpload(w, r, origName)
+	if !ok {
 		return
 	}
 
@@ -743,11 +703,84 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		mime = detectedMime
 	}
 
+	up, ok := s.convertUpload(w, r, storedUpload{data: data, name: origName, ext: ext, mime: mime},
+		origName, detectedExt, mismatch, virusName, allowed)
+	if !ok {
+		return
+	}
+
+	s.saveUpload(w, r, ticketID, actor, up, &release, attachmentFacts{detectedMime: detectedMime,
+		sha: sha, judged: judged, virusName: virusName}, guestCap, reopenDays)
+}
+
+// checkUpload is the name check: whether a file of this name may be uploaded.
+// It answers the request itself when not. ext is the claimed extension, allowed
+// the accepted types as read for this upload.
+func (s *Server) checkUpload(w http.ResponseWriter, r *http.Request, origName string) (ext string, allowed map[string]bool, ok bool) {
+	// The filename must be storable in a Postgres TEXT column: valid UTF-8 and no NUL
+	// (NUL is valid UTF-8, and filename*= can smuggle one in). Check before any work,
+	// or it fails at the insert with a 500 (#169,
+	// TestUpload_RefusesAFilenameThatIsNotText, TestUpload_RefusesANULInTheFilename).
+	if !utf8.ValidString(origName) || strings.ContainsRune(origName, 0) {
+		Error(w, http.StatusBadRequest, "invalid_filename",
+			"filename must be valid UTF-8 and contain no NUL")
+		return "", nil, false
+	}
+
+	// No character that makes the name display as something else: C0/C1 controls
+	// (terminal escapes, CR LF) and bidi overrides, which make an executable look like
+	// a document. The download header strips ASCII controls, but the ticket page, logs
+	// and archive entry names cannot sanitise (TestDeceptiveRune).
+	if i := strings.IndexFunc(origName, deceptiveRune); i >= 0 {
+		Error(w, http.StatusBadRequest, "invalid_filename",
+			"filename contains a control or text-direction character")
+		return "", nil, false
+	}
+
+	// Bound the length: a ZIP entry name is a 16-bit field and the writer silently
+	// truncates past it, producing an unreadable archive. 255 bytes is what most
+	// filesystems accept (TestUpload_RefusesAFilenameNoArchiveCouldHold).
+	if len(origName) > maxFilenameBytes {
+		Error(w, http.StatusBadRequest, "invalid_filename",
+			fmt.Sprintf("filename must be %d bytes or fewer", maxFilenameBytes))
+		return "", nil, false
+	}
+
+	// The accepted types are the operator's setting, read per upload. Checked on the
+	// claimed extension before the body is read or scanned, so a refused type is
+	// refused as a type and costs nothing
+	// (TestUpload_TheTypeIsRefusedBeforeTheContentIsLookedAt).
+	ext = strings.ToLower(filepath.Ext(origName))
+	allowed = s.adminSvc.AllowedTypes(r.Context())
+	if !allowed[ext] {
+		what := ext + " files"
+		if ext == "" {
+			what = "files with no extension"
+		}
+		Error(w, http.StatusUnsupportedMediaType, "unsupported_type",
+			"this instance does not accept "+what)
+		return "", nil, false
+	}
+	return ext, allowed, true
+}
+
+// storedUpload is an upload in the form it is written to disk.
+type storedUpload struct {
+	data      []byte
+	name      string // the uploaded name, unless the file was wrapped
+	ext, mime string
+}
+
+// convertUpload rewrites an upload where the rules say so: it wraps or
+// recompresses. up comes in as uploaded. It answers the request itself when the
+// file is refused.
+func (s *Server) convertUpload(w http.ResponseWriter, r *http.Request, up storedUpload,
+	origName, detectedExt string, mismatch bool, virusName string, allowed map[string]bool) (storedUpload, bool) {
 	// The two things that can rewrite an upload before it is stored, and they
 	// are alternatives: a wrapped file is an archive, so recompressing it
 	// would mean asking the JPEG encoder to read a ZIP.
-	storedName := origName
-	storedExt := ext
+	data, storedName, storedExt, mime := up.data, up.name, up.ext, up.mime
+	ext := up.ext
 	switch {
 	case virusName != "":
 		// Quarantine: the operator chose to keep an identified file, so wrap it. The
@@ -759,7 +792,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		if err != nil {
 			Error(w, http.StatusInternalServerError, "storage_error",
 				"could not wrap the file")
-			return
+			return storedUpload{}, false
 		}
 		// The uploaded name plus .zip, so nothing downstream double-clicks a
 		// .exe. Appended after the allowlist has already had its say on the
@@ -788,7 +821,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 			// stored.
 			Error(w, http.StatusUnsupportedMediaType, "invalid_file",
 				"file content does not match the expected type")
-			return
+			return storedUpload{}, false
 		}
 
 		// Wrapped, not refused, because the operator asked: a suspicious file is what the
@@ -799,7 +832,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		if err != nil {
 			Error(w, http.StatusInternalServerError, "storage_error",
 				"could not wrap the file")
-			return
+			return storedUpload{}, false
 		}
 		// Named after the CRC32 of the file inside it — the checksum the
 		// archive already carries for its one entry, so the name refers to a
@@ -815,7 +848,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		if err != nil {
 			Error(w, http.StatusUnprocessableEntity, "invalid_image",
 				"could not decode image: "+err.Error())
-			return
+			return storedUpload{}, false
 		}
 		data = compressed
 		storedExt = newExt
@@ -825,7 +858,21 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 			mime = "image/png"
 		}
 	}
+	return storedUpload{data: data, name: storedName, ext: storedExt, mime: mime}, true
+}
 
+// attachmentFacts is what was learnt about the bytes as uploaded.
+type attachmentFacts struct {
+	detectedMime, sha string
+	judged            *bool
+	virusName         string
+}
+
+// saveUpload is the storage step: it writes the file, records the row and
+// answers the request. release is the caller's disk hold, which is swapped here
+// for one the size of what is written.
+func (s *Server) saveUpload(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor,
+	up storedUpload, release *func(), facts attachmentFacts, guestCap, reopenDays int) {
 	// Write to disk with obfuscated filename: <uuid><ext>
 	storageID := uuid.New()
 	subdir := filepath.Join(s.cfg.AttachmentDir, attachSubdir, ticketID.String())
@@ -841,13 +888,14 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 	// Asked again for the bytes to be stored: the disk may have filled since, and
 	// a wrapped or re-encoded file is not the size that arrived.
-	release()
-	if release, ok = s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, int64(len(data))); !ok {
+	(*release)()
+	var ok bool
+	if *release, ok = s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, int64(len(up.data))); !ok {
 		attachmentsUnavailable(w, r, errDiskLow.Error())
 		return
 	}
-	diskPath := filepath.Join(subdir, storageID.String()+storedExt)
-	if err := os.WriteFile(diskPath, data, 0o600); err != nil {
+	diskPath := filepath.Join(subdir, storageID.String()+up.ext)
+	if err := os.WriteFile(diskPath, up.data, 0o600); err != nil {
 		// A partial write leaves a file behind, and nothing in this system
 		// ever deletes an attachment file — so an orphan is permanent. The
 		// database-failure path below already cleans up after itself; this
@@ -860,23 +908,23 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	att := ticket.Attachment{
 		ID:          storageID,
 		TicketID:    ticketID,
-		Filename:    storedName, // the uploaded name, unless the file was wrapped
-		MimeType:    mime,
-		SizeBytes:   int64(len(data)),
+		Filename:    up.name,
+		MimeType:    up.mime,
+		SizeBytes:   int64(len(up.data)),
 		StoragePath: diskPath,
 		CreatedAt:   time.Now(),
 
 		// Of the bytes as uploaded, both of them.
-		DetectedMime:    &detectedMime,
-		SHA256:          &sha,
-		ContentMismatch: judged,
+		DetectedMime:    &facts.detectedMime,
+		SHA256:          &facts.sha,
+		ContentMismatch: facts.judged,
 		// A guest is a requester with no account (#445).
 		UploadedByGuest: actor.Role == user.RoleUser && actor.UserID == nil,
 	}
 	// NULL on everything else, and there it is a fact rather than an absence:
 	// it means this file was not identified as malicious.
-	if virusName != "" {
-		att.VirusName = &virusName
+	if facts.virusName != "" {
+		att.VirusName = &facts.virusName
 	}
 	var createErr error
 	if guestCap > 0 {

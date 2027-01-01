@@ -242,10 +242,14 @@ func TestCanAccessUpdate_Table(t *testing.T) {
 // The service never compares a role to user.RoleUser: the requester side is
 // Actor.RequesterSide, so a copy is never a special case that a site forgot.
 func TestTicketService_NoRoleUserComparisons(t *testing.T) {
-	src, err := os.ReadFile("service.go")
-	require.NoError(t, err)
 	// Both orders of the comparison, and a switch case: each is a role test.
 	re := regexp.MustCompile(`Role\s*[!=]=\s*user\.RoleUser|user\.RoleUser\s*[!=]=|case\s+user\.RoleUser\b`)
-	require.Empty(t, re.FindAllIndex(src, -1),
-		"service.go compares a role to user.RoleUser; ask Actor.RequesterSide, or the helper beside it, instead")
+	// Every file that holds a part of Service's lifecycle.
+	for _, f := range []string{"service.go", "create.go", "reply.go", "status.go", "assignment.go",
+		"links.go", "statuses.go", "attachments.go", "update.go"} {
+		src, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.Empty(t, re.FindAllIndex(src, -1),
+			"%s compares a role to user.RoleUser; ask Actor.RequesterSide, or the helper beside it, instead", f)
+	}
 }
