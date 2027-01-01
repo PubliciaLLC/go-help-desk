@@ -651,10 +651,6 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 	_, mw, commit, buildErr := s.buildSAMLMiddleware(ctx, c, samlLoadSaved)
 	// Before the guard, which compares each administrator's link with it. It only
 	// says what this metadata source holds, so a refused save need not undo it.
-	if err := s.nameSAMLProvider(ctx, c, mw); err != nil {
-		handleError(w, err)
-		return
-	}
 	after := s.ssoProvidersNow()
 	before := after.SAML
 	after.SAML = samlEntityID(mw)
