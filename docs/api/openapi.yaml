@@ -2388,7 +2388,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items, guest_cc_enabled, ticket_cc_enabled, ticket_cc_attachments_enabled, ticket_cc_max_per_ticket]
+                required: [name, logo_url, version, guest_submission_enabled, guest_attachments_enabled, guests_show_types, guests_show_items, guest_cc_enabled, ticket_cc_enabled, ticket_cc_attachments_enabled, ticket_cc_max_per_ticket, email_enabled]
                 properties:
                   name:
                     type: string
@@ -2451,6 +2451,12 @@ paths:
                       The most files guests may attach to one ticket (#445).
                       Present only while guest_attachments_enabled or
                       ticket_cc_attachments_enabled is true (S8).
+                  email_enabled:
+                    type: boolean
+                    description: |
+                      Whether the instance can send mail (#1124): SMTP host and sender are both set.
+                      The change dialog offers Notify the new requester only while this is true. Public,
+                      like the other switches; it reveals nothing the password reset route does not.
                   guest_cc_enabled:
                     type: boolean
                     description: |
@@ -6958,7 +6964,12 @@ paths:
         Giving both shapes, or neither, is 400 bad_request. A guest submission switch is
         not read: no link is mailed, so there is no dead link to prevent.
 
-        Nobody is mailed, and no webhook event is raised. The change is audited in the same
+        With notify_new_requester (default false, #1124) the new requester is mailed the
+        tracking number and a link, and nobody else. The mail is queued only when email is on
+        and, for a guest, guest submission is on (a guest's link answers 404 while it is off);
+        otherwise the change still happens and the answer carries the warning notify_not_sent.
+        No mail is queued for a change that has no new person to tell (the same requester, the
+        actor, or a guest whose name or phone alone changed). No webhook event is raised. The change is audited in the same
         transaction as requester_changed, with the old and new requester as ids and kinds
         only, and it appears in the ticket's audit feed. A change to the current requester
         writes nothing and answers 200, with one exception: the target must still be an
@@ -6987,11 +6998,19 @@ paths:
               $ref: '#/components/schemas/RequesterChange'
       responses:
         '200':
-          description: The ticket, as the caller may read it, after the change.
+          description: The ticket, as the caller may read it, after the change, with `warnings` when notify_new_requester was asked for and the mail could not be sent (reason notify_not_sent).
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Ticket'
+                allOf:
+                  - $ref: '#/components/schemas/Ticket'
+                  - type: object
+                    properties:
+                      warnings:
+                        type: array
+                        description: Absent when there are none.
+                        items:
+                          $ref: '#/components/schemas/CustomFieldWarning'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -16595,6 +16614,10 @@ components:
           properties:
             reporter_user_id:
               $ref: '#/components/schemas/Uuid'
+            notify_new_requester:
+              type: boolean
+              default: false
+              description: Mail the new requester the tracking number and a link (#1124). Needs email on, and for a guest, guest submission on; otherwise the answer warns notify_not_sent.
         - type: object
           additionalProperties: false
           required: [reporter_email, guest_name]
@@ -16608,6 +16631,10 @@ components:
             guest_phone:
               type: string
               description: The guest's phone, optional, used only for an address with no account.
+            notify_new_requester:
+              type: boolean
+              default: false
+              description: Mail the new requester the tracking number and a link (#1124). Needs email on, and for a guest, guest submission on; otherwise the answer warns notify_not_sent.
     Ticket:
       description: |
         The bare ticket, as POST
@@ -18849,9 +18876,10 @@ components:
           type: string
           description: |
             The member of the request: priority, type_id, item_id, notify_customer,
-            reporter_email (reason no_link_sent, #858) or custom_fields. The last is a
-            custom field entry, which also has field_id.
-          enum: [priority, type_id, item_id, notify_customer, reporter_email, custom_fields]
+            reporter_email (reason no_link_sent, #858), notify_new_requester (reason
+            notify_not_sent, #1124) or custom_fields. The last is a custom field entry,
+            which also has field_id.
+          enum: [priority, type_id, item_id, notify_customer, reporter_email, notify_new_requester, custom_fields]
         field_id:
           type: string
           description: |
@@ -18860,7 +18888,7 @@ components:
             item_id, notify_customer and reporter_email.
         reason:
           type: string
-          enum: [not_offered, invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved, no_link_sent]
+          enum: [not_offered, invalid_field_id, duplicate_field_id, not_on_ticket, inactive, retired_option, not_an_option, not_a_number, too_long, not_saved, no_link_sent, notify_not_sent]
     CustomFieldPlaceNode:
       type: object
       required: [id, name, active]
