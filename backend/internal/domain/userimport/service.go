@@ -69,8 +69,10 @@ func NoneAvailable(ssoAvailable bool) (bool, string) {
 	return true, ""
 }
 
-// Accounts creates one account for an import row. *user.Service satisfies it.
+// Accounts looks an address up and creates one account for an import row.
+// *user.Service satisfies it.
 type Accounts interface {
+	ImportClassify(ctx context.Context, email string) (user.Holder, error)
 	CreateImported(ctx context.Context, in user.ImportInput, actorID, importID uuid.UUID) (user.User, user.ImportOutcome, error)
 }
 
@@ -323,6 +325,9 @@ func (s *Service) summary(ctx context.Context, in ChunkInput, res ChunkResult) {
 			"import_user_ids":   strings.Join(ids, ","),
 			"credential_mode":   credentialMode(in.Mode),
 			"notify":            in.Notify,
+			// Also the entry's own id; written here so that a search for the
+			// import finds the summary beside its user_created entries.
+			"import_id": in.ImportID.String(),
 		},
 	})
 	if err != nil {

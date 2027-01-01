@@ -52,6 +52,33 @@ const (
 // ErrImportPasswordMode is an unknown PasswordMode.
 var ErrImportPasswordMode = errors.New("unknown password mode")
 
+// Holder is what already holds an address, which is what decides what an
+// import would do with it.
+type Holder string
+
+const (
+	HolderNone Holder = "none"
+	// HolderLive: a live account of any role, disabled or a service account.
+	HolderLive Holder = "live"
+	// HolderDeleted: a deleted account, which gives the address up.
+	HolderDeleted Holder = "deleted"
+)
+
+// ImportClassify says what holds an address, for the import's preview. It
+// writes nothing.
+func (s *Service) ImportClassify(ctx context.Context, email string) (Holder, error) {
+	u, err := s.store.GetByEmailAnyState(ctx, email)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return HolderNone, nil
+	case err != nil:
+		return "", fmt.Errorf("looking up an imported address: %w", err)
+	case u.DeletedAt != nil:
+		return HolderDeleted, nil
+	}
+	return HolderLive, nil
+}
+
 // generatePassword returns 32 bytes from crypto/rand, base64url encoded: 43
 // characters, under bcrypt's 72-byte limit. It is never logged or returned
 // past CreateImported, which hashes it and drops it.
@@ -83,11 +110,11 @@ func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, i
 		if err != nil {
 			return User{}, "", err
 		}
-		held, err := s.liveHolder(ctx, addr)
+		held, err := s.ImportClassify(ctx, addr)
 		if err != nil {
 			return User{}, "", err
 		}
-		if held {
+		if held == HolderLive {
 			return User{}, ImportExists, nil
 		}
 		p, err := s.newPassword()
@@ -140,19 +167,6 @@ func accountCreatedRow(id uuid.UUID, sso bool) (notification.NewRow, error) {
 		return notification.NewRow{}, fmt.Errorf("encoding the account-created event: %w", err)
 	}
 	return notification.NewRow{ID: uuid.New(), Channel: notification.ChannelWelcome, Event: body}, nil
-}
-
-// liveHolder reports whether a live account (any role, disabled or a service
-// account) holds addr. A deleted holder does not count: its address is released.
-func (s *Service) liveHolder(ctx context.Context, addr string) (bool, error) {
-	u, err := s.store.GetByEmailAnyState(ctx, addr)
-	switch {
-	case err == nil:
-		return u.DeletedAt == nil, nil
-	case errors.Is(err, ErrNotFound):
-		return false, nil
-	}
-	return false, fmt.Errorf("looking up an imported address: %w", err)
 }
 
 // creationAudit records that actorID created the account u: user_created, the

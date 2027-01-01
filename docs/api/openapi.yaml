@@ -12382,6 +12382,252 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+  /api/v1/admin/users/import:
+    post:
+      operationId: confirmUserImport
+      summary: Create a chunk of imported accounts.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Keys can't write users: an API key is refused with 403 session_required (an OAuth client, which is a staff identity, with 403 forbidden), whatever the body.
+        Creates 1 to 25 of the previewed rows. Every rule is applied again, each
+        row is its own transaction, and an address a live account holds is
+        reported exists and left alone, so sending a chunk again is safe. A chunk
+        that spends its time budget stops between rows and answers 200 with the
+        rows that ran; send the others again. One generate chunk runs at a time
+        on the server; a caller that waits too long is answered 429.
+        Confirm keeps no state, so the preview's 1,000-row file limit is not
+        enforced here.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read or changed.
+      tags: ['Admin: Users']
+      x-ghd-handler: handleImportConfirm
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [import_id, password_mode, rows]
+              properties:
+                import_id:
+                  type: string
+                  format: uuid
+                  description: The id the preview gave. The nil UUID is refused.
+                password_mode:
+                  type: string
+                  enum: [generate, none]
+                notify:
+                  type: boolean
+                  description: Mail each created account that it exists.
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 25
+                  items:
+                    type: object
+                    properties:
+                      line: {type: integer}
+                      email: {type: string}
+                      display_name: {type: string}
+                      role: {type: string, description: 'user or staff; empty is user. An administrator is a row error.'}
+      responses:
+        '200':
+          description: >-
+            One entry for each row that ran, matched to the request by line. Fewer
+            entries than rows sent means the rest were not attempted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rows, counts]
+                properties:
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required: [line, result, reason_code, reason, replaces_deleted]
+                      properties:
+                        line: {type: integer}
+                        result: {type: string, enum: [created, exists, error]}
+                        reason_code: {type: string}
+                        reason: {type: string}
+                        user_id: {type: string, format: uuid, description: Present on a created row.}
+                        replaces_deleted: {type: boolean}
+                  counts:
+                    $ref: '#/components/schemas/UserImportCounts'
+        '400':
+          description: >-
+            bad_request: no rows or more than 25, an import_id that is not a non-nil UUID, an
+            unknown password_mode, or a body that does not decode. unknown_field for a field
+            the route does not declare.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed), insufficient_scope (an API key without the
+            route's scope, which is checked first) or session_required (an API key).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            password_mode_unavailable (the message says why) or email_disabled (notify while
+            email is off). Nothing is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          description: rate_limited. Another generate chunk is running and this one's wait ran out, or the caller's write budget is spent. Retry-After says how long.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/users/import/preview:
+    post:
+      operationId: previewUserImport
+      summary: Preview a CSV file of accounts to create.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Keys can't write users: an API key is refused with 403 session_required (an OAuth client, which is a staff identity, with 403 forbidden), whatever the body.
+        Reads the file and says, row by row, what confirming it would do. Nothing
+        is created or stored. The columns are email, display name and an optional
+        role (requester, user or staff; never an administrator); the header row
+        is optional, the delimiter is a comma or a semicolon, and the file is
+        UTF-8 with at most 1,000 rows and 256 KiB. The 1,000-row limit is
+        enforced here only: POST /api/v1/admin/users/import keeps no state and
+        accepts any number of calls. The allowed-domain list is read on the
+        server and applied to every row.
+        Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
+        proof is more than 15 minutes old, or that has none, is refused with 403
+        reauth_required before anything is read.
+      tags: ['Admin: Users']
+      x-ghd-handler: handleImportPreview
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      parameters:
+        - name: default_role
+          in: query
+          required: false
+          description: The role of a row that gives none. Any other value, admin included, is 400 bad_request.
+          schema:
+            type: string
+            enum: [user, staff]
+            default: user
+        - name: password_mode
+          in: query
+          required: false
+          description: >-
+            The mode the administrator has picked, if any. It changes nothing in
+            the answer and is not refused when unavailable (password_modes says
+            so); any other value is 400 bad_request.
+          schema:
+            type: string
+            enum: [generate, none]
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema:
+              type: string
+          text/plain:
+            schema:
+              type: string
+          application/vnd.ms-excel:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: What confirming the file would do.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [import_id, header, delimiter, rows, counts, password_modes, email_enabled]
+                properties:
+                  import_id:
+                    type: string
+                    format: uuid
+                    description: A new id for this import. Send it with every confirm call.
+                  header:
+                    type: boolean
+                  delimiter:
+                    type: string
+                    enum: [',', ';']
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required: [line, email, display_name, role, result, reason_code, reason, replaces_deleted]
+                      properties:
+                        line: {type: integer}
+                        email: {type: string}
+                        display_name: {type: string}
+                        role: {type: string, enum: ['user', 'staff', ''], description: Empty when the row's role is refused.}
+                        result: {type: string, enum: [created, exists, error]}
+                        reason_code: {type: string}
+                        reason: {type: string}
+                        replaces_deleted: {type: boolean, description: A deleted account holds the address and would give it up.}
+                  counts:
+                    $ref: '#/components/schemas/UserImportCounts'
+                  password_modes:
+                    type: object
+                    required: [generate, none]
+                    properties:
+                      generate:
+                        $ref: '#/components/schemas/UserImportMode'
+                      none:
+                        $ref: '#/components/schemas/UserImportMode'
+                  email_enabled:
+                    type: boolean
+        '400':
+          description: >-
+            invalid_file: the whole file is refused, and the message says why. bad_request: a
+            default_role or password_mode that is not one of the listed values.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The authentication middleware refuses with the JSON envelope: forbidden (role),
+            mfa_required (second factor not passed), insufficient_scope (an API key without the
+            route's scope, which is checked first) or session_required (an API key).
+            reauth_required: the session's last proof of identity is more than 15 minutes
+            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
+            repeat the request. An API key or OAuth client is refused with
+            session_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
   /api/v1/admin/users/{id}:
     parameters:
       - name: id
@@ -19258,6 +19504,26 @@ components:
           format: date-time
           description: >-
             Not set by the registry in v1, so it reads as 0001-01-01T00:00:00Z.
+    UserImportCounts:
+      type: object
+      required: [created, exists, error, by_role]
+      properties:
+        created: {type: integer}
+        exists: {type: integer}
+        error: {type: integer}
+        by_role:
+          type: object
+          description: The created rows by role.
+          required: [user, staff]
+          properties:
+            user: {type: integer}
+            staff: {type: integer}
+    UserImportMode:
+      type: object
+      required: [available, why]
+      properties:
+        available: {type: boolean}
+        why: {type: string, description: Why the mode cannot be offered; empty when it can.}
     AdminUserSummary:
       description: >-
         An account as the administrator list shows it. Password hash, MFA

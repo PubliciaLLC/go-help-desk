@@ -31,6 +31,17 @@ type fakeAccounts struct {
 	fn   func(in user.ImportInput) (user.User, user.ImportOutcome, error)
 	// onCall, when set, runs before each call returns (a test moves a clock).
 	onCall func()
+	// holder answers ImportClassify; nil answers that nobody holds the address.
+	holder     func(email string) (user.Holder, error)
+	classified []string
+}
+
+func (f *fakeAccounts) ImportClassify(_ context.Context, email string) (user.Holder, error) {
+	f.classified = append(f.classified, email)
+	if f.holder == nil {
+		return user.HolderNone, nil
+	}
+	return f.holder(email)
 }
 
 func (f *fakeAccounts) CreateImported(_ context.Context, in user.ImportInput, actor, importID uuid.UUID) (user.User, user.ImportOutcome, error) {
@@ -449,6 +460,9 @@ func TestChunk_SummaryEntryReadsBackThroughRedact(t *testing.T) {
 	ids, _ := shown["import_user_ids"].(string)
 	if n := len(strings.Split(ids, ",")); n != 3 {
 		t.Errorf("import_user_ids holds %d ids, want the 3 created: %q", n, ids)
+	}
+	if shown["import_id"] != in.ImportID.String() {
+		t.Errorf("import_id = %v, want the chunk's, so a search for it finds the summary", shown["import_id"])
 	}
 	if shown["notify"] != false {
 		t.Errorf("notify = %v, want false, shown", shown["notify"])
