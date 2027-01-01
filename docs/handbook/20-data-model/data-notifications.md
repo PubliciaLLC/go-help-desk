@@ -85,7 +85,7 @@ See also [[webhook-message-layouts]] for the per-event message layouts of Slack,
 
 ## Concepts
 
-- **Channel**: a named consumer of outbox rows. The channels are `email`, `webhook`, `verification` and `sla` (a new ticket's SLA record retry, which messages nobody).
+- **Channel**: a named consumer of outbox rows. The channels are `email`, `webhook`, `verification`, `welcome` (the account-created mail of a CSV import) and `sla` (a new ticket's SLA record retry, which messages nobody).
   The list is built in one place. (src: backend/cmd/server/outbox_wiring.go#outboxChannels)
 - **Row**: one `notification_outbox` row. It is one event for one channel.
 - **Per-hook row**: a `webhook` row that the fan-out made for one enabled hook. Its id is derived from the
@@ -113,7 +113,7 @@ that is given up on stays for 30 days, then the worker deletes it.
 | Column | Type | Null | Default | Constraints | Since migration |
 |---|---|---|---|---|---|
 | `id` | `uuid` | no | none | primary key; the application supplies it | 000031 |
-| `channel` | `text` | no | none | none in the database; the application uses `email`, `webhook`, `verification` or `sla` | 000031 |
+| `channel` | `text` | no | none | none in the database; the application uses `email`, `webhook`, `verification`, `welcome` or `sla` | 000031 |
 | `event` | `jsonb` | no | none | none in the database; the encoded event, see below | 000031 |
 | `created_at` | `timestamptz` | no | `now()` | none | 000031 |
 | `available_at` | `timestamptz` | no | `now()` | none; the row is not claimed before this instant | 000031 |
@@ -134,7 +134,7 @@ The `event` JSON carries the copy fields of a ticket change that mails copy reci
 - **Data-repair migrations**: None.
 - **Migrations**: only `000031` touches the table. It creates the table and both indexes, and the table is unchanged since. (src: backend/internal/database/migrations/000031_notification_outbox.up.sql:14)
 - **Writers**: the ticket runner, which runs `EnqueueNotification` itself on the change's own transaction (`Runner.enqueue`, one row for each channel that carries the event); `outboxstore.Store.Enqueue` (`EnqueueNotification`), which the outbox dispatcher (events raised outside a ticket change, such as a password reset or a signup) and a webhook redelivery call; `Store.Split` (`TakeNotification`, then `EnqueueNotification`) in one transaction, called by the email split and the webhook fan-out; `Store.Claim` (`ClaimNotifications`); `Store.Delete` (`DeleteNotification`); `Store.Retry` (`RetryNotification`); `Store.Fail` (`FailNotification`); `Store.RewriteEvent` (`RewriteNotificationEvent`); `Store.DeleteFailedBefore` (`DeleteFailedNotificationsBefore`). (src: backend/internal/database/txrunner/txrunner.go#Runner.enqueue) (src: backend/internal/server/notify/outbox.go#OutboxDispatcher.Dispatch) (src: backend/internal/server/notify/webhook.go#WebhookDispatcher.Redeliver) (src: backend/internal/database/outboxstore/outboxstore.go#Store.Claim) (src: backend/internal/database/outboxstore/outboxstore.go#Store.Retry) (src: backend/internal/database/outboxstore/outboxstore.go#Store.Fail)
-- **Readers**: `Store.EmailHealth` (`EmailOutboxHealth`), which the admin security warnings read. It counts `email` and `verification` rows that carry a `last_error` and are still retrying or failed in the last 24 hours. (src: backend/queries/outbox.sql:65)
+- **Readers**: `Store.EmailHealth` (`EmailOutboxHealth`), which the admin security warnings read. It counts `email`, `welcome` and `verification` rows that carry a `last_error` and are still retrying or failed in the last 24 hours. (src: backend/queries/outbox.sql:65)
 - **Transactional write**: the ticket runner writes the rows just before commit, in the change's own transaction. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
 - **Used by**: [[events-and-outbox]], [[notifications-and-email]], [[webhooks]], [[sla-tracking]] (the breach events).
 
@@ -182,17 +182,17 @@ failed attempt (Edge case 12). (src: backend/internal/server/notify/outbox.go#Wo
   now plus the lease, and adds one to `attempts`. (src: backend/queries/outbox.sql:8)
 - A delivered row is deleted. A failed send is retried after 30 seconds, doubling each time and capped at one
   hour. A receiver's `Retry-After` can lengthen the wait, up to one hour. (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
-- The worker gives up on a row after 31 attempts for `email` (about 24 hours), ten for `sla` and eight for the other channels, or at once on a permanent error. A failed row gets
+- The worker gives up on a row after 31 attempts for `email` and `welcome` (about 24 hours), ten for `sla` and eight for the other channels, or at once on a permanent error. A failed row gets
   `failed_at` and `last_error`. (src: backend/internal/server/notify/outbox.go#NewWorker)
 - The cleanup runs once an hour and deletes failed rows older than 30 days. (src: backend/internal/server/notify/outbox.go#Worker.Run) (src: backend/queries/outbox.sql:62)
 
 Invariants enforced only by the application:
 
-- `channel` is one of the four channels. A claim names its channel, so a row for any other is never claimed and waits. (src: backend/queries/outbox.sql:8)
+- `channel` is one of the five channels. A claim names its channel, so a row for any other is never claimed and waits. (src: backend/queries/outbox.sql:8)
 - The event never holds a raw guest token. (src: backend/internal/domain/notification/codec.go#EncodeEvent) (test: backend/internal/domain/notification/codec_test.go#TestEncodeEvent_RefusesARawGuestToken)
 - A staff mail row stores the staff member's id (`staff_user_id`), never their address; the address is read when the mail is sent. A copy row stores the copy's id, and its address is read at send time too. (src: backend/internal/domain/notification/codec.go#outboxRecord) (src: backend/internal/server/notify/staff.go#StaffMailDispatcher.Dispatch) (src: backend/internal/server/notify/split.go#copyMails)
 - `last_error` has every address-shaped string replaced. It is redacted once. (src: backend/internal/server/notify/outbox.go#redactAddresses) (test: backend/internal/server/notify/outbox_test.go#TestWorker_RedactsTheRawErrorExactlyOnce)
-- `attempts` is counted at each claim. The worker compares it with the channel's limit (`EmailAttempts`, 31, for `email`; `SLAAttempts`, 10, for `sla`; `MaxAttempts`, 8, for the others) only after a failed send, and fails the row then. The claim statement has no `attempts` condition, and the worker never refuses to send because of `attempts`: before the send it reads `attempts` only to tell the sender whether this is the last attempt (`lastAttemptKey`, `row.Attempts >= w.maxAttempts(row.Channel)`). A send that panics is recovered and the row is failed at once, with no retry. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
+- `attempts` is counted at each claim. The worker compares it with the channel's limit (`EmailAttempts`, 31, for `email` and `welcome`; `SLAAttempts`, 10, for `sla`; `MaxAttempts`, 8, for the others) only after a failed send, and fails the row then. The claim statement has no `attempts` condition, and the worker never refuses to send because of `attempts`: before the send it reads `attempts` only to tell the sender whether this is the last attempt (`lastAttemptKey`, `row.Attempts >= w.maxAttempts(row.Channel)`). A send that panics is recovered and the row is failed at once, with no retry. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
   > [!question] The comment on the claim query reads: "Takes up to page_limit due rows of one channel for this worker. SKIP LOCKED lets several replicas claim at once without two taking the same row; the lease (claimed_until) returns a row to the pool if its worker dies mid-send. attempts counts the claim, so a row that crashes its worker every time still runs out of attempts. The page is a MATERIALIZED CTE, not `id IN (SELECT ... LIMIT n)`: with the subquery inline a nested-loop semi join re-runs it per row of the table, and each re-run skips the rows already updated and takes the next n, so one claim can lease every due row and count an attempt against each. The bad plan is chosen when the table is estimated at about one row, which is the outbox's usual state (measured at default planner settings)." The claim query selects on the channel, `failed_at IS NULL`, `available_at <= now()` and `(claimed_until IS NULL OR claimed_until < now())`, and sets `attempts = notification_outbox.attempts + 1`; it has no `attempts` condition. Before the send, `Worker.deliver` reads `attempts` in `rowCtx = context.WithValue(rowCtx, lastAttemptKey{}, row.Attempts >= w.MaxAttempts)`. After the channel's `Dispatch` returns an error, `Worker.deliver` fails a row in `if errors.Is(err, ErrPermanent) || row.Attempts >= w.maxAttempts(row.Channel) {`. (src: backend/queries/outbox.sql:8) (src: backend/internal/server/notify/outbox.go#Worker.deliver)
 
 ## webhook_configs
@@ -394,7 +394,7 @@ Not applicable: the pages are in [[webhooks]] and [[email-templates]].
 ## Configuration
 
 No setting changes the outbox. The worker's numbers are constants in `NewWorker`: a 5-second poll, a batch
-of 4, a 10-minute lease, a 1-minute send timeout, a 40-second channel overrun, 31 attempts (the `email` channel), and failed rows
+of 4, a 10-minute lease, a 1-minute send timeout, a 40-second channel overrun, 31 attempts (the `email` and `welcome` channels), and failed rows
 kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is sent only when a complete mail server is in force and the Send email switch is on
 ([[env-vars]], [[settings-keys#smtp_enabled]]). The outbox still queues `email` rows when mail is off; the email
 dispatcher then returns without sending, so the worker deletes each row as delivered. (src: backend/internal/server/notify/email.go#EmailDispatcher.Dispatch)

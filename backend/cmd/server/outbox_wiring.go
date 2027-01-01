@@ -36,15 +36,17 @@ func emailChannel(mail notify.EmailConfig, send notification.Dispatcher, users n
 // verificationChannel is the verification channel behind the same gate: with
 // mail off no token is made for a mail that will not be sent.
 func verificationChannel(mail notify.EmailConfig, verify func(context.Context, uuid.UUID) error,
-	reset func(context.Context, notification.Event) error) notification.Dispatcher {
-	return notify.NewEmailOffGate(notify.NewVerificationDispatcher(verify).WithPasswordReset(reset), mail)
+	reset, created func(context.Context, notification.Event) error) notification.Dispatcher {
+	return notify.NewEmailOffGate(notify.NewVerificationDispatcher(verify).WithPasswordReset(reset).WithAccountCreated(created), mail)
 }
 
 // outboxChannels are the channels requests queue notifications for (#164).
 // "verification" carries the account email that holds a link to follow: signup
 // verification (#348) and password reset (#451); nothing else queues for it.
+// "welcome" carries the account-created mail (#876), apart so that an import's
+// backlog delays neither.
 func outboxChannels() []string {
-	return []string{"email", "webhook", "verification", notification.ChannelSLA}
+	return []string{"email", "webhook", "verification", notification.ChannelWelcome, notification.ChannelSLA}
 }
 
 // outboxSenderMap gives each outbox channel the dispatcher that sends it.
@@ -53,10 +55,12 @@ func outboxChannels() []string {
 // unit test sees it; only a nil is refused, at startup, by checkOutboxWiring.
 func outboxSenderMap(guestLink, webhook, verification, slaRetry notification.Dispatcher) map[string]notification.Dispatcher {
 	return map[string]notification.Dispatcher{
-		"email":                 guestLink,
-		"webhook":               webhook,
-		"verification":          verification,
-		notification.ChannelSLA: slaRetry,
+		"email":        guestLink,
+		"webhook":      webhook,
+		"verification": verification,
+		// The same dispatcher, behind the same off gate, on its own loop.
+		notification.ChannelWelcome: verification,
+		notification.ChannelSLA:     slaRetry,
 	}
 }
 

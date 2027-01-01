@@ -32,7 +32,7 @@ func TestRedact_ImportEntriesShowTheirFieldsAndNoSecret(t *testing.T) {
 	summary := roundTrip(t, map[string]any{
 		"import_rows": 3, "import_created": 2, "import_exists": 0, "import_errors": 1, "import_released": 1,
 		"import_role_user": 1, "import_role_staff": 1,
-		"import_user_ids": "a1b2,c3d4", "credential_mode": "generated",
+		"import_user_ids": "a1b2,c3d4", "credential_mode": "generated", "notify": true,
 	})
 	cases := []struct {
 		name  string
@@ -50,7 +50,7 @@ func TestRedact_ImportEntriesShowTheirFieldsAndNoSecret(t *testing.T) {
 			want: map[string]string{
 				"import_rows": "3", "import_created": "2", "import_exists": "0", "import_errors": "1", "import_released": "1",
 				"import_role_user": "1", "import_role_staff": "1",
-				"import_user_ids": "a1b2,c3d4", "credential_mode": "generated",
+				"import_user_ids": "a1b2,c3d4", "credential_mode": "generated", "notify": "true",
 			},
 		},
 	}

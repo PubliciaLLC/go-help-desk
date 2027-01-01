@@ -322,8 +322,23 @@ func TestClaimNotifications_NeverTakesMoreThanItsLimit(t *testing.T) {
 	require.Equal(t, 3, leased, "rows leased beyond the page limit are over-leased: no other worker can take them until the lease runs out")
 }
 
-// Sending failed mail again (content-6). Only ticket mail: a verification row is
-// an old request for a link, and a webhook has Redeliver.
+// Welcome mail (#876) is email too: its failures show in the warning.
+func TestEmailHealth_CountsFailedWelcomeRows(t *testing.T) {
+	s, _, done := newStore(t)
+	defer done()
+	ctx := context.Background()
+
+	id := uuid.New()
+	require.NoError(t, s.Enqueue(ctx, id, "welcome", []byte(`{}`)))
+	require.NoError(t, s.Fail(ctx, id, "connection refused"))
+
+	h, err := s.EmailHealth(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, h.Failing)
+}
+
+// Sending failed mail again (content-6). Ticket mail and welcome mail (#876): a
+// verification row is an old request for a link, and a webhook has Redeliver.
 func TestRequeueFailedEmail(t *testing.T) {
 	s, db, done := newStore(t)
 	defer done()
@@ -338,6 +353,7 @@ func TestRequeueFailedEmail(t *testing.T) {
 		return id
 	}
 	one, two := mk("email", true), mk("email", true)
+	welcome := mk("welcome", true)
 	hook, verify := mk("webhook", true), mk("verification", true)
 	waiting := mk("email", false)
 	require.NoError(t, s.Retry(ctx, waiting, time.Now().Add(time.Hour), "smtp down"))
@@ -349,11 +365,16 @@ func TestRequeueFailedEmail(t *testing.T) {
 
 	n, err := s.CountFailedEmail(ctx)
 	require.NoError(t, err)
-	require.Equal(t, int64(2), n)
+	require.Equal(t, int64(3), n)
 
 	n, err = s.RequeueFailedEmail(ctx)
 	require.NoError(t, err)
-	require.Equal(t, int64(2), n)
+	require.Equal(t, int64(3), n)
+
+	again, err := s.Claim(ctx, "welcome", 10, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, again, 1)
+	require.Equal(t, welcome, again[0].ID)
 
 	rows, err := s.Claim(ctx, "email", 10, time.Minute)
 	require.NoError(t, err)

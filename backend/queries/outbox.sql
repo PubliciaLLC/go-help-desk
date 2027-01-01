@@ -65,26 +65,27 @@ UPDATE notification_outbox SET event = $2 WHERE id = $1;
 DELETE FROM notification_outbox WHERE failed_at < $1;
 
 -- name: EmailOutboxHealth :one
--- What the admin email warning reads (#456): email and signup-verification rows that are retrying after
+-- What the admin email warning reads (#456): email, welcome (#876) and signup-verification rows that are retrying after
 -- an error, or gave up in the last day, and the newest of their error texts.
 -- Delivered rows are deleted, so a healthy mailer leaves nothing to count, and
 -- a failed row older than a day no longer says anything about now.
 SELECT count(*)::bigint AS failing,
        COALESCE((array_agg(last_error ORDER BY COALESCE(failed_at, created_at) DESC))[1], '')::text AS last_error
 FROM notification_outbox
-WHERE channel IN ('email', 'verification')
+WHERE channel IN ('email', 'welcome', 'verification')
   AND last_error IS NOT NULL
   AND (failed_at IS NULL OR failed_at > now() - interval '24 hours');
 
 -- name: CountFailedEmail :one
--- Ticket mail the worker gave up on and RequeueFailedEmail would send again.
-SELECT count(*) FROM notification_outbox WHERE channel = 'email' AND failed_at IS NOT NULL;
+-- Ticket and welcome mail the worker gave up on and RequeueFailedEmail would send again.
+SELECT count(*) FROM notification_outbox WHERE channel IN ('email', 'welcome') AND failed_at IS NOT NULL;
 
 -- name: RequeueFailedEmail :execrows
 -- attempts starts again, so the mail gets its full day of retries. created_at
 -- stays: a send removes only guest links older than it, so a mail sent days
--- late leaves the links of newer mails working. Only ticket mail: a
+-- late leaves the links of newer mails working. Only ticket and welcome mail
+-- (a welcome row holds a user id, and the account is read again): a
 -- verification row is an old request for a link, and a webhook has Redeliver.
 UPDATE notification_outbox
 SET failed_at = NULL, attempts = 0, available_at = now(), claimed_until = NULL, last_error = NULL
-WHERE channel = 'email' AND failed_at IS NOT NULL;
+WHERE channel IN ('email', 'welcome') AND failed_at IS NOT NULL;
