@@ -242,8 +242,8 @@ Build:
    key and a public key id from `SESSION_SECRET` with HKDF, and seals stored secrets as
    `enc:v1:<key id>:<data>` bound to their location. At start, after the migrations and the
    pool and before any store is built, `atreststore.Open` checks the `secret_key_check` row
-   (migration `000078`) against the key, refuses the start and changes nothing when the stored
-   secrets were sealed under another key, and seals any secret still stored in clear. The user
+   (migration `000078`) against the key; when the stored secrets were sealed under another key the
+   start does not exit: it waits in maintenance mode, changing nothing, until they open, and then seals any secret still stored in clear. The user
    and auth stores seal TOTP secrets and webhook signing secrets; the admin store (M8) seals
    the secret settings. [[secrets-and-crypto]] has the rules. (src: backend/internal/atrest/atrest.go#DeriveKey) (src: backend/internal/database/atreststore/open.go#Open) (src: backend/cmd/server/main.go#run) (test: backend/internal/database/atreststore/open_test.go#TestOpen_WrongKeyRefusesAndWritesNothing)
 

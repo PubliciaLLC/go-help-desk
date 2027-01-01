@@ -188,7 +188,7 @@ The meaning, validation and refusals for each variable are in [[env-vars]] and [
 
 Variables the server or its commands read that Compose does not forward: `SESSION_SECRET_PREVIOUS`, which `rotate-secrets` reads from the environment of that one command when it is the source of the old secret (see [[cli-subcommands]]); `GHD_ALLOW_ZERO_AUTH_THROTTLE`, a switch for tests that lets `AUTH_THROTTLE_DELAY` be zero when it is `1`; and `TEST_DATABASE_URL` and `TEST_DATABASE_OPTIONAL`, read only by the tests. (src: backend/cmd/server/secrets.go#rotateSecrets) (src: backend/internal/config/config.go#Load) (src: backend/internal/testutil/dbenv/dbenv.go#URL) (test: backend/internal/testutil/dbenv/dbenv_test.go#TestDecide)
 
-Changing `SESSION_SECRET` in Compose is three steps. Compose reads `docker/.env`, next to the compose file, for the new value. The old value is never written to that file.
+Changing `SESSION_SECRET` in Compose is three steps. Do it outside working hours, and ask people to save their work first: an open tab shows the maintenance screen at once, and unsent text is lost. Compose reads `docker/.env`, next to the compose file, for the new value. The old value is never written to that file.
 
 ```sh
 # 1. Put the NEW value in docker/.env as SESSION_SECRET (keep the old value safe for step 2),

@@ -29,7 +29,8 @@ See also [[webhook-message-layouts]] for the per-event message layouts of Slack,
 
 Measured by a search of the imports of every file in the folder, tests included for the forbidden list:
 
-- Used: `axios`; the shared types in `./types`; `./seg` (path segments); `./client` (the instance, and from `passkeys.ts` the two counters); and these helpers from `frontend/src/lib`, through the `@/` alias: `noticeDismissal`, `reauth` and `returnTo` (imported by `client.ts`), and the type `TicketListParams` from `ticketSearch` (imported by `tickets.ts`). `admin.ts` also imports the type `Passkey` from `./passkeys`.
+- Used: `axios`; the shared types in `./types`; `./seg` (path segments); `./client` (the instance, and from `passkeys.ts` the two counters); and these helpers from `frontend/src/lib`, through the `@/` alias: `maintenance`, `noticeDismissal`, `reauth` and `returnTo` (imported by `client.ts`), and the type `TicketListParams` from `ticketSearch` (imported by `tickets.ts`). `admin.ts` also imports the type `Passkey` from `./passkeys`.
+- The interceptor's first `503` rule (#873): a `503` whose code is `maintenance` calls `maintenance.enter()` (`frontend/src/lib/maintenance.ts`) and rejects the call. No other `503` is handled here.
 - Not used: React, the stores (`frontend/src/store`), the pages, the components, the router. No file in the folder, test or not, imports `react`, `@/store`, `@/pages` or `@/components`.
 - `frontend/eslint.config.js` has no import-boundary rule (its bans are the #443 HTML bans), and no test checks the imports of this folder, so the list above holds because of the search, not because anything enforces it.
 - The import is not one-way: `lib/ticketSearch.ts` imports types from `@/api/types` while `tickets.ts` imports a type from `lib/ticketSearch.ts` (type-only imports, which are erased at build).
