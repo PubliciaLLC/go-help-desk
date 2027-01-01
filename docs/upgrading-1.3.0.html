@@ -847,7 +847,7 @@ docker compose run --rm --no-deps app email-twins retire &lt;user-id&gt; --confi
 
 <p><strong>Who notices:</strong> anyone whose mail server does not offer encryption, or whose <code>SMTP_USER</code> is set for a server that does not log in. Read this one before you upgrade.</p>
 
-<p>Outgoing mail can also be set on <strong>Admin → System → Email → Sending</strong>, when <code>docker/.env</code> does not set <code>SMTP_HOST</code> or <code>SMTP_FROM</code>. The <strong>Send email</strong> switch there pauses all mail, whatever the source. See <a href="admin-guide.html#admin-email-sending">the Sending page</a>.</p>
+<p>Outgoing mail can also be set on <strong>Admin → System → Email → Sending</strong>, when <code>docker/.env</code> sets neither <code>SMTP_HOST</code> nor <code>SMTP_FROM</code>. The <strong>Send email</strong> switch there pauses all mail, whatever the source. See <a href="admin-guide.html#admin-email-sending">the Sending page</a>.</p>
 
 <p>There is no new setting for this rule. It depends on the port and on whether a password is set (<code>SMTP_PASSWORD</code> in <code>docker/.env</code>, or one saved on the screen):</p>
 
