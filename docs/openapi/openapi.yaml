@@ -12757,10 +12757,11 @@ paths:
         (saml_subject_changed, oidc_subject_changed) and never the subject itself. An
         administrator with no password is refused with 400 bad_request, because the binding is
         their only way in and an administrator is never linked, so the next sign-in could not
-        put it back. Asks for a fresh proof of identity (x-ghd-step-up: always): a session
-        whose last proof is more than 15 minutes old, or that has none, is refused with 403
-        reauth_required before anything is read or changed. POST /me/reauth, or signing in
-        again, gives it a new one.
+        put it back. Asks every time for a password, passkey or authenticator code given on
+        this server in the last two minutes, as DELETE /admin/saml/links does
+        (x-ghd-step-up: always); a single sign-on does not count. Otherwise 403
+        reauth_required before anything is read or changed. POST /me/reauth, an
+        authenticator code or a passkey gives a new one.
       tags: ['Admin: Users']
       x-ghd-handler: handleAdminClearSSOBinding
       security:
@@ -12786,9 +12787,8 @@ paths:
             The authentication middleware refuses with the JSON envelope: forbidden (role),
             mfa_required (second factor not passed). A machine credential is refused before
             the handler: an API key insufficient_scope, an OAuth client forbidden.
-            reauth_required: the session's last proof of identity is more than 15 minutes
-            old ("Confirm it's you to continue."); prove it again with POST /me/reauth and
-            repeat the request.
+            reauth_required: no password, passkey or authenticator code was given in the
+            last two minutes; give one and repeat the request.
           content:
             application/json:
               schema:
