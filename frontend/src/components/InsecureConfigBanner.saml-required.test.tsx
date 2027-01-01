@@ -115,3 +115,14 @@ describe('the SAML required but not loaded notice', () => {
     expect(screen.queryByRole('region', { name: 'Server notices' })).toBeNull()
   })
 })
+
+// The two SAML notices that are not about a missing metadata: each links to the SAML tab.
+describe('the SAML signing notices', () => {
+  it.each(['saml_requests_unsigned', 'saml_signed_unconfirmed'])('%s links to the SAML tab', async (key) => {
+    mockWarnings({ [key]: true })
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+    fireEvent.click(await screen.findByRole('button', { name: /details/i }))
+    const link = screen.getByRole('link', { name: /System → Authentication → SAML/ })
+    expect(link.getAttribute('href')).toBe('/admin/settings/authentication/saml')
+  })
+})

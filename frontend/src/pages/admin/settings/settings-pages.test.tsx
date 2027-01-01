@@ -313,6 +313,20 @@ describe('the Authentication tabs', () => {
   })
 })
 
+describe('the links between the Authentication tabs', () => {
+  it('Connected Apps points its allow-list sentence at the AI / MCP tab', async () => {
+    renderAt('/admin/settings/authentication/connected-apps')
+    const link = await screen.findByRole('link', { name: 'limit where apps may return to' })
+    expect(link.getAttribute('href')).toBe('/admin/settings/authentication/mcp')
+  })
+
+  it('API keys links to Integrations → API Keys', async () => {
+    renderAt('/admin/settings/authentication/api')
+    const link = await screen.findByRole('link', { name: 'Open Integrations → API Keys' })
+    expect(link.getAttribute('href')).toBe('/admin/api-keys')
+  })
+})
+
 describe('the leave guard', () => {
   it('prompts after an edit; Stay keeps the edit and the address', async () => {
     const { router } = renderAt('/admin/settings/general')

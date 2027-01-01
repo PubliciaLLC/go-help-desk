@@ -16,7 +16,8 @@ import type { SettingsDraft } from '@/pages/admin/settings/useSettingsDraft'
 // ── OIDC section ─────────────────────────────────────────────────────────────
 
 // onUnsavedChange says whether the form holds an edit "Save OIDC config" has not
-// sent (#885). It is not counted while a save runs: see SAMLSection.
+// sent (#885). It is not counted while this form's own save runs, which may open
+// "Confirm it's you" at the identity provider: see SAMLSection.
 function OIDCSection({ onUnsavedChange }: { onUnsavedChange?: (unsaved: boolean) => void }) {
   const qc = useQueryClient()
 

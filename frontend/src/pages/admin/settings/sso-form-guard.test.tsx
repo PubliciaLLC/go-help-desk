@@ -19,8 +19,14 @@ const GENERAL = '/admin/settings/authentication'
 let samlConfig: Record<string, unknown>
 let oidcConfig: Record<string, unknown>
 let put: ReturnType<typeof vi.spyOn>
+// After a successful save the next read of the config waits here, so a test can
+// click another tab while the save's refetch is still in flight.
+let gate: Promise<void>
+let openGate: () => void
 
 beforeEach(() => {
+  gate = Promise.resolve()
+  openGate = () => {}
   useAuthStore.setState({
     user: {
       id: 'u-1', email: 'admin@example.com', display_name: 'Ada Admin', role: 'admin', mfa_enabled: false,
@@ -38,8 +44,8 @@ beforeEach(() => {
   }
   vi.spyOn(api, 'get').mockImplementation(((url: string) => {
     if (url === '/admin/settings') return Promise.resolve({ data: { ticket_prefix: 'GHD' } })
-    if (url === '/admin/saml') return Promise.resolve({ data: { ...samlConfig } })
-    if (url === '/admin/oidc') return Promise.resolve({ data: { ...oidcConfig } })
+    if (url === '/admin/saml') return gate.then(() => ({ data: { ...samlConfig } }))
+    if (url === '/admin/oidc') return gate.then(() => ({ data: { ...oidcConfig } }))
     if (url === '/admin/security-warnings') return Promise.resolve({ data: { insecure_secrets: [] } })
     if (url === '/site') return Promise.resolve({ data: {} })
     return Promise.resolve({ data: [] })
@@ -47,6 +53,7 @@ beforeEach(() => {
   put = vi.spyOn(api, 'put').mockImplementation(((url: string, body: Record<string, unknown>) => {
     if (url === '/admin/saml') samlConfig = { ...samlConfig, metadata_url: body.metadata_url }
     if (url === '/admin/oidc') oidcConfig = { ...oidcConfig, issuer_url: body.issuer_url, client_id: body.client_id, enabled: body.enabled }
+    gate = new Promise<void>((r) => { openGate = r })
     return Promise.resolve({ data: {} })
   }) as never)
 })
@@ -83,6 +90,26 @@ describe('SAML form', () => {
     expect((screen.getByLabelText('IdP metadata URL') as HTMLInputElement).value).toBe('https://idp.example.com/other')
   })
 
+  // The URL and XML boxes are both kept: text typed in the one that is not shown
+  // is an unsaved edit too, so switching back to the other radio is not a way out.
+  it('XML pasted, then the URL radio chosen, asks before another tab opens', async () => {
+    renderAt(SAML)
+    await userEvent.click(await screen.findByRole('radio', { name: 'XML' }))
+    fireEvent.change(screen.getByLabelText('IdP metadata XML'), { target: { value: '<EntityDescriptor/>' } })
+    await userEvent.click(screen.getByRole('radio', { name: 'URL' }))
+    await clickTab('General')
+    expect(await screen.findByText('Leave without saving?')).toBeTruthy()
+  })
+
+  it('a new URL, then the XML radio chosen, asks before another tab opens', async () => {
+    renderAt(SAML)
+    const box = await screen.findByLabelText('IdP metadata URL')
+    fireEvent.change(box, { target: { value: 'https://idp.example.com/other' } })
+    await userEvent.click(screen.getByRole('radio', { name: 'XML' }))
+    await clickTab('General')
+    expect(await screen.findByText('Leave without saving?')).toBeTruthy()
+  })
+
   it('typing the saved URL back does not ask', async () => {
     renderAt(SAML)
     const box = await screen.findByLabelText('IdP metadata URL')
@@ -93,7 +120,9 @@ describe('SAML form', () => {
     await waitFor(() => expect(dialog()).toBeNull())
   })
 
-  it('a successful save does not ask on the next tab click', async () => {
+  // The refetch is held: the save is still pending until the form holds the saved
+  // config, so a tab click now is not an edit. Without the await it would ask.
+  it('a successful save does not ask on the next tab click, while its refetch is still running', async () => {
     renderAt(SAML)
     const box = await screen.findByLabelText('IdP metadata URL')
     fireEvent.change(box, { target: { value: 'https://idp.example.com/other' } })
@@ -102,6 +131,7 @@ describe('SAML form', () => {
     await clickTab('General')
     await screen.findByRole('heading', { level: 2, name: 'Allowed email domains' })
     expect(dialog()).toBeNull()
+    await act(async () => { openGate() })
   })
 
   // The browser's own prompt follows the same flag (the blocker's beforeunload
@@ -158,7 +188,7 @@ describe('OIDC form', () => {
     expect(await screen.findByText('Leave without saving?')).toBeTruthy()
   })
 
-  it('a successful save does not ask on the next tab click', async () => {
+  it('a successful save does not ask on the next tab click, while its refetch is still running', async () => {
     renderAt(OIDC)
     const box = await screen.findByPlaceholderText('your-client-id')
     fireEvent.change(box, { target: { value: 'other-id' } })
@@ -167,6 +197,7 @@ describe('OIDC form', () => {
     await clickTab('General')
     await screen.findByRole('heading', { level: 2, name: 'Allowed email domains' })
     expect(dialog()).toBeNull()
+    await act(async () => { openGate() })
   })
 
   it('while the save is running, leaving for another tab does not ask', async () => {

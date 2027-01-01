@@ -61,9 +61,9 @@ function SAMLSection({ signRequests, onDirtyChange, onUnsavedChange }: {
   signRequests: boolean
   // Whether the form holds something "Save SAML config" has not sent yet.
   onDirtyChange: (dirty: boolean) => void
-  // The same, unless a save of this form is running (#885): a tab click then
-  // asks "Leave without saving?", and a save that leaves for an identity
-  // provider does not.
+  // Whether the form holds text that is not saved, for the page's leave guard
+  // (#885). Both boxes count, shown or not. Not while this form's own save runs:
+  // that save may open "Confirm it's you", which leaves for the identity provider.
   onUnsavedChange?: (unsaved: boolean) => void
 }) {
   const qc = useQueryClient()
@@ -163,7 +163,10 @@ function SAMLSection({ signRequests, onDirtyChange, onUnsavedChange }: {
     onError: (err) => setSaveError(extractError(err)),
   })
 
-  const unsaved = dirty && !saveMutation.isPending
+  // Both boxes are kept, so text in the one not shown is an edit too. The
+  // provider-change test (dirty) is not widened: it drives the signed-requests lock.
+  const typed = !!saml && (metadataURL !== saml.metadata_url || metadataXML !== saml.metadata_xml)
+  const unsaved = (dirty || typed) && !saveMutation.isPending
   useEffect(() => onUnsavedChange?.(unsaved), [unsaved, onUnsavedChange])
 
   // A new pair, replacing the stored one. Sent alone: the server refuses it
