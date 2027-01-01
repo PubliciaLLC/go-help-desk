@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -173,7 +174,7 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput) (TokenPair, Outc
 		if narrowed {
 			scopes = scopeSet(read, write)
 			for _, sc := range scopes {
-				if !contains(sp.Scopes, sc) {
+				if !slices.Contains(sp.Scopes, sc) {
 					return fmt.Errorf("%w: more than the connection holds", ErrInvalidScope)
 				}
 			}

@@ -247,31 +247,6 @@ func TestEpoch_AnOwnPasswordChangeWritesOnlyOverWhatItProved(t *testing.T) {
 	})
 }
 
-// The first second factor ends the sessions only while the account still has
-// the epoch of the session asking; from an older one nothing changes.
-func TestEpoch_TheFirstSecondFactorFromAStaleSessionChangesNothing(t *testing.T) {
-	e := newLifecycleEnv(t)
-	ctx := context.Background()
-	target := e.person(t)
-	app, clientID := seedApp(t, ctx, e.db.SQL)
-	seedConnection(t, ctx, e.db.SQL, target.ID, app, clientID)
-	session := seedSession(t, ctx, e.db.SQL, target.ID)
-	_, err := e.db.SQL.ExecContext(ctx, `UPDATE users SET session_epoch = 2 WHERE id = $1`, target.ID)
-	require.NoError(t, err)
-	_, err = e.db.SQL.ExecContext(ctx, `UPDATE sessions SET account_epoch = 2 WHERE id = $1`, session)
-	require.NoError(t, err)
-	stale := int64(1)
-
-	_, err = connectionService(e.db).EndSessionsAndConnections(ctx, &target.ID, target.ID, connection.ReasonFactorEnrolled, &stale)
-	require.ErrorIs(t, err, connection.ErrSessionEnded)
-
-	require.True(t, e.loads(t, session), "no session ended")
-	require.Equal(t, held{grants: 1, tokens: 2, requests: 1}, e.held(t, target.ID), "no connection ended")
-	var epoch int64
-	require.NoError(t, e.db.SQL.QueryRow(`SELECT session_epoch FROM users WHERE id = $1`, target.ID).Scan(&epoch))
-	require.Equal(t, int64(2), epoch)
-}
-
 // An administrator's password reset is all or nothing: when the account's
 // sessions cannot be ended, nothing of the reset happens. The password, the
 // epoch, the sessions, the connections and the keys are as they were.

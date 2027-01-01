@@ -59,9 +59,9 @@ func TestRequesterFollowUp_ATypeOrItemReadFaultIsAFaultNotARefusal(t *testing.T)
 			defer cleanup()
 			ctx := context.Background()
 			setChoice(t, h, usersItemKey, true)
-			ty, err := h.categorySvc.CreateTypeWithDescription(ctx, h.catID, "Hardware", "d", 1)
+			ty, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", "d", 1)
 			require.NoError(t, err)
-			it, err := h.categorySvc.CreateItemWithDescription(ctx, ty.ID, "Laptop", "d", 1)
+			it, err := h.categorySvc.CreateItem(ctx, ty.ID, "Laptop", "d", 1)
 			require.NoError(t, err)
 			tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 				Subject: "Laptop will not boot", Description: "black screen", CategoryID: h.catID, TypeID: &ty.ID, ItemID: &it.ID,

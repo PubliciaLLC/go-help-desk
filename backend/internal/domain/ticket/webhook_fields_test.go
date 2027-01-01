@@ -66,10 +66,15 @@ func TestAddReply_DispatchesSubject(t *testing.T) {
 	seeded := h.seedOpen()
 	agent := uuid.New()
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID, "the reply", ticket.TextFormatPlain, false, false,
-		"reporter@example.com",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-		30, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "the reply",
+		Format:               ticket.TextFormatPlain,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	ev := eventOfType(t, h.dispatcher.events, notification.EventTicketReplied)

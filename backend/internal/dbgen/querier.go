@@ -736,17 +736,12 @@ type Querier interface {
 	EnableMFAIfStillEnrolled(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	EnableUser(ctx context.Context, id uuid.UUID) error
 	// Ends every session of one person, in the transaction that ends their
-	// connections (sign out everywhere with the box ticked; a suspected cloned key;
-	// the first second factor): adds one to the account's security epoch and
-	// deletes the session rows, so a session minted afterwards by a request that
-	// was already in flight is dead too (see GetSession in sessions.sql).
-	//
-	// from_epoch, when given, is the epoch of the session asking (the first second
-	// factor, whose caller is handed a new session under the new epoch): the
-	// account changes only while it still has that epoch. Returns the new epoch;
-	// no row when from_epoch is stale (a recovery came first: the asking session
-	// is itself ended) or the account does not exist.
-	EndSessionsOfUser(ctx context.Context, arg EndSessionsOfUserParams) (int64, error)
+	// connections (sign out everywhere with the box ticked; a suspected cloned
+	// key): adds one to the account's security epoch and deletes the session rows,
+	// so a session minted afterwards by a request that was already in flight is
+	// dead too (see GetSession in sessions.sql). Returns the new epoch; no row when
+	// the account does not exist.
+	EndSessionsOfUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	// A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
 	// from the fan-out row, can be re-run after a crash without queueing a hook
 	// twice (#448).
