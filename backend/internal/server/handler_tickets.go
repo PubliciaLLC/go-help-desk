@@ -485,7 +485,11 @@ func (s *Server) ResolveOnBehalf(ctx context.Context, actorID uuid.UUID, in *tic
 	// (#424): it answers 404 while the switch is off. With email off no link
 	// is mailed at all, whatever the switch says, so the switch decides
 	// nothing and staff may file; the answer warns no_link_sent (#858).
-	if s.cfg.EmailEnabled() {
+	on, err := s.emailOn(ctx)
+	if err != nil {
+		return fmt.Errorf("reading outgoing email for a filing on someone's behalf: %w", err)
+	}
+	if on {
 		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
 		if err != nil {
 			return fmt.Errorf("reading the guest switches for a filing on someone's behalf: %w", err)

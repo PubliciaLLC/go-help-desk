@@ -106,7 +106,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		// the per-account budget applies when the worker sends. Over the budget
 		// nothing more is queued, and neither is anything when the queue insert
 		// fails; the message then says so rather than claiming a mail was sent.
-		resetByEmail := s.passwordResetAvailable()
+		resetByEmail := s.passwordResetAvailable(r.Context())
 		queued := resetByEmail && allowQuietly(r.Context(), s.loginLimiter, forgotPasswordKey(r)) &&
 			s.requestPasswordReset(r.Context(), u.Email)
 		Error(w, http.StatusForbidden, "password_reset_required", passwordResetRequiredMessage(resetByEmail, queued))
@@ -1164,7 +1164,7 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		},
 		LocalAdminOnly: s.adminSvc.SAMLEnabled(r.Context()),
 		Passkeys:       s.passkeysAvailable(),
-		PasswordReset:  s.passwordResetAvailable(),
+		PasswordReset:  s.passwordResetAvailable(r.Context()),
 	})
 }
 

@@ -53,7 +53,15 @@ func (s *Server) handleChangeRequester(w http.ResponseWriter, r *http.Request) {
 		writeDoorError(w, err)
 		return
 	}
-	notify := body.NotifyNewRequester && s.cfg.EmailEnabled()
+	var notify bool
+	if body.NotifyNewRequester {
+		on, err := s.emailOn(ctx)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		notify = on
+	}
 	if notify && req.GuestEmail != nil {
 		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
 		if err != nil {
