@@ -13493,7 +13493,10 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
-          description: The saved settings could not be read or written. Nothing changes.
+          description: >-
+            The saved settings could not be read or written, and nothing changes. If the save
+            committed but the view could not be read back, the answer is 500 and the save is in
+            effect: read GET /admin/email/smtp.
           content:
             application/json:
               schema:
@@ -13530,7 +13533,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '500':
-          description: The saved settings could not be changed. Nothing changes.
+          description: >-
+            The saved settings could not be removed, and nothing changes. If the removal committed
+            but the view could not be read back, the answer is 500 and the removal is in effect:
+            read GET /admin/email/smtp.
           content:
             application/json:
               schema:
@@ -13585,7 +13591,10 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
-          description: The switch could not be written. Nothing changes.
+          description: >-
+            The switch could not be written, and nothing changes. If it committed but the view
+            could not be read back, the answer is 500 and the switch is in effect: read GET
+            /admin/email/smtp.
           content:
             application/json:
               schema:
