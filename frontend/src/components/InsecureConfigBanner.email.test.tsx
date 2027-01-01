@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
 import { InsecureConfigBanner } from './InsecureConfigBanner'
@@ -40,7 +40,7 @@ function mockWarnings(email?: unknown) {
 
 describe('the email warning', () => {
   it('says email is not set up and which variable is missing', async () => {
-    mockWarnings({ ...healthy, enabled: false, missing: ['SMTP_FROM'], guest_submission_without_email: true })
+    mockWarnings({ ...healthy, source: 'environment', enabled: false, missing: ['SMTP_FROM'], guest_submission_without_email: true })
     renderWithQuery(<InsecureConfigBanner isAdmin />)
 
     const alert = await screen.findByRole('region', { name: 'Server notices' })
@@ -50,12 +50,38 @@ describe('the email warning', () => {
     expect(text).not.toContain('SMTP_HOST')
   })
 
-  it('names both variables when neither is set', async () => {
-    mockWarnings({ ...healthy, enabled: false, missing: ['SMTP_HOST', 'SMTP_FROM'], signup_without_email: true })
+  it('names the screen, and no variable, when no mail server is set up', async () => {
+    mockWarnings({ ...healthy, source: 'none', enabled: false, missing: ['SMTP_HOST', 'SMTP_FROM'], signup_without_email: true })
     renderWithQuery(<InsecureConfigBanner isAdmin />)
     const text = (await screen.findByRole('region', { name: 'Server notices' })).textContent ?? ''
-    expect(text).toContain('SMTP_HOST')
-    expect(text).toContain('SMTP_FROM')
+    expect(text).toContain('no mail server is set up')
+    expect(text).toContain('System → Email → Sending')
+    expect(text).not.toContain('SMTP_')
+  })
+
+  it('says sending is switched off, and never prints an empty list', async () => {
+    mockWarnings({ ...healthy, source: 'settings', enabled: false, missing: [], switched_off: true, signup_without_email: true })
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+    const text = (await screen.findByRole('region', { name: 'Server notices' })).textContent ?? ''
+    expect(text).toContain('Email sending is switched off')
+    expect(text).toContain('No email is sent. Switch it on under System → Email → Sending.')
+    expect(text).toMatch(/self-service signup is on/i)
+    expect(text).not.toMatch(/ is not set| are not set|docker\/\.env/)
+  })
+
+  it('a hidden notice returns when the reason changes', async () => {
+    mockWarnings({ ...healthy, source: 'settings', enabled: false, missing: [], switched_off: true, signup_without_email: true })
+    const first = renderWithQuery(<InsecureConfigBanner isAdmin />)
+    await screen.findByRole('region', { name: 'Server notices' })
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Hide for this session: Email sending is switched off/ }))
+    expect(screen.queryByRole('region', { name: 'Server notices' })).toBeNull()
+    first.unmount()
+
+    mockWarnings({ ...healthy, source: 'none', enabled: false, missing: [], signup_without_email: true })
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+    const back = await screen.findByRole('region', { name: 'Server notices' })
+    expect(back.textContent).toContain('Email is not set up')
   })
 
   it('warns that signup and guest submission are on while email is off', async () => {

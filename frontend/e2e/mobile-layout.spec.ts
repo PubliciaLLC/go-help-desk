@@ -1058,6 +1058,7 @@ const ADMIN_PAGES: { name: string; path: string; ready: string | RegExp; short?:
   { name: 'settings: branding', path: '/admin/settings/branding', ready: 'Branding' },
   { name: 'settings: email', path: '/admin/settings/email', ready: 'Email' },
   { name: 'settings: email templates', path: '/admin/settings/email/templates', ready: 'Email' },
+  { name: 'settings: email sending', path: '/admin/settings/email/sending', ready: 'Email' },
   {
     name: 'settings: attachments', path: '/admin/settings/attachments', ready: 'File Attachments',
     settings: ATTACHMENTS_GUEST_LINE, shows: /Their own limit is 20 MB; this one is lower, so it applies\./,

@@ -4,7 +4,7 @@ type: note
 area: security
 owner_area: security
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: c43e71efb1700cbf600935d12177da5c78c9ba94
 reviewed_by: ""
 code_sources:
   - backend/internal/safehttp/**
@@ -212,7 +212,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
     or a read that fails after some of it arrived, is `Unavailable` and never `Clean`, and
     a ping is alive only on a terminated `PONG`; the attachment policy decides what
     `Unavailable` means for the upload. (src: backend/internal/antivirus/antivirus.go#Scanner.Scan) (src: backend/internal/antivirus/antivirus.go#Scanner.Ping) (test: backend/internal/antivirus/antivirus_test.go#TestScan_AnUnterminatedReplyIsNotAVerdict) (test: backend/internal/antivirus/antivirus_test.go#TestScan_ACancelAfterAPartialReplyIsUnavailable) (test: backend/internal/antivirus/antivirus_test.go#TestPing_AnUnterminatedPongIsNotAlive)
-16. Mail goes to `SMTP_HOST:SMTP_PORT` from the environment. A password is never sent
+16. Mail goes to the server in force: `SMTP_HOST:SMTP_PORT` from the environment, or the one saved on the screen when the environment sets none. A password is never sent
     without TLS (implicit TLS on port 465, STARTTLS elsewhere, failing when STARTTLS is
     not offered); a user name with no password is refused without TLS like a password;
     with no password and no user name, plain SMTP is allowed only when the connection
@@ -319,7 +319,7 @@ Not applicable here: webhook delivery results are recorded by the webhook featur
   and port answered; accepted, because only an administrator can configure a hook.
 - The unguarded clients take their address from step-up settings (`saml_metadata_url`,
   `oidc_issuer_url`, `attachment_scan_address`), from the environment (`CLAMAV_ADDR`,
-  `SMTP_HOST`), or from constants in the code (the reputation providers, the update
+  `SMTP_HOST`, or the mail server saved on the screen), or from constants in the code (the reputation providers, the update
   check); see [[settings-keys]].
 - Decision record: [[adr-0027-outbound-address-checks]].
 

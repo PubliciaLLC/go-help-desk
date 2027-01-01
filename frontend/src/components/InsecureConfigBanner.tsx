@@ -312,16 +312,28 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
     ))
   }
   if (emailOff) {
+    const switchedOff = !!email.switched_off
+    const sendingLink = (
+      <a className="font-medium underline" href="/admin/settings/email/sending">System → Email → Sending</a>
+    )
     explain({
       id: 'email-off',
       severity: 'config',
-      signature: `${email.missing.join(',')}|${email.signup_without_email}|${email.guest_submission_without_email}`,
-      title: 'Email is not set up',
+      signature: `${email.source}|${switchedOff}|${email.missing.join(',')}|${email.signup_without_email}|${email.guest_submission_without_email}`,
+      title: switchedOff ? 'Email sending is switched off' : 'Email is not set up',
     }, (
       <p className="mt-1">
-        No email can be sent: {email.missing.join(' and ')} {email.missing.length === 1 ? 'is' : 'are'} not set in{' '}
-        <code className={CODE}>docker/.env</code>. Set{' '}
-        {email.missing.length === 1 ? 'it' : 'both'}, then restart the server.
+        {switchedOff && <>No email is sent. Switch it on under {sendingLink}.</>}
+        {!switchedOff && email.source === 'environment' && (
+          <>
+            No email can be sent: {email.missing.join(' and ')} {email.missing.length === 1 ? 'is' : 'are'} not set in{' '}
+            <code className={CODE}>docker/.env</code>. Set{' '}
+            {email.missing.length === 1 ? 'it' : 'both'}, then restart the server.
+          </>
+        )}
+        {!switchedOff && email.source !== 'environment' && (
+          <>No email can be sent: no mail server is set up. Set one up under {sendingLink}.</>
+        )}
         {email.signup_without_email && ' Self-service signup is on, so nobody can finish signing up.'}
         {email.guest_submission_without_email && ' Guest submission is on, so guests get no link to their ticket.'}
       </p>

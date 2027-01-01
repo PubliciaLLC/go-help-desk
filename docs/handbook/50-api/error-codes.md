@@ -4,7 +4,7 @@ type: note
 area: api
 owner_area: backend
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: c43e71efb1700cbf600935d12177da5c78c9ba94
 reviewed_by: ""
 code_sources:
   - backend/internal/apierr/apierr.go
@@ -125,7 +125,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `detection_is_final` | `409` | (composed at run time) | (src: backend/internal/server/handler_attachments.go#Server.handleRecheckAttachmentReputation) |
 | `display_name_required` | `400` | (composed at run time) | (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) |
 | `domain_not_allowed` | `403`, `422` | your email domain is not permitted | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) (src: backend/internal/server/handler_signup.go#Server.handleSignup) |
-| `email_not_configured` | `503` | email is not configured: set SMTP_HOST and SMTP_FROM | (src: backend/internal/server/handler_admin_email_templates.go#Server.handleTestEmailTemplate) (src: backend/internal/server/handler_password_reset.go#Server.handleForgotPassword) (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) |
+| `email_not_configured` | `503` | email is off (no complete mail server in force, or the Send email switch is off): set one up, or switch sending on | (src: backend/internal/server/handler_admin_email_templates.go#Server.handleTestEmailTemplate) (src: backend/internal/server/handler_password_reset.go#Server.handleForgotPassword) (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) |
 | `email_not_configured` | `409` | the outgoing-mail test has no server to test: set one up, or use the environment's (#872) |
 | `smtp_managed_by_environment` | `409` | the outgoing-mail server is set in the environment (SMTP_HOST or SMTP_FROM), so it cannot be saved here or tested as a draft: change it in docker/.env and restart (#872) |
 | `invalid_smtp_host` | `400` | the outgoing-mail host is not a server name or an IP address (#872) |

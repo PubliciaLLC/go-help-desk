@@ -3,6 +3,7 @@
 //   node frontend/scripts/screenshots/capture.mjs --phase pre-setup
 //   node frontend/scripts/screenshots/capture.mjs --phase main [--only 05,12]
 //   node frontend/scripts/screenshots/capture.mjs --phase extras [--only 31,33m]
+//   node frontend/scripts/screenshots/capture.mjs --phase sending|sending-env [--only 70]
 //
 // --phase pre-setup runs against the empty instance, before seed.mjs (shots 15,
 // 15m). --phase main needs $SHOTS_OUT/seed.json written by seed.mjs. --phase
@@ -205,6 +206,47 @@ const IDP_METADATA = dropLeadingComment(
 async function sendJSON(ctx, method, url, data) {
   const r = await ctx.request.fetch(url, { method, data })
   if (!r.ok()) throw new Error(`${method} ${url}: HTTP ${r.status()} ${(await r.text()).slice(0, 200)}`)
+}
+
+// A fresh proof of identity. Saving the outgoing-mail server, the Send email
+// switch and a test message each ask for one (step-up "always"), and a shot's
+// sign-in is only good for 15 minutes.
+async function reauth(ctx) {
+  await sendJSON(ctx, 'POST', '/api/v1/me/reauth', { password: PASSWORD })
+}
+
+// ── Email, Sending (shots 68 to 72, #872) ─────────────────────────────────────
+//
+// Where the server reads its mail settings from decides what the page shows, so
+// these shots come from three server starts of one run (scripts/screenshots.sh):
+//   phase extras        the server has SMTP_HOST and SMTP_FROM: 68, 69
+//   phase sending       restarted without them: the saved settings are the
+//                       server in use: 70, 71
+//   phase sending-env   restarted with them again, the saved settings still
+//                       there and now overridden: 72
+// The server refuses to save settings while the environment claims SMTP
+// (409 smtp_managed_by_environment), so the saved settings can only be made in
+// the middle phase, which is why the order is fixed.
+const SENDING_PATH = '/admin/settings/email/sending'
+const SMTP_PORT = Number(process.env.SHOTS_SMTP_PORT || 13325)
+// The mail stand-in of the rig: plain SMTP on loopback, which the server sends to
+// without a password and without TLS, and the only server a shot can reach.
+const SAVED_SMTP = { host: '127.0.0.1', port: SMTP_PORT, security: 'none', user: '', from: 'helpdesk@example.com' }
+// A port nothing listens on, for the failed test (70's saved port is the stand-in's).
+const CLOSED_SMTP_PORT = 2525
+const TEST_TO = 'alex.rivera@example.com'
+
+const emailTabsNav = (page) => page.getByRole('navigation', { name: 'Email sections' })
+
+async function saveSentSettings(ctx) {
+  await reauth(ctx)
+  await sendJSON(ctx, 'PUT', '/api/v1/admin/email/smtp', SAVED_SMTP)
+  await sendJSON(ctx, 'PUT', '/api/v1/admin/email/sending', { enabled: true })
+}
+
+async function sendTest(page) {
+  await page.locator('#smtp-test-to').fill(TEST_TO)
+  await page.getByRole('button', { name: 'Send test' }).click()
 }
 
 // Every SAML setting empty and the switch off: nothing configured, nothing
@@ -1348,6 +1390,86 @@ const SHOTS = [
       await waitVisible(section.getByText('https://help.example.com/api/v1/auth/saml/metadata'))
     },
   },
+
+  // ── Email, Sending (#872): see the note above SENDING_PATH for the three phases. ──
+  {
+    // The server is set in the environment and sending is on: the read-only
+    // Mail server section, and a test message the mail stand-in accepted.
+    file: '68-system-email-sending-environment.png', phase: 'extras', role: 'admin', path: SENDING_PATH, vp: DESK,
+    before: (ctx) => reauth(ctx),
+    target: {
+      union: (page) => [emailTabsNav(page), sectionOf(page, 'Sending'), sectionOf(page, 'Mail server'), sectionOf(page, 'Send a test')],
+    },
+    async prepare(page, ctx) {
+      const v = await apiGet(ctx, '/api/v1/admin/email/smtp')
+      if (!(v.source === 'environment' && v.on && !v.stored_overridden)) throw new Error(`email sending: not the environment with sending on and nothing saved: ${JSON.stringify(v)}`)
+      await waitVisible(page.getByText("Managed by the server's environment", { exact: false }), DATA_WAIT)
+      await sendTest(page)
+      await waitVisible(page.getByText(/accepted the message for/), DATA_WAIT)
+      await waitVisible(page.getByText('The connection was not encrypted.', { exact: false }))
+      await page.waitForTimeout(300)
+    },
+  },
+  {
+    // The Send email switch off: the status line says what stops working.
+    file: '69-system-email-sending-off.png', phase: 'extras', role: 'admin', path: SENDING_PATH, vp: DESK,
+    before: async (ctx) => {
+      await reauth(ctx)
+      await sendJSON(ctx, 'PUT', '/api/v1/admin/email/sending', { enabled: false })
+    },
+    after: async (ctx) => {
+      await reauth(ctx)
+      await sendJSON(ctx, 'PUT', '/api/v1/admin/email/sending', { enabled: true })
+    },
+    target: { element: (page) => sectionOf(page, 'Sending') },
+    async prepare(page) {
+      await waitVisible(sectionOf(page, 'Sending').getByText(/^Sending is off\./), DATA_WAIT)
+    },
+  },
+  {
+    // No SMTP_HOST in the environment: the Mail server form with saved settings,
+    // and the Remove these settings button that only saved settings have.
+    file: '70-system-email-mail-server-saved.png', phase: 'sending', role: 'admin', path: SENDING_PATH, vp: DESK,
+    before: (ctx) => saveSentSettings(ctx),
+    target: { union: (page) => [emailTabsNav(page), sectionOf(page, 'Sending'), sectionOf(page, 'Mail server')] },
+    async prepare(page, ctx) {
+      const v = await apiGet(ctx, '/api/v1/admin/email/smtp')
+      if (!(v.source === 'settings' && v.on)) throw new Error(`email sending: the saved settings are not the server in use: ${JSON.stringify(v)}`)
+      const section = sectionOf(page, 'Mail server')
+      await waitVisible(section.getByLabel('Host'), DATA_WAIT)
+      if ((await section.getByLabel('Host').inputValue()) !== SAVED_SMTP.host) throw new Error('email sending: the form does not hold the saved host')
+      await waitVisible(section.getByRole('button', { name: 'Remove these settings' }))
+      await waitVisible(sectionOf(page, 'Sending').getByText(`Email is sent through ${SAVED_SMTP.host}.`))
+    },
+  },
+  {
+    // A test that failed: the port is changed in the form (not saved) to one
+    // nothing listens on, and the test, which uses the form as it stands, could
+    // not connect. A failed sign-in cannot be made here: the server sends no
+    // user name or password without TLS, and the stand-in offers none.
+    file: '71-system-email-test-failed.png', phase: 'sending', role: 'admin', path: SENDING_PATH, vp: DESK,
+    before: (ctx) => saveSentSettings(ctx),
+    target: { union: (page) => [sectionOf(page, 'Mail server'), sectionOf(page, 'Send a test')] },
+    async prepare(page) {
+      await waitVisible(page.locator('#smtp-host'), DATA_WAIT)
+      await page.locator('#smtp-port').fill(String(CLOSED_SMTP_PORT))
+      await sendTest(page)
+      await waitVisible(page.getByText(`Could not connect to ${SAVED_SMTP.host}.`, { exact: false }), DATA_WAIT)
+      await page.waitForTimeout(300)
+    },
+  },
+  {
+    // The environment names a server again while settings are saved: the page
+    // shows the environment's and says the saved ones are not in use.
+    file: '72-system-email-saved-overridden.png', phase: 'sending-env', role: 'admin', path: SENDING_PATH, vp: DESK,
+    target: { element: (page) => sectionOf(page, 'Mail server') },
+    async prepare(page, ctx) {
+      const v = await apiGet(ctx, '/api/v1/admin/email/smtp')
+      if (!(v.source === 'environment' && v.stored_overridden)) throw new Error(`email sending: the saved settings are not overridden: ${JSON.stringify(v)}`)
+      await waitVisible(page.getByText('Saved settings, not in use', { exact: false }), DATA_WAIT)
+      await waitVisible(page.getByRole('button', { name: 'Clear saved settings' }))
+    },
+  },
 ]
 
 // Why a shot whose seed data flag is false is skipped. Printed on the SKIP line.
@@ -1582,8 +1704,9 @@ function argValue(name) {
   return i >= 0 ? args[i + 1] : undefined
 }
 const phase = argValue('--phase')
-if (phase !== 'pre-setup' && phase !== 'main' && phase !== 'extras') {
-  console.error('usage: capture.mjs --phase pre-setup|main|extras [--only 05,12]')
+const SEEDED_PHASES = ['main', 'extras', 'sending', 'sending-env']
+if (phase !== 'pre-setup' && !SEEDED_PHASES.includes(phase)) {
+  console.error('usage: capture.mjs --phase pre-setup|main|extras|sending|sending-env [--only 05,12]')
   process.exit(2)
 }
 const onlyArg = argValue('--only')
@@ -1597,13 +1720,13 @@ if (only) {
 }
 
 let seed = null
-if (phase === 'main' || phase === 'extras') {
+if (SEEDED_PHASES.includes(phase)) {
   if (!fs.existsSync(SEED_FILE)) {
     console.error(`capture: ${SEED_FILE} not found; run seed.mjs first (seed.mjs --extras for --phase extras)`)
     process.exit(2)
   }
   seed = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8'))
-  if (phase === 'extras' && !seed.extras) {
+  if (phase !== 'main' && !seed.extras) {
     console.error('capture: seed.json has no "extras" key; run seed.mjs --extras first')
     process.exit(2)
   }

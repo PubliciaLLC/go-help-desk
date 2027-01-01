@@ -11981,7 +11981,7 @@ on the existing webhook feature instead of as plugins.
   - Port **465** uses TLS from the first byte (implicit TLS). Any other port
     connects in the clear and upgrades with STARTTLS when the server offers it.
   - **A password is never sent unencrypted**, to any address, private or not.
-    With `SMTP_PASSWORD` set, TLS is required: implicit on 465, STARTTLS
+    With a password in force (`SMTP_PASSWORD`, or one saved on the screen), TLS is required: implicit on 465, STARTTLS
     elsewhere, and if the server does not offer STARTTLS the send fails with
     `SMTP server does not offer STARTTLS, and the connection is not encrypted,
     but a user name or password is set: refusing to send`. Someone on the path
@@ -12012,7 +12012,7 @@ on the existing webhook feature instead of as plugins.
     `SMTP server does not offer AUTH but a user name is set` instead of sending
     anonymously.
   - The certificate is always verified against the system roots. A user name
-    with no password is not treated as a secret: only `SMTP_PASSWORD` triggers
+    with no password is not treated as a secret: only a password in force (`SMTP_PASSWORD`, or one saved on the screen) triggers
     the requirement.
 - **Email that cannot be sent is not silent.**
   - A template that fails to render is a *permanent* error. The worker marks

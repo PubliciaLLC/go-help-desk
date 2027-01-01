@@ -654,6 +654,20 @@ export const SHORT_USER = { ...LONG_USER, id: 'u-short', email: 'a@b.co', displa
  * Layers long-data fixtures for every admin endpoint over mockApi. Registered
  * after it, so these win (Playwright matches the most recent route first).
  */
+// The Sending screen (#872): mail set up in the settings, with a long host.
+export const SMTP_VIEW = {
+  source: 'settings',
+  enabled: true,
+  on: true,
+  configured: true,
+  config: { host: 'mail.' + 'h'.repeat(90) + '.example.com', port: 587, user: 'help', from: LONG_EMAIL, security: 'starttls' },
+  password_set: true,
+  password_unreadable: false,
+  environment: { claims: false, missing: [], ignored: [] },
+  stored: { host: 'mail.' + 'h'.repeat(90) + '.example.com', password_set: true },
+  stored_overridden: false,
+}
+
 export async function mockAdminApi(
   page: Page,
   opts: {
@@ -741,6 +755,7 @@ export async function mockAdminApi(
     ],
     '/api/v1/admin/scopes': [{ scope: 'tickets:read', resource: 'tickets', action: 'read' }],
     '/api/v1/admin/settings/icon': NO_SITE_ICON,
+    '/api/v1/admin/email/smtp': SMTP_VIEW,
     '/api/v1/admin/settings': { sla_enabled: true, saml_enabled: false, setup_complete: true, post_upgrade_130_seen: true, ...opts.settings },
     '/api/v1/admin/saml': { configured: true, metadata_url: u, metadata_xml: '', cert_pem: SAML_CERT, cert_not_after: '2036-11-24T12:00:00Z', cert_generated: true, sp_metadata_url: u, sp_acs_url: u },
     '/api/v1/admin/oidc': { enabled: true, issuer_url: u, client_id: d, client_secret: '', redirect_url: u, configured: true },

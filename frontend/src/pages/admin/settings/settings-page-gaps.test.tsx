@@ -17,7 +17,7 @@ import { GuestAccessSettingsPage } from './GuestAccessSettingsPage'
 import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
 import { PrivacySettingsPage } from './PrivacySettingsPage'
 
-const EMAIL = 'The email staff receive about tickets, and the wording of every email this help desk sends.'
+const EMAIL = 'The email staff receive about tickets, the wording of every email this help desk sends, and the server that sends it.'
 const PAGES: [string, () => React.JSX.Element, string][] = [
   ['/admin/settings/general', GeneralSettingsPage, 'Ticket numbers, the ticket lifecycle and update checks.'],
   ['/admin/settings/features', FeaturesSettingsPage, 'Optional features of this help desk.'],
@@ -98,12 +98,22 @@ describe('settings pages', () => {
 })
 
 describe('the email note', () => {
+  // The note links to the Sending tab, so it renders inside a router.
+  function renderNote(on: boolean) {
+    const root = createRootRoute({ component: Outlet })
+    const router = createRouter({
+      routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: '/', component: () => <EmailStatusNote on={on} /> })]),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    return renderWithQuery(<RouterProvider router={router} />)
+  }
+
   it.each([
-    [['SMTP_HOST'], true, "Email is not set up (SMTP_HOST not set in docker/.env): people using this aren't getting their mail. Set it and restart the server."],
-    [['SMTP_HOST', 'SMTP_FROM'], false, 'Email is not set up (SMTP_HOST and SMTP_FROM not set in docker/.env), so this cannot be turned on until it is. Set both and restart the server.'],
+    [['SMTP_HOST'], true, "Email is not set up: people using this aren't getting their mail. Open Email sending"],
+    [['SMTP_HOST', 'SMTP_FROM'], false, 'Email is not set up, so this cannot be turned on. Open Email sending'],
   ])('for %s missing, switch on=%s', async (missing, on, words) => {
     vi.spyOn(api, 'get').mockResolvedValue({ data: { email: { enabled: false, missing } } } as never)
-    renderWithQuery(<EmailStatusNote on={on} />)
+    renderNote(on)
     expect((await screen.findByRole('note')).textContent).toBe(words)
   })
 })

@@ -14,6 +14,7 @@ const PAGES = [
   '/admin/settings/branding',
   '/admin/settings/email',
   '/admin/settings/email/templates',
+  '/admin/settings/email/sending',
   '/admin/settings/attachments',
   '/admin/settings/guest-access',
   '/admin/settings/authentication',

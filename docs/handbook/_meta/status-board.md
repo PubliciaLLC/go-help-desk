@@ -16,7 +16,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[personas-and-roles]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[product-and-scope]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[background-jobs]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[configuration-loading]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[configuration-loading]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[errors-and-envelope]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[events-and-outbox]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[layering-and-dependencies]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -77,7 +77,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[oauth-clients-and-service-users]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[canned-responses]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[email-templates]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[notifications-and-email]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[notifications-and-email]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[webhook-message-layouts]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[webhooks]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-features]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
@@ -86,7 +86,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[branding-and-site-icon]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[plugins-stub]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[post-upgrade-wizard]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[rate-limits]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[rate-limits]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[settings]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[setup-and-first-run]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[update-check]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -114,12 +114,12 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[moc-security]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[request-policy]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[secrets-and-crypto]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[ssrf-and-outbound]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[ssrf-and-outbound]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[threat-model]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[xss-and-content]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[api-conventions]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[auth-methods-and-scopes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[error-codes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[error-codes]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[login-error-codes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[mcp-tools]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-api]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
@@ -133,7 +133,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[markdown-pipeline]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-frontend]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[routing-and-guards]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[settings-shell-and-drafts]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[settings-shell-and-drafts]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[small-screens]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[state-stores]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[theme-and-no-flash]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
@@ -141,7 +141,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[ci-pipelines]] | draft | 7a18811f2aaa8bf45d89f06aa33a0b9e4108cc9f |
 | [[cli-subcommands]] | draft | 8d561888dc32bf10a1a280f5a60c26cc151889e2 |
 | [[docker-and-compose]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[env-vars]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[env-vars]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[moc-operations]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[release-process]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[schema-changes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -202,7 +202,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[fe-api]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[fe-components]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[fe-lib]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[fe-pages-admin]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[fe-pages-admin]] | draft | c43e71efb1700cbf600935d12177da5c78c9ba94 |
 | [[fe-pages]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[fe-store]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[moc-code-map]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
