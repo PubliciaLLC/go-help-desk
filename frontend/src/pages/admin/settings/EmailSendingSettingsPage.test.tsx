@@ -47,7 +47,7 @@ const ENV_VIEW: SMTPView = {
   source: 'environment',
   stored: { host: null, password_set: false },
   environment: { claims: true, missing: [], ignored: [] },
-  config: { host: 'mail.internal', port: 25, user: '', from: 'help@example.com', security: 'none' },
+  config: { host: 'mail.internal', port: 25, user: '', from: 'help@example.com', security: 'auto' },
   password_set: false,
 }
 
@@ -129,18 +129,26 @@ function lastPut(url: string) {
   return calls[calls.length - 1]?.[1] as Record<string, unknown>
 }
 
+async function expectSwitch(checked: boolean) {
+  const sw = (await switchEl()) as HTMLButtonElement
+  expect(sw.getAttribute('aria-checked')).toBe(String(checked))
+  expect(sw.disabled).toBe(false)
+}
+const hasButton = (name: string) => screen.queryByRole('button', { name }) !== null
+const mainTextboxes = () => screen.getByRole('main').querySelectorAll('input[type="text"], input[type="email"], input[type="password"], select, textarea')
+
 describe('the Sending screen states', () => {
   it('state 1: not set up and switched on: the form is open, nothing is sent yet', async () => {
     current = NONE_VIEW
     renderPage()
     await loaded()
     expect(await screen.findByText(/Email is not set up, so nothing is sent/)).toBeTruthy()
-    expect((await switchEl()).getAttribute('aria-checked')).toBe('true')
+    await expectSwitch(true)
     expect(textbox('Host')).toBeTruthy()
     expect(saveButton()).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Remove these settings' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Clear saved settings' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Send test' })).toBeTruthy()
+    expect(hasButton('Remove these settings')).toBe(false)
+    expect(hasButton('Clear saved settings')).toBe(false)
+    expect(hasButton('Send test')).toBe(true)
   })
 
   it('state 2: not set up and switched off: the form is open, sending stays off', async () => {
@@ -148,21 +156,23 @@ describe('the Sending screen states', () => {
     renderPage()
     await loaded()
     expect(await screen.findByText(/Email is not set up, and sending is off/)).toBeTruthy()
-    expect((await switchEl()).getAttribute('aria-checked')).toBe('false')
+    await expectSwitch(false)
     expect(textbox('Host')).toBeTruthy()
     expect(saveButton()).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Send test' })).toBeTruthy()
+    expect(hasButton('Remove these settings')).toBe(false)
+    expect(hasButton('Send test')).toBe(true)
   })
 
   it('state 3: set up from settings and switched on: the form and Remove these settings', async () => {
     renderPage()
     await loaded()
     expect(await screen.findByText('Email is sent through smtp.example.com.')).toBeTruthy()
-    expect((await switchEl()).getAttribute('aria-checked')).toBe('true')
+    await expectSwitch(true)
     expect(textbox('Host')).toBeTruthy()
     expect(saveButton()).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Remove these settings' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Send test' })).toBeTruthy()
+    expect(hasButton('Remove these settings')).toBe(true)
+    expect(hasButton('Clear saved settings')).toBe(false)
+    expect(hasButton('Send test')).toBe(true)
   })
 
   it('state 4: set up from settings and switched off: the form stays, sending is off', async () => {
@@ -170,9 +180,10 @@ describe('the Sending screen states', () => {
     renderPage()
     await loaded()
     expect(await screen.findByText(/Sending is off. Sign-up, guest links/)).toBeTruthy()
-    expect((await switchEl()).getAttribute('aria-checked')).toBe('false')
+    await expectSwitch(false)
     expect(textbox('Host')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Remove these settings' })).toBeTruthy()
+    expect(hasButton('Remove these settings')).toBe(true)
+    expect(hasButton('Send test')).toBe(true)
   })
 
   it('state 5: set up by the environment and switched on: read only, no Save', async () => {
@@ -180,10 +191,13 @@ describe('the Sending screen states', () => {
     renderPage()
     await loaded()
     expect(await screen.findByText('Email is sent through mail.internal.')).toBeTruthy()
+    await expectSwitch(true)
     expect(textbox('Host')).toBeNull()
     expect(saveButton()).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Clear saved settings' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Send test' })).toBeTruthy()
+    expect(hasButton('Remove these settings')).toBe(false)
+    expect(hasButton('Clear saved settings')).toBe(false)
+    expect(hasButton('Send test')).toBe(true)
+    expect(mainTextboxes()).toHaveLength(1)
   })
 
   it('state 6: set up by the environment and switched off: read only, the switch still works', async () => {
@@ -191,9 +205,11 @@ describe('the Sending screen states', () => {
     renderPage()
     await loaded()
     expect(await screen.findByText(/Sending is off/)).toBeTruthy()
-    expect((await switchEl()).getAttribute('aria-checked')).toBe('false')
+    await expectSwitch(false)
     expect(textbox('Host')).toBeNull()
     expect(saveButton()).toBeNull()
+    expect(hasButton('Clear saved settings')).toBe(false)
+    expect(mainTextboxes()).toHaveLength(1)
   })
 
   it('state 7: the environment overrides saved settings: the saved box and Clear saved settings', async () => {
@@ -205,19 +221,29 @@ describe('the Sending screen states', () => {
     renderPage()
     await loaded()
     expect(await screen.findByText(/Saved settings, not in use/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Clear saved settings' })).toBeTruthy()
-    expect(textbox('Host')).toBeNull()
+    await expectSwitch(true)
+    expect(hasButton('Clear saved settings')).toBe(true)
     expect(saveButton()).toBeNull()
+    expect(hasButton('Remove these settings')).toBe(false)
+    expect(mainTextboxes()).toHaveLength(1)
   })
 
-  it('state 8: the environment is half set: the missing variable is named and there is no form', async () => {
-    current = { ...ENV_VIEW, environment: { claims: true, missing: ['SMTP_FROM'], ignored: [] } }
+  it('state 8: the environment overrides saved settings and sending is switched off: the off text, the saved box, Clear saved settings', async () => {
+    current = {
+      ...ENV_VIEW,
+      enabled: false,
+      stored_overridden: true,
+      stored: { host: 'old.example.com', password_set: false },
+    }
     renderPage()
     await loaded()
-    expect(await screen.findByText(/SMTP_FROM is not set in the server's environment/)).toBeTruthy()
-    expect(textbox('Host')).toBeNull()
+    expect(await screen.findByText(/Sending is off. Sign-up, guest links/)).toBeTruthy()
+    expect(await screen.findByText(/Saved settings, not in use/)).toBeTruthy()
+    await expectSwitch(false)
+    expect(hasButton('Clear saved settings')).toBe(true)
     expect(saveButton()).toBeNull()
-    expect(screen.getByRole('button', { name: 'Send test' })).toBeTruthy()
+    expect(hasButton('Send test')).toBe(true)
+    expect(mainTextboxes()).toHaveLength(1)
   })
 })
 
@@ -339,10 +365,14 @@ describe('the environment and the form', () => {
 
   it.each([
     ['invalid_smtp_host', 'Host', 'smtp-host'],
+    ['smtp_address_refused', 'Host', 'smtp-host'],
+    ['smtp_none_needs_private', 'Host', 'smtp-host'],
     ['invalid_smtp_port', 'Port', 'smtp-port'],
-    ['invalid_smtp_user', 'User name', 'smtp-user'],
     ['invalid_smtp_from', 'From address', 'smtp-from'],
+    ['invalid_smtp_user', 'User name', 'smtp-user'],
+    ['invalid_smtp_password', 'Password', 'smtp-password'],
     ['smtp_password_required', 'Password', 'smtp-password'],
+    ['invalid_smtp_security', 'Encryption', 'smtp-security'],
     ['smtp_credentials_need_tls', 'Encryption', 'smtp-security'],
   ])('each field refusal shows under its field and takes focus: %s', async (code, label, id) => {
     vi.spyOn(api, 'put').mockRejectedValueOnce(refusal(400, code, `The ${label} is wrong.`))
@@ -352,7 +382,9 @@ describe('the environment and the form', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText(`The ${label} is wrong.`)).toBeTruthy()
     await waitFor(() => expect(document.activeElement?.id).toBe(id))
-    expect(document.getElementById(id)?.getAttribute('aria-invalid')).toBe('true')
+    const box = document.getElementById(id) as HTMLElement
+    expect(box.getAttribute('aria-invalid')).toBe('true')
+    expect(box.getAttribute('aria-describedby')).toContain(`${id}-error`)
   })
 
   it('a 409 on save turns the page read-only', async () => {
@@ -505,5 +537,198 @@ describe('the test send', () => {
     await screen.findByRole('heading', { level: 1, name: 'Email' })
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(textbox('Host')).toBeNull()
+  })
+})
+
+// What the mutation pass found was unguarded: each of these is one behaviour
+// the screen must keep.
+describe('what the screen must keep', () => {
+  it('the password box is a password field', async () => {
+    renderPage()
+    await loaded()
+    expect(((await field('Password')) as HTMLInputElement).type).toBe('password')
+  })
+
+  it('Remove password works while the saved password cannot be read', async () => {
+    current = { ...SETTINGS_VIEW, password_unreadable: true, password_set: false }
+    renderPage()
+    await loaded()
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove password' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(lastPut('/admin/email/smtp')?.password).toBe(''))
+  })
+
+  it('the test sends the password that was typed, not the saved one', async () => {
+    renderPage()
+    await loaded()
+    await typeInto('Password', 'hunter2')
+    await userEvent.click(screen.getByRole('button', { name: 'Send test' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    const body = vi.mocked(api.post).mock.calls[0][1] as { draft: { password?: string } }
+    expect(body.draft.password).toBe('hunter2')
+  })
+
+  it('the environment never sends a draft with the test', async () => {
+    current = ENV_VIEW
+    renderPage()
+    await loaded()
+    await userEvent.click(await screen.findByRole('button', { name: 'Send test' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+    expect((vi.mocked(api.post).mock.calls[0][1] as { draft?: unknown }).draft).toBeUndefined()
+  })
+
+  it('removing the settings clears the edits: the form shows what the server now holds', async () => {
+    renderPage()
+    await loaded()
+    await typeInto('Host', 'x')
+    current = NONE_VIEW
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove these settings' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove settings' }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalled())
+    await waitFor(() => expect((textbox('Host') as HTMLInputElement).value).toBe(''))
+  })
+
+  it('a removal that fails says so in the dialog', async () => {
+    vi.spyOn(api, 'delete').mockRejectedValueOnce(refusal(500, 'internal', 'The server would not remove them.'))
+    renderPage()
+    await loaded()
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove these settings' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove settings' }))
+    expect(await screen.findByText('The server would not remove them.')).toBeTruthy()
+  })
+
+  it('a removal clears an old test refusal', async () => {
+    vi.spyOn(api, 'post').mockRejectedValueOnce(refusal(500, 'internal', 'Test refused.'))
+    renderPage()
+    await loaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Send test' }))
+    expect(await screen.findByText('Test refused.')).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove these settings' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove settings' }))
+    await waitFor(() => expect(screen.queryByText('Test refused.')).toBeNull())
+  })
+
+  it('one refusal at a time: a test starts by clearing the save refusal', async () => {
+    vi.spyOn(api, 'put').mockRejectedValueOnce(refusal(500, 'internal', 'Save refused.'))
+    vi.spyOn(api, 'post').mockRejectedValueOnce(refusal(500, 'internal', 'Test refused.'))
+    renderPage()
+    await loaded()
+    await typeInto('Host', 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Save refused.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Send test' }))
+    expect(await screen.findByText('Test refused.')).toBeTruthy()
+    expect(screen.queryByText('Save refused.')).toBeNull()
+  })
+
+  it('a save shows Saved. and the form is clean again', async () => {
+    renderPage()
+    await loaded()
+    await typeInto('From address', 'z')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('a field typed during a save keeps its edit, and the password box is empty after it', async () => {
+    let answer: (v: { data: SMTPView }) => void = () => {}
+    vi.spyOn(api, 'put').mockImplementationOnce((() => new Promise<{ data: SMTPView }>((r) => { answer = r })) as never)
+    renderPage()
+    await loaded()
+    await typeInto('Password', 'p1')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const from = await typeInto('From address', 'q')
+    await act(async () => answer({ data: SETTINGS_VIEW }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    await waitFor(async () => expect(((await field('Password')).value)).toBe(''))
+    expect(from.value).toBe('help@example.comq')
+  })
+
+  it('a double click on the switch sends one write', async () => {
+    let answer: (v: { data: SMTPView }) => void = () => {}
+    vi.spyOn(api, 'put').mockImplementationOnce((() => new Promise<{ data: SMTPView }>((r) => { answer = r })) as never)
+    renderPage()
+    await loaded()
+    await userEvent.dblClick(await switchEl())
+    expect(vi.mocked(api.put).mock.calls.filter(([u]) => u === '/admin/email/sending')).toHaveLength(1)
+    await act(async () => answer({ data: { ...SETTINGS_VIEW, enabled: false, on: false } }))
+  })
+
+  it('the result names the host that was tested, even after the form changes', async () => {
+    renderPage()
+    await loaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Send test' }))
+    expect(await screen.findByText('smtp.example.com accepted the message for admin@example.com. Check that it arrives.')).toBeTruthy()
+    await typeInto('Host', 'z')
+    expect(screen.getByText('smtp.example.com accepted the message for admin@example.com. Check that it arrives.')).toBeTruthy()
+  })
+
+  it('the Send to box asks password managers to stay out', async () => {
+    renderPage()
+    await loaded()
+    const to = (await sendTo()) as HTMLInputElement
+    expect(to.getAttribute('data-1p-ignore')).not.toBeNull()
+    expect(to.getAttribute('data-lpignore')).toBe('true')
+    expect(to.getAttribute('data-bwignore')).toBe('true')
+    expect(to.getAttribute('data-form-type')).toBe('other')
+  })
+
+  it.each([
+    [true, 'Set in the environment'],
+    [false, 'None'],
+  ])('the environment Password row says the password is set or not: %s', async (passwordSet, words) => {
+    current = { ...ENV_VIEW, password_set: passwordSet }
+    renderPage()
+    await loaded()
+    const row = (await screen.findByText('Password', { selector: 'dt' })).nextElementSibling
+    expect(row?.textContent).toBe(words)
+  })
+
+  it('a cancelled confirmation is not shown as an error', async () => {
+    vi.spyOn(api, 'put').mockRejectedValueOnce(refusal(403, 'reauth_required', "Confirm it's you to continue."))
+    renderPage()
+    await loaded()
+    await typeInto('Host', 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.put).toHaveBeenCalled())
+    expect(screen.queryByText("Confirm it's you to continue.")).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a test with no server says to save one first, not the server text', async () => {
+    current = NONE_VIEW
+    vi.spyOn(api, 'post').mockRejectedValueOnce(refusal(409, 'email_not_configured', 'email is not set up: there is no server to test'))
+    renderPage()
+    await loaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Send test' }))
+    expect(await screen.findByText('Save a mail server above first, then send the test.')).toBeTruthy()
+    expect(screen.queryByText(/email is not set up/)).toBeNull()
+  })
+
+  it('a refused address says nothing about encryption or sign-in', async () => {
+    vi.spyOn(api, 'post').mockResolvedValueOnce({
+      data: { ok: false, stage: 'mail_from', tls: 'none', authenticated: false, code: null, message: 'The sender or recipient address is not valid for this server.' },
+    } as never)
+    renderPage()
+    await loaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Send test' }))
+    expect(await screen.findByText('The from address was not accepted.')).toBeTruthy()
+    expect(screen.queryByText(/The connection was|signed in/)).toBeNull()
+  })
+
+  it('without a user name an accepted test does not mention sign-in', async () => {
+    current = { ...SETTINGS_VIEW, config: { ...SETTINGS_VIEW.config, user: '' } }
+    renderPage()
+    await loaded()
+    await userEvent.click(screen.getByRole('button', { name: 'Send test' }))
+    expect(await screen.findByText('The connection was encrypted (STARTTLS).')).toBeTruthy()
+  })
+
+  it('the sent line is green only when mail is on', async () => {
+    current = { ...SETTINGS_VIEW, on: false }
+    renderPage()
+    await loaded()
+    const line = await screen.findByText('Email is sent through smtp.example.com.')
+    expect(line.className).not.toContain('text-success-fg')
   })
 })
