@@ -54,7 +54,9 @@ interface Seen { method: string; url: string }
 async function noHorizontalScroll(page: Page) {
   const wide = await page.evaluate(() => {
     const el = document.documentElement
+    // The tab bar scrolls sideways inside itself at this width, by design.
     const wider = [...document.querySelectorAll('main *')]
+      .filter((n) => !n.closest('nav[aria-label$="sections"]'))
       .filter((n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 0.5 })
       .map((n) => n.tagName + '.' + String(n.className).slice(0, 50))
     return { page: el.scrollWidth - el.clientWidth, wider }

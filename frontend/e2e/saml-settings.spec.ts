@@ -79,7 +79,7 @@ test('the OIDC MFA profile is chosen with the page Save, without sideways scroll
     body = route.request().postDataJSON()
     await route.fulfill({ status: 204 })
   })
-  await page.goto('/admin/settings/authentication/saml')
+  await page.goto('/admin/settings/authentication/oidc')
 
   const profile = page.getByLabel('MFA claims from your OIDC provider')
   await expect(profile).toHaveValue('none')

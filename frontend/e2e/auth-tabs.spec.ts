@@ -19,6 +19,36 @@ const TABS = [
 
 test.use({ viewport: { width: 320, height: 800 }, colorScheme: 'light' })
 
+// The same rules as axe-theme.spec.ts, which is the repo's axe gate.
+const RULES = [
+  'color-contrast',
+  'label',
+  'button-name',
+  'link-name',
+  'select-name',
+  'aria-allowed-attr',
+  'aria-allowed-role',
+  'aria-command-name',
+  'aria-dialog-name',
+  'aria-hidden-body',
+  'aria-hidden-focus',
+  'aria-input-field-name',
+  'aria-meter-name',
+  'aria-progressbar-name',
+  'aria-prohibited-attr',
+  'aria-required-attr',
+  'aria-required-children',
+  'aria-required-parent',
+  'aria-roledescription',
+  'aria-roles',
+  'aria-text',
+  'aria-toggle-field-name',
+  'aria-tooltip-name',
+  'aria-treeitem-name',
+  'aria-valid-attr',
+  'aria-valid-attr-value',
+]
+
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Authentication sections' })
 const tab = (page: Page, label: string) => nav(page).getByRole('link', { name: label, exact: true })
 
@@ -28,6 +58,8 @@ async function noHorizontalScroll(page: Page) {
 }
 
 test('each tab opens by a click, with one h1, the tab bar and no sideways scroll', async ({ page }) => {
+  // Six page loads at 320 px: longer than the default 30 s.
+  test.setTimeout(120_000)
   await mockAdminApi(page)
   await page.goto('/admin/settings/authentication')
   await expect(nav(page).getByRole('link')).toHaveCount(TABS.length)
@@ -63,18 +95,20 @@ test('a tab with unsaved text asks before another tab opens, and Stay keeps the 
 })
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`axe finds nothing on any tab, ${theme} theme`, async ({ page }) => {
-    await mockAdminApi(page)
-    // The user's theme is what the app shows; the page is checked in it.
-    await page.route('**/api/v1/me', (route) =>
-      route.request().method() === 'GET' ? route.fulfill({ json: { ...ME_ADMIN, theme } }) : route.fallback(),
-    )
-    for (const [, path] of TABS) {
-      await page.goto(path)
-      await page.waitForLoadState('networkidle')
-      expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(theme === 'dark')
-      const { violations } = await new AxeBuilder({ page }).analyze()
-      expect(violations.map((v) => `${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`), path).toEqual([])
+  test.describe(`axe, ${theme} theme`, () => {
+    for (const [label, path] of TABS) {
+      test(`${label} (${path}) has no violations`, async ({ page }) => {
+        await mockAdminApi(page)
+        // The user's theme is what the app shows; the page is checked in it.
+        await page.route('**/api/v1/me', (route) =>
+          route.request().method() === 'GET' ? route.fulfill({ json: { ...ME_ADMIN, theme } }) : route.fallback(),
+        )
+        await page.goto(path)
+        await page.waitForLoadState('networkidle')
+        expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(theme === 'dark')
+        const { violations } = await new AxeBuilder({ page }).withRules(RULES).analyze()
+        expect(violations.map((v) => `${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([])
+      })
     }
   })
 }

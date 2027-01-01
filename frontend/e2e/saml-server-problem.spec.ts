@@ -47,7 +47,7 @@ test.describe('at 320px', () => {
     await expect(link).toHaveAttribute('href', '/admin/settings/authentication/saml')
 
     await link.click()
-    await expect(page).toHaveURL(/\/admin\/settings\/authentication$/)
+    await expect(page).toHaveURL(/\/admin\/settings\/authentication\/saml$/)
   })
 })
 
