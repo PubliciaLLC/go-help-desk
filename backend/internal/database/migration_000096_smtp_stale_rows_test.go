@@ -10,17 +10,17 @@ import (
 )
 
 const (
-	migration097Up   = "migrations/000097_smtp_stale_rows.up.sql"
-	migration097Down = "migrations/000097_smtp_stale_rows.down.sql"
+	migration096Up   = "migrations/000096_smtp_stale_rows.up.sql"
+	migration096Down = "migrations/000096_smtp_stale_rows.down.sql"
 )
 
-// Migration 000097 removes the seven smtp_* rows that v1.2.0's generic settings
+// Migration 000096 removes the seven smtp_* rows that v1.2.0's generic settings
 // write could store (#872). Those rows were never read by any release, and the
 // outgoing-mail reader now reads them: a stored smtp_enabled=false would switch
 // an environment install off, a string port would fail every send, and an
 // unvalidated smtp_host would become the sending server. The test seeds those
 // rows, with a row the migration must not touch, and runs the up file twice.
-func TestMigration097_SMTPStaleRowsRemoved(t *testing.T) {
+func TestMigration096_SMTPStaleRowsRemoved(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
@@ -41,7 +41,7 @@ func TestMigration097_SMTPStaleRowsRemoved(t *testing.T) {
 		{"smtp_security", `"none"`},
 		{"smtp_password", `"stale"`},
 		{"smtp_enabled", `false`},
-		{"m097_keep_me", `"kept"`},
+		{"m096_keep_me", `"kept"`},
 	} {
 		_, err := tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2::jsonb)
 			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, kv[0], kv[1])
@@ -49,15 +49,15 @@ func TestMigration097_SMTPStaleRowsRemoved(t *testing.T) {
 	}
 	require.Equal(t, 7, count("smtp\\_%"), "the stale rows are seeded")
 
-	execMigrationFile(t, ctx, tx, migration097Up, nil)
+	execMigrationFile(t, ctx, tx, migration096Up, nil)
 	require.Zero(t, count("smtp\\_%"), "the seven rows are gone")
 	var kept int
-	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM settings WHERE key = 'm097_keep_me'`).Scan(&kept))
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM settings WHERE key = 'm096_keep_me'`).Scan(&kept))
 	require.Equal(t, 1, kept, "no other row is touched")
 
-	execMigrationFile(t, ctx, tx, migration097Up, nil)
+	execMigrationFile(t, ctx, tx, migration096Up, nil)
 	require.Zero(t, count("smtp\\_%"), "running it again changes nothing")
 
-	execMigrationFile(t, ctx, tx, migration097Down, nil)
+	execMigrationFile(t, ctx, tx, migration096Down, nil)
 	require.Zero(t, count("smtp\\_%"), "down is a no-op: the rows cannot be restored")
 }
