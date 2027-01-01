@@ -591,6 +591,12 @@ func (d *EmailDispatcher) SendSMTPTest(ctx context.Context, c admin.SMTPConfig, 
 func smtpTestSend(o smtpOptions, from, to, subject, body string) SMTPTestResult {
 	tr := &smtpTrace{stage: "connect", tls: "none"}
 	o.trace = tr
+	// A sender or recipient the message builder refuses is a fault of the
+	// configuration, found before anything is said to the server: its parser
+	// text is never the result.
+	if _, _, err := validateSendAddresses(to, from); err != nil {
+		return SMTPTestResult{Stage: "mail_from", TLS: "none", Message: "The sender or recipient address is not valid for this server."}
+	}
 	err := deliver(o, from, to, subject, []byte(body), nil, nil)
 	res := SMTPTestResult{Stage: tr.stage, TLS: tr.tls, Authenticated: tr.authenticated}
 	if err == nil {
@@ -1293,15 +1299,18 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	encrypted := o.Implicit
 	if o.Implicit {
 		o.at("tls")
-		if o.trace != nil {
-			o.trace.tls = "implicit"
-		}
 		tc := tls.Client(conn, tlsCfg)
 		if err := tc.Handshake(); err != nil {
 			_ = conn.Close()
 			return tlsError(err)
 		}
 		conn = tc
+		// Implicit TLS is reported once it holds. The greeting that follows
+		// counts as connect, as it does for a plain connection.
+		o.at("connect")
+		if o.trace != nil {
+			o.trace.tls = "implicit"
+		}
 	}
 
 	c, err := smtp.NewClient(conn, host)

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"strings"
@@ -47,6 +48,23 @@ func TestSendSMTPTest_Stages(t *testing.T) {
 		{
 			name: "done, signed in", c: admin.SMTPConfig{Port: 587, Security: starttls, User: "u", Password: pw}, peer: privateIP,
 			wantStage: "done", wantTLS: "starttls", wantAuth: true, wantOK: true,
+		},
+		{
+			name: "done, implicit TLS", c: admin.SMTPConfig{Port: 465, Security: admin.SecurityTLS}, peer: privateIP,
+			configure: func(f *fakeSMTP) { f.implicitTLS = true },
+			wantStage: "done", wantTLS: "implicit", wantOK: true,
+		},
+		{
+			// The handshake fails against a plain server: implicit TLS was never
+			// reached, so it is not reported.
+			name: "implicit TLS to a plain server", c: admin.SMTPConfig{Port: 465, Security: admin.SecurityTLS}, peer: privateIP,
+			wantStage: "tls", wantTLS: "none", wantMsgHas: "TLS handshake failed",
+		},
+		{
+			// The handshake holds and the greeting is refused: that is connect.
+			name: "greeting refused after implicit TLS", c: admin.SMTPConfig{Port: 465, Security: admin.SecurityTLS}, peer: privateIP,
+			configure: func(f *fakeSMTP) { f.implicitTLS = true; f.banner = "554 " + marker },
+			wantStage: "connect", wantTLS: "implicit", wantMsgHas: "greeting",
 		},
 		{
 			name: "connect refused", c: admin.SMTPConfig{Port: 587, Security: auto}, addr: "127.0.0.1:1",
@@ -145,4 +163,35 @@ func TestSendSMTPTest_RefusedBeforeAnyBytes(t *testing.T) {
 	require.Equal(t, 0, got.Code)
 	delivered, auth, mail, _ := f.snapshot()
 	require.Zero(t, delivered+auth+mail)
+}
+
+// TestSendSMTPTest_GuardedAddressIsRefusedFirst: the guard refuses a metadata
+// address before any connection is made (the Control hook), and the result is
+// the fixed sentence, at once.
+func TestSendSMTPTest_GuardedAddressIsRefusedFirst(t *testing.T) {
+	c := admin.SMTPConfig{Host: "169.254.169.254", Port: 587, From: "help@example.test", Security: admin.SecurityAuto}
+	start := time.Now()
+	got := (&EmailDispatcher{}).SendSMTPTest(context.Background(), c, "someone@example.test")
+	require.False(t, got.OK)
+	require.Equal(t, "connect", got.Stage)
+	require.Equal(t, errSMTPRefused.Error(), got.Message)
+	require.Less(t, time.Since(start), 2*time.Second)
+}
+
+// TestSendSMTPTest_MalformedSenderIsAFixedSentence: a sender the message builder
+// refuses fails at mail_from with a fixed sentence, never the parser's text, and
+// nothing is dialled.
+func TestSendSMTPTest_MalformedSenderIsAFixedSentence(t *testing.T) {
+	for _, from := range []string{"a@example.test, b@corp.test", "Help Desk help@example.test"} {
+		o := smtpOptions{Addr: "127.0.0.1:1", Timeout: time.Second, dial: func(string, string, time.Duration) (net.Conn, error) {
+			t.Fatal("a refused sender must not dial")
+			return nil, nil
+		}}
+		got := smtpTestSend(o, from, "someone@example.test", "[Test] s", "b")
+		require.False(t, got.OK)
+		require.Equal(t, "mail_from", got.Stage, from)
+		require.NotContains(t, got.Message, "invalid sender", from)
+		require.NotContains(t, got.Message, "mail:", from)
+		require.Equal(t, "The sender or recipient address is not valid for this server.", got.Message)
+	}
 }
