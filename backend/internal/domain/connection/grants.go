@@ -124,18 +124,8 @@ type Ended struct {
 // deleted. If any step fails nothing is ended, sessions included.
 //
 // The sessions end by the account's security epoch as well as by delete, so a
-// session minted afterwards by a request that was in flight is dead too. from
-// is the epoch of the session asking, when the caller is to be handed a new
-// session (pre-S1 only): the change is made only while the
-// account still has it, and ErrSessionEnded (nothing changed) when a recovery
-// came first. nil for a change that keeps no session (sign out everywhere, a
-// suspected clone).
-//
-// Deprecated: from is unused in production. Every caller passes nil since the
-// S1 change (no first factor ends sessions any more), so the ErrSessionEnded
-// branch is reached only by tests. Remove the parameter and the branch in a
-// separate commit.
-func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string, from *int64) (Ended, error) {
+// session minted afterwards by a request that was in flight is dead too.
+func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.UUID, ownerID uuid.UUID, reason string) (Ended, error) {
 	if err := endReason(reason); err != nil {
 		return Ended{}, err
 	}
@@ -146,12 +136,9 @@ func (s *Service) EndSessionsAndConnections(ctx context.Context, actorID *uuid.U
 		if err != nil {
 			return fmt.Errorf("deleting connections: %w", err)
 		}
-		epoch, ok, err := st.EndSessions(ctx, ownerID, from)
+		epoch, err := st.EndSessions(ctx, ownerID)
 		if err != nil {
 			return fmt.Errorf("ending sessions: %w", err)
-		}
-		if !ok && from != nil {
-			return ErrSessionEnded
 		}
 		out.Epoch = epoch
 		if len(gone) == 0 {

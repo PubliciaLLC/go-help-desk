@@ -1,4 +1,4 @@
-// Package authstore implements auth.APIKeyStore and auth.OAuthClientStore.
+// Package authstore persists API keys, OAuth clients and webhooks.
 package authstore
 
 import (
@@ -23,7 +23,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// Store implements both auth.APIKeyStore and auth.OAuthClientStore.
+// Store holds API keys, OAuth clients and webhooks.
 type Store struct {
 	q *dbgen.Queries
 	// db is what the audited writes open their transactions on. nil: they join
@@ -80,7 +80,7 @@ func writeEntry(ctx context.Context, q *dbgen.Queries, e audit.Entry) error {
 	return nil
 }
 
-// ── APIKeyStore ──────────────────────────────────────────────────────────────
+// ── API keys ─────────────────────────────────────────────────────────────────
 
 // CreateAPIKey stores k, unless its owner may not hold one, is not the role the
 // caller checked the key's scopes against (ownerRole), or already holds the most
@@ -305,7 +305,7 @@ func (s *Store) ListWithOwner(ctx context.Context, keyID *uuid.UUID) ([]auth.API
 	return out, nil
 }
 
-// ── OAuthClientStore ─────────────────────────────────────────────────────────
+// ── OAuth clients ────────────────────────────────────────────────────────────
 
 func (s *Store) CreateOAuthClient(ctx context.Context, c auth.OAuthClient) error {
 	return s.q.CreateOAuthClient(ctx, dbgen.CreateOAuthClientParams{

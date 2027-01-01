@@ -183,12 +183,11 @@ func (s *Store) DeleteConnectRequest(ctx context.Context, handleHash, bindingHas
 // request. False: no such pending request (wrong binding, expired, already
 // approved, or an error request).
 func (s *Store) ApproveRequest(ctx context.Context, a connection.Approval) (bool, error) {
-	cs := a.CodeHash
 	n, err := s.q.ApproveAuthorizationRequest(ctx, dbgen.ApproveAuthorizationRequestParams{
 		HandleHash: a.HandleHash, BindingHash: a.BindingHash,
 		UserID: uuid.NullUUID{UUID: a.UserID, Valid: true}, GrantID: uuid.NullUUID{UUID: a.GrantID, Valid: true},
 		Scopes:   a.Scopes,
-		CodeHash: sql.NullString{String: cs, Valid: true}, CodeTtlSeconds: a.CodeTTL.Seconds(),
+		CodeHash: sql.NullString{String: a.CodeHash, Valid: true}, CodeTtlSeconds: a.CodeTTL.Seconds(),
 	})
 	if err != nil {
 		return false, fmt.Errorf("approving authorization request: %w", err)
@@ -454,19 +453,15 @@ func (s *Store) DeleteGrantsForUser(ctx context.Context, userID uuid.UUID) ([]co
 
 // EndSessions ends every session of the person by the account's security
 // epoch and by delete (EndSessionsOfUser). See connection.Store.
-func (s *Store) EndSessions(ctx context.Context, userID uuid.UUID, from *int64) (int64, bool, error) {
-	p := dbgen.EndSessionsOfUserParams{UserID: userID}
-	if from != nil {
-		p.FromEpoch = sql.NullInt64{Int64: *from, Valid: true}
-	}
-	epoch, err := s.q.EndSessionsOfUser(ctx, p)
+func (s *Store) EndSessions(ctx context.Context, userID uuid.UUID) (int64, error) {
+	epoch, err := s.q.EndSessionsOfUser(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("ending a person's sessions: %w", err)
+		return 0, fmt.Errorf("ending a person's sessions: %w", err)
 	}
-	return epoch, true, nil
+	return epoch, nil
 }
 
 // LockAccountsForConnectionEnd takes every account's row (LockAllUsersForConnectionEnd),

@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -63,18 +62,6 @@ func GenerateToken() (raw, hashed string, err error) {
 	raw = hex.EncodeToString(b)
 	hashed = HashToken(raw)
 	return raw, hashed, nil
-}
-
-// APIKeyStore is the persistence interface for API keys.
-type APIKeyStore interface {
-	Create(ctx context.Context, k APIKey) error
-	GetByHash(ctx context.Context, hashed string) (APIKey, error)
-	UpdateLastUsed(ctx context.Context, id uuid.UUID, at time.Time) error
-	Delete(ctx context.Context, id uuid.UUID) error
-	// DeleteForUser deletes the key only if userID owns it; ErrNotFound
-	// otherwise, whether it is someone else's or does not exist.
-	DeleteForUser(ctx context.Context, id, userID uuid.UUID) error
-	ListByUser(ctx context.Context, userID uuid.UUID) ([]APIKey, error)
 }
 
 var (
