@@ -18,8 +18,8 @@ import (
 // canViewTicket is the request-shaped form used by the HTTP handlers: it asks
 // the viewer the request's group built. A route that built none has an Anonymous
 // viewer, who sees nothing.
-func (s *Server) canViewTicket(r *http.Request, t ticket.Ticket) (bool, error) {
-	return ticket.CanView(t, authmw.GetViewer(r)), nil
+func (s *Server) canViewTicket(r *http.Request, t ticket.Ticket) bool {
+	return ticket.CanView(t, authmw.GetViewer(r))
 }
 
 // StillEntitled is the send-time check on staff email (#441): whether u should
