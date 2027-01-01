@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useQuery } from '@tanstack/react-query'
 import { renderWithQuery } from '@/test/render'
 import { api } from '@/api/client'
+import * as adminApi from '@/api/admin'
 import * as ticketsApi from '@/api/tickets'
 import { useAuthStore } from '@/store/auth'
 import { ChangeRequesterControl } from './ChangeRequesterControl'
@@ -59,6 +60,7 @@ let put: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   signIn()
+  vi.spyOn(adminApi, 'getSiteConfig').mockResolvedValue({ name: 'Desk', logo_url: '', version: '1', email_enabled: false } as never)
   vi.spyOn(ticketsApi, 'lookupRequesters').mockResolvedValue([ADA])
   put = vi.spyOn(api, 'put').mockResolvedValue({ data: bareTicket('u-ada') } as never)
 })
@@ -340,5 +342,91 @@ describe('ChangeRequesterControl', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByRole('status').textContent).toBe('Requester changed to Ada Lovelace.')
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Change requester' })))
+  })
+})
+
+// #1124: the box appears only when the instance can mail, and for a typed
+// address only while guest submission is on. Unticked, the change is sent as
+// it always was.
+describe('ChangeRequesterControl: notify the new requester', () => {
+  function site(over: Record<string, unknown>) {
+    vi.spyOn(adminApi, 'getSiteConfig').mockResolvedValue({ name: 'Desk', logo_url: '', version: '1', ...over } as never)
+  }
+
+  function box() {
+    return within(dialog()).queryByRole('checkbox', { name: 'Notify the new requester' })
+  }
+
+  it('hides the box, and says nobody is emailed, when email is off', async () => {
+    const user = userEvent.setup()
+    site({ email_enabled: false, guest_submission_enabled: true })
+    renderWithQuery(<ChangeRequesterControl ticketId={TICKET} />)
+
+    await openDialog(user)
+    await waitFor(() => expect(dialog().textContent).toContain('Nobody is emailed.'))
+    expect(box()).toBeNull()
+  })
+
+  it('offers the box unticked when email is on, and sends the flag only when ticked', async () => {
+    const user = userEvent.setup()
+    site({ email_enabled: true, guest_submission_enabled: true })
+    renderWithQuery(<ChangeRequesterControl ticketId={TICKET} />)
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    expect((box() as HTMLInputElement).checked).toBe(false)
+    expect(dialog().textContent).toContain('The new requester is emailed only if you tick the box.')
+
+    await user.click(within(dialog()).getByRole('radio', { name: 'Another user' }))
+    await user.type(within(dialog()).getByLabelText('Search users'), 'ada')
+    await user.click(await within(dialog()).findByRole('button', { name: /ada lovelace/i }))
+    await user.click(box() as HTMLElement)
+    await user.click(confirm())
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(`/tickets/${TICKET}/requester`, { reporter_user_id: 'u-ada', notify_new_requester: true }),
+    )
+  })
+
+  it('sends today\'s body when the box is left unticked', async () => {
+    const user = userEvent.setup()
+    site({ email_enabled: true, guest_submission_enabled: true })
+    renderWithQuery(<ChangeRequesterControl ticketId={TICKET} />)
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    await user.click(within(dialog()).getByRole('radio', { name: 'Another user' }))
+    await user.type(within(dialog()).getByLabelText('Search users'), 'ada')
+    await user.click(await within(dialog()).findByRole('button', { name: /ada lovelace/i }))
+    await user.click(confirm())
+    await waitFor(() => expect(put).toHaveBeenCalledWith(`/tickets/${TICKET}/requester`, { reporter_user_id: 'u-ada' }))
+  })
+
+  it('hides the box for a typed address while guest submission is off', async () => {
+    const user = userEvent.setup()
+    site({ email_enabled: true, guest_submission_enabled: false })
+    renderWithQuery(<ChangeRequesterControl ticketId={TICKET} />)
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    await user.click(within(dialog()).getByRole('radio', { name: 'Email address' }))
+    expect(box()).toBeNull()
+    expect(dialog().textContent).toContain('Nobody is emailed.')
+  })
+
+  it('is unticked again when the dialog is reopened', async () => {
+    const user = userEvent.setup()
+    site({ email_enabled: true, guest_submission_enabled: true })
+    renderWithQuery(<ChangeRequesterControl ticketId={TICKET} />)
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    await user.click(box() as HTMLElement)
+    expect((box() as HTMLInputElement).checked).toBe(true)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    expect((box() as HTMLInputElement).checked).toBe(false)
   })
 })

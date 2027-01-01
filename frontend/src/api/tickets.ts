@@ -155,13 +155,18 @@ export async function updateTicket(
 }
 
 // Who a ticket is for, after a change (#857): an account, or a guest address
-// with the name the guest is known by. The same field names as create.
-export type RequesterChange =
+// with the name the guest is known by. The same field names as create. Nobody is
+// mailed unless notify_new_requester is true (#1124).
+export type RequesterChange = (
   | { reporter_user_id: string }
+  | { reporter_email: string; guest_name: string; guest_phone?: string }
+) & { notify_new_requester?: boolean }
+| { reporter_user_id: string }
   | { reporter_email: string; guest_name: string; guest_phone?: string }
 
 // PUT /tickets/{id}/requester. Staff and administrators only; the server
-// answers the ticket as the caller may read it. Nobody is mailed.
+// answers the ticket as the caller may read it. The new requester is mailed only
+// when notify_new_requester is true.
 export async function changeRequester(id: string, body: RequesterChange): Promise<Ticket> {
   const res = await api.put<Ticket>(`/tickets/${seg(id)}/requester`, body)
   return res.data

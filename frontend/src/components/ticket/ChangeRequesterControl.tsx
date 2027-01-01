@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { changeRequester, type RequesterChange } from '@/api/tickets'
+import { getSiteConfig } from '@/api/admin'
 import { apiRefusal, extractError } from '@/api/client'
 import type { Ticket } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
@@ -12,9 +13,10 @@ import { requesterChangeBody, type Requester } from './requester'
 
 // #857: staff and administrators change who a ticket is for, from the
 // Requester line on the ticket page. The dialog is the confirmation. Nobody is
-// emailed, so the notice says how to tell the new requester (a public reply
-// with Notify customer on). The server decides again on every request: a
-// refusal stays in the dialog, which does not close.
+// emailed unless the box is ticked (#1124), and when the box cannot be offered
+// the notice says how to tell the new requester (a public reply with Notify
+// customer on). The server decides again on every request: a refusal stays in
+// the dialog, which does not close.
 
 const START: Requester = { mode: 'user', picked: null }
 
@@ -59,7 +61,11 @@ export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequeste
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [value, setValue] = useState<Requester>(START)
+  const [notify, setNotify] = useState(false)
   const [error, setError] = useState('')
+  const { data: site } = useQuery({ queryKey: ['site-config'], queryFn: getSiteConfig, retry: false })
+  // A guest's link works only while guest submission is on.
+  const canNotify = site?.email_enabled === true && (value.mode !== 'email' || site.guest_submission_enabled === true)
   // Read by a screen reader once the change has gone through. The region is
   // always in the page, as FollowersPanel's is: one that appears with its text
   // is often not announced.
@@ -106,6 +112,7 @@ export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequeste
     onSuccess: (answer, p) => {
       setOpen(false)
       setValue(START)
+      setNotify(false)
       setAnnouncement('')
       void settle(answer, p)
     },
@@ -120,6 +127,7 @@ export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequeste
     if (!next) {
       setError('')
       setValue(START)
+      setNotify(false)
     }
   }
 
@@ -131,7 +139,7 @@ export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequeste
     }
     const before = qc.getQueryData<Ticket>(['ticket', ticketId])
     change.mutate({
-      body: r.body,
+      body: canNotify && notify ? { ...r.body, notify_new_requester: true } : r.body,
       name: nameOf(value, me?.display_name),
       ticketId,
       before: before && {
@@ -180,11 +188,30 @@ export function ChangeRequesterControl({ ticketId, onMovedAway }: ChangeRequeste
               disabled={change.isPending}
               purpose="change"
             />
-            <p>
-              Nobody is emailed. The current requester loses access to this ticket. The new requester
-              sees all of it, including earlier replies. To tell them, post a public reply with Notify
-              customer on.
-            </p>
+            {canNotify && (
+              <label className="flex min-h-6 items-center gap-2 py-1 text-sm">
+                <input
+                  type="checkbox"
+                  checked={notify}
+                  onChange={(e) => setNotify(e.target.checked)}
+                  className="h-4 w-4 rounded border-border-strong"
+                  disabled={change.isPending}
+                />
+                Notify the new requester
+              </label>
+            )}
+            {canNotify ? (
+              <p>
+                The new requester is emailed only if you tick the box. The current requester loses access
+                to this ticket. The new requester sees all of it, including earlier replies.
+              </p>
+            ) : (
+              <p>
+                Nobody is emailed. The current requester loses access to this ticket. The new requester
+                sees all of it, including earlier replies. To tell them, post a public reply with Notify
+                customer on.
+              </p>
+            )}
           </div>
         }
       />
