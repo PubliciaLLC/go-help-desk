@@ -352,3 +352,28 @@ func TestRoleChange_AfterTheFillIsUntouched(t *testing.T) {
 	got, _ = roleOf(t, db, fresh)
 	require.Equal(t, "staff", got)
 }
+
+// TestRoleChange_NamedInAnotherActorsUnfilledEntry: the person an unfilled entry
+// names is changed, and the entry's own actor is someone else whose role is not
+// stamped yet. The change must go through (a refused change could leave a revoked
+// privilege in force), and the named person's stamp is the role they held first.
+func TestRoleChange_NamedInAnotherActorsUnfilledEntry(t *testing.T) {
+	db, dsn := fresh(t)
+	named := person(t, db, "staff")
+	actor := person(t, db, "staff")
+	e := entry(t, db, &actor, `{"assignee_user_id": "`+named.String()+`"}`)
+	upgrade(t, dsn)
+
+	_, err := db.Exec(`UPDATE users SET role = 'user' WHERE id = $1`, named)
+	require.NoError(t, err, "a name in an unfilled entry does not block the change")
+	require.JSONEq(t, `{"`+named.String()+`": "staff"}`, namedOf(t, db, e))
+
+	_, err = db.Exec(`UPDATE users SET role = 'admin' WHERE id = $1`, named)
+	require.NoError(t, err)
+	res, err := filler(db, 10).Pass(context.Background())
+	require.NoError(t, err)
+	require.True(t, res.Done)
+	require.JSONEq(t, `{"`+named.String()+`": "staff"}`, namedOf(t, db, e), "the fill keeps the stamp the change wrote")
+	got, _ := roleOf(t, db, e)
+	require.Equal(t, "staff", got, "and stamps the actor from the role they hold")
+}
