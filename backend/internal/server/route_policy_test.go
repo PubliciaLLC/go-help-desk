@@ -166,6 +166,8 @@ var routePolicy = map[string]routeRule{
 	"POST /api/v1/admin/tags/{id}/restore":                                                     {class: classMachine, keyScopes: []string{"tags:write"}},
 	"GET /api/v1/admin/users":                                                                  {class: classMachine, keyScopes: []string{"users:read"}},
 	"POST /api/v1/admin/users":                                                                 {class: classSession, stepUp: stepUpAlways},
+	"POST /api/v1/admin/users/import":                                                          {class: classSession, stepUp: stepUpAlways},
+	"POST /api/v1/admin/users/import/preview":                                                  {class: classSession, stepUp: stepUpAlways},
 	"DELETE /api/v1/admin/users/{id}":                                                          {class: classSession},
 	"GET /api/v1/admin/users/{id}":                                                             {class: classMachine, keyScopes: []string{"users:read"}},
 	"PATCH /api/v1/admin/users/{id}":                                                           {class: classSession, stepUp: stepUpConditional},
@@ -453,13 +455,13 @@ func TestRoutePolicy_StepUpCounts(t *testing.T) {
 	for _, rule := range routePolicy {
 		steps[rule.stepUp]++
 	}
-	// DESIGN, Fresh proof: twenty-six routes always ask, three ask for some bodies
+	// DESIGN, Fresh proof: twenty-eight routes always ask, three ask for some bodies
 	// (seventeen, and three more: approving a connection, clearing an account's
 	// SSO binding, and an account's exemption from the allowed-domain list, and two
-	// more: clearing the links to an earlier identity provider). The twenty-six
-	// include the four writes of the outgoing-mail server and its switch (#872).
-	if steps[stepUpAlways] != 26 || steps[stepUpConditional] != 3 {
-		t.Errorf("step-up rows: %d always, %d conditional; want 26 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
+	// more: clearing the links to an earlier identity provider, and the two CSV
+	// import routes). The twenty-eight include the four writes of the outgoing-mail server and its switch (#872).
+	if steps[stepUpAlways] != 28 || steps[stepUpConditional] != 3 {
+		t.Errorf("step-up rows: %d always, %d conditional; want 28 and 3. Update these numbers (and DESIGN) when a route that asks is added by decision", steps[stepUpAlways], steps[stepUpConditional])
 	}
 }
 

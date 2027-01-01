@@ -1052,13 +1052,12 @@ func TestValidateRow_BadDefaultRole(t *testing.T) {
 }
 
 // TestValidateRow_Mutants pins the edges a rule can silently lose: the
-// 40-rune quote, control characters in a stored copy, the length cap running
+// fixed reason text, control characters in a stored copy, the length cap running
 // before the column count, and trimming the role text.
 func TestValidateRow_Mutants(t *testing.T) {
-	t.Run("a 100-rune invalid address quotes exactly 40 runes", func(t *testing.T) {
+	t.Run("a 100-rune invalid address is stored clipped and not quoted", func(t *testing.T) {
 		got := ValidateRow(strings.Repeat("é", 100), "Al", "user", user.RoleUser, nil)
-		want := fmt.Sprintf("%q is not an email address", strings.Repeat("é", 40))
-		if got.Reason != want {
+		if want := "not an email address"; got.Reason != want || got.Email != strings.Repeat("é", 64) {
 			t.Errorf("Reason = %q, want %q", got.Reason, want)
 		}
 	})
@@ -1105,7 +1104,7 @@ func TestParse_ReasonText(t *testing.T) {
 	}{
 		{"role_admin", header + "a@example.com,Ann,admin\n", nil, "administrators are created one at a time"},
 		{"role_unknown", header + "a@example.com,Ann,boss\n", nil, "unknown role (use requester or staff)"},
-		{"invalid_email", header + "not-an-address,Ann,user\n", nil, `"not-an-address" is not an email address`},
+		{"invalid_email", header + "not-an-address,Ann,user\n", nil, "not an email address"},
 		{"domain_not_allowed", header + "a@other.org,Ann,user\n", []string{"example.com"}, "the email domain is not on the list of allowed domains"},
 		{"display_name_required", header + "a@example.com,,user\n", nil, "display name is required"},
 		{"display_name_too_long", header + "a@example.com," + strings.Repeat("x", 201) + ",user\n", nil, "display name is longer than 200 characters"},

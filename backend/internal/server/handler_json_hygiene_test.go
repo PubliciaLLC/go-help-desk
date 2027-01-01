@@ -312,15 +312,16 @@ func TestListUsers_UnpagedIsFirstPageOf50(t *testing.T) {
 // a raw decoder over the body would skip the media-type, unknown-field,
 // trailing-data and 413 rules. Each entry is file:function and says why it may.
 var readsOfARequestBody = map[string]string{
-	"respond.go:readJSON":                            "the decoder itself",
-	"handler_attachments.go:storeUploadedAttachment": "multipart upload, never JSON; its own size cap",
-	"handler_logo.go:handleUploadLogo":               "multipart upload, never JSON; its own size cap",
-	"handler_site_icon.go:handleUploadSiteIcon":      "multipart upload, never JSON; its own size cap",
-	"handler_oauth_token.go:readTokenRequest":        "the token endpoint's form branch (RFC 6749 clients send a form): read under its own 64 KiB cap with its own 413; its JSON branch is decodeJSON",
-	"oauth_register.go:readRegistration":             "RFC 7591 registration: a JSON object read under its own 16 KiB cap, unknown members ignored as the RFC says (decodeJSON refuses them), errors in RFC 7591's shape, not the house envelope",
-	"oauth_token.go:readOAuthForm":                   "the OAuth token and revoke endpoints' form body (RFC 6749 clients send a form): application/x-www-form-urlencoded only, 64 KiB cap, errors in RFC 6749's shape; never JSON",
-	"handler_auth.go:handleSAMLACS":                  "the SAML library parses the form (SAMLResponse, RelayState); capped at 256 KiB here, because the route is unauthenticated and exempt from the origin guard; an oversize body is the library's plain 403, logged as a refusal",
-	"handler_passkeys.go:capPasskeyBody":             "the WebAuthn library parses the body; capped at 64 KiB here, and no media type is checked (the origin guard stops a cross-site text/plain post)",
+	"respond.go:readJSON":                              "the decoder itself",
+	"handler_attachments.go:storeUploadedAttachment":   "multipart upload, never JSON; its own size cap",
+	"handler_logo.go:handleUploadLogo":                 "multipart upload, never JSON; its own size cap",
+	"handler_site_icon.go:handleUploadSiteIcon":        "multipart upload, never JSON; its own size cap",
+	"handler_admin_user_import.go:handleImportPreview": "a CSV file, never JSON: three text types only, its own 256 KiB cap",
+	"handler_oauth_token.go:readTokenRequest":          "the token endpoint's form branch (RFC 6749 clients send a form): read under its own 64 KiB cap with its own 413; its JSON branch is decodeJSON",
+	"oauth_register.go:readRegistration":               "RFC 7591 registration: a JSON object read under its own 16 KiB cap, unknown members ignored as the RFC says (decodeJSON refuses them), errors in RFC 7591's shape, not the house envelope",
+	"oauth_token.go:readOAuthForm":                     "the OAuth token and revoke endpoints' form body (RFC 6749 clients send a form): application/x-www-form-urlencoded only, 64 KiB cap, errors in RFC 6749's shape; never JSON",
+	"handler_auth.go:handleSAMLACS":                    "the SAML library parses the form (SAMLResponse, RelayState); capped at 256 KiB here, because the route is unauthenticated and exempt from the origin guard; an oversize body is the library's plain 403, logged as a refusal",
+	"handler_passkeys.go:capPasskeyBody":               "the WebAuthn library parses the body; capped at 64 KiB here, and no media type is checked (the origin guard stops a cross-site text/plain post)",
 }
 
 // Which selectors on a *http.Request read a body.

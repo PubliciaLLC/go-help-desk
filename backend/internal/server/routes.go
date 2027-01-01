@@ -235,6 +235,11 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.Use(authmw.RequireResource(auth.ResourceUsers))
 		r.Get("/", s.handleListUsers)
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/", s.handleCreateUser)
+		// CSV import (#876). Preview writes nothing, but says which addresses have
+		// accounts, and asking for the proof there means confirm is not refused
+		// right after a long look at the preview.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/import/preview", s.handleImportPreview)
+		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Post("/import", s.handleImportConfirm)
 		r.Get("/{id}", s.handleGetUser)
 		// Step-up here is conditional: handleUpdateUser asks for it when the
 		// body changes a role, an address, a second factor or re-enables.
