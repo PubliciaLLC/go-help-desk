@@ -166,12 +166,12 @@ export function UsersPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>Display name</Label>
-                  <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+                  <Label htmlFor="new-user-display-name">Display name</Label>
+                  <Input id="new-user-display-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
                 </div>
                 <div className="space-y-1">
-                  <Label>Role</Label>
-                  <Select value={role} onChange={(e) => setRole(e.target.value as Role)}>
+                  <Label htmlFor="new-user-role">Role</Label>
+                  <Select id="new-user-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
                     {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
                   </Select>
                 </div>

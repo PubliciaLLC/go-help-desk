@@ -39,7 +39,7 @@ func adopt(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location, co
 
 	var rep AdoptReport
 	for _, l := range locs {
-		vals, err := l.list(ctx, q)
+		vals, err := l.list(ctx, q, true)
 		if err != nil {
 			return AdoptReport{}, err
 		}

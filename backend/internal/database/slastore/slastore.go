@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
@@ -31,7 +30,7 @@ func (s *Store) CreatePolicy(ctx context.Context, p sla.Policy) error {
 		ResponseTargetMin:   int32(p.ResponseTargetMin),
 		ResolutionTargetMin: int32(p.ResolutionTargetMin),
 	})
-	if err != nil && isUnknownCategoryViolation(err) {
+	if err != nil && database.IsConstraint(err, "23503", "sla_policies_category_id_fkey") {
 		return sla.ErrUnknownCategory
 	}
 	return err
@@ -54,7 +53,7 @@ func (s *Store) UpdatePolicy(ctx context.Context, p sla.Policy) error {
 		ResponseTargetMin:   int32(p.ResponseTargetMin),
 		ResolutionTargetMin: int32(p.ResolutionTargetMin),
 	})
-	if err != nil && isUnknownCategoryViolation(err) {
+	if err != nil && database.IsConstraint(err, "23503", "sla_policies_category_id_fkey") {
 		return sla.ErrUnknownCategory
 	}
 	return err
@@ -93,17 +92,7 @@ func (s *Store) DeletePolicy(ctx context.Context, id uuid.UUID) error {
 // sla_policies refusing a delete -- detected off the typed Postgres error,
 // never err.Error()'s text, for the reason isDuplicateLinkViolation gives (#195).
 func isPolicyInUseViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "sla_records_policy_id_fkey"
-}
-
-// isUnknownCategoryViolation reports whether err is sla_policies' foreign key
-// to categories refusing an insert/update -- detected off the typed Postgres
-// error, never err.Error()'s text, for the reason isDuplicateLinkViolation
-// gives (#195).
-func isUnknownCategoryViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "sla_policies_category_id_fkey"
+	return database.IsConstraint(err, "23503", "sla_records_policy_id_fkey")
 }
 
 func (s *Store) ListPolicies(ctx context.Context) ([]sla.Policy, error) {

@@ -55,15 +55,14 @@ type storedValue struct {
 
 // location is one kind of stored secret. Its values are sealed with the
 // associated data prefix+id, which binds each value to its row. list reads the
-// values under a row lock; write stores a sealed value for one row.
+// values, under a row lock when lock is true (the read-only verdict passes
+// false); write stores a sealed value for one row.
 //
 // restore stores a plaintext value back, for unseal. discard clears a value that
 // cannot be opened, and whatever depends on it, for adopt.
 type location struct {
-	prefix string
-	list   func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
-	// peek reads the same values without row locks, for the read-only verdict.
-	peek    func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error)
+	prefix  string
+	list    func(ctx context.Context, q *dbgen.Queries, lock bool) ([]storedValue, error)
 	write   func(ctx context.Context, q *dbgen.Queries, id, env string) error
 	restore func(ctx context.Context, q *dbgen.Queries, id, plain string) error
 	discard func(ctx context.Context, q *dbgen.Queries, id string) error
@@ -84,19 +83,12 @@ func settingsLocations() []location {
 	keys := admin.SecretKeys()
 	return []location{{
 		prefix: "settings/",
-		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
-			rows, err := q.GetSecretSettingsForUpdate(ctx, keys)
-			if err != nil {
-				return nil, fmt.Errorf("reading stored settings: %w", err)
+		list: func(ctx context.Context, q *dbgen.Queries, lock bool) ([]storedValue, error) {
+			read := q.GetSecretSettingsForUpdate
+			if !lock {
+				read = q.GetSecretSettingsPeek
 			}
-			out := make([]storedValue, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, classify(r.Key, []byte(r.Value)))
-			}
-			return out, nil
-		},
-		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
-			rows, err := q.GetSecretSettingsPeek(ctx, keys)
+			rows, err := read(ctx, keys)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored settings: %w", err)
 			}
@@ -134,19 +126,18 @@ func settingsLocations() []location {
 func webhookLocations() []location {
 	return []location{{
 		prefix: "webhook_configs.secret/",
-		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
-			rows, err := q.GetWebhookSecretsForUpdate(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("reading stored webhook secrets: %w", err)
+		list: func(ctx context.Context, q *dbgen.Queries, lock bool) ([]storedValue, error) {
+			var rows []dbgen.GetWebhookSecretsForUpdateRow
+			var err error
+			if lock {
+				rows, err = q.GetWebhookSecretsForUpdate(ctx)
+			} else {
+				var unlocked []dbgen.GetWebhookSecretsPeekRow
+				unlocked, err = q.GetWebhookSecretsPeek(ctx)
+				for _, r := range unlocked {
+					rows = append(rows, dbgen.GetWebhookSecretsForUpdateRow(r))
+				}
 			}
-			out := make([]storedValue, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, classifyText(r.ID.String(), r.Secret))
-			}
-			return out, nil
-		},
-		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
-			rows, err := q.GetWebhookSecretsPeek(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored webhook secrets: %w", err)
 			}
@@ -201,19 +192,18 @@ func setWebhookSecret(ctx context.Context, q *dbgen.Queries, id, value string) e
 func usersLocations() []location {
 	return []location{{
 		prefix: "users.mfa_secret/",
-		list: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
-			rows, err := q.GetUserMFASecretsForUpdate(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("reading stored TOTP secrets: %w", err)
+		list: func(ctx context.Context, q *dbgen.Queries, lock bool) ([]storedValue, error) {
+			var rows []dbgen.GetUserMFASecretsForUpdateRow
+			var err error
+			if lock {
+				rows, err = q.GetUserMFASecretsForUpdate(ctx)
+			} else {
+				var unlocked []dbgen.GetUserMFASecretsPeekRow
+				unlocked, err = q.GetUserMFASecretsPeek(ctx)
+				for _, r := range unlocked {
+					rows = append(rows, dbgen.GetUserMFASecretsForUpdateRow(r))
+				}
 			}
-			out := make([]storedValue, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, classifyText(r.ID.String(), r.MfaSecret))
-			}
-			return out, nil
-		},
-		peek: func(ctx context.Context, q *dbgen.Queries) ([]storedValue, error) {
-			rows, err := q.GetUserMFASecretsPeek(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("reading stored TOTP secrets: %w", err)
 			}
@@ -360,7 +350,7 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 // never reach here: the foreign check refused the start first.
 func sealLocations(ctx context.Context, q *dbgen.Queries, key *atrest.Key, locs []location, rep *Report) error {
 	for _, l := range locs {
-		vals, err := l.list(ctx, q)
+		vals, err := l.list(ctx, q, true)
 		if err != nil {
 			return err
 		}
@@ -407,13 +397,7 @@ func canaryDamagedError() error {
 // unreadable, not sealed under another key, and must not block a start forever.
 func foreignKeyID(ctx context.Context, q *dbgen.Queries, current string, locs []location, locked bool) (string, bool, error) {
 	for _, l := range locs {
-		var vals []storedValue
-		var err error
-		if locked {
-			vals, err = l.list(ctx, q)
-		} else {
-			vals, err = l.peek(ctx, q)
-		}
+		vals, err := l.list(ctx, q, locked)
 		if err != nil {
 			return "", false, err
 		}
