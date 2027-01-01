@@ -174,7 +174,7 @@ func (s *Store) CreateType(ctx context.Context, t category.Type) error {
 		SortOrder:   int32(t.SortOrder),
 		Active:      t.Active,
 	})
-	if isFKViolationOn(err, "types_category_id_fkey") {
+	if database.IsConstraint(err, "23503", "types_category_id_fkey") {
 		return fmt.Errorf("category %s: %w", t.CategoryID, category.ErrNotFound)
 	}
 	return err
@@ -264,7 +264,7 @@ func (s *Store) CreateItem(ctx context.Context, i category.Item) error {
 		SortOrder:   int32(i.SortOrder),
 		Active:      i.Active,
 	})
-	if isFKViolationOn(err, "items_type_id_fkey") {
+	if database.IsConstraint(err, "23503", "items_type_id_fkey") {
 		return fmt.Errorf("type %s: %w", i.TypeID, category.ErrNotFound)
 	}
 	return err
@@ -348,11 +348,6 @@ func (s *Store) ListItems(ctx context.Context, typeID uuid.UUID, activeOnly bool
 func isForeignKeyViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23503"
-}
-
-func isFKViolationOn(err error, constraint string) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == constraint
 }
 
 // blocker says what the foreign key that refused a delete belongs to, by

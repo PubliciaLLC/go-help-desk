@@ -8,7 +8,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 )
@@ -81,15 +81,9 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID) error {
 // no such type, or a type that belongs to another category. Detected off the
 // typed Postgres error, never err.Error()'s text.
 func isUnknownScopeViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		return false
-	}
-	switch pgErr.ConstraintName {
-	case "canned_responses_category_id_fkey", "canned_responses_type_id_fkey", "canned_responses_type_category_fk":
-		return true
-	}
-	return false
+	return database.IsConstraint(err, "23503", "canned_responses_category_id_fkey") ||
+		database.IsConstraint(err, "23503", "canned_responses_type_id_fkey") ||
+		database.IsConstraint(err, "23503", "canned_responses_type_category_fk")
 }
 
 func (s *Store) List(ctx context.Context) ([]cannedresponse.CannedResponse, error) {

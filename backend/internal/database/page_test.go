@@ -1,10 +1,12 @@
-package ticketstore
+package database_test
 
 import (
 	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 )
 
 // sqlc emits int32 for LIMIT and OFFSET. Converting a Go int straight across
@@ -30,7 +32,7 @@ func TestPageInt32(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := pageInt32(tc.in)
+			got := database.PageInt32(tc.in)
 			require.Equal(t, tc.want, got)
 			require.GreaterOrEqual(t, got, int32(0),
 				"a negative bound is a database error, not a smaller page")
@@ -44,6 +46,6 @@ func TestPageInt32_NeverNegative(t *testing.T) {
 		math.MinInt32, math.MaxInt32, math.MaxInt32 + 1, math.MaxInt32 * 2,
 		-1, 0, 1, 1 << 40,
 	} {
-		require.GreaterOrEqual(t, pageInt32(n), int32(0), "input %d", n)
+		require.GreaterOrEqual(t, database.PageInt32(n), int32(0), "input %d", n)
 	}
 }
