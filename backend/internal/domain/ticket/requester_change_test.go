@@ -561,26 +561,34 @@ func TestChangeRequester_NotifyRaisesOneEventToTheNewRequester(t *testing.T) {
 func TestChangeRequester_NotifyMailsNobody(t *testing.T) {
 	self := uuid.New()
 	cases := []struct {
-		name  string
-		from  ticket.Requester
-		to    ticket.Requester
-		actor ticket.Actor
+		name    string
+		from    ticket.Requester
+		to      ticket.Requester
+		actor   ticket.Actor
+		audited bool // a change that is not a repeat is audited, with notified false
 	}{
-		{"the same account", accountReq(self), accountReq(self), changerActor()},
-		{"the same address with a new name", guestReq("old@example.test", "Old", ""), guestReq("old@example.test", "New", "+1 555 0100"), changerActor()},
+		// A ticked repeat: the lookup answers an address for it, so only the early
+		// return keeps the mail from being queued.
+		{"the same account, ticked again", accountReq(self), accountReq(self), changerActor(), false},
+		{"the same address with a new name", guestReq("old@example.test", "Old", ""), guestReq("old@example.test", "New", "+1 555 0100"), changerActor(), true},
 		{"the actor names themselves", guestReq("old@example.test", "Old", ""), accountReq(self),
-			ticket.Actor{UserID: &self, Role: user.RoleStaff}},
+			ticket.Actor{UserID: &self, Role: user.RoleStaff}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
+			// Every target has an address, so only the rules above keep the mail back.
+			h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return "bo@example.test", nil })
 			seeded := seedRequesterTicket(h, tc.from, h.newStatus.ID)
 
 			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, tc.actor, true)
 			require.NoError(t, err)
 			require.Empty(t, h.dispatcher.types(), "nobody is mailed")
-			if len(h.auditStore.entries) > 0 {
+			if tc.audited {
+				require.Len(t, h.auditStore.entries, 1)
 				require.Equal(t, false, h.auditStore.entries[0].After["notified"])
+			} else {
+				require.Empty(t, h.auditStore.entries, "a repeat is not audited")
 			}
 		})
 	}
