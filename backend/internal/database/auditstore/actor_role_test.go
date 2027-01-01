@@ -211,11 +211,13 @@ func TestNamedRoles_NeverSearched(t *testing.T) {
 	staff := person(t, userstore.New(q), user.RoleStaff)
 	s := auditstore.New(q)
 
-	// staff is named only by a key the stamp covers; the entry's own before and
-	// after do not mention them, and its actor is nobody.
+	// staff is named in the entry's after by a key the stamp covers, and its
+	// actor is nobody. The stamp holds the id. Search reads the id only from the
+	// page's own columns and the searchable keys, never from named_roles, and a
+	// search with no date range does not read details at all.
 	id := uuid.New()
 	require.NoError(t, s.Create(ctx, audit.Entry{ID: id, EntityType: "ticket", EntityID: uuid.New(), Action: "zz888-quiet",
-		After: map[string]any{"status_id": uuid.New().String()}}))
+		After: map[string]any{"assignee_user_id": staff.String()}}))
 	_, named := stamps(t, tx, id)
 	require.Contains(t, named, staff.String(), "the stamp is there")
 

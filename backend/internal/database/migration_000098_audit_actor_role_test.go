@@ -13,17 +13,17 @@ import (
 )
 
 const (
-	migration091Up   = "migrations/000098_audit_actor_role.up.sql"
-	migration091Down = "migrations/000098_audit_actor_role.down.sql"
+	migration098Up   = "migrations/000098_audit_actor_role.up.sql"
+	migration098Down = "migrations/000098_audit_actor_role.down.sql"
 )
 
-// Migration 000091 stamps every audit row with the role its actor and named
+// Migration 000098 stamps every audit row with the role its actor and named
 // people held when the migration ran. Run here, verbatim, against TEMP
 // stand-ins of users, audit_log and ticket_status_history: the migration's
 // ALTER TABLE and UPDATE take locks on the shared tables that every other
 // package's writes would queue behind. Populated before up, so the backfill is
 // what is tested. Everything runs in one transaction that is rolled back.
-func stand091(t *testing.T) (*sql.Tx, func()) {
+func stand098(t *testing.T) (*sql.Tx, func()) {
 	t.Helper()
 	db, closeDB := testutil.NewDB(t)
 	t.Cleanup(closeDB)
@@ -59,16 +59,16 @@ func exec1(t *testing.T, tx *sql.Tx, stmt string, args ...any) {
 	require.NoError(t, err, stmt)
 }
 
-// fixture91 is the populated stand-in: a requester, a staff member, an
+// fixture98 is the populated stand-in: a requester, a staff member, an
 // administrator, a deleted staff member, and the rows that exercise each rule.
-type fixture91 struct {
+type fixture98 struct {
 	user, staff, admin, gone, unknown uuid.UUID
 	rows                              map[string]uuid.UUID
 }
 
-func seed91(t *testing.T, tx *sql.Tx) fixture91 {
+func seed98(t *testing.T, tx *sql.Tx) fixture98 {
 	t.Helper()
-	f := fixture91{
+	f := fixture98{
 		user: uuid.New(), staff: uuid.New(), admin: uuid.New(), gone: uuid.New(), unknown: uuid.New(),
 		rows: map[string]uuid.UUID{},
 	}
@@ -105,9 +105,9 @@ func seed91(t *testing.T, tx *sql.Tx) fixture91 {
 	return f
 }
 
-// stampSnapshot091 reads the stamps of every audit row and every status row, as text,
+// stampSnapshot098 reads the stamps of every audit row and every status row, as text,
 // ordered so two reads compare equal exactly when every stamp is equal.
-func stampSnapshot091(t *testing.T, tx *sql.Tx) string {
+func stampSnapshot098(t *testing.T, tx *sql.Tx) string {
 	t.Helper()
 	var out string
 	require.NoError(t, tx.QueryRowContext(context.Background(), `SELECT coalesce(string_agg(x, E'\n' ORDER BY x), '') FROM (
@@ -138,19 +138,19 @@ func columnsAndTriggers(t *testing.T, tx *sql.Tx) (columns, triggers, constraint
 	return columns, triggers, constraints
 }
 
-// TestMigration091_AuditActorRole: up stamps every existing row from the role
+// TestMigration098_AuditActorRole: up stamps every existing row from the role
 // each person held when it ran, up again changes nothing, and down then up
 // rebuilds the stamps from the roles of that time.
-func TestMigration091_AuditActorRole(t *testing.T) {
-	tx, done := stand091(t)
+func TestMigration098_AuditActorRole(t *testing.T) {
+	tx, done := stand098(t)
 	defer done()
 	ctx := context.Background()
-	f := seed91(t, tx)
+	f := seed98(t, tx)
 
 	c, tr, _ := columnsAndTriggers(t, tx)
 	require.Zero(t, c+tr, "before up there are no stamp columns or triggers")
 
-	execMigrationFile(t, ctx, tx, migration091Up, nil)
+	execMigrationFile(t, ctx, tx, migration098Up, nil)
 	c, tr, cons := columnsAndTriggers(t, tx)
 	require.Equal(t, 3, c, "up adds the three columns")
 	require.Equal(t, 2, tr, "and the two stamping triggers")
@@ -198,30 +198,30 @@ func TestMigration091_AuditActorRole(t *testing.T) {
 	require.Equal(t, []sql.NullString{{String: "admin", Valid: true}, {String: "user", Valid: true}, {}}, statusRoles,
 		"a status row is stamped with its changer's role, and a row with none stays NULL")
 
-	first := stampSnapshot091(t, tx)
-	execMigrationFile(t, ctx, tx, migration091Up, nil)
-	require.Equal(t, first, stampSnapshot091(t, tx), "up again changes no stamp")
+	first := stampSnapshot098(t, tx)
+	execMigrationFile(t, ctx, tx, migration098Up, nil)
+	require.Equal(t, first, stampSnapshot098(t, tx), "up again changes no stamp")
 
 	// Down removes everything the up added, and the stamps with it.
-	execMigrationFile(t, ctx, tx, migration091Down, nil)
+	execMigrationFile(t, ctx, tx, migration098Down, nil)
 	c, tr, cons = columnsAndTriggers(t, tx)
 	require.Zero(t, c+tr+cons, "down removes the columns, triggers and CHECKs")
 
 	// A later up stamps again from the roles of that time. Nobody changed here,
 	// so the stamps are the same.
-	execMigrationFile(t, ctx, tx, migration091Up, nil)
-	require.Equal(t, first, stampSnapshot091(t, tx), "down then up stamps from the roles at that time")
+	execMigrationFile(t, ctx, tx, migration098Up, nil)
+	require.Equal(t, first, stampSnapshot098(t, tx), "down then up stamps from the roles at that time")
 }
 
-// TestMigration091_PresenceCheckCatchesAMissingStamp: a writer that inserts an
+// TestMigration098_PresenceCheckCatchesAMissingStamp: a writer that inserts an
 // entry with an actor and forgets the stamp, with the trigger disabled, is
 // refused. That is the CHECK the trigger's absence would otherwise hide.
-func TestMigration091_PresenceCheckCatchesAMissingStamp(t *testing.T) {
-	tx, done := stand091(t)
+func TestMigration098_PresenceCheckCatchesAMissingStamp(t *testing.T) {
+	tx, done := stand098(t)
 	defer done()
 	ctx := context.Background()
-	f := seed91(t, tx)
-	execMigrationFile(t, ctx, tx, migration091Up, nil)
+	f := seed98(t, tx)
+	execMigrationFile(t, ctx, tx, migration098Up, nil)
 
 	exec1(t, tx, `ALTER TABLE audit_log DISABLE TRIGGER audit_log_stamp_roles_trg`)
 	_, err := tx.ExecContext(ctx, `SAVEPOINT forgot`)

@@ -19,8 +19,16 @@ import (
 // every non-test file under internal/ and fails on any other assignment or
 // composite literal that sets the field. (The sqlc parameter struct has the
 // same field name, but it is not audit.Entry, and the store passes it through.)
+//
+// auditstore.go is the second file allowed: it reads the stamp back into the
+// entries it returns (entryOf), which is how the masked views see it. It never
+// sends one to the database; Create's parameter comes from the caller's entry,
+// which only userstore sets.
 func TestAudit_OnlySelfRoleChangeSetsActorRole(t *testing.T) {
-	const allowed = "database/userstore/userstore.go"
+	allowed := map[string]bool{
+		"database/userstore/userstore.go":   true,
+		"database/auditstore/auditstore.go": true,
+	}
 	internal, err := filepath.Abs("../..")
 	require.NoError(t, err)
 
@@ -61,7 +69,7 @@ func TestAudit_OnlySelfRoleChangeSetsActorRole(t *testing.T) {
 			return true
 		})
 		if found {
-			if rel == allowed {
+			if allowed[rel] {
 				seenAllowed = true
 			} else {
 				offenders = append(offenders, rel)
@@ -69,7 +77,7 @@ func TestAudit_OnlySelfRoleChangeSetsActorRole(t *testing.T) {
 		}
 		return nil
 	}))
-	require.Empty(t, offenders, "only %s may set audit.Entry.ActorRole", allowed)
+	require.Empty(t, offenders, "only userstore and auditstore may touch audit.Entry.ActorRole")
 	require.True(t, seenAllowed, "userstore sets it for the self role change; if not, this guard tests nothing")
 }
 
