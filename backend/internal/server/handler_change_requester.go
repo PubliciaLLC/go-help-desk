@@ -13,14 +13,17 @@ import (
 // PUT /api/v1/tickets/{id}/requester (#857): who a ticket is for. The body is
 // either {reporter_user_id} or {reporter_email, guest_name, guest_phone}, the
 // fields of create. The picker's rule is resolveRequester's, and the change is
-// the domain's. Nobody is mailed, and the guest submission switch is not read:
-// a change mails no link, so there is no dead link to prevent.
+// the domain's. With notify_new_requester (#1124) the new requester is mailed
+// the tracking number and a link, when email is on and, for a guest, guest
+// submission is on too (a guest's link answers 404 while it is off). When the
+// mail cannot be sent the change still happens, and the answer warns.
 func (s *Server) handleChangeRequester(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ReporterUserID *uuid.UUID `json:"reporter_user_id"`
-		ReporterEmail  *string    `json:"reporter_email"`
-		GuestName      string     `json:"guest_name"`
-		GuestPhone     string     `json:"guest_phone"`
+		ReporterUserID     *uuid.UUID `json:"reporter_user_id"`
+		ReporterEmail      *string    `json:"reporter_email"`
+		GuestName          string     `json:"guest_name"`
+		GuestPhone         string     `json:"guest_phone"`
+		NotifyNewRequester bool       `json:"notify_new_requester"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -50,10 +53,23 @@ func (s *Server) handleChangeRequester(w http.ResponseWriter, r *http.Request) {
 		writeDoorError(w, err)
 		return
 	}
-	t, err := s.tickets.ChangeRequester(ctx, ticketIDFrom(r), req, ticket.Actor{UserID: &a.UserID, Role: a.Role})
+	notify := body.NotifyNewRequester && s.cfg.EmailEnabled()
+	if notify && req.GuestEmail != nil {
+		sw, err := s.adminSvc.ReadGuestSwitches(ctx)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		notify = sw.Submission
+	}
+	t, err := s.tickets.ChangeRequester(ctx, ticketIDFrom(r), req, ticket.Actor{UserID: &a.UserID, Role: a.Role}, notify)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, viewerJSON(v, t))
+	var ws []ticket.Warning
+	if body.NotifyNewRequester && !notify {
+		ws = []ticket.Warning{{Field: "notify_new_requester", Reason: "notify_not_sent"}}
+	}
+	JSON(w, http.StatusOK, ticket.CreatedTicket{Ticket: viewerJSON(v, t), Warnings: ws})
 }

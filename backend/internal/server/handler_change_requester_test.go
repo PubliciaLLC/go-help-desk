@@ -15,10 +15,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database/outboxstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
+	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
 
 // #857, PR2: PUT /api/v1/tickets/{id}/requester changes who a ticket is for.
@@ -601,7 +603,7 @@ func TestChangeRequester_AuditFeedShowsTheEntry(t *testing.T) {
 	changes := requesterChanges(adminEntries)
 	require.Len(t, changes, 2)
 	require.Equal(t, "Admin", changes[1].ActorName)
-	require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(changes[1].After))
+	require.Equal(t, []string{"notified", "reporter_user_id", "requester_kind"}, sortedKeys(changes[1].After))
 	require.Equal(t, "account", changes[1].After["requester_kind"])
 	require.Equal(t, "guest", changes[1].Before["requester_kind"], "the second change is from the guest")
 	require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(changes[0].Before))
@@ -709,4 +711,111 @@ func TestChangeRequester_NoSelfExemption(t *testing.T) {
 	require.Nil(t, got.ReporterUserID, "the service user's own address is no account the picker offers")
 	require.NotNil(t, got.GuestEmail)
 	require.Equal(t, strings.ToLower(email), *got.GuestEmail)
+}
+
+// emailRows counts the email rows queued on the outbox.
+func emailRows(t *testing.T, h *harness) int {
+	t.Helper()
+	var n int
+	require.NoError(t, h.tx.QueryRow(`SELECT count(*) FROM notification_outbox WHERE channel = 'email'`).Scan(&n))
+	return n
+}
+
+// useOutbox routes the email channel through the real outbox, as the server does.
+func useOutbox(h *harness) {
+	h.dispatcher.outbox = notify.NewOutboxDispatcher(outboxstore.New(h.q), []string{"email"}, nil)
+}
+
+// #1124: with notify_new_requester the new requester's mail is queued as one
+// email row, in the change's own transaction. Unticked, nothing is queued.
+func TestChangeRequester_NotifyQueuesOneEmailRow(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	useOutbox(h)
+	tk := newStaffTicket(t, h)
+	target, other := changeAccount(t, h, "active"), changeAccount(t, h, "active")
+
+	before := emailRows(t, h)
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String(), "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.NotContains(t, body, "warnings", "the mail is on its way: nothing to warn of")
+	require.Equal(t, before+1, emailRows(t, h), "one mail, queued with the change")
+
+	before = emailRows(t, h)
+	decodeChanged(t, h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": other.String()}))
+	require.Equal(t, before, emailRows(t, h), "an unticked change queues nothing")
+}
+
+// With email off the change happens, nothing is queued, and the answer says the
+// mail was not sent.
+func TestChangeRequester_NotifyWithEmailOffWarns(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	useOutbox(h)
+	tk := newStaffTicket(t, h)
+	target := changeAccount(t, h, "active")
+
+	before := emailRows(t, h)
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String(), "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.Contains(t, body, target.String(), "the change happened")
+	require.Contains(t, body, `"field":"notify_new_requester"`)
+	require.Contains(t, body, `"reason":"notify_not_sent"`)
+	require.Equal(t, before, emailRows(t, h), "nothing is queued with email off")
+	require.Equal(t, 1, requesterAudit(t, h, tk.ID))
+}
+
+// A guest's link answers 404 while guest submission is off, so a guest is not
+// mailed then, and the answer warns. An account is still mailed.
+func TestChangeRequester_NotifyGuestWithSubmissionOffWarns(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", emailOn)
+	defer cleanup()
+	useOutbox(h)
+	require.NoError(t, h.adminSvc.SetBool(context.Background(), admin.KeyGuestSubmissionEnabled, false))
+	tk := newStaffTicket(t, h)
+
+	before := emailRows(t, h)
+	res := h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_email": "walk-in-notify@example.test", "guest_name": "Ada", "notify_new_requester": true})
+	body := readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.Contains(t, body, `"reason":"notify_not_sent"`)
+	require.Equal(t, before, emailRows(t, h), "no guest link is mailed while guest submission is off")
+
+	target := changeAccount(t, h, "active")
+	before = emailRows(t, h)
+	res = h.doSession(t, h.session(t, asStaff), http.MethodPut, requesterPath(tk.ID),
+		map[string]any{"reporter_user_id": target.String(), "notify_new_requester": true})
+	body = readBody(t, res)
+	require.Equal(t, http.StatusOK, res.StatusCode, body)
+	require.NotContains(t, body, "warnings")
+	require.Equal(t, before+1, emailRows(t, h), "an account is mailed whatever the guest switch says")
+}
+
+// GET /api/v1/site says whether the instance can mail, so the dialog knows
+// whether to offer the box. Public, like the other switches.
+func TestSite_CarriesEmailEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		on   bool
+	}{{"email off", false}, {"email on", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *harness
+			var cleanup func()
+			if tc.on {
+				h, cleanup = newHarnessCfg(t, 0, "", emailOn)
+			} else {
+				h, cleanup = newHarness(t)
+			}
+			defer cleanup()
+			var site map[string]any
+			decodeJSON(t, h.doUnauth(t, http.MethodGet, "/api/v1/site", nil), &site)
+			require.Equal(t, tc.on, site["email_enabled"])
+		})
+	}
 }
