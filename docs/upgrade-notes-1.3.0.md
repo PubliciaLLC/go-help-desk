@@ -685,6 +685,24 @@ These affect scripts and integrations that call the API. Eight can make a reques
 - **Back up `SESSION_SECRET` apart from the database.** A database backup now holds only ciphertext. A restore needs the same `SESSION_SECRET`.
 - **Changing `SESSION_SECRET` needs a command once a secret is stored.** A changed value already signed every session out. Now a server started with a different value does not exit. It starts in maintenance mode: it answers only the maintenance page, logs the two key ids and the command to run, and waits. Everyone signs in again after the rotation.
 
+  **First, save the current `SESSION_SECRET`, before you change it anywhere.** The old value is the only key to the stored secrets, and the command needs it. Write it to a file readable by you alone, from the running process, not from the file you are about to edit:
+
+  - Docker Compose, from the old app container while it still runs (`printenv` or `cat /proc/1/environ`, whichever the image has; `printenv` is the one to try first):
+
+    ```sh
+    docker compose -f docker/docker-compose.yml exec -T app printenv SESSION_SECRET > ~/ghd-old-secret.txt
+    chmod 600 ~/ghd-old-secret.txt
+    ```
+
+  - A bare binary, from the running server's process (`systemd` service, `EnvironmentFile` or not):
+
+    ```sh
+    tr '\0' '\n' < /proc/$(pgrep -o -x server)/environ | sed -n 's/^SESSION_SECRET=//p' > ~/ghd-old-secret.txt
+    chmod 600 ~/ghd-old-secret.txt
+    ```
+
+  Do not copy the value by eye from `docker/.env` or the env file, and do not trust the raw line in them. The text there may differ from the value the process holds: a quoted value keeps its quotes, and Compose and the shell interpolate `$` in some places but not others. The file from the running process is the value. Check the file is non-empty and at least 32 bytes before you continue, and keep it until the rotation is confirmed.
+
   Procedure, with Docker Compose (the app service of `docker/docker-compose.yml`):
 
   ```sh
