@@ -68,12 +68,17 @@ func TestEmailChannel_SwitchOffMintsNothingAndSendsNothing(t *testing.T) {
 					cc++
 					return ev, true, nil
 				})
-			ev := notification.Event{Type: notification.EventTicketReplied, TicketID: uuid.New(),
-				GuestLink: true, Recipient: "guest@example.com", CCMail: []uuid.UUID{uuid.New()}}
+			// A requester's row takes the guest-link step; a copy's row takes the
+			// copy step. Each is one of the two steps the off gate must keep from running.
+			ev := notification.Event{Type: notification.EventTicketLinked, TicketID: uuid.New(),
+				GuestLink: true, Recipient: "guest@example.com"}
 			require.NoError(t, ch.Dispatch(context.Background(), ev))
+			copyRow := notification.Event{Type: notification.EventTicketReplied, TicketID: uuid.New(),
+				CCMail: []uuid.UUID{uuid.New()}}
+			require.NoError(t, ch.Dispatch(context.Background(), copyRow))
 			require.Equal(t, tc.want, guest, "guest links minted")
 			require.Equal(t, tc.want, cc, "copy steps run")
-			require.Equal(t, tc.want, sender.n, "sent")
+			require.Equal(t, 2*tc.want, sender.n, "sent")
 		})
 	}
 }

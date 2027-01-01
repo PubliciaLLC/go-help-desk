@@ -1,12 +1,41 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
+
+// smtpEnv is the SMTP part of the environment, as the outgoing-mail reader takes
+// it. The password is wrapped, so it cannot print from here on.
+func smtpEnv(cfg *config.Config) admin.SMTPEnv {
+	return admin.SMTPEnv{
+		Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
+		Password: admin.NewSMTPSecret(cfg.SMTPPassword), From: cfg.SMTPFrom,
+	}
+}
+
+// emailChannel is the email channel as the outbox runs it (#872): the off gate
+// first, so with mail off no guest link is minted and no copy budget spent.
+func emailChannel(mail notify.EmailConfig, send notification.Dispatcher, users notify.StaffUsers, access notify.StaffAccess,
+	guest func(context.Context, notification.Event) (notification.Event, bool, error), cc notify.CCMailPrep) notification.Dispatcher {
+	return notify.NewEmailOffGate(notify.NewEmailChannel(send, users, access, guest, cc), mail)
+}
+
+// verificationChannel is the verification channel behind the same gate: with
+// mail off no token is made for a mail that will not be sent.
+func verificationChannel(mail notify.EmailConfig, verify func(context.Context, uuid.UUID) error,
+	reset func(context.Context, notification.Event) error) notification.Dispatcher {
+	return notify.NewEmailOffGate(notify.NewVerificationDispatcher(verify).WithPasswordReset(reset), mail)
+}
 
 // outboxChannels are the channels requests queue notifications for (#164).
 // "verification" carries the account email that holds a link to follow: signup
