@@ -597,7 +597,9 @@ Passwords are now stored more strongly (bcrypt cost 12; earlier releases used 10
 
 Email (SMTP) now fails loudly instead of quietly. Several setups that used to "work" now fail, and the failure shows in the admin panel. Check these before upgrading. Nothing needs changing if your mail server offers STARTTLS (or you use port 465) and, when `SMTP_USER` is set, offers AUTH.
 
-There is no new setting. The rule depends on the port and on whether `SMTP_PASSWORD` is set:
+Outgoing mail can also be set on **Admin → System → Email → Sending**, when `docker/.env` does not set `SMTP_HOST` or `SMTP_FROM`. The **Send email** switch there pauses all mail, whatever the source.
+
+There is no new setting for this rule. It depends on the port and on whether a password is set (`SMTP_PASSWORD` in `docker/.env`, or one saved on the screen):
 
 - **Password set:** TLS is required. Port 465 uses TLS from the first byte; every other port must offer STARTTLS. A password is never sent unencrypted, even to a private address.
 - **No password:** plain SMTP is allowed only when the server's address is loopback, private (10/8, 172.16/12, 192.168/16) or IPv6 fc00::/7. A public address still needs TLS.
@@ -607,7 +609,7 @@ There is no new setting. The rule depends on the port and on whether `SMTP_PASSW
 1. **A localhost relay that took a password without TLS now fails.** Before, the password went out in the clear to localhost when the relay did not offer STARTTLS (Go already refused to send a password in the clear to any other non-localhost relay). Now the send fails with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`. Fix: turn on STARTTLS (or TLS on port 465) on the relay, or drop the password if the relay does not need one for this network. The same applies to `SMTP_USER` with no password: it fails with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`.
 2. **Unauthenticated mail to a public server without STARTTLS now fails.** Before, mail went out in the clear. Now: `SMTP server does not offer STARTTLS, and the connection is not encrypted, to an address that is not private: refusing to send`. Fix: use a server that offers STARTTLS or port 465.
 3. **`SMTP_USER` set but the server offers no AUTH now fails the send.** Before, the server was used anonymously and the mail went out (or was rejected later). Now: `SMTP server does not offer AUTH but a user name is set`. Fix: point at a server that offers AUTH, or remove `SMTP_USER` and `SMTP_PASSWORD` if the relay accepts your mail without a login.
-4. **Turning on signup or guest submission is refused while email is off.** `PATCH /admin/settings` answers `400 email_required` when `self_signup_enabled` or `guest_submission_enabled` goes from off to on and `SMTP_HOST` or `SMTP_FROM` is unset. The new copy-recipient switches, including uploads by copy recipients (`ticket_cc_attachments_enabled`), are refused the same way. Installs that already have either on are not switched off and are not refused when they save other settings; they get a warning in the admin panel instead.
+4. **Turning on signup or guest submission is refused while email is off.** `PATCH /admin/settings` answers `400 email_required` when `self_signup_enabled` or `guest_submission_enabled` goes from off to on while email is off (no complete mail server in force, or the Send email switch is off). The new copy-recipient switches, including uploads by copy recipients (`ticket_cc_attachments_enabled`), are refused the same way. Installs that already have either on are not switched off and are not refused when they save other settings; they get a warning in the admin panel instead.
 5. **A broken email template now fails the message at once.** Before, the message was dropped and nothing said so. Now the row is marked failed with no retries and the error appears in the admin email warning. (The shipped templates render; this only matters for a damaged build.)
 6. **The SMTP dial guard now also applies to environment-configured relays.** A relay on a link-local address (`169.254.0.0/16`, `fe80::/10`) or a cloud metadata address (for example `169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`) stops sending, and the failure says `the SMTP server address is not allowed`. No SMTP server lives on those addresses, so a working setup is not affected. Fix: point `SMTP_HOST` at the relay's real address.
 7. **Stored `smtp_*` rows from 1.2 are removed.** Release 1.2's settings write could store any key, so an upgraded database may hold `smtp_*` rows no release has read until now. Migration 000096 removes all seven (`smtp_host`, `smtp_port`, `smtp_user`, `smtp_from`, `smtp_security`, `smtp_password`, `smtp_enabled`). Set the outgoing-mail values in `docker/.env` or, from this release, on the screen.
@@ -618,7 +620,7 @@ Port 465 now connects with TLS from the first byte. Before, it hung until the ti
 
 #### How you will see it
 
-Failed sends are retried for about an hour (a template error is not retried) and then marked failed. While any email message is retrying or failed within the last day, `GET /api/v1/admin/security-warnings` returns `email.failing: true` with the newest error text (addresses replaced by `[address]`). It also lists which of `SMTP_HOST` and `SMTP_FROM` is unset, and whether signup or guest submission is on with email off. The server log says once at startup whether email is enabled, and warns when only one of `SMTP_HOST` and `SMTP_FROM` is set.
+Failed sends are retried for about an hour (a template error is not retried) and then marked failed. While any email message is retrying or failed within the last day, `GET /api/v1/admin/security-warnings` returns `email.failing: true` with the newest error text (addresses replaced by `[address]`). It also says where the mail server comes from (`source`), whether the Send email switch is off (`switched_off`), which of `SMTP_HOST` and `SMTP_FROM` is unset, and whether signup or guest submission is on with email off. The server log says once at startup whether email is enabled (from the environment or from saved settings) or switched off, and warns when only one of `SMTP_HOST` and `SMTP_FROM` is set.
 
 ### API keys and OAuth clients can no longer do what only a person should (#450)
 
@@ -1296,7 +1298,7 @@ The ticket list's queues are now views in the sidebar, under **Tickets**: **Assi
 
 The sign-in page has a **Forgot password?** link when the server can send email. The person enters their address, is mailed a link, and chooses a new password.
 
-- **Requires email.** With `SMTP_HOST` and `SMTP_FROM` unset the link is not shown, and the new endpoint answers `503 email_not_configured`. An administrator setting a password directly still works and is unchanged; it is the route when email is off.
+- **Requires email.** With email off (no mail server in force, or the Send email switch off) the link is not shown, and the new endpoint answers `503 email_not_configured`. An administrator setting a password directly still works and is unchanged; it is the route when email is off.
 - **Migration 000049** adds `password_reset_tokens`. Only a hash of each link is stored. It does not touch existing data and the down migration drops the table.
 - **The link:** works **once**, for **30 minutes**, and a newer request replaces the older link. An account is mailed at most **once per five minutes**, however many requests arrive. A link also stops working if the account's email address changes after it was mailed.
 - **Every session of that account is ended** when the password is changed, so anyone holding an old session is signed out.
@@ -1326,7 +1328,7 @@ If you downgrade, the `down` migration deletes the service users. Tickets they w
 
 ### Staff Email About Tickets (#441)
 
-Staff are now emailed about their tickets, which 1.2 never did. **On an upgraded install, staff email starts switched off for everyone. Turn it on under Admin → System → Email → Notifications when you're ready.** Migration `000052` stores all three administrator overrides as Off when it finds existing users; a fresh install is unchanged (all three switches on by default). Nothing is sent while email is not configured (`SMTP_HOST` and `SMTP_FROM`).
+Staff are now emailed about their tickets, which 1.2 never did. **On an upgraded install, staff email starts switched off for everyone. Turn it on under Admin → System → Email → Notifications when you're ready.** Migration `000052` stores all three administrator overrides as Off when it finds existing users; a fresh install is unchanged (all three switches on by default). Nothing is sent while email is off (no complete mail server in force, or the Send email switch off).
 
 - **When:** a ticket is assigned to you, a ticket is assigned to a group you belong to, and a requester (an account holder or a guest) replies on a ticket assigned to you. A requester's reply on a group ticket that nobody personally holds goes to the group's members.
 - **Not when:** you did it yourself, a colleague replies, or someone adds an internal note. A staff member who filed a ticket and replies on it counts as the requester. A reopen is mailed too: see *Reopening a Ticket (#464)* below.

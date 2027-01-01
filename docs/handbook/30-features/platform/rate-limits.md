@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: security
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: c43e71efb1700cbf600935d12177da5c78c9ba94
 reviewed_by: ""
 code_sources:
   - backend/internal/ratelimit/**

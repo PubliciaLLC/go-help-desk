@@ -426,7 +426,7 @@ When the ticket cannot be read for any reason other than a refusal, `/g` says "W
 
 | Key | Default | What it changes here |
 |---|---|---|
-| [[settings-keys#guest_submission_enabled]] | off | The guest position Guest submission; the public form, the guest's own link and the follow-up. Turning it on is `400 email_required` while `SMTP_HOST` or `SMTP_FROM` is unset and the stored value is not already on. |
+| [[settings-keys#guest_submission_enabled]] | off | The guest position Guest submission; the public form, the guest's own link and the follow-up. Turning it on is `400 email_required` while email is off (no complete mail server in force, or the Send email switch off) and the stored value is not already on. |
 | [[settings-keys]] `guest_cc_enabled` | off | The guest position "Copy recipients only" (1.3.0): guests may be copied and use their copy links, but not file. Same `email_required` refusal. |
 | [[settings-keys]] `ticket_cc_enabled` | off | Copy recipients of every kind (1.3.0); the copy routes, a copy's link and a signed-in copy answer only while it is on and the position lets the copy reach the ticket (rule 4). Same `email_required` refusal. |
 | [[settings-keys]] `ticket_cc_attachments_enabled` | off | A copy's upload through its link; separate from `guest_attachments_enabled`. Same `email_required` refusal. |
@@ -444,7 +444,7 @@ The keys `guest_submission_enabled`, `guest_attachments_enabled`, `guest_attachm
 
 Environment: [[env-vars#AUTH_RATE_LIMIT_PER_MINUTE]] (default 10, the per-address budget; 0 turns the three per-address budgets off, a negative value stops the server at start),
 [[env-vars#TRUSTED_PROXIES]] (which address is the client), [[env-vars#BASE_URL]] (the link's
-origin), `SMTP_HOST` and `SMTP_FROM` (email on) (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (src: backend/internal/config/config.go#Config.EmailEnabled).
+origin), `SMTP_HOST` and `SMTP_FROM` (email on, or a server saved on System → Email → Sending) (src: backend/internal/config/config.go#Config.AuthRateLimitPerMinute) (src: backend/internal/config/config.go#Config.EmailEnabled).
 
 ## Events and audit
 

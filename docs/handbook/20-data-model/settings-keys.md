@@ -318,7 +318,7 @@ Policy and PATCH checks for the attachment keys: (src: backend/internal/server/h
 
 ### Outgoing email (7 keys)
 
-The first part of #872: the model and the store. Nothing sends mail from these yet, and no route writes them. When `SMTP_HOST` or `SMTP_FROM` is set, the environment wins and the stored configuration is not in use. A save reuses a stored password only while the host and port stay the same. The rules are in `backend/internal/domain/admin/smtp.go`, and the writes in `backend/internal/database/adminstore/adminstore.go`.
+The model, the store and the routes for #872. `PUT` and `DELETE /admin/email/smtp` write the server, and `PUT /admin/email/sending` writes the switch (see [[route-map]]). When `SMTP_HOST` or `SMTP_FROM` is set, the environment wins: the stored configuration is not in use, and a save is refused (`409 smtp_managed_by_environment`). A save reuses a stored password only while the host and port stay the same. The rules are in `backend/internal/domain/admin/smtp.go`, and the writes in `backend/internal/database/adminstore/adminstore.go`.
 
 | Key | Value | Absent reads as | Writer, dump |
 |---|---|---|---|

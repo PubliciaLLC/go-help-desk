@@ -154,7 +154,7 @@ Review records are not kept in the repository; the pull request body holds them 
 | state-stores | 60-frontend | moc-frontend | G1 | Haiku | note | draft |
 | theme-and-no-flash | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
 | markdown-pipeline | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
-| settings-shell-and-drafts | 60-frontend | moc-frontend | G2 | Haiku | note | stale |
+| settings-shell-and-drafts | 60-frontend | moc-frontend | G2 | Haiku | note | draft |
 | ui-components | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
 | small-screens | 60-frontend | moc-frontend | G3 | Haiku | note | draft |
 | accessibility | 60-frontend | moc-frontend | G3 | Haiku | note | draft |

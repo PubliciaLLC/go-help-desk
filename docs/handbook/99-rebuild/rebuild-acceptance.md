@@ -84,7 +84,7 @@ package and its store, which M9 builds, and the harness wires them. (src: backen
 | (test: backend/internal/config/config_test.go#TestLoad_AuthThrottleDelay) | zero and negative throttle delays are refused unless the test switch is set | - | M1 |
 | (test: backend/internal/config/config_test.go#TestLoad_SetupTokenMinimumLength) | unset is allowed, 16 characters is accepted, shorter is refused | - | M1 |
 | (test: backend/internal/config/trusted_proxies_test.go#TestLoad_TrustedProxies) | the parsing table of `TRUSTED_PROXIES` | - | M1 |
-| (test: backend/internal/config/email_status_test.go#TestEmailStatus) | email is on only with both `SMTP_HOST` and `SMTP_FROM`, and the log says which half is missing | - | M1 |
+| (test: backend/internal/config/email_status_test.go#TestEmailStatus) | with the environment's server, email is on only with both `SMTP_HOST` and `SMTP_FROM`, and the log says which half is missing | - | M1 |
 | (test: backend/internal/config/insecure_test.go#TestConfig_InsecureSecrets_LongPlaceholderJWTSecretIsFlagged) | a long placeholder `JWT_SECRET` is reported by name, never by value | - | M1 |
 | (test: backend/cmd/server/args_test.go#TestServerArgsProblem) | which first arguments the binary accepts | - | M1 |
 | (test: backend/cmd/server/args_test.go#TestMainRefusesAStrayArgument) | `main` run as a child process with a stray argument exits 2 | - | M1 |
