@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -50,27 +49,6 @@ const (
 	// caller is told (ticket.ErrListTimeout) and the connection is free again.
 	DefaultListTimeout = 5 * time.Second
 )
-
-// pageInt32 narrows a page bound to what the generated queries accept.
-//
-// sqlc emits int32 for LIMIT and OFFSET. Converting a Go int directly meant an
-// offset above MaxInt32 wrapped: 2147483648 went negative and Postgres answered
-// "OFFSET must not be negative" as a 500, and 4294967296 wrapped to zero and
-// silently returned the first page.
-//
-// Clamping here rather than at each caller is deliberate. The HTTP handler
-// bounds its own input, but MCP's list_tickets takes an offset straight from a
-// tool argument, and any future caller would have to remember. The conversion
-// is the place the value stops fitting, so it is the place to make it fit.
-func pageInt32(n int) int32 {
-	if n < 0 {
-		return 0
-	}
-	if n > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	return int32(n)
-}
 
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store {
@@ -251,7 +229,7 @@ func (s *Store) ListResolvedBefore(ctx context.Context, before time.Time, resolv
 	rows, err := s.q.ListResolvedTicketsBefore(ctx, dbgen.ListResolvedTicketsBeforeParams{
 		ResolvedAt: sql.NullTime{Time: before, Valid: true},
 		StatusID:   resolvedStatusID,
-		Limit:      pageInt32(limit),
+		Limit:      database.PageInt32(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing resolved tickets before %v: %w", before, err)
@@ -554,8 +532,7 @@ func (s *Store) CreateLink(ctx context.Context, link ticket.TicketLink) error {
 // wrapped in additional context, which the old text-matching approach also
 // happened to tolerate, but only by accident of where the substrings landed.
 func isDuplicateLinkViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "ticket_links_unique"
+	return database.IsConstraint(err, "23505", "ticket_links_unique")
 }
 
 func (s *Store) DeleteLink(ctx context.Context, source, target uuid.UUID, lt ticket.LinkType) (bool, error) {
@@ -681,8 +658,7 @@ func (s *Store) UpdateStatus(ctx context.Context, st ticket.Status) error {
 // constraint violation — detected off the typed Postgres error, never
 // err.Error()'s text, for the reason isDuplicateLinkViolation gives (#195).
 func isStatusNameViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "statuses_name_key"
+	return database.IsConstraint(err, "23505", "statuses_name_key")
 }
 
 // DeleteStatus hard-deletes a status. Service.RemoveStatus counts referencing
@@ -708,16 +684,9 @@ func (s *Store) DeleteStatus(ctx context.Context, id uuid.UUID) error {
 // never err.Error()'s text, for the reason isDuplicateLinkViolation gives
 // (#195).
 func isStatusInUseViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		return false
-	}
-	switch pgErr.ConstraintName {
-	case "tickets_status_id_fkey", "ticket_status_history_from_status_id_fkey", "ticket_status_history_to_status_id_fkey":
-		return true
-	default:
-		return false
-	}
+	return database.IsConstraint(err, "23503", "tickets_status_id_fkey") ||
+		database.IsConstraint(err, "23503", "ticket_status_history_from_status_id_fkey") ||
+		database.IsConstraint(err, "23503", "ticket_status_history_to_status_id_fkey")
 }
 
 func (s *Store) CountByStatus(ctx context.Context, id uuid.UUID) (int64, error) {
@@ -1164,9 +1133,9 @@ func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time
 		// role; ReplyMatches reads the same two for the snippets.
 		SearchReplies:   f.SearchReplies,
 		IncludeInternal: f.IncludeInternal,
-		ReplyCap:        pageInt32(s.replyCap),
-		ResultLimit:     pageInt32(f.Limit),
-		ResultOffset:    pageInt32(f.Offset),
+		ReplyCap:        database.PageInt32(s.replyCap),
+		ResultLimit:     database.PageInt32(f.Limit),
+		ResultOffset:    database.PageInt32(f.Offset),
 	}
 	// The caller's groups, and what those groups cover, go in as plain arrays and
 	// not as subqueries: see mine_group_ids and the scoped arms in the query for

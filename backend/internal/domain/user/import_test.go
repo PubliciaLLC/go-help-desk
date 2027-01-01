@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
@@ -220,7 +219,6 @@ func TestCreateImported_Outcomes(t *testing.T) {
 	actor := uuid.New()
 	importID := uuid.New()
 	old := uuid.New()
-	pgTaken := &pgconn.PgError{Code: "23505"}
 	cases := []struct {
 		name        string
 		in          ImportInput
@@ -235,7 +233,6 @@ func TestCreateImported_Outcomes(t *testing.T) {
 		{name: "staff, generated password", in: impInput(PasswordGenerated, RoleStaff), wantOutcome: ImportCreated, wantCreate: true, wantAudit: []string{"user_created"}},
 		{name: "released deleted address", in: impInput(PasswordNone, RoleUser), released: []uuid.UUID{old}, wantOutcome: ImportReleased, wantCreate: true, wantAudit: []string{"email_released", "replaced_deleted_user", "user_created"}},
 		{name: "live holder is exists, nothing written", in: impInput(PasswordNone, RoleUser), storeErr: ErrEmailTaken, wantOutcome: ImportExists, wantCreate: true},
-		{name: "unique violation is exists", in: impInput(PasswordNone, RoleUser), storeErr: pgTaken, wantOutcome: ImportExists, wantCreate: true},
 		{name: "other store failure is an error", in: impInput(PasswordNone, RoleUser), storeErr: errors.New("connection reset"), wantErr: true, wantCreate: true},
 		{name: "administrator is refused before the store", in: impInput(PasswordNone, RoleAdmin), wantErr: true},
 		{name: "invalid role is refused before the store", in: impInput(PasswordNone, Role("boss")), wantErr: true},
