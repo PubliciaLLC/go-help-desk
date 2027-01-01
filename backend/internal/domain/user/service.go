@@ -163,20 +163,12 @@ func WithPasswordExpiry(p PasswordExpiry) Option {
 // Option configures a Service at construction.
 type Option func(*Service)
 
-// WithBcryptCost overrides the bcrypt cost used when hashing passwords.
+// WithBcryptCost overrides the password hashing cost.
 //
-// THIS EXISTS FOR TESTS AND MUST NOT BE USED IN PRODUCTION WIRING. The cost is
-// a security parameter: it is what makes an offline attack on a stolen password
-// hash expensive, and lowering it weakens every password in the database.
-//
-// In a test suite it is pure latency and nothing else. The server integration
-// tests build ~80 harnesses, each creating several users, and under -race a
-// single hash at the default cost takes about a second: the suite spent 140 of
-// its 152 seconds hashing passwords nobody asserts anything about.
-//
-// Costs below bcrypt.MinCost are raised to it, since bcrypt rejects them.
-// cmd/server never calls this, and TestNewService_DefaultsToCost12 fails
-// if the default ever changes.
+// FOR TESTS ONLY, never production wiring: the cost is what makes an offline attack
+// on a stolen hash expensive. Costs below bcrypt.MinCost are raised to it.
+// cmd/server never calls this, and TestNewService_DefaultsToCost12 fails if the
+// default changes.
 func WithBcryptCost(cost int) Option {
 	return func(s *Service) {
 		if cost < bcrypt.MinCost {
@@ -206,16 +198,10 @@ func WithLogger(log *slog.Logger) Option {
 	}
 }
 
-// writeAuditEntry records e if an audit store was configured.
-//
-// A write failure here is logged and swallowed rather than returned: an
-// audit entry does not gate anything the caller is doing (see audit.Store's
-// own doc comment), and a factor reset or password reset that already
-// applied must not be reported as failed, or retried, because a separate
-// logging table had a bad moment. Domain code otherwise does not log; the
-// best-effort exceptions (this and rehashIfBelowTarget) have no error to
-// return, so they report through the injected *slog.Logger. The exception is
-// recorded in docs/code-conventions.md, "Error handling".
+// writeAuditEntry records e if an audit store was configured. A failure is logged
+// and swallowed on purpose: the entry gates nothing, and a reset that applied must
+// not be reported as failed (audit.Store; docs/code-conventions.md, "Error
+// handling"; TestResetMFA_AuditWriteFailureDoesNotFailTheReset).
 func (s *Service) writeAuditEntry(ctx context.Context, e audit.Entry) {
 	if s.audit == nil {
 		return
@@ -356,15 +342,11 @@ var (
 	ErrSessionStale = errors.New("the session was ended by a change to the account")
 )
 
-// SetPassword hashes and stores a new password for the given user, the
-// account holder's own change, and returns the account's new security epoch:
-// every session ends with the change, and the one the caller is given must
-// carry it.
-//
-// from is what the caller proved (see PasswordProof). disconnectApps is the
-// person's "Also disconnect connected apps" box: true ends their MCP
-// connections in the same statement as the new password, audited with it;
-// false leaves them.
+// SetPassword is the account holder's own password change. It returns the new
+// security epoch, which the session the caller is given must carry. from is what
+// the caller proved (PasswordProof). disconnectApps also ends the account's MCP
+// connections in the same statement, audited; false leaves them
+// (TestOwnPasswordChange_DisconnectAppsBox).
 func (s *Service) SetPassword(ctx context.Context, userID uuid.UUID, plain string, from PasswordProof, disconnectApps bool) (int64, error) {
 	// The fourth path, held to the same minimum as the other three. The
 	// handler checks it too; this is the check that cannot be bypassed by a
@@ -415,33 +397,15 @@ func (s *Service) HashPassword(plain string) (string, error) {
 // with no way in short of editing the database by hand.
 var ErrLastAdmin = fmt.Errorf("%w: no other administrator can sign in, so this account cannot be disabled, demoted or deleted; first make sure another administrator has a password or a working single sign-on", ErrValidation)
 
-// Disable, SoftDelete and SetRole each refuse to remove the last active
-// administrator, and each decides that in the same statement that writes.
-//
-// The first version asked a separate question first — count the other
-// administrators, then write if there were any — and that lost the race it
-// was written for. Measured against a live database: two administrators
-// demoting each other, twenty-eight rounds in thirty ended with none. It did
-// not even need two people; one administrator sending "remove Bob" and
-// "remove me" at the same moment did it in all thirty. The window is the gap
-// between the two statements, and the only way to close it is not to have
-// one.
+// Disable, SoftDelete and SetRole refuse to remove the last active administrator,
+// deciding in the same statement that writes. Do not split this into a count and
+// then a write: two administrators removing each other, or one sending two
+// requests at once, then leaves none (TestLastAdminGuard_SerialisesTwoRemovals).
 
-// refusalFor turns a guarded write that did not apply into the reason it did
-// not.
-//
-// The three ...UnlessLastAdmin statements report one bit: applied, or not.
-// Not-applied has two causes — the guard refused because this is the last
-// administrator, or there was no live row to act on at all — and reporting
-// both as ErrLastAdmin told an administrator "this is the only
-// administrator" (its text then) about an account that had been deleted, which is a lie
-// about a different thing. It did that before these statements filtered
-// their own target row, too: an id that matched nothing already came back
-// that way.
-//
-// Read on the failure path only. The write has already been refused, so this
-// is choosing a message rather than deciding an outcome, and a row deleted
-// between the two simply gets the other true answer.
+// refusalFor says why a guarded write did not apply. The ...UnlessLastAdmin
+// statements report one bit, and "no" means either the last administrator or no
+// live row, which must not be reported as ErrLastAdmin. Read on the failure path
+// only, so it picks a message and decides nothing.
 func (s *Service) refusalFor(ctx context.Context, id uuid.UUID) error {
 	u, err := s.store.GetByIDAdmin(ctx, id)
 	if err != nil {
@@ -491,14 +455,10 @@ func (s *Service) SetRole(ctx context.Context, id uuid.UUID, role Role, actorID 
 	return nil
 }
 
-// EmailIsTaken reports whether an address already belongs to an account here,
-// deleted accounts included.
-//
-// The deleted ones are the point. GetByEmail hides them, which is right for
-// logging in and wrong for "can this be registered": the unique constraint is
-// on every row, so a deleted account still owns its address. Checking with
-// the login lookup let a signup through, sent a verification email, and then
-// failed at the end with a message about the token.
+// EmailIsTaken reports whether an address belongs to any account, deleted ones
+// included: the unique constraint covers every row. Do not use GetByEmail here, it
+// hides deleted accounts and a signup would fail only at the end
+// (TestRegister_ADeletedAccountStillOwnsItsAddress).
 func (s *Service) EmailIsTaken(ctx context.Context, email string) (bool, error) {
 	addr, err := ValidateEmail(email)
 	if err != nil {
@@ -507,15 +467,10 @@ func (s *Service) EmailIsTaken(ctx context.Context, email string) (bool, error) 
 	return s.store.EmailIsTaken(ctx, addr)
 }
 
-// UpdateProfile changes an account's address and name, and nothing else.
-//
-// Update writes the whole row from a struct the caller read earlier, so
-// anything that changed in between is written back: a password set moments
-// ago stops working, an MFA enrolment is undone, another administrator's role
-// change is reverted. A rename should rename.
-//
-// An address the account already holds is not validated again: one stored
-// before addresses had to be ASCII must still be renamable.
+// UpdateProfile changes only the address and name. Do not use Update: it writes the
+// whole row from an earlier read and would undo a password, MFA or role change made
+// since (TestUpdateProfile_WritesOnlyTheAddressAndTheName). An unchanged address is
+// not revalidated, so one stored before the ASCII rule can still be renamed.
 func (s *Service) UpdateProfile(ctx context.Context, id uuid.UUID, email, displayName string) error {
 	addr := email
 	if cur, err := s.store.GetByIDAdmin(ctx, id); err != nil || cur.Email != email {
@@ -594,16 +549,12 @@ func (s *Service) VerifyPassword(ctx context.Context, email, plain string) (User
 	return u, nil
 }
 
-// VerifyPasswordForSignIn is VerifyPassword for the sign-in form, for the client
-// from (see checkTurns). With
-// samlEnabled, a non-administrator's correct password returns
-// ErrLocalAuthNotAllowed, spending what a wrong password spends (S-19). After
-// the grace period a correct password on a hash below the current cost returns
-// ErrPasswordResetRequired instead of upgrading the hash (#453), unless the
-// account is an administrator. The account is returned with every error it was
-// found for (a wrong password, a disabled account, the two above), so the
-// caller can name it without reading the row again; it is zero when no account
-// holds the address.
+// VerifyPasswordForSignIn is VerifyPassword for the sign-in form (from: see
+// checkTurns). With samlEnabled a non-administrator's right password returns
+// ErrLocalAuthNotAllowed at the cost of a wrong one (S-19). After the grace period
+// an old-cost hash returns ErrPasswordResetRequired, except for administrators
+// (#453). The account comes back with every error it was found for, else zero
+// (TestVerifyPasswordForSignIn_AfterDeadlineRefusesOldHash).
 func (s *Service) VerifyPasswordForSignIn(ctx context.Context, from SignInClient, email, plain string, samlEnabled bool) (User, error) {
 	return s.verifyPassword(ctx, s.signIns, from, email, plain, true, samlEnabled)
 }
@@ -686,22 +637,11 @@ func (s *Service) resetRequired(ctx context.Context, u User) bool {
 	return u.Role != RoleAdmin
 }
 
-// burnCostDifference tops a failed comparison against a hash made at a lower
-// cost up to the work a comparison at s.hashCost takes.
-//
-// Without it, while accounts are still on cost 10 and unknown addresses pay
-// cost 12 (compareAgainstDummyHash), a wrong password for a real account
-// answers about four times faster than one for an address with no account,
-// which says which addresses have accounts. bcrypt work doubles per cost
-// step, so the missing work is 2^d - 1 more comparisons of the same hash,
-// where d is the cost difference. Comparing the stored hash again needs no
-// dummy hash per stored cost, and is exact by construction.
-//
-// A hash bcrypt cannot read (an SSO-only account's empty hash, or a malformed
-// one) is refused before any hashing. Without a comparison here, a wrong
-// password for an SSO-only address answered in microseconds while an unknown
-// address took a full one, which said which addresses sign in only through
-// SSO (#476). Nothing was spent, so the whole comparison is owed.
+// burnCostDifference tops a failed comparison against a lower-cost hash up to the
+// work of s.hashCost: 2^d - 1 more comparisons for a cost difference d. Without it,
+// response time says which addresses have accounts. A hash bcrypt cannot read
+// (SSO-only, malformed) spent nothing, so the whole comparison is owed (#476,
+// TestVerifyPassword_EveryFailurePathSpendsTheSameWork).
 func (s *Service) burnCostDifference(stored, plain string) {
 	c, err := bcrypt.Cost([]byte(stored))
 	if err != nil {
@@ -720,15 +660,10 @@ func (s *Service) burnCostDifference(stored, plain string) {
 	}
 }
 
-// rehashIfBelowTarget upgrades a hash made at a lower cost, using the
-// password the person has just proved they know (#453).
-//
-// Best effort, like writeAuditEntry: a failure is logged and the sign-in
-// carries on, since the old hash still works and the next sign-in tries again.
-// The write is detached from the request so a client that disconnects right
-// after the password is accepted cannot leave the upgrade half done, and it is
-// conditional on the old hash (RehashPassword) so a password changed during
-// the hashing is not overwritten by an upgrade of the previous one.
+// rehashIfBelowTarget upgrades a lower-cost hash with the password just proved
+// (#453). Best effort: a failure is logged and sign-in carries on. Detached from
+// the request, and conditional on the old hash so a concurrent password change is
+// not overwritten (TestVerifyPassword_RehashDoesNotClobberConcurrentPasswordChange).
 func (s *Service) rehashIfBelowTarget(ctx context.Context, u User, plain string) string {
 	c, err := bcrypt.Cost([]byte(u.PasswordHash))
 	if err != nil || c >= s.hashCost {
@@ -753,18 +688,10 @@ func (s *Service) rehashIfBelowTarget(ctx context.Context, u User, plain string)
 	return string(hash)
 }
 
-// ErrMFAAlreadyEnrolled is returned when a caller tries to re-enrol an account
-// that already has MFA active, without having proved they still control the
-// current authenticator.
-//
-// This is the guard on a full MFA bypass. Enrolment overwrites the stored TOTP
-// secret and hands the new one back, while MFAEnabled stays true — so an
-// attacker holding only the victim's PASSWORD could log in with an
-// MFA-unverified session, re-enrol, and verify with a code of their own
-// making. The enrolment route is deliberately outside RequireMFA so a user
-// compelled to enrol can finish; that is correct, and this is where the
-// difference between "has not enrolled yet" and "is already protected" has to
-// be enforced.
+// ErrMFAAlreadyEnrolled refuses re-enrolment without proof of the current
+// authenticator. It guards a full MFA bypass: the enrolment route is outside
+// RequireMFA, so a password-only session could otherwise replace the victim's
+// secret and verify with its own (TestMFA_PasswordAloneCannotReEnrol).
 var ErrMFAAlreadyEnrolled = errors.New("MFA is already enabled for this account")
 
 // The two things a person can get wrong when confirming an enrolment (#421).
@@ -786,29 +713,13 @@ var ErrMFACodeUsed = errors.New("this code has already been used")
 // HTTP boundary answers it as a wrong code, as it always has.
 var ErrMFANotEnabled = errors.New("MFA is not enabled")
 
-// ConfirmMFAEnrollmentChange validates a code against a secret the caller
-// staged and, only on success, makes that secret the user's.
-//
-// The secret arrives from the caller's session rather than the user row,
-// because writing an unconfirmed secret to the row destroys the authenticator
-// the user is still using.
-//
-// allowReplace says whether this confirm may replace an existing TOTP — true
-// only when the caller has proved the current factor, the same fact
-// GenerateMFASecret's allowReenroll carries. Without it the write adopts the
-// secret only if the account still has no TOTP at the moment of writing, and
-// ErrMFAAlreadyEnrolled reports that someone else enrolled first (#338). It
-// is the caller's to say, not read off the row: a confirm that reads the row
-// after a concurrent one committed would otherwise see a TOTP, call itself a
-// rotation and overwrite the winner.
-//
-// epoch is the security epoch of the session asking. The write is made only
-// while the account still has it: ErrSessionStale, nothing written, when a
-// recovery of the account landed while the request was in flight.
-//
-// callerSession is the asking session's id and ends the two boxes. The
-// sessions the change ends or restricts are decided by the store, under the
-// account's lock (see userstore.SetSessionMFA). The result says what it did.
+// ConfirmMFAEnrollmentChange checks code against the staged secret (kept in the
+// session, not the row) and only then makes it the user's. allowReplace is the
+// caller's proof of the current factor; do not derive it from the row, or a racing
+// confirm overwrites the winner (#338, ErrMFAAlreadyEnrolled). The write needs the
+// account still at epoch (ErrSessionStale). callerSession and ends say which
+// sessions end, decided in userstore.SetSessionMFA
+// (TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins).
 func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UUID, pendingSecret, code string, allowReplace bool,
 	epoch int64, callerSession string, ends FactorChangeEnds) (FactorChangeResult, error) {
 	if pendingSecret == "" {
@@ -833,20 +744,11 @@ func (s *Service) ConfirmMFAEnrollmentChange(ctx context.Context, userID uuid.UU
 	return res, nil
 }
 
-// GenerateMFASecret mints a secret and its otpauth URL WITHOUT persisting
-// anything. The caller stages it until the user proves possession.
-//
-// allowReenroll must be true to re-enrol an account that already has MFA
-// active, and the caller may only pass true once it has established that the
-// request comes from someone who already satisfied the existing MFA challenge.
-// It is a parameter rather than something derived here because internal/domain
-// has no access to the request's session state.
-//
-// Rotating to a new authenticator while still holding the old one therefore
-// stays self-service; an account whose authenticator is lost needs an
-// administrator reset, which is the only safe answer — a user who cannot
-// produce a current code is indistinguishable from an attacker who never had
-// one.
+// GenerateMFASecret mints a secret and otpauth URL without persisting anything.
+// allowReenroll may be true only once the caller has established that the request
+// already satisfied the existing MFA challenge; the domain cannot see the session.
+// A lost authenticator needs an administrator reset
+// (TestGenerateMFASecret_RefusesReEnrolmentWithoutProof).
 func (s *Service) GenerateMFASecret(ctx context.Context, userID uuid.UUID, issuer string, allowReenroll bool) (secret, qrURL string, err error) {
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {
@@ -865,14 +767,10 @@ func (s *Service) GenerateMFASecret(ctx context.Context, userID uuid.UUID, issue
 	return key.Secret(), key.URL(), nil
 }
 
-// VerifyMFACodeSecret checks a sign-in or step-up TOTP code and returns the
-// secret the code was checked against, so the caller can record which factor
-// the code proved.
-//
-// A code is accepted once (S-21): the step it matched is recorded with the
-// attempt count cleared, in one statement, by AcceptTOTPStep. A code whose
-// step is at or before the last accepted one gets ErrMFACodeUsed. Callers must
-// not call ClearMFAFailures after this: it has done that already.
+// VerifyMFACodeSecret checks a TOTP code and returns the secret it was checked
+// against. A code is accepted once (S-21): AcceptTOTPStep records the step and
+// clears the attempt count, so callers must not call ClearMFAFailures. An old step
+// gets ErrMFACodeUsed (TestAcceptTOTPStep_OnlyOneOfTwoConcurrentAcceptsWins).
 func (s *Service) VerifyMFACodeSecret(ctx context.Context, userID uuid.UUID, code string) (string, error) {
 	u, err := s.store.GetByID(ctx, userID)
 	if err != nil {
@@ -933,19 +831,11 @@ var (
 	ErrEmailRequired = errors.New("a usable email address is required")
 )
 
-// IsEmailDomainAllowed returns true when the email domain matches one of the
-// allowed domains, or when the allowed list is empty (unrestricted).
-//
-// The domain is the one of the address as it will be stored, which is
-// ValidateEmail's answer: "<a@x.com>" is judged by x.com, not by "x.com>". An
-// address ValidateEmail will not store (a display name, a second address, a
-// quoted local part that needs its quotes) keeps the judgement it always had,
-// the text after the first at sign, because OIDC runs this on every login and
-// an existing account must not be locked out over its IdP's spelling (#389).
-// A new account with such an address is refused when it is created.
-//
-// Only ever a gate: nothing here can admit an address whose domain is not on
-// the list.
+// IsEmailDomainAllowed reports whether the domain is on the list, or the list is
+// empty. It judges the address as ValidateEmail would store it. One it will not
+// store is judged by the text after the first "@", because OIDC runs this on every
+// login and must not lock an account out over its IdP's spelling (#389;
+// TestIsEmailDomainAllowed_AnAddressThatCannotBeStoredIsJudgedAsBefore).
 func IsEmailDomainAllowed(email string, allowed []string) bool {
 	if len(allowed) == 0 {
 		return true
@@ -974,16 +864,11 @@ func emailDomain(email string) (string, bool) {
 	return ASCIIDomain(parts[1]), true
 }
 
-// ASCIIDomain is the form a domain is compared in: the xn-- form of an
-// internationalised one, which is how the allowed-domains list holds it (#620).
-// Without it an existing account at bücher.de could never match, so OIDC refused
-// it on every sign-in.
-//
-// A domain that does not convert, or whose conversion is plain ASCII, is returned
-// as it was and so still fails closed. The second case is UTS-46 mapping, such as
-// fullwidth letters, folding a different spelling onto an ASCII domain: that
-// was refused before and stays refused, so this only ever widens matching for
-// real xn-- domains.
+// ASCIIDomain is the form domains are compared in: xn-- for an internationalised
+// one, as the allowed list holds it (#620). A domain that does not convert, or that
+// UTS-46 mapping folds onto plain ASCII (fullwidth letters), is returned unchanged
+// and so fails closed
+// (TestIsEmailDomainAllowed_ANonASCIIDomainMatchesItsPunycodeForm).
 func ASCIIDomain(domain string) string {
 	ascii := true
 	for i := 0; i < len(domain); i++ {
@@ -1016,27 +901,13 @@ func (s *Service) GetByOIDCSubject(ctx context.Context, provider, subject string
 	return s.store.GetByOIDCSubject(ctx, provider, strings.TrimSpace(subject))
 }
 
-// UpsertOIDCUser creates or updates a user record from an OIDC identity.
-//
-// The issuer (provider) and the "sub" claim together are the primary key: a sub is
-// immutable, and unique only within its provider. An account linked at another
-// provider is refused until an administrator clears that link (linkRefusal).
-// Email is only a secondary lookup key, used to link an account that
-// already exists locally the first time its owner logs in through the IdP, and
-// only when that account may be linked (see linkRefusal, the rule SAML asks too).
-// An address a deleted OIDC-created account holds is a new person's
-// (recreatesAfterDelete, also SAML's rule): the old row's address and subject
-// are retired and a fresh account is created.
-//
-// Callers must pass an empty email when the IdP has not verified it: an
-// unverified address is not evidence of who owns it. An empty email is never
-// used to look anything up, and never overwrites a stored address.
-//
-// allowedDomains is asked of a known subject on every sign-in, judged against
-// the address the account will hold: what the provider now sends, or, when it
-// vouches for none, the one stored (as UpsertSAMLUser does). The callback judges
-// the address it was sent before this runs, which is what covers a subject that
-// is new.
+// UpsertOIDCUser creates or updates a user from an OIDC identity, keyed on issuer
+// and sub. A link at another provider is refused (linkRefusal); email only links an
+// existing account that linkRefusal allows; a deleted OIDC-created account's
+// address makes a new account (recreatesAfterDelete). Pass an empty email if the
+// IdP has not verified it: it is never looked up or stored. allowedDomains is asked
+// of a known subject on every sign-in; the callback covers new ones
+// (TestOIDCSignIn_KnownSubjectRespectsTheDomainAllowlist).
 func (s *Service) UpsertOIDCUser(
 	ctx context.Context,
 	provider string,
@@ -1111,19 +982,11 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, provider, oidcSubject, ema
 		if err := linkRefusal(holder, idpOIDC, oidcSubject); err != nil {
 			return User{}, err
 		}
-		// The subject and, if the provider sent one, the name. Nothing else.
-		//
-		// This used to write the whole row from the read above, so an
-		// administrator's password reset, disable or promotion landing between the
-		// two was written back. The rule was read from that same stale copy, so an
-		// account promoted in the window was adopted as an administrator, which is
-		// the one account type adoption never takes. The statement asks it again at
-		// the write, with the address too; linkRefusal stays because it is what
-		// says which rule refused.
-		//
-		// A deleted account that holds the subject (the same person, deleted and
-		// back with an address a live local account holds) is retired in the same
-		// write, as the create path retires it, and audited the same way below.
+		// Write only the subject and any name: writing the row read above would undo a
+		// concurrent reset, disable or promotion. The statement re-checks the linking rule
+		// and the address at the write; linkRefusal above only names the refusing rule. A
+		// deleted holder of the subject is retired in the same write and audited below
+		// (TestOIDCSignIn_AdoptingRetiresADeletedHoldersSubject).
 		applied, released, err := s.store.AdoptOIDCSubject(ctx, holder.ID, holder.Email, provider, oidcSubject, displayName)
 		if err != nil {
 			return User{}, fmt.Errorf("linking OIDC subject to user: %w", err)
@@ -1168,17 +1031,11 @@ func (s *Service) upsertOIDCOnce(ctx context.Context, provider, oidcSubject, ema
 	return u, nil
 }
 
-// UpsertSAMLUser finds or provisions the account for a SAML assertion. The
-// order, and why, is DESIGN.md's "First sign-in provisioning and account
-// matching": by subject; else by address among accounts SAML created (live:
-// relink the subject; deleted: retire the old row's address and create anew);
-// a live local account that may be linked is linked (step 5, linkRefusal); else
-// create; any other holder of the address is refused.
-//
-// provider is the entity ID of the identity provider that signed the assertion; a
-// subject is looked up only among the links made with it.
-//
-// allowedDomains is asked on every sign-in, as the OIDC callback asks it.
+// UpsertSAMLUser finds or provisions the account for an assertion, in the order
+// DESIGN.md gives ("First sign-in provisioning and account matching"). provider is
+// the signing IdP's entity ID: a subject is looked up only among its links.
+// allowedDomains is asked on every sign-in, as in the OIDC callback
+// (TestSAMLSignIn_LocalAccountsThatAreNotLinked).
 func (s *Service) UpsertSAMLUser(ctx context.Context, provider, samlSubject, email, displayName string, allowedDomains []string) (User, error) {
 	// Still changing underneath after three passes: the address is not ours to
 	// take, which is what the person is told.
@@ -1343,19 +1200,10 @@ func (s *Service) FactorHoldersByRole(ctx context.Context) (map[Role]int, error)
 	return m, nil
 }
 
-// HasUsers returns true when at least one user record exists, in the sense
-// that decides whether first-run setup is still open.
-//
-// Every row, not every usable account. Counting only live accounts made the
-// setup route reopen the moment the last one was disabled or soft-deleted —
-// and an administrator can do that to their own, sole, admin account, because
-// nothing stops them. The route then answered {"needed": true} to anyone on
-// the internet, and a POST handed them an administrator over the existing
-// data: every ticket, every customer, every attachment. Proven against the
-// real server.
-//
-// Nothing hard-deletes a user, so a row count is a durable record that this
-// instance was set up once.
+// HasUsers says whether first-run setup is closed. It counts every row: counting
+// only live accounts reopened setup when the last administrator was disabled or
+// deleted, handing anyone an administrator over the existing data. Nothing
+// hard-deletes a user, so the count is durable.
 func (s *Service) HasUsers(ctx context.Context) (bool, error) {
 	n, err := s.store.CountAll(ctx)
 	if err != nil {
@@ -1476,14 +1324,10 @@ func (s *Service) Enable(ctx context.Context, id uuid.UUID) error {
 // of calling this, because "nobody was signed in" and "an administrator did
 // it through the web" are different facts worth telling apart; see #306.
 func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID) error {
-	// Detached from the caller: the caller disconnecting right after the
-	// clear commits must not decide whether it leaves a trace. #306's own
-	// framing names this exact actor — "the exact action an attacker...
-	// would want unrecorded" — and without this, they could get it by simply
-	// hanging up: pgx reports context canceled even after an autocommit
-	// UPDATE has already landed, which both skips writeAuditEntry below and,
-	// separately, answers the caller 500 for a reset that already happened.
-	// Same shape as handler_passkeys.go's detached Touch call.
+	// Keep this detached: the caller hanging up after the clear commits must not
+	// suppress the audit entry or turn a done reset into a 500 (pgx reports context
+	// canceled even after an autocommit write landed; #306,
+	// TestResetMFA_SucceedsAndIsAuditedEvenIfTheCallerHasAlreadyDisconnected).
 	ctx = context.WithoutCancel(ctx)
 	if err := s.refuseServiceAccount(ctx, id); err != nil {
 		return err
@@ -1506,20 +1350,12 @@ func (s *Service) ResetMFA(ctx context.Context, id uuid.UUID, actorID *uuid.UUID
 	return nil
 }
 
-// AdminRemovePasskey removes one of another user's passkeys, ends all of that
-// user's sessions and, as a recovery, their MCP connections (in the same
-// statement, audited in the same transaction), and records who did it (#615). It returns
-// webauthn.ErrNotFound for a credential that is not the user's.
-//
-// Not transactional with its audit entry, on purpose and for the reasons
-// ResetMFA gives: whoever can remove a key already holds the capability, so
-// the entry is visibility and not a control. Detached from the caller for the
-// same reason as ResetMFA too, so hanging up after the removal commits cannot
-// suppress the entry or turn a done removal into a reported failure. The key's
-// label is never written, only its id.
-//
-// The caller refuses an administrator's own account before getting here. That
-// is the route's rule (D2), not this method's.
+// AdminRemovePasskey removes another user's passkey, ends their sessions and MCP
+// connections, and records who did it (#615); webauthn.ErrNotFound if not theirs.
+// Audit is not transactional on purpose, and the context is detached, both as in
+// ResetMFA (TestAdminRemovePasskey_SucceedsAndIsAuditedEvenIfTheCallerHasDisconnected).
+// The key's label is never written. The route, not this method, refuses the
+// administrator's own account.
 func (s *Service) AdminRemovePasskey(ctx context.Context, userID, passkeyID uuid.UUID, actorID *uuid.UUID) error {
 	ctx = context.WithoutCancel(ctx)
 	if err := s.store.RemovePasskey(ctx, userID, passkeyID, actorID); err != nil {
@@ -1562,14 +1398,10 @@ func (s *Service) EndRestrictedSessions(ctx context.Context, userID uuid.UUID, c
 	return s.store.EndRestrictedSessions(ctx, userID, callerSession, apps)
 }
 
-// RecordPasskeyCloneSuspected writes the audit entry for a passkey sign-in
-// that was refused because the key's signature counter did not advance (#616b).
-//
-// No actor: nobody has proved who is at the other end. The account is named
-// as the entity, and the key by its id, never its label. Best effort and
-// detached, for the reasons writeAuditEntry and ResetMFA give: the refusal has
-// already happened, and the person at the other end must not be able to
-// suppress the entry by hanging up.
+// RecordPasskeyCloneSuspected audits a passkey sign-in refused because the
+// signature counter did not advance (#616b). No actor, since nobody is proved; the
+// key by id, never its label. Best effort and detached, so hanging up cannot
+// suppress it (TestPasskeySignIn_CloneRefusalSurvivesTheClientHangingUp).
 func (s *Service) RecordPasskeyCloneSuspected(ctx context.Context, userID, passkeyID uuid.UUID) {
 	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
 		EntityType: "user",
@@ -1579,14 +1411,10 @@ func (s *Service) RecordPasskeyCloneSuspected(ctx context.Context, userID, passk
 	})
 }
 
-// refuseServiceAccount answers ErrServiceAccount when id is a service account,
-// before an administrator's reset does any work for it. The database would
-// refuse the password write anyway (users_service_account_inert); this is so
-// the caller gets a reason, and a reset of nothing is not recorded as done.
-//
-// A failed lookup is not this check's to report: the write that follows reports
-// a missing row or an outage in its own words, and a lookup that fails here
-// would have failed there.
+// refuseServiceAccount answers ErrServiceAccount before an administrator's reset
+// does any work, so no reset of nothing is recorded; the database would refuse the
+// write anyway (users_service_account_inert). A failed lookup is left for the write
+// that follows to report (TestServiceUser_WritesThatGiveAWayInAreRefused).
 func (s *Service) refuseServiceAccount(ctx context.Context, id uuid.UUID) error {
 	if u, err := s.store.GetByIDAdmin(ctx, id); err == nil && u.ServiceAccount {
 		return ErrServiceAccount
@@ -1631,14 +1459,9 @@ func (s *Service) AdminResetPassword(ctx context.Context, id uuid.UUID, plain st
 	return nil
 }
 
-// MFA attempt policy.
-//
-// Deliberately not configurable: an operator raising the ceiling would be
-// weakening a control without knowing it, and no legitimate workflow needs
-// more than a handful of code entries. NIST SP 800-63B caps consecutive failed
-// attempts per account; RFC 4226 section 7.3 requires throttling for exactly
-// this reason, since a six-digit code is guessable at roughly 3e-6 per attempt
-// and pquerna/otp accepts a +/-1 window, so three codes are live at once.
+// MFA attempt policy. Deliberately not configurable: raising the ceiling weakens
+// the control (NIST SP 800-63B; RFC 4226 7.3). A six-digit code with a +/-1 window
+// is guessable at about 3e-6 per attempt.
 const (
 	MFAMaxFailedAttempts = 5
 	// The first lock. Each further one, with no correct code in between, lasts
@@ -1649,14 +1472,9 @@ const (
 	MFAMaxLockDuration = time.Hour
 )
 
-// MinPasswordLength is the shortest password this application will store,
-// wherever it is set.
-//
-// One number, because it was three: self-service change required eight, and
-// admin create, admin reset and first-run setup each required one character —
-// an administrator could create an account with the password "a", and did not
-// have to be trying to. A minimum that applies on one of four paths is not a
-// minimum.
+// MinPasswordLength is the shortest password stored, on every path that sets one:
+// own change, admin create, admin reset and first-run setup. Keep it one number
+// (TestVerify_HoldsThePasswordLengthRule).
 const MinPasswordLength = 8
 
 // MaxPasswordLength is the longest password this application will store, in
@@ -1726,28 +1544,11 @@ func mfaLocked(until *time.Time) error {
 	return &MFALockedError{RetryAfter: left}
 }
 
-// ClaimMFAAttempt spends one of the account's TOTP attempts and reports
-// ErrMFALocked (as an *MFALockedError) when there are none left.
-//
-// Called BEFORE the code is checked, and that ordering is the control. The
-// previous shape was CheckMFALock, then VerifyMFACode, then RecordMFAFailure:
-// three statements with a window between the first and the last, so every
-// request that started before the first UPDATE landed read "not locked" and
-// went on to verify a guess. Measured against the real server: forty parallel
-// wrong codes, thirty-six verified, limit five. An attacker who already holds
-// the password — the exact case MFA exists for — got a few hundred guesses per
-// fifteen-minute window instead of five.
-//
-// Counting before verifying means a correct code also costs an attempt. It
-// does not matter: success clears the counter, so a legitimate user never
-// meets the limit, and the alternative is a window an attacker can drive a
-// bus through.
-//
-// The lock is time-based rather than administrator-cleared on purpose: it
-// expires on its own, so a user locked out by a wrong code gets back in
-// without needing anyone, and an administrator is not drawn into clearing MFA
-// — which would leave the account open to whoever already knows the password
-// until the legitimate user re-enrols.
+// ClaimMFAAttempt spends one TOTP attempt, or returns ErrMFALocked (as
+// *MFALockedError). Call it BEFORE checking the code: check-then-record lets
+// parallel guesses all pass the lock test. Success clears the counter. The lock
+// expires by itself, so nobody is drawn into resetting MFA
+// (TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts).
 func (s *Service) ClaimMFAAttempt(ctx context.Context, id uuid.UUID) error {
 	attempts, lockedUntil, err := s.store.ClaimMFAAttempt(ctx, id, MFAMaxFailedAttempts, MFALockDuration, MFAMaxLockDuration)
 	if err != nil {
@@ -1774,14 +1575,7 @@ func (s *Service) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	return s.store.ClearMFAFailures(ctx, id)
 }
 
-// ErrEmailTaken is another account already holding this address.
-//
-// Named so the handler can answer 409 rather than 500. An administrator
-// typing an address that already exists is an ordinary mistake, and "an
-// internal error occurred" is both wrong and unhelpful — the one thing they
-// need to know is that the address is taken.
-//
-// It covers a deleted account too, because the unique constraint does: the
-// row stays and keeps its address. That is worth knowing when re-hiring
-// somebody, and it is why the message says so.
+// ErrEmailTaken is another account holding the address, deleted accounts included
+// (the unique constraint covers every row). Named so the handler answers 409, not
+// 500 (TestCreate_DuplicateAddressIsErrEmailTaken).
 var ErrEmailTaken = errors.New("that email address is already in use, possibly by a deleted account")
