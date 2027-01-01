@@ -22,42 +22,26 @@ type SessionData struct {
 	Role      user.Role
 	MFAPassed bool
 
-	// FactorVerified says this session proved a second factor: a TOTP code,
-	// a passkey, a factor it just enrolled, or an identity provider that
-	// asserted MFA. MFAPassed cannot answer that — it is also true when the
-	// login owed no second factor at all (the account held none, and the role does not require one),
-	// and a session like that must not be able to replace a factor the
-	// account has since gained (#333). Only adding or removing a factor reads
-	// it; every other route still gates on MFAPassed. Zero for sessions
-	// written before it existed, which fails closed: sign in again to change
-	// factors.
+	// FactorVerified: this session proved a second factor (TOTP, passkey, a factor
+	// just enrolled, or an MFA-asserting identity provider). MFAPassed is also true
+	// when none was owed, and such a session must not replace a factor the account has
+	// since gained (#333). Only adding or removing a factor reads it. False on old
+	// sessions, which fails closed (TestMFA_PasswordAloneCannotReEnrol).
 	FactorVerified bool
 
-	// PasskeyOwed: this sign-in must end with a passkey, so a TOTP code proves
-	// a factor here (FactorVerified) but does not pass MFA (#616c).
-	//
-	// Set only when a sign-in creates the session, from the role's policy at
-	// that moment, or by OwingEnrolment and OwingPasskeyAfterCode on a session
-	// that already exists (the caller's own factor change or code leaves it
-	// owing a key). A policy change alone applies at the next sign-in and
-	// revokes nobody. A session
-	// saved before this field existed decodes it false. Carried through every
-	// rewrite of a pending session (TOTP verify, TOTP enrolment, a password
-	// change) and cleared only when a passkey sets MFAPassed.
+	// PasskeyOwed: this sign-in must end with a passkey, so a TOTP code proves a
+	// factor but does not pass MFA (#616c). Set at session creation from the role's
+	// policy, or by OwingEnrolment and OwingPasskeyAfterCode; a policy change alone
+	// revokes nobody. Carried through every rewrite of a pending session and cleared
+	// only when a passkey sets MFAPassed (TestChangePassword_CarriesPasskeyOwed,
+	// TestPasskeyLoginFinish_ClearsPasskeyOwed).
 	PasskeyOwed bool
 
-	// PasskeyHeld narrows PasskeyOwed: the sign-in owed a passkey the account
-	// ALREADY had, so it is owed that key and no other way of getting a
-	// passkey proved. A session with it set may neither register a passkey nor
-	// delete one: a TOTP code, or an identity provider's MFA assertion, would
-	// otherwise buy a new authenticator of the caller's own (and so the whole
-	// session) without the owner's key ever being used, and deleting the keys
-	// first would turn the session into the "no key yet" case. Admin remove-key
-	// or Reset MFA is the way back for a lost key.
-	//
-	// Set with PasskeyOwed, carried with it, cleared with it. Zero on a session
-	// that owed no existing key, which keeps the onboarding path (verify TOTP,
-	// register a first key) open.
+	// PasskeyHeld: the passkey owed is one the account ALREADY had, so the session may
+	// neither register nor delete a passkey. Otherwise a TOTP code or IdP assertion
+	// would buy a new authenticator without the owner's key. Set, carried and cleared
+	// with PasskeyOwed; admin remove-key or Reset MFA is the way back for a lost key
+	// (TestOwed_PasskeyHeld).
 	PasskeyHeld bool
 
 	// MustChangePassword mirrors users.must_change_password as of sign-in
@@ -87,19 +71,12 @@ type SessionData struct {
 	// store overwrites it on every load, as it does Role and Epoch.
 	CleanupOnly bool
 
-	// ProvedAt is the last moment this session's holder proved who they are:
-	// a password, a code or passkey from a factor the account already had, a
-	// provider's own sign-in time, or POST /me/reauth (C-02). The routes that
-	// make or replace a credential refuse a session whose proof is older than
-	// RecentAuthWindow (middleware.RequireRecentAuth).
-	//
-	// Enrolling a factor never sets it: a TOTP enrolment or a passkey
-	// registration carries the earlier value, so a factor added by a borrowed
-	// session cannot manufacture a fresh proof. Every other rewrite of a
-	// session carries it unchanged.
-	//
-	// Zero for a session saved before it existed, which fails closed: the
-	// holder is asked to confirm it is them.
+	// ProvedAt is the last time the holder proved who they are (password, existing
+	// factor, provider sign-in time, or POST /me/reauth; C-02). RequireRecentAuth
+	// refuses credential changes past RecentAuthWindow. Enrolling a factor never sets
+	// it, so a borrowed session cannot manufacture a proof; other rewrites carry it.
+	// Zero on old sessions, which fails closed (TestProvedAt_EnrolmentNeverRefreshesIt,
+	// TestProvedAt_CarriedByEveryRewrite).
 	ProvedAt time.Time
 
 	// ProvedBySSO: that proof was the identity provider's word, not a password,
@@ -134,30 +111,17 @@ type SessionData struct {
 	// It is cleared after callback validation.
 	OIDCState string
 
-	// PendingMFASecret holds a TOTP secret that has been shown to the user but
-	// not yet confirmed with a code from it.
-	//
-	// It lives here rather than on the user row because writing it to the row
-	// destroyed the authenticator the user was still relying on: starting
-	// enrolment overwrote MFASecret while MFAEnabled stayed true, so merely
-	// opening the rotate-authenticator screen and closing it locked the user
-	// out, and an administrator reset was the only way back — for a sole
-	// administrator, no way back at all.
+	// PendingMFASecret is a TOTP secret shown but not yet confirmed. Do not write it to
+	// the user row before confirmation: that replaces the working authenticator and an
+	// abandoned enrolment locks the user out
+	// (TestMFA_AbandonedEnrolmentLeavesTheCurrentAuthenticatorWorking).
 	PendingMFASecret string
 
-	// PendingPasskey holds a staged WebAuthn challenge as opaque JSON, for the
-	// same reason PendingMFASecret is here: nothing is written to the account
-	// until the person has proved they hold the key.
-	//
-	// Opaque rather than typed, so this package does not take on the WebAuthn
-	// library as a dependency. internal/domain/auth is imported by the session
-	// store, the middleware and every handler; a credential format does not
-	// belong in that blast radius, and the only thing done with this value is
-	// handing it back to the package that minted it.
-	//
-	// It carries its own expiry, checked when the ceremony finishes. A
-	// challenge left in a long-lived session is a replay window that stays
-	// open as long as the tab does.
+	// PendingPasskey is a staged WebAuthn challenge as opaque JSON: nothing reaches the
+	// account until the key is proved. Opaque so that this widely imported package does
+	// not depend on the WebAuthn library. It carries its own expiry, checked at finish,
+	// so a long-lived session is not an open replay window
+	// (TestStagedChallenge_ExpiresAndDoesNotSlide).
 	PendingPasskey string
 
 	// OIDCNonce is the nonce sent with the authorization request. The callback
@@ -168,16 +132,11 @@ type SessionData struct {
 	// the authorization request. It is presented at token exchange.
 	OIDCCodeVerifier string
 
-	// PendingUntil is the moment a half-signed-in session stops being usable.
-	// It is a deadline rather than a start time so the limit is decided once,
-	// where the session is born (PendingDeadline), and nothing downstream has to
-	// know which kind of pending session it is looking at.
-	//
-	// Not refreshed on later saves, except that OwingEnrolment and
-	// OwingPasskeyAfterCode set it afresh when they leave a session owing a
-	// passkey. Zero when MFAPassed is true or the session
-	// is pre-login (UserID is nil); zero on a pending session means it was
-	// saved before this field existed, and PendingExpired treats that as expired.
+	// PendingUntil is when a half-signed-in session stops working, fixed at creation
+	// (PendingDeadline) and not refreshed, except by OwingEnrolment and
+	// OwingPasskeyAfterCode. Zero once MFAPassed or before login. Zero on a pending
+	// session is treated as expired (TestSessionData_PendingExpired,
+	// TestPasskeyRequired_PasswordChangeDoesNotExtendThePendingDeadline).
 	PendingUntil time.Time
 }
 
@@ -239,19 +198,12 @@ const (
 // not a reason to refuse a person. Anything further ahead is not a proof.
 const ProofClockSkew = time.Minute
 
-// SSOProvedAt is the ProvedAt of an SSO sign-in: the moment the provider says
-// it authenticated the person (the OIDC auth_time claim, or the AuthnInstant of
-// a SAML re-authentication; an ordinary SAML sign-in passes none), never later than now, and ZERO from a provider that says
-// nothing (C-02). A silent sign-in on an old provider session therefore carries
-// the old time, and one with no time at all carries none: the session works and
-// the routes that need a proof ask for one. Calling "no time" now would let a
-// borrowed browser with a live provider session mint a fresh proof by simply
-// not asking for re-authentication, on any provider that leaves auth_time out
-// of an ordinary ID token (OIDC Core requires it only when max_age was sent).
-//
-// A caller that has its own reason to call the moment a proof (the password
-// step, a session pending enrolment) sets ProvedAt itself and does not ask
-// here.
+// SSOProvedAt is an SSO sign-in's ProvedAt: when the provider says it
+// authenticated the person (auth_time, or a SAML re-authentication's
+// AuthnInstant), never later than now, and ZERO if it says nothing (C-02). Do not
+// default it to now: a borrowed browser with a live provider session would get a
+// fresh proof by not asking for re-authentication (TestSSOProvedAt). A caller with
+// its own proof sets ProvedAt itself.
 func SSOProvedAt(asserted, now time.Time) time.Time {
 	if asserted.IsZero() {
 		return time.Time{}
@@ -336,14 +288,11 @@ func Restricted(sd SessionData, a AccountFactors) bool {
 	return ProofLost(sd, a)
 }
 
-// ProofLost reports whether a session's factor proof is one the account no
-// longer holds: the TOTP it verified has been replaced or removed, or the
-// passkey it used is gone. It is the staleness half of Restricted, without the
-// MFAPassed test: a session that has not finished its second step is not
-// restricted by the load rule, but it must not write a factor on a proof the
-// account has replaced (see userstore's liveCaller). A session that verified
-// nothing, an SSO sign-in, a legacy session, and any account with no factor,
-// has no proof lost.
+// ProofLost reports whether the factor a session verified is gone from the account
+// (TOTP replaced or removed, passkey deleted). It is Restricted without the
+// MFAPassed test, so a half-signed-in session cannot write a factor on a replaced
+// proof (see userstore's liveCaller). A session that verified nothing has lost
+// nothing (TestProofLost, TestLiveCaller_HalfSignedInWithLostProofIsStale).
 func ProofLost(sd SessionData, a AccountFactors) bool {
 	p := sd.ProvedWith
 	switch {
