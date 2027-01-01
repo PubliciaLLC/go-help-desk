@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: e9ac1582208350309efc3f4e4e926283bb2b7b6c
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql
@@ -424,12 +424,14 @@ The rows are never deleted by the application.
 | `from_status_id` | `uuid` | yes | none | FK `statuses`, NO ACTION; null on the first row | 000008 |
 | `to_status_id` | `uuid` | no | none | FK `statuses`, NO ACTION | 000008 |
 | `changed_by_user_id` | `uuid` | yes | none | FK `users`, NO ACTION; null for a system change | 000008 |
+| `changed_by_role` | `text` | yes | none | CHECK `ticket_status_history_changed_by_role_check` (admin, staff or user, or NULL). The role `changed_by_user_id` held when the row was written; NULL for a system change, and for a row written before 000098 until the background fill reaches it (see *Role stamps* in `data-audit.md`) | 000098 |
 | `created_at` | `timestamptz` | no | `NOW()` | none; the application passes its own time | 000008 |
 
 - **Primary key**: `id`.
 - **Indexes**: `ticket_status_history_pkey`; `idx_ticket_status_history_ticket_id` (`ticket_id, created_at`), which serves the history list.
+- **Role stamp** (#888): `changed_by_role` is stamped from `changed_by_user_id` by a `BEFORE INSERT` trigger, and by the background fill for older rows. A role change stamps the unfilled rows of the person who changed, first. The CHECKs `ticket_status_history_changed_by_role_check` and `ticket_status_history_changed_by_role_present` are NOT VALID until the fill is done.
 - **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE. `from_status_id` and `to_status_id` to `statuses(id)` with no ON DELETE clause, so NO ACTION. `changed_by_user_id` to `users(id)`, no ON DELETE clause, so NO ACTION. (src: backend/internal/database/migrations/000008_ticket_status_history.up.sql:1)
-- **CHECK constraints**: none.
+- **CHECK constraints**: `ticket_status_history_changed_by_role_check` (admin, staff or user, or NULL) and `ticket_status_history_changed_by_role_present` (`changed_by_user_id IS NULL OR changed_by_role IS NOT NULL`), both NOT VALID until the fill is done.
 - **Triggers**: none.
 - **Data-repair migrations**: `000025` and `000028` read this table to rebuild timestamps; they do not write it.
 - **Queries**: `backend/queries/status_history.sql` (`CreateStatusHistoryEntry`, `ListTicketStatusHistory`); `backend/queries/statuses.sql#CountStatusHistoryByStatus`. Store: `ticketstore.Store.CreateStatusHistoryEntry`. (src: backend/internal/database/ticketstore/ticketstore.go#Store.CreateStatusHistoryEntry)

@@ -344,7 +344,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000097)
+#### Migrations in this release (000072 to 000098)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -380,9 +380,10 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000094 `mfa_lock_count`**: adds `users.mfa_lock_count` (`int`, default 0), which makes repeated second-factor locks longer. A constant default, so no row is rewritten. The down drops it.
 - **000095 `sso_link_provider`**: records which identity provider each single sign-on link belongs to (`users.saml_provider`, `users.oidc_provider`). Existing links get the provider configured when it runs, so everyone keeps signing in. Both unique indexes are rebuilt per provider, which locks `users` briefly. The down drops the columns; where one subject is linked at two providers, the account changed last keeps it (see *Single sign-on: a link belongs to its identity provider*, below).
 - **000096 `smtp_stale_rows`**: deletes the `smtp_*` rows 1.2.0 could have stored (*Stored `smtp_*` rows from 1.2 are removed*, below). The `down` restores nothing.
+- **000098 `audit_actor_role`**: adds the role stamps to the Audit Log (`audit_log.actor_role`, `audit_log.named_roles`, `audit_log.roles_filled`, `ticket_status_history.changed_by_role`), the triggers that write them, and the table `audit_role_fill` that tracks the fill. The migration changes no existing row and takes well under a second at any size. **The stamps of the entries and status rows written before the upgrade are filled in the background**, after the server starts, in batches of 1,000 with a pause between, resumable, one runner at a time across replicas. It does not run in maintenance mode, and it does not hold up a request. Until it finishes, the CHECKs it adds are not yet validated. Measured on a 2,096,000-entry audit log at the default settings (1,000 rows a batch, a quarter-second pause between batches): the migration took 0.2 seconds, and the fill took about 12 minutes of wall time, of which about 4 minutes is work in the database and the rest is the pauses. No request waits for it. The fill logs the number of rows it stamps, not their contents. The masked Audit Log views still read each person's role now until a later change switches them to the stamps.
 - **000097 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
 
-**The newest migration in 1.3.0 is 000097** (the startup log says `database migrated from 21 to 97`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000098** (the startup log says `database migrated from 21 to 98`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -1434,6 +1435,14 @@ Migration `000067` adds `response_at_risk_at` and `resolution_at_risk_at` to `sl
 
 Admin, OAuth clients, **Rotate secret** (or `POST /api/v1/admin/oauth-clients/{id}/rotate-secret`) replaces a client's secret at once. The old secret and every access token issued under it stop working immediately; the integration needs the new secret, which is shown once. Access tokens issued before this version carry no secret version and stay valid until they expire (at most an hour). So if a client's secret has leaked, rotating it does not stop a token already issued before the upgrade for up to that first hour: delete and recreate the client instead (deleting stops every token at once). No migration.
 
+### The Audit Log Remembers Each Person's Role When an Entry Was Written (#888)
+
+Each Audit Log entry now says which role its actor held when the entry was written, and which role each person its change names held then (a status row says the role of the person who changed the status). The database writes these as the entry is saved, and a role change stamps the entries of the person who changed (in the same change) with the role they held before it, so a change is never seen as applying to an earlier entry. This is the record that the requester masking will read, so a requester later made staff stays hidden on what they did as a requester, and a staff member later made a requester stays named on what they did as staff. **The masked views still read each person's role now in this release**; the change that switches them lands separately, and this note will say so when it does.
+
+- **Entries written before the upgrade** are stamped by the background fill after the server starts, from the role each person holds at the moment the fill reaches the entry. A role change made while the fill runs keeps the role held before it. Until the fill reaches an entry, its stamp is missing and it reads as it does today.
+- **The fill runs in the background** and logs the number of rows it stamps, never their contents. It is safe to restart, and it resumes where it stopped.
+- **Nothing in the API or an export changes.** The stamps are not sent to a client.
+
 ### The Audit Log: Search, Requester Masking and Retention (#629)
 
 - **Search (`q`) now looks further.** On `GET /admin/audit`, `q` still matches the entity type and the action, and now also the display name and email of the actor, and the text of the change details **at the keys the view shows** (never a hidden value such as a ticket subject). `%` and `_` are now matched as text, where they used to act as wildcards. `q` longer than 200 characters answers `400 bad_request`; it used to be accepted. No parameter was added.
@@ -2261,6 +2270,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000098 `audit_actor_role`** drops its triggers, its CHECKs and its columns, and the table `audit_role_fill`. **The four functions stay** (`audit_named_user_ids`, `audit_named_roles` and the two trigger functions): nothing calls them without the triggers, and up replaces them. **The role stamps are lost**: the entries and status rows keep their other fields, and a later up stamps them again from the roles held at that time, through a fresh fill. A requester promoted before the upgrade stays named on their old entries, as before this release.
 
 **Migration 000097 `sso_link_needs_provider`** drops its two checks and nothing else. Run its down file before 000095's.
 

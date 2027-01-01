@@ -4,7 +4,7 @@ type: table-group
 area: data-model
 owner_area: data
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: e9ac1582208350309efc3f4e4e926283bb2b7b6c
 reviewed_by: ""
 code_sources:
   - backend/internal/database/migrations/000001_init.up.sql
@@ -84,6 +84,9 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
 | `created_at` | `timestamptz` | no | `now()` | The Go store always passes its own `time.Now()` and ignores the entry's `CreatedAt`. The inline inserts in `categories.sql` pass `clock_timestamp()`. Only the three data-repair migrations (`000053`, `000072`, `000090`) take the default. | 000001 |
 | `via` | `text` | yes | none | CHECK `audit_log_via_check` (six doors, or NULL) | 000075 |
 | `credential_kind` | `text` | yes | none | CHECK `audit_log_credential_kind_check` (three kinds, or NULL) | 000075 |
+| `actor_role` | `text` | yes | none | CHECK `audit_log_actor_role_check` (admin, staff or user, or NULL). NULL when there is no actor, or the row is not yet filled (see *Role stamps*) | 000098 |
+| `named_roles` | `jsonb` | yes | none | `{ "<user id>": "<role>" }` for each person the diff names under `assignee_user_id`, `follower_user_id` or `reporter_user_id`, with the role that person held when the entry was written. NULL when there are none or the row is not yet filled | 000098 |
+| `roles_filled` | `boolean` | no | `true` for a new row; `false` for a row that existed before 000098 | `true` once the row's stamps are complete. Set by the insert trigger and by the background fill, never by a writer | 000098 |
 | `credential_id` | `uuid` | yes | none | no foreign key. For kind `api_key` it is `api_keys.id`; for `oauth_client` it is `oauth_clients.id`; for `oauth_token` it is `oauth_grants.id`, the MCP connection, never an `oauth_tokens` row. The migration comment says the same: "api_keys.id, oauth_clients.id, or the id of an MCP connection". | 000075 |
 
 (src: backend/internal/database/auditstore/auditstore.go#Store.Create) (src: backend/internal/server/handler_admin_audit.go#settingEntityID) (src: backend/internal/database/atreststore/ops.go#recordVia) (src: backend/internal/middleware/credential.go#CredentialOf) (src: backend/internal/domain/connection/entries.go#clientRevokedEntry)
@@ -101,6 +104,8 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
   - `audit_log_via_check`: `via IS NULL OR via IN ('web', 'api', 'mcp', 'guest', 'system', 'cli')`. (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:14)
   - `audit_log_credential_kind_check`: `credential_kind IS NULL OR credential_kind IN ('api_key', 'oauth_client', 'oauth_token')`. A session is not a credential kind, so a session's entries leave both credential columns NULL. (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:19)
   - `audit_log_credential_pair_check`: `(credential_kind IS NULL) = (credential_id IS NULL)`. The kind and the id are set together or not at all. (src: backend/internal/database/migrations/000075_audit_provenance.up.sql:21)
+  - `audit_log_actor_role_check`: `actor_role IS NULL OR actor_role IN ('admin', 'staff', 'user')`.
+  - `audit_log_actor_role_present`: `actor_id IS NULL OR actor_role IS NOT NULL OR NOT roles_filled`. An entry with an actor has its role once it is filled. These two are added NOT VALID, so they apply to every row written or changed, and the fill validates them for the older rows when it finishes.
   - The schema has no CHECK on `entity_type`, `action`, or the shape of `before` and `after`.
 - **Triggers**: None.
 - **Data-repair migrations that wrote to this table** (four):
@@ -138,6 +143,18 @@ opt-in retention sweep (see Rules). (src: backend/queries/audit.sql:1)
 
 See also [[allowed-email-domains]] for the allowed email domain list and the administrator exemption; [[email-case]] for how email addresses are stored and compared ignoring case.
 
+## Role stamps (#888)
+
+Each entry says which role its actor held when it was written, and which role each person its diff names held then. This is what the masked views will read (a requester later made staff stays hidden on the entries they wrote as a requester). The stamps are written by the database, never by a caller:
+
+- **A new row** is stamped by `BEFORE INSERT` triggers (`audit_log_stamp_roles_trg`, `ticket_status_history_stamp_role_trg`), inside the writer's transaction, and has `roles_filled` true. The one writer that passes a value is an administrator changing their own role, who acted as the role they held before the change (`userstore.SetRoleUnlessLastAdmin`). (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin)
+- **A role change** (`users_role_change_stamp_trg`, `AFTER UPDATE OF role`) stamps, in the same transaction, the unfilled rows of the person who changed, with the role they held before. It covers every path that changes a role, because it is on the table. It does nothing once the fill is done.
+- **Rows written before the upgrade** are not stamped by the migration. The migration is a column and trigger change and takes well under a second at any size. The background fill (`internal/database/rolefill`) stamps them in batches of 1,000 with a pause between, resumable through `audit_role_fill` (one row per table, with the last id finished), one runner at a time across replicas (an advisory lock), and logging counts and table names only. It starts with the server's normal start and not in maintenance mode. When no row is left it validates the two NOT VALID CHECKs and sets `done`. (src: backend/cmd/server/main.go#main)
+- **Until a row is filled** its stamp is NULL. A reader falls back to the role the person holds now. The fill never overwrites a stamp that is already there, so a change made while it runs keeps the role held before it.
+- **The functions stay** on a down: `audit_named_user_ids`, `audit_named_roles`, and the three trigger functions. Up replaces them.
+
+Every UPDATE of these tables is one of: the fill, the role-change trigger, or the foreign key's `SET NULL` when a user is hard-deleted (which clears `actor_id` and passes the CHECKs). No query updates an entry otherwise (rule 10).
+
 ## Rules
 
 Numbered so other notes can cite them. The first group is enforced by the database. The second is
@@ -157,7 +174,7 @@ enforced only by the application; the database accepts any row that satisfies it
 7. A write with an empty `Via` takes the whole provenance carried by the request context, and the entry's own credential fields are not used. A write with no context provenance stores NULL for all three provenance columns. A write whose `Via` is set keeps its own door and credential, and the context is not read. Two kinds of writer set their own: the connection entries that the token and revoke endpoints write (`api`, kind `oauth_token`, the connection's id) and the at-rest entries (`cli`, or `system` for `secrets_sealed` at start). (src: backend/internal/database/auditstore/auditstore.go#Store.Create) (src: backend/internal/domain/audit/provenance.go#ProvenanceFrom) (src: backend/internal/domain/connection/entries.go#codeReplayedEntry) (src: backend/internal/database/atreststore/ops.go#recordSealed) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_StoreFillsFromTheContext)
 8. A door outside the six, or a credential kind outside the three, is stored as NULL rather than refused. The entry is kept, so the change it describes is not rolled back by a CHECK failure. An unknown kind takes its id with it. (src: backend/internal/database/auditstore/auditstore.go#provenanceColumns) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_UnknownValuesAreStoredNull)
 9. A credential kind with a zero credential id is stored with no credential at all, and the door is kept. An id with no kind is also stored with no credential. (src: backend/internal/database/auditstore/auditstore.go#provenanceColumns) (test: backend/internal/database/auditstore/provenance_test.go#TestAuditProvenance_StoreFillsFromTheContext)
-10. No query updates an `audit_log` row. The database does not stop an UPDATE or a DELETE from a role that has the privilege; append-only is a rule of the code. (src: backend/queries/audit.sql:1)
+10. No query updates an `audit_log` row, apart from the role stamps (*Role stamps*). The database does not stop an UPDATE or a DELETE from a role that has the privilege; append-only is a rule of the code. (src: backend/queries/audit.sql:1)
 11. The only statement that deletes rows is `DeleteAuditLogBatch`. Its only caller is `Store.DeleteOlderThan`, and the only caller of that is the retention sweep. The sweep deletes entries created before a cutoff that it computes on the Go clock as `time.Now().AddDate(0, 0, -days)`. Apart from the sweep, only the down migration of `000001` removes rows, by dropping the table. (src: backend/queries/audit.sql:174) (src: backend/internal/database/auditstore/auditstore.go#Store.DeleteOlderThan) (src: backend/cmd/server/auditretention.go#runAuditRetention)
 12. Retention is off by default. An unset, zero, negative or unreadable `audit_retention_days` keeps every entry. "Unreadable" covers a read error and a value that is not a JSON integer. A value above 36,525 days is read as 36,525. (src: backend/internal/domain/admin/service.go#Service.AuditRetentionDays) (src: backend/internal/domain/admin/settings.go#AuditRetentionMaxDays)
 13. The sweep runs its first pass two minutes after start. After that it runs on a 24-hour ticker that starts with the server, so the later passes come 24 hours, 48 hours and so on after start. Each pass reads the current setting. A setting of zero or less is checked again in the sweep itself, so the sweep never deletes on such a value. (src: backend/cmd/server/auditretention.go#runAuditRetention) (src: backend/cmd/server/auditretention.go#auditRetentionFirstRun)

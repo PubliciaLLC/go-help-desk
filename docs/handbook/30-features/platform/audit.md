@@ -4,7 +4,7 @@ type: chapter
 area: features
 owner_area: security
 status: draft
-verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
+verified_at: e9ac1582208350309efc3f4e4e926283bb2b7b6c
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/audit/**
@@ -105,6 +105,7 @@ See also [[custom-field-rules]] for the staff-only, locked-once-resolved and req
 ### Filters, search, count and paging (admin view)
 
 29. `limit` defaults to 100 (also when sent empty) and is clamped to 200; a `limit` below 1 or not a whole number is `400 invalid_limit`, an `offset` below 0 or not a whole number is `400 invalid_offset`. (src: backend/internal/server/handler_tickets.go#pageValues) (src: backend/internal/server/handler_tickets.go#refusePaging)
+30. Each entry stores the role its actor held when it was written, and the role of each person its diff names (`actor_role`, `named_roles`); each status row stores the role of its changer (`changed_by_role`). The database writes them at insert and on a role change, and a background fill writes them for the entries that existed before migration 000098. Until the fill reaches an entry its stamp is missing, and readers use the role the person holds now. The stamps are never sent to a client. The masked views still read the role now until the change that switches them to the stamps lands. (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin)
 30. `entity_type`, `action`, `q` and `via` are trimmed; a NUL byte or invalid UTF-8 in any of them, or in an `exclude_action`, is `400 bad_request`; an `exclude_action` that is empty after trimming is ignored. (src: backend/internal/server/handler_admin_audit.go#parseAdminAuditQuery) (test: backend/internal/server/handler_admin_audit_hardening_test.go#TestAdminAudit_NulInAFilterIsABadRequest) (test: backend/internal/server/handler_reply_audit_test.go#TestReplyAudit_ExcludeActionRefusesBadText)
 31. `via` must be one of `web`, `api`, `mcp`, `guest`, `system`, `cli`; `actor_id` and `credential_id` must be UUIDs; `from` and `to` must be RFC 3339; each failure is `400 bad_request`. (src: backend/internal/server/handler_admin_audit.go#parseAdminAuditQuery) (test: backend/internal/server/handler_audit_provenance_test.go#TestAdminAudit_ViaFilterRefusesUnknownDoors) (test: backend/internal/server/handler_admin_audit_test.go#TestAdminAudit_RejectsMalformedFilters) (test: backend/internal/server/handler_audit_provenance_test.go#TestAdminAudit_CredentialIDFilterRefusesNonUUID)
 32. `q` is at most 200 characters (runes, not bytes); a longer one is `400 bad_request`. (src: backend/internal/server/handler_admin_audit.go#maxAuditQueryRunes) (test: backend/internal/server/handler_admin_audit_search_test.go#TestAdminAudit_QLengthIsBounded)
@@ -218,7 +219,7 @@ The retention sweep's flow is drawn in [[data-audit#Flows]].
 | GET | `/api/v1/tickets/{id}/history` | `listStatusHistory` | As the feed. Capability `ticket.history`; masked by `audit.requester_names`. |
 | PATCH | `/api/v1/admin/settings` | see [[settings]] | Writes the retention (step-up) and mask (session) settings. |
 
-(src: docs/api/openapi.yaml#listAdminAudit) (src: docs/api/openapi.yaml#listTicketAudit) (src: docs/api/openapi.yaml#listStatusHistory) (src: backend/internal/domain/capability/routes.go#RouteCaps) (src: backend/internal/domain/capability/table.go#table)
+(src: docs/api/openapi.yaml#listAdminAudit) (src: docs/api/openapi.yaml#listTicketAudit) (src: docs/api/openapi.yaml#listStatusHistory) (src: backend/internal/domain/capability/captest/routes.go#RouteCaps) (src: backend/internal/domain/capability/table.go#table)
 
 Admin view query parameters: `limit`, `offset`, `entity_type`, `action`, `exclude_action` (repeatable), `q`, `actor_id`, `via`, `credential_id`, `from`, `to`. Response: `entries` (each `id`, `entity_type`, `entity_id`, `action`, `actor_id`, `actor_name`, `actor_masked` only when true, `created_at`, `before`, `after`, `names`, `via`, `credential_kind`, `credential_id`; `before`, `after`, `names` and the provenance fields are omitted when empty), `total`, `total_capped`, `details_searched`, `details_skipped_reason` (omitted when empty), `has_more`. (src: backend/internal/server/handler_admin_audit.go#adminAuditListResponse)
 

@@ -26,7 +26,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[system-context]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[transactions-and-atomic]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[data-attachments]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[data-audit]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[data-audit]] | draft | e9ac1582208350309efc3f4e4e926283bb2b7b6c |
 | [[data-catalogue-and-groups]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[data-credentials]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[data-custom-fields]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -35,7 +35,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[data-mcp-connections]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[data-notifications]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[data-sla]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[data-tickets]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[data-tickets]] | draft | e9ac1582208350309efc3f4e4e926283bb2b7b6c |
 | [[email-case]] | draft | 8d561888dc32bf10a1a280f5a60c26cc151889e2 |
 | [[erd-overview]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[migration-history]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -82,7 +82,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[webhooks]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-features]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[appearance-dark-mode]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[audit]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[audit]] | draft | e9ac1582208350309efc3f4e4e926283bb2b7b6c |
 | [[branding-and-site-icon]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[plugins-stub]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[post-upgrade-wizard]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
@@ -231,10 +231,10 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[adr-0023-closed-is-terminal]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[adr-0024-one-event-transactional-outbox]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[adr-0025-consumer-is-a-channel-row]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[adr-0026-audit-access-retention-provenance]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[adr-0026-audit-access-retention-provenance]] | draft | e9ac1582208350309efc3f4e4e926283bb2b7b6c |
 | [[adr-0027-outbound-address-checks]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[adr-0028-no-breaking-changes]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
-| [[adr-0029-last-admin-credential-guard]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[adr-0029-last-admin-credential-guard]] | draft | e9ac1582208350309efc3f4e4e926283bb2b7b6c |
 | [[adr-0030-circl-known-malicious-unread]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[adr-0031-secrets-sealed-under-session-secret]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
 | [[moc-decisions]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
