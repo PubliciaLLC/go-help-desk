@@ -3,7 +3,7 @@ title: Settings shell, drafts and the leave guard
 type: note
 area: frontend
 owner_area: frontend
-status: draft
+status: stale
 verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
@@ -51,6 +51,8 @@ aliases: [settings draft, leave guard, PATCH admin settings]
 ---
 
 # Settings shell, drafts and the leave guard
+
+> [!warning] Stale: #872 PR 5 rewrites this note's prose. PR 4 adds the Sending tab and the new email wording, so rules 16, 28, 29, 30 and 41 are out of date until then.
 
 The System settings are split across nine pages, each at its own address. Eight of them read the one settings dump, keep one draft of the edits, and save with one `PATCH /admin/settings`; the ninth (Email Templates) has no draft. The shell draws the layout and the save warning. A leave guard asks before a page with unsaved edits is left. This note covers the shell, the draft's layers and rules, the patch that is sent, the write-only secrets, the step-up lock, the leave guard, the guest position radio group and the copy-recipient controls these pages hold, and the switch-off dialog on the Authentication page. The server side of the settings table is in [[settings-keys]] and [[adr-0019-settings-one-table]]. What copy recipients are, and what the server does with the switches, is in [[copy-recipients]].
 
