@@ -23,8 +23,13 @@ func (s *Server) handleResendFailedEmail(w http.ResponseWriter, r *http.Request)
 	// With email off the dispatcher reports each send as done, and the worker
 	// would delete the rows as sent. This must stay the same "is email on" that
 	// the dispatcher reads: an off switch (#872) has to reach both.
-	if !s.cfg.EmailEnabled() || s.emailHealth == nil {
-		Error(w, http.StatusServiceUnavailable, "email_not_configured", "email is not configured: set SMTP_HOST and SMTP_FROM")
+	on, err := s.emailOn(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if !on || s.emailHealth == nil {
+		Error(w, http.StatusServiceUnavailable, "email_not_configured", "email is off")
 		return
 	}
 	// Detached: a caller who hangs up must not leave the mail requeued and the

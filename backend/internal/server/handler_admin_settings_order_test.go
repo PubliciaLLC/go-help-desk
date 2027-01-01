@@ -21,6 +21,15 @@ import (
 
 type noPasskeys struct{ webauthn.Store }
 
+// offMail is the settings store with no outgoing mail saved: its one read says
+// so, and the rest are the in-memory store's (which cannot save mail settings).
+type offMail struct {
+	*memSettings
+	admin.SMTPStore
+}
+
+func (offMail) ReadSMTP(context.Context) (admin.StoredSMTP, error) { return admin.StoredSMTP{}, nil }
+
 func (noPasskeys) CountForUser(context.Context, uuid.UUID) (int64, error) { return 0, nil }
 
 // The order of the per-key checks is part of the contract: a body with two bad
@@ -37,7 +46,7 @@ func TestUpdateSettings_CheckOrder(t *testing.T) {
 	store.data[admin.KeyMFAEnforcedRoles] = []byte(`[]`)
 	s := &Server{
 		cfg:          &config.Config{BaseURL: "http://help.example.com"},
-		adminSvc:     admin.NewService(store),
+		adminSvc:     admin.NewService(offMail{memSettings: store}),
 		passkeyStore: noPasskeys{},
 	}
 
@@ -48,7 +57,7 @@ func TestUpdateSettings_CheckOrder(t *testing.T) {
 		inv    = "invalid input: "
 	)
 	homeName := "the home screen name can be at most 30 characters and cannot contain control or invisible characters"
-	emailOff := " cannot be turned on while email is not configured: it depends on an email the person needs. Set SMTP_HOST and SMTP_FROM first"
+	emailOff := " cannot be turned on while email is off: it depends on an email the person needs. Set up email, or switch sending on, first"
 
 	cases := []struct {
 		name, body, code, msg string

@@ -61,7 +61,7 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		// after the password verified, so it cannot mail a stranger. Say a mail was sent
 		// only if it was queued
 		// (TestLogin_OldHashRefusalAdmitsWhenTheLinkCouldNotBeQueued).
-		resetByEmail := s.passwordResetAvailable()
+		resetByEmail := s.passwordResetAvailable(r.Context())
 		queued := resetByEmail && allowQuietly(r.Context(), s.loginLimiter, forgotPasswordKey(r)) &&
 			s.requestPasswordReset(r.Context(), u.Email)
 		Error(w, http.StatusForbidden, "password_reset_required", passwordResetRequiredMessage(resetByEmail, queued))
@@ -999,7 +999,7 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		},
 		LocalAdminOnly: s.adminSvc.SAMLEnabled(r.Context()),
 		Passkeys:       s.passkeysAvailable(),
-		PasswordReset:  s.passwordResetAvailable(),
+		PasswordReset:  s.passwordResetAvailable(r.Context()),
 	})
 }
 

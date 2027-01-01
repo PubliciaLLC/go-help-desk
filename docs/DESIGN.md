@@ -3839,7 +3839,7 @@ Routing tab is in view.
 
 ### Forgot password (#451)
 
-A person who cannot sign in can ask for a link by email and choose a new password. It needs email: with `SMTP_HOST` and `SMTP_FROM` unset, `GET /api/v1/auth/providers` reports `password_reset: false`, the sign-in page shows no "Forgot password?" link, and `POST /auth/forgot-password` answers `503 email_not_configured`. An administrator setting the password directly (`POST /admin/users/{id}/password`) is unchanged and is the route when email is off. It is not "Send reset link" from the user page; that is not built.
+A person who cannot sign in can ask for a link by email and choose a new password. It needs email: while email is off (no complete configuration, or the Send email switch off), `GET /api/v1/auth/providers` reports `password_reset: false`, and a failed read of the mail state reports the same, the sign-in page shows no "Forgot password?" link, and `POST /auth/forgot-password` answers `503 email_not_configured`. An administrator setting the password directly (`POST /admin/users/{id}/password`) is unchanged and is the route when email is off. It is not "Send reset link" from the user page; that is not built.
 
 - **Ask.** `POST /api/v1/auth/forgot-password` takes `{email}` and **always answers `202`** to a well-formed request (`400` only for a body that is not JSON), with the same body whether or not the address has an account. A string that is not an email address is also answered `202` and queues nothing. The request does the same work for every address: it validates the string and queues **one outbox event** carrying the address, and looks nothing up and writes nothing else, so the timing does not say who has an account either (pinned by a Postgres work-counting test in the style of signup's, #348). Each client address has the `AUTH_RATE_LIMIT_PER_MINUTE` budget (`429`).
 - **Decided at send time.** The worker (the `verification` outbox channel, which also carries signup's mail) looks the account up and mails nothing, and does not retry, for an address with no account, a disabled or deleted account, a service account, an account that cannot use a password because `saml_enabled` limits password sign-in to administrators (`user.IsLocalAuthAllowed`, the rule sign-in applies; an administrator keeps it), or an account with **no password** (`password_hash` empty: an identity-provider account, or a local account created without one). **An account is mailed at most once per five minutes**, charged once per request (a retry skips the charge only if an earlier attempt of that row made it, not merely because it is a retry), so the endpoint cannot be used to fill an inbox; the earlier link is still good, so nobody is left without one. The budget is a counter in the database (`rate_limit_counters`, key `password-reset:<account id>`, see Rate limits), so a restart does not clear it and every replica shares it; if the counter cannot be written the send fails and the worker retries it, and nothing is mailed meanwhile. A mail that fails to send is retried by the worker. A read of `saml_enabled` that fails is returned to the worker, which retries the row as it retries a failed mail; it is never taken as off.
@@ -11946,10 +11946,17 @@ on the existing webhook feature instead of as plugins.
   latest result and its history (above), not the outbox row, whose `last_error`
   holds only a class and a status. Delivery is at least once, so a receiver can
   see the same event twice.
-- **Email is on only with both `SMTP_HOST` and `SMTP_FROM`**
-  ([#456](https://github.com/PubliciaLLC/go-help-desk/issues/456)). The server
-  says which at startup: `email enabled`, `email disabled: SMTP_HOST and
-  SMTP_FROM are not set`, or a warning when exactly one of the two is set.
+- **One rule for "email is on"** (#456, [#872](https://github.com/PubliciaLLC/go-help-desk/issues/872)).
+  Mail is sent when a complete configuration is in force and the Send email
+  switch is on. The configuration comes from the environment when `SMTP_HOST`
+  or `SMTP_FROM` is set there (and then the saved settings are not used), else
+  from the saved settings, else there is none. The switch is stored as
+  `smtp_enabled`, and its absent row reads as on. Every caller asks the server's
+  one helper, `emailOn`; a failed read is a 500 for a decision and "off" for a
+  display, never "on". The server says which at startup: `email enabled`,
+  `email enabled (saved settings)`, `email switched off: nothing is sent`, or
+  the environment's own line (`email disabled: SMTP_HOST and SMTP_FROM are not
+  set`, or a warning when exactly one of the two is set).
 - **SMTP encryption** ([#455](https://github.com/PubliciaLLC/go-help-desk/issues/455)).
   There is no `SMTP_TLS` setting; the port and the credentials decide.
   - Port **465** uses TLS from the first byte (implicit TLS). Any other port
@@ -11993,8 +12000,11 @@ on the existing webhook feature instead of as plugins.
     the row failed at once, with no retries (a retry renders the same way), and
     keeps the error. It used to return success, so the row was deleted and the
     mail vanished.
-  - `GET /admin/security-warnings` carries an `email` object: whether email is
-    enabled and which of `SMTP_HOST` and `SMTP_FROM` is missing; whether signup
+  - `GET /admin/security-warnings` carries an `email` object: `enabled` (the
+    one rule above), `source` (`environment`, `settings` or `none`),
+    `switched_off`, `password_unreadable`, `stored_overridden`, and `missing`
+    (the environment variable that is unset, or both names when there is no
+    configuration); whether signup
     or guest submission is on with email off; and whether email rows are
     failing (retrying after an error, or failed within the last day) with the
     newest address-redacted error. This is where an AUTH or STARTTLS failure

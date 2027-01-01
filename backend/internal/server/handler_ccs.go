@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
 
@@ -79,7 +80,7 @@ func (s *Server) ccDeps() ticket.CCDeps {
 			}
 			return !ticket.CanView(t, tv), nil
 		},
-		SenderAddress: s.sendingAddress(),
+		SenderAddress: func(ctx context.Context) (string, error) { return s.senderAddress(ctx, l) },
 		// Conversion of a copy on proof checks the list again (design §2.3). It
 		// is read at each conversion, as the limits are.
 		AllowedDomains: func(ctx context.Context) ([]string, error) {
@@ -88,17 +89,23 @@ func (s *Server) ccDeps() ticket.CCDeps {
 	}
 }
 
-// sendingAddress is the help desk's own sending address, which may not be copied.
-// Empty when none is configured.
-func (s *Server) sendingAddress() string {
+// senderAddress is the help desk's own sending address, which may not be copied:
+// the one in force, whether or not the Send email switch is on. It is read from
+// l.Admin because it runs inside the ticket's transaction. Empty when none is
+// set up; a read that fails is returned.
+func (s *Server) senderAddress(ctx context.Context, l *TicketLookups) (string, error) {
 	if s.cfg == nil {
-		return ""
+		return "", nil
 	}
-	a, err := mail.ParseAddress(s.cfg.SMTPFrom)
+	eff, err := l.Admin.EffectiveEmailSource(SMTPEnv(s.cfg))(ctx)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("reading the sending address: %w", err)
 	}
-	return a.Address
+	a, err := mail.ParseAddress(eff.Config.From)
+	if err != nil {
+		return "", nil
+	}
+	return a.Address, nil
 }
 
 // refuseCCsOff answers a signed-in caller that copy recipients are off.

@@ -273,9 +273,24 @@ func nonNil(s []string) []string {
 	return s
 }
 
+// emailKeys are the switches that end in an email the person needs, so they
+// are refused while email is off (#456).
+var emailKeys = []string{
+	admin.KeySelfSignupEnabled, admin.KeyGuestSubmissionEnabled,
+	admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled,
+}
+
 // bodyNamesAny reports whether the body names any of keys.
 func bodyNamesAny(body map[string]json.RawMessage, keys []string) bool {
 	return slices.ContainsFunc(keys, func(k string) bool { _, ok := body[k]; return ok })
+}
+
+// turnsOnAny reports whether the body sets one of keys to true.
+func turnsOnAny(body map[string]json.RawMessage, keys []string) bool {
+	return slices.ContainsFunc(keys, func(k string) bool {
+		var on bool
+		return json.Unmarshal(body[k], &on) == nil && on
+	})
 }
 
 // settingCheck is one key's own check. A value that is stored and then ignored
@@ -656,28 +671,34 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// settings page PATCHes the whole object, so an install that already has
 	// either on with email off would otherwise get a 400 on every unrelated
 	// save. Those installs are warned (security-warnings), not switched off.
-	if !s.cfg.EmailEnabled() {
-		for _, key := range []string{
-			admin.KeySelfSignupEnabled, admin.KeyGuestSubmissionEnabled,
-			admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled,
-		} {
-			raw, ok := body[key]
-			if !ok {
-				continue
-			}
-			// Anything that is not a boolean is not "turning it on"; it keeps
-			// whatever treatment it had before (guest_submission_enabled is
-			// already refused above, self_signup_enabled is stored as sent).
-			var want bool
-			if json.Unmarshal(raw, &want) != nil {
-				continue
-			}
-			if want {
-				if already, _ := s.adminSvc.GetBool(r.Context(), key); !already {
-					Error(w, http.StatusBadRequest, "email_required",
-						key+" cannot be turned on while email is not configured: "+
-							"it depends on an email the person needs. Set SMTP_HOST and SMTP_FROM first")
-					return
+	// Only a body that turns one of these on pays for the read (#872). Turning
+	// one off, or naming any other key, never reads: a failed read cannot block it.
+	if turnsOnAny(body, emailKeys) {
+		on, err := s.emailOn(r.Context())
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		if !on {
+			for _, key := range emailKeys {
+				raw, ok := body[key]
+				if !ok {
+					continue
+				}
+				// Anything that is not a boolean is not "turning it on"; it keeps
+				// whatever treatment it had before (guest_submission_enabled is
+				// already refused above, self_signup_enabled is stored as sent).
+				var want bool
+				if json.Unmarshal(raw, &want) != nil {
+					continue
+				}
+				if want {
+					if already, _ := s.adminSvc.GetBool(r.Context(), key); !already {
+						Error(w, http.StatusBadRequest, "email_required",
+							key+" cannot be turned on while email is off: "+
+								"it depends on an email the person needs. Set up email, or switch sending on, first")
+						return
+					}
 				}
 			}
 		}
@@ -1672,13 +1693,27 @@ type passkeyStatus struct {
 // emailStatus never carries a credential or an address: names of unset
 // variables, two flags, and the worker's already-redacted error text.
 type emailStatus struct {
-	// Enabled is false until both SMTP_HOST and SMTP_FROM are set.
+	// Enabled is true when mail will be sent: a complete configuration and the
+	// Send email switch on. The importer reads false as "safe to import".
 	Enabled bool `json:"enabled"`
-	// Missing names the unset variables while Enabled is false.
+	// Source is where the configuration comes from: environment, settings or none.
+	Source string `json:"source"`
+	// SwitchedOff is true when a configuration is in force but the Send email
+	// switch is off, so nothing is sent.
+	SwitchedOff bool `json:"switched_off"`
+	// PasswordUnreadable is true when the saved password does not open (sealed
+	// under another SESSION_SECRET). Settings source only.
+	PasswordUnreadable bool `json:"password_unreadable"`
+	// StoredOverridden is true when the environment wins and saved settings are
+	// also stored: they are kept, not in use. Informational; no banner.
+	StoredOverridden bool `json:"stored_overridden"`
+	// Missing names what is unset. Environment: the incomplete variable (SMTP_HOST
+	// or SMTP_FROM). None: both. Settings: none. Never null.
 	Missing []string `json:"missing"`
 	// SignupWithoutEmail and GuestSubmissionWithoutEmail say a feature that
-	// sends email is on although email is not configured. Refused when
-	// turning it on; reported for installs that already had it on.
+	// sends email is on while email is off (no mail will be sent: the switch is
+	// off, or no complete configuration is set). Refused when turning it on;
+	// reported for installs that already had it on. Follows enabled.
 	SignupWithoutEmail          bool `json:"signup_without_email"`
 	GuestSubmissionWithoutEmail bool `json:"guest_submission_without_email"`
 	// Failing is true while email rows are retrying after an error or gave up
@@ -1748,6 +1783,12 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 			unscoped = names
 		}
 	}
+	// The email state is read for the whole route: a failed read is a 500.
+	email, err := s.emailStatus(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	// An unreadable status list must not hide the other warnings: log it and
 	// report no problem with the reopen target.
 	reopen, err := s.reopenTargetInactive(r.Context())
@@ -1774,7 +1815,7 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		AttachmentStorage:         storageStatus{Writable: problem == "", Problem: problem},
 		OAuthClientsWithoutGroups: unscoped,
 		Passkeys:                  s.passkeyStatus(r.Context()),
-		Email:                     s.emailStatus(r.Context()),
+		Email:                     email,
 		OriginRefused:             s.originRefusals(time.Now()),
 		WebhookShortSecret:        s.webhooksWithShortSecret(r.Context()),
 		MCPConnectionsNeedHTTPS:   s.connectionsNeedHTTPS(r.Context()),
@@ -1872,13 +1913,30 @@ func (s *Server) passkeyStatus(ctx context.Context) passkeyStatus {
 	return passkeyStatus{Reason: reason, SuspendedRoles: suspended}
 }
 
-func (s *Server) emailStatus(ctx context.Context) emailStatus {
-	st := emailStatus{Enabled: s.cfg.EmailEnabled(), Missing: []string{}, BrokenTemplates: s.brokenTemplates(ctx)}
-	if s.cfg.SMTPHost == "" {
-		st.Missing = append(st.Missing, "SMTP_HOST")
+// emailStatus reports the one rule (On) and where its configuration came from.
+// A failed read is an error for the whole route, and the handler answers 500.
+// That is not a stop by itself: a 500 is not "enabled:false", and a caller
+// that reads the body must refuse on any non-2xx status, as the importer does,
+// or a guessed off would let it import. The 500 is what keeps a guess out.
+func (s *Server) emailStatus(ctx context.Context) (emailStatus, error) {
+	eff, _, err := s.effectiveEmail(ctx)
+	if err != nil {
+		return emailStatus{}, err
 	}
-	if s.cfg.SMTPFrom == "" {
-		st.Missing = append(st.Missing, "SMTP_FROM")
+	st := emailStatus{
+		Enabled:            eff.On(),
+		Source:             string(eff.Source),
+		SwitchedOff:        eff.Configured() && !eff.SwitchOn,
+		PasswordUnreadable: eff.PasswordUnreadable,
+		StoredOverridden:   eff.StoredOverridden,
+		Missing:            []string{},
+		BrokenTemplates:    s.brokenTemplates(ctx),
+	}
+	switch eff.Source {
+	case admin.SourceEnvironment:
+		st.Missing = append(st.Missing, eff.EnvIncomplete...)
+	case admin.SourceNone:
+		st.Missing = append(st.Missing, "SMTP_HOST", "SMTP_FROM")
 	}
 	if !st.Enabled {
 		st.SignupWithoutEmail = s.adminSvc.SelfSignupEnabled(ctx)
@@ -1894,7 +1952,7 @@ func (s *Server) emailStatus(ctx context.Context) emailStatus {
 			st.FailedCount = int(n)
 		}
 	}
-	return st
+	return st, nil
 }
 
 // scanStatus pings the scanner rather than reporting what the settings say.

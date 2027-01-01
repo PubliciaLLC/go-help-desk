@@ -424,8 +424,15 @@ func (s *Server) handleTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if !s.cfg.EmailEnabled() {
-		Error(w, http.StatusServiceUnavailable, "email_not_configured", "email is not configured: set SMTP_HOST and SMTP_FROM")
+	// The test sends through the configuration, with or without the switch: it
+	// is how an administrator checks a setup before switching sending on.
+	eff, _, err := s.effectiveEmail(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if !eff.Configured() {
+		Error(w, http.StatusServiceUnavailable, "email_not_configured", "email is not set up")
 		return
 	}
 	var in templateDraft

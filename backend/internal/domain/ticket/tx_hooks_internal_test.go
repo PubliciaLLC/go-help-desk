@@ -27,6 +27,7 @@ func TestEveryHookSaysWhetherItRunsInsideATransaction(t *testing.T) {
 		"CCDeps.EmailOnlyOK":         true,
 		"CCDeps.OutsideScope":        true,
 		"CCDeps.AllowedDomains":      true,
+		"CCDeps.SenderAddress":       true,
 		// The stores and collaborators NewService takes. Inside InTx use the
 		// stores InTx passes, never these.
 		"Service.store":      false,

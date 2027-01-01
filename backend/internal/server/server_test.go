@@ -107,11 +107,13 @@ type harness struct {
 	// requester instead of an Authorization header. Not a secret and not a key;
 	// a requester's machine credential is an OAuth client whose service user has
 	// role user (TestRequesterOAuthClient_IsStillScopeLimited).
-	asRequester     string
-	staffID         uuid.UUID
-	adminID         uuid.UUID
-	catID           uuid.UUID
-	adminSvc        *admin.Service
+	asRequester string
+	staffID     uuid.UUID
+	adminID     uuid.UUID
+	catID       uuid.UUID
+	adminSvc    *admin.Service
+	// adminStore is the store under adminSvc, for a test that breaks one read of it.
+	adminStore      *adminstore.Store
 	groupSvc        *group.Service
 	userSvc         *user.Service
 	categorySvc     *category.Service
@@ -551,10 +553,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// saves roll back with it. The dispatcher is the real one: SMTP is off
 	// unless a test sets it, and preview needs none.
 	tmplStore := emailtemplatestore.New(q)
-	emailDisp, err := notify.NewEmailDispatcher(cfg, adminSvc.EffectiveEmailSource(admin.SMTPEnv{
-		Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
-		Password: admin.NewSMTPSecret(cfg.SMTPPassword), From: cfg.SMTPFrom,
-	}))
+	emailDisp, err := notify.NewEmailDispatcher(cfg, adminSvc.EffectiveEmailSource(server.SMTPEnv(cfg)))
 	require.NoError(t, err)
 	emailDisp.WithTemplates(tmplStore, adminSvc)
 	srvOpts = append(srvOpts, server.WithEmailTemplates(tmplStore, emailDisp))
@@ -616,6 +615,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		adminID:         adminUser.ID,
 		catID:           cat.ID,
 		adminSvc:        adminSvc,
+		adminStore:      aStore,
 		groupSvc:        groupSvc,
 		userSvc:         userSvc,
 		categorySvc:     categorySvc,

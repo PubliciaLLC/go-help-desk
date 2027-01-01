@@ -74,6 +74,42 @@ type ccEnv struct {
 	// lookups counts the holder lookups the copy writes ran: an address that
 	// reached one has spent its units.
 	lookups int
+	// sender, when set, is what the sending address read answers (default: ccSender).
+	sender func(context.Context) (string, error)
+}
+
+// senderAddress is the copy-sender read the service makes at each add.
+func (e *ccEnv) senderAddress(ctx context.Context) (string, error) {
+	if e.sender != nil {
+		return e.sender(ctx)
+	}
+	return ccSender, nil
+}
+
+// TestAddCC_SenderAddressIsReadPerAdd: the help desk's own address is read at
+// each add, so a change in the settings applies to the next add.
+func TestAddCC_SenderAddressIsReadPerAdd(t *testing.T) {
+	env := newCCEnv(t)
+	env.sender = func(context.Context) (string, error) { return "desk@help.example", nil }
+	_, err := env.add(env.staff(), true, "desk@help.example")
+	require.ErrorContains(t, err, "not an address that can be copied", "the desk's own address was copied")
+	require.Empty(t, env.rows(t))
+
+	env.sender = func(context.Context) (string, error) { return "newdesk@help.example", nil }
+	outs, err := env.add(env.staff(), true, "desk@help.example")
+	require.NoError(t, err, "the new sender was not read on the next add")
+	require.True(t, outs[0].Changed)
+}
+
+// TestAddCC_ReadFailureAddsNothing: a sender that cannot be read fails the add,
+// and nothing is copied.
+func TestAddCC_ReadFailureAddsNothing(t *testing.T) {
+	env := newCCEnv(t)
+	env.sender = func(context.Context) (string, error) { return "", errors.New("settings unreadable") }
+	before := len(env.rows(t))
+	_, err := env.add(env.staff(), true, "copy@customer.example")
+	require.Error(t, err)
+	require.Len(t, env.rows(t), before)
 }
 
 func newCCEnv(t *testing.T, holders ...*user.User) *ccEnv {
@@ -113,7 +149,7 @@ func (e *ccEnv) wire(store ratelimit.Store) {
 		OutsideScope: func(_ context.Context, _ ticket.Ticket, id uuid.UUID) (bool, error) {
 			return e.outside[id], nil
 		},
-		SenderAddress: ccSender,
+		SenderAddress: e.senderAddress,
 	})
 }
 

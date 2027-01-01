@@ -126,8 +126,9 @@ type CCDeps struct {
 	// is never outside.
 	OutsideScope func(context.Context, Ticket, uuid.UUID) (bool, error)
 	// SenderAddress is the help desk's own sending address, which may not be a
-	// copy.
-	SenderAddress string
+	// copy. It is read at each add, so a change in the outgoing-mail settings
+	// applies at once. Nil means none. A read that fails fails the add.
+	SenderAddress func(context.Context) (string, error)
 	// AllowedDomains reads allowed_email_domains for the conversion of copies
 	// on proof (§2.3). Nil, or an empty list, means unrestricted. A read that
 	// fails is an error: the conversion stops, and no copy converts unchecked.
@@ -647,11 +648,18 @@ func (s *Service) planCopy(ctx context.Context, st Store, t Ticket, email string
 			return ccPlan{}, fmt.Errorf("reading whether email-only copies are allowed: %w", err)
 		}
 	}
+	sender := ""
+	if s.cc.SenderAddress != nil {
+		sender, err = s.cc.SenderAddress(ctx)
+		if err != nil {
+			return ccPlan{}, fmt.Errorf("reading the sending address: %w", err)
+		}
+	}
 	verdict := CheckCCAdd(CCAddInput{
 		Address:        email,
 		Holder:         holder,
 		RequesterEmail: requesterAddr,
-		SenderAddress:  s.cc.SenderAddress,
+		SenderAddress:  sender,
 		OptedOut:       optedOut,
 		StaffSide:      staff,
 		EmailOnlyOK:    emailOnly,

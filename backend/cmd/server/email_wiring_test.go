@@ -14,6 +14,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/server"
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
 
@@ -22,7 +23,7 @@ import (
 func TestSMTPEnv_CarriesEveryField(t *testing.T) {
 	cfg := &config.Config{SMTPHost: "mail.example.com", SMTPPort: 2525, SMTPUser: "u",
 		SMTPPassword: "pw-from-env", SMTPFrom: "h@example.com"}
-	e := smtpEnv(cfg)
+	e := server.SMTPEnv(cfg)
 	require.Equal(t, "mail.example.com", e.Host)
 	require.Equal(t, 2525, e.Port)
 	require.Equal(t, "u", e.User)
@@ -158,7 +159,7 @@ func TestVerificationMail_ArrivesWhenSwitchedOn(t *testing.T) {
 	port, got := captureMail(t)
 	cfg := &config.Config{SMTPHost: "127.0.0.1", SMTPPort: port, SMTPFrom: "helpdesk@example.com",
 		BaseURL: "https://help.example.com"}
-	src := fixedMail(admin.EffectiveSMTP(smtpEnv(cfg), admin.StoredSMTP{}))
+	src := fixedMail(admin.EffectiveSMTP(server.SMTPEnv(cfg), admin.StoredSMTP{}))
 	disp, err := notify.NewEmailDispatcher(cfg, src)
 	require.NoError(t, err)
 	ch := verificationChannel(src, func(ctx context.Context, _ uuid.UUID) error {
@@ -173,5 +174,46 @@ func TestVerificationMail_ArrivesWhenSwitchedOn(t *testing.T) {
 		require.Contains(t, msg, "tok")
 	case <-time.After(10 * time.Second):
 		t.Fatal("no mail reached the server")
+	}
+}
+
+// TestEmailStartLine: the one line the log says about outgoing mail at start.
+func TestEmailStartLine(t *testing.T) {
+	both := &config.Config{SMTPHost: "mail.example.com", SMTPFrom: "h@example.com"}
+	none := &config.Config{}
+	hostOnly := &config.Config{SMTPHost: "mail.example.com"}
+	fromOnly := &config.Config{SMTPFrom: "h@example.com"}
+	off := false
+	saved := admin.StoredSMTP{Host: "mail.example.com", From: "h@example.com"}
+	savedOff := admin.StoredSMTP{Host: "mail.example.com", From: "h@example.com", Enabled: &off}
+	cases := []struct {
+		name string
+		cfg  *config.Config
+		eff  admin.EffectiveEmail
+		msg  string
+		warn bool
+	}{
+		{"environment on", both, admin.EffectiveSMTP(server.SMTPEnv(both), admin.StoredSMTP{}),
+			"email enabled", false},
+		{"environment switched off", both, admin.EffectiveSMTP(server.SMTPEnv(both), admin.StoredSMTP{Enabled: &off}),
+			"email switched off: nothing is sent", false},
+		{"saved settings on", none, admin.EffectiveSMTP(admin.SMTPEnv{}, saved),
+			"email enabled (saved settings)", false},
+		{"saved settings switched off", none, admin.EffectiveSMTP(admin.SMTPEnv{}, savedOff),
+			"email switched off: nothing is sent", false},
+		{"nothing set up", none, admin.EffectiveSMTP(admin.SMTPEnv{}, admin.StoredSMTP{}),
+			"email disabled: SMTP_HOST and SMTP_FROM are not set", false},
+		{"half set: host only", hostOnly, admin.EffectiveSMTP(server.SMTPEnv(hostOnly), admin.StoredSMTP{}),
+			"email disabled: SMTP_HOST is set but SMTP_FROM is not", true},
+		{"half set: from only", fromOnly, admin.EffectiveSMTP(server.SMTPEnv(fromOnly), admin.StoredSMTP{}),
+			"email disabled: SMTP_FROM is set but SMTP_HOST is not", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			msg, warn := emailStartLine(c.cfg, c.eff)
+			if msg != c.msg || warn != c.warn {
+				t.Fatalf("emailStartLine() = %q, %v; want %q, %v", msg, warn, c.msg, c.warn)
+			}
+		})
 	}
 }

@@ -134,14 +134,20 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	// assistant can be sent to, and off otherwise; GET /admin/settings/policy
 	// says why (connections_base_url.reason).
 	usable, _ := usableBaseURL(s.cfg.BaseURL)
+	// Copy recipients are on for a fresh install only where they can be mailed
+	// (1.3.0, N3). A failed read is a 500 and nothing is set up: setup runs once,
+	// so a guess here would stay.
+	mailOn, err := s.emailOn(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	err = s.setup.Run(r.Context(), setupstore.FirstAdmin{
 		User:           u,
 		CategoryName:   strings.TrimSpace(body.Category),
 		UpdateCheck:    body.UpdateCheck,
 		MCPConnections: usable,
-		// Copy recipients are on for a fresh install only where they can be
-		// mailed (1.3.0, N3).
-		CCSwitches: s.cfg.EmailEnabled(),
+		CCSwitches:     mailOn,
 	})
 	if errors.Is(err, setupstore.ErrAlreadyConfigured) {
 		Error(w, http.StatusConflict, "already_configured", "setup has already been completed")
