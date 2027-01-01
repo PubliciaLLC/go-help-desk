@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/rolefill"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 )
 
@@ -132,10 +135,21 @@ func filler(db *sql.DB, batch int) *rolefill.Filler {
 	return f
 }
 
-// TestFill_StampsEveryOldRowFromTheRoleNow: after the upgrade, nothing is
-// stamped. One pass stamps every old row from the role each person holds, names
-// included, validates the CHECKs, and logs counts and table names only.
-func TestFill_StampsEveryOldRowFromTheRoleNow(t *testing.T) {
+// setRole makes id hold role through the real path an administrator takes, and
+// returns once it has applied.
+func setRole(t *testing.T, db *sql.DB, id, actor uuid.UUID, role string) {
+	t.Helper()
+	store := userstore.NewWithDB(dbgen.New(db), db)
+	ok, _, err := store.SetRoleUnlessLastAdmin(context.Background(), id, role, nil, nil, &actor)
+	require.NoError(t, err)
+	require.True(t, ok, "the role change applied")
+}
+
+// TestFill_StampsEveryOldRowFromTheSnapshot: after the upgrade nothing is stamped.
+// One pass stamps every old row from the snapshot (each person's role when the
+// upgrade ran), names included, validates the CHECKs, drops the snapshot, and
+// logs counts and table names only.
+func TestFill_StampsEveryOldRowFromTheSnapshot(t *testing.T) {
 	db, dsn := fresh(t)
 	requester := person(t, db, "user")
 	staff := person(t, db, "staff")
@@ -176,12 +190,15 @@ func TestFill_StampsEveryOldRowFromTheRoleNow(t *testing.T) {
 
 	require.NoError(t, db.QueryRow(`SELECT convalidated FROM pg_constraint WHERE conname = 'audit_log_actor_role_present'`).Scan(&validated))
 	require.True(t, validated, "done: the CHECKs are validated")
+	var snapshot sql.NullString
+	require.NoError(t, db.QueryRow(`SELECT to_regclass('audit_role_snapshot')::text`).Scan(&snapshot))
+	require.False(t, snapshot.Valid, "done: the snapshot is dropped")
 	require.NotContains(t, logs.String(), requester.String(), "logs carry counts, never ids")
 	require.NotContains(t, logs.String(), staff.String())
 }
 
 // TestFill_ResumesAfterAnInterruption: a pass stopped after its first committed
-// batch resumes from there, and every row is stamped exactly as before.
+// batch resumes from there, and every row is stamped as before.
 func TestFill_ResumesAfterAnInterruption(t *testing.T) {
 	db, dsn := fresh(t)
 	user := person(t, db, "user")
@@ -208,6 +225,65 @@ func TestFill_ResumesAfterAnInterruption(t *testing.T) {
 		got, ok := roleOf(t, db, id)
 		require.True(t, ok)
 		require.Equal(t, "user", got)
+	}
+}
+
+// TestFill_FailedBatchIsRetried: a batch that fails is rolled back whole, and
+// Run tries again after Retry until the fill is done.
+func TestFill_FailedBatchIsRetried(t *testing.T) {
+	db, dsn := fresh(t)
+	user := person(t, db, "user")
+	var ids []uuid.UUID
+	for i := 0; i < 5; i++ {
+		ids = append(ids, entry(t, db, &user, ""))
+	}
+	upgrade(t, dsn)
+
+	f := filler(db, 2)
+	failures := 0
+	f.BeforeBatch = func(string) error {
+		if failures < 2 {
+			failures++
+			return errors.New("injected batch failure")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f.Run(ctx)
+
+	require.Equal(t, 2, failures, "the failing batches were hit")
+	require.NoError(t, ctx.Err(), "and Run finished on its own, not by the deadline")
+	for _, id := range ids {
+		got, ok := roleOf(t, db, id)
+		require.True(t, ok, "every row is stamped after the retries")
+		require.Equal(t, "user", got)
+	}
+}
+
+// TestRun_StopsOnShutdown: a running fill returns as soon as its context ends,
+// even while it waits between batches.
+func TestRun_StopsOnShutdown(t *testing.T) {
+	db, dsn := fresh(t)
+	user := person(t, db, "user")
+	for i := 0; i < 3; i++ {
+		entry(t, db, &user, "")
+	}
+	upgrade(t, dsn)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	f := filler(db, 1)
+	f.Pause = time.Hour
+	f.OnBatch = func(string, int64) { cancel() }
+	done := make(chan struct{})
+	go func() {
+		f.Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after shutdown")
 	}
 }
 
@@ -243,8 +319,7 @@ func TestFill_TwoRunnersAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			f := filler(db, 3)
-			f.Run(context.Background())
+			filler(db, 3).Run(context.Background())
 		}()
 	}
 	wg.Wait()
@@ -258,19 +333,20 @@ func TestFill_TwoRunnersAtOnce(t *testing.T) {
 	require.True(t, done)
 }
 
-// TestRoleChange_BeforeTheFillKeepsTheRoleHeld: a requester who is made staff
-// before the fill reaches their old entries keeps them as requester entries, and
-// so does a name in someone else's entry. The owner rule.
-func TestRoleChange_BeforeTheFillKeepsTheRoleHeld(t *testing.T) {
+// TestRoleChange_PromotionBeforeTheFill: a requester made staff through the real
+// role change, before the fill reaches their entries, keeps every old entry as a
+// requester's: the actor's, the name in someone else's entry, and the status row.
+func TestRoleChange_PromotionBeforeTheFill(t *testing.T) {
 	db, dsn := fresh(t)
+	admin := person(t, db, "admin")
 	requester := person(t, db, "user")
 	other := person(t, db, "staff")
 	own := entry(t, db, &requester, "")
 	named := entry(t, db, &other, `{"reporter_user_id": "`+requester.String()+`"}`)
+	status := statusRow(t, db, requester)
 	upgrade(t, dsn)
 
-	_, err := db.Exec(`UPDATE users SET role = 'staff' WHERE id = $1`, requester)
-	require.NoError(t, err)
+	setRole(t, db, requester, admin, "staff")
 
 	res, err := filler(db, 10).Pass(context.Background())
 	require.NoError(t, err)
@@ -278,14 +354,36 @@ func TestRoleChange_BeforeTheFillKeepsTheRoleHeld(t *testing.T) {
 	got, _ := roleOf(t, db, own)
 	require.Equal(t, "user", got, "the entry written as a requester is still a requester's")
 	require.JSONEq(t, `{"`+requester.String()+`": "user"}`, namedOf(t, db, named),
-		"and the name in it is stamped with the role held then")
+		"and the name in it is stamped with the role the upgrade found")
+	require.Equal(t, "user", statusRoleOf(t, db, status))
+}
+
+// TestRoleChange_DemotionDuringFill: a staff member made a requester while the
+// fill runs keeps the names on the entries written as staff.
+func TestRoleChange_DemotionDuringFill(t *testing.T) {
+	db, dsn := fresh(t)
+	admin := person(t, db, "admin")
+	staff := person(t, db, "staff")
+	own := entry(t, db, &staff, "")
+	status := statusRow(t, db, staff)
+	upgrade(t, dsn)
+
+	setRole(t, db, staff, admin, "user")
+
+	_, err := filler(db, 10).Pass(context.Background())
+	require.NoError(t, err)
+	got, _ := roleOf(t, db, own)
+	require.Equal(t, "staff", got)
+	require.Equal(t, "staff", statusRoleOf(t, db, status))
 }
 
 // TestRoleChange_ConcurrentWithTheFill: a requester becomes staff, and a staff
-// member becomes a requester, while the fill is filling the old rows in small
-// batches. Every old row keeps the role its person held when it was written.
+// member becomes a requester, through the real role change, while the fill is
+// filling the old rows in small batches. Every old row keeps the role its person
+// held when the upgrade ran.
 func TestRoleChange_ConcurrentWithTheFill(t *testing.T) {
 	db, dsn := fresh(t)
+	admin := person(t, db, "admin")
 	requester := person(t, db, "user")
 	staff := person(t, db, "staff")
 	var requesterRows, staffRows []uuid.UUID
@@ -309,16 +407,14 @@ func TestRoleChange_ConcurrentWithTheFill(t *testing.T) {
 		_, err := f.Pass(context.Background())
 		errc <- err
 	}()
-	<-started // the fill has committed a batch; the rest is still to come
+	<-started
 
 	var open int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM audit_log WHERE actor_id = $1 AND NOT roles_filled`, requester).Scan(&open))
 	require.Positive(t, open, "the role changes land while the fill still has rows to do")
 
-	_, err := db.Exec(`UPDATE users SET role = 'staff' WHERE id = $1`, requester)
-	require.NoError(t, err)
-	_, err = db.Exec(`UPDATE users SET role = 'user' WHERE id = $1`, staff)
-	require.NoError(t, err)
+	setRole(t, db, requester, admin, "staff")
+	setRole(t, db, staff, admin, "user")
 
 	require.NoError(t, <-errc)
 	for _, id := range requesterRows {
@@ -333,47 +429,80 @@ func TestRoleChange_ConcurrentWithTheFill(t *testing.T) {
 	}
 }
 
+// TestRoleChange_CompletesWhileAnotherTransactionHoldsTheRows: another
+// transaction holds row locks on a person's unfilled entries and status rows. A
+// role change of that person completes while they are held, because it touches
+// no audit row.
+func TestRoleChange_CompletesWhileAnotherTransactionHoldsTheRows(t *testing.T) {
+	db, dsn := fresh(t)
+	admin := person(t, db, "admin")
+	requester := person(t, db, "user")
+	entry(t, db, &requester, "")
+	statusRow(t, db, requester)
+	upgrade(t, dsn)
+
+	ctx := context.Background()
+	holder, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback() }()
+	_, err = holder.ExecContext(ctx, `SELECT 1 FROM audit_log WHERE actor_id = $1 FOR UPDATE`, requester)
+	require.NoError(t, err)
+	_, err = holder.ExecContext(ctx, `SELECT 1 FROM ticket_status_history WHERE changed_by_user_id = $1 FOR UPDATE`, requester)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		store := userstore.NewWithDB(dbgen.New(db), db)
+		tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_, _, err := store.SetRoleUnlessLastAdmin(tctx, requester, "staff", nil, nil, &admin)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err, "the role change completes while the rows are held")
+	case <-time.After(15 * time.Second):
+		t.Fatal("the role change waited on the rows another transaction holds")
+	}
+}
+
+// TestRoleChange_NamedInAnotherActorsUnfilledEntry: the person an unfilled entry
+// names is changed through the real path, and the entry's actor is someone else.
+// The change goes through, and the entry keeps the role the upgrade found.
+func TestRoleChange_NamedInAnotherActorsUnfilledEntry(t *testing.T) {
+	db, dsn := fresh(t)
+	admin := person(t, db, "admin")
+	named := person(t, db, "staff")
+	actor := person(t, db, "staff")
+	e := entry(t, db, &actor, `{"assignee_user_id": "`+named.String()+`"}`)
+	upgrade(t, dsn)
+
+	setRole(t, db, named, admin, "user")
+	setRole(t, db, named, admin, "admin")
+
+	res, err := filler(db, 10).Pass(context.Background())
+	require.NoError(t, err)
+	require.True(t, res.Done)
+	require.JSONEq(t, `{"`+named.String()+`": "staff"}`, namedOf(t, db, e))
+	got, _ := roleOf(t, db, e)
+	require.Equal(t, "staff", got)
+}
+
 // TestRoleChange_AfterTheFillIsUntouched: once the fill is done, a role change
-// leaves every stamp it wrote alone, and the entries written after it carry the
-// new role.
+// leaves the stamps alone, and the entries written after it carry the new role.
 func TestRoleChange_AfterTheFillIsUntouched(t *testing.T) {
 	db, dsn := fresh(t)
+	admin := person(t, db, "admin")
 	user := person(t, db, "user")
 	old := entry(t, db, &user, "")
 	upgrade(t, dsn)
 	_, err := filler(db, 10).Pass(context.Background())
 	require.NoError(t, err)
 
-	_, err = db.Exec(`UPDATE users SET role = 'staff' WHERE id = $1`, user)
-	require.NoError(t, err)
+	setRole(t, db, user, admin, "staff")
 	got, _ := roleOf(t, db, old)
 	require.Equal(t, "user", got)
 	fresh := entry(t, db, &user, "")
 	got, _ = roleOf(t, db, fresh)
 	require.Equal(t, "staff", got)
-}
-
-// TestRoleChange_NamedInAnotherActorsUnfilledEntry: the person an unfilled entry
-// names is changed, and the entry's own actor is someone else whose role is not
-// stamped yet. The change must go through (a refused change could leave a revoked
-// privilege in force), and the named person's stamp is the role they held first.
-func TestRoleChange_NamedInAnotherActorsUnfilledEntry(t *testing.T) {
-	db, dsn := fresh(t)
-	named := person(t, db, "staff")
-	actor := person(t, db, "staff")
-	e := entry(t, db, &actor, `{"assignee_user_id": "`+named.String()+`"}`)
-	upgrade(t, dsn)
-
-	_, err := db.Exec(`UPDATE users SET role = 'user' WHERE id = $1`, named)
-	require.NoError(t, err, "a name in an unfilled entry does not block the change")
-	require.JSONEq(t, `{"`+named.String()+`": "staff"}`, namedOf(t, db, e))
-
-	_, err = db.Exec(`UPDATE users SET role = 'admin' WHERE id = $1`, named)
-	require.NoError(t, err)
-	res, err := filler(db, 10).Pass(context.Background())
-	require.NoError(t, err)
-	require.True(t, res.Done)
-	require.JSONEq(t, `{"`+named.String()+`": "staff"}`, namedOf(t, db, e), "the fill keeps the stamp the change wrote")
-	got, _ := roleOf(t, db, e)
-	require.Equal(t, "staff", got, "and stamps the actor from the role they hold")
 }

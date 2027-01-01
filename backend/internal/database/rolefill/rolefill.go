@@ -1,22 +1,22 @@
 // Package rolefill stamps the role of each audit entry's actor, and of each
 // person an entry names, onto the rows written before migration 000098. It runs
-// in the background of a server that is up, in batches, so an upgrade of a large
-// database does not hold the help desk down.
+// in the background of a server that is up, in batches, so the upgrade itself
+// stays instant.
+//
+// The roles come from audit_role_snapshot, the table migration 000098 fills with
+// every account's role as the migration ran. The fill never reads users. So a
+// role change made after the upgrade touches no audit row, and it takes no
+// lock that the fill holds.
 //
 // Each batch is one transaction of at most BatchSize rows, with a pause after it.
 // A row is filled once: roles_filled is set on audit_log, and changed_by_role is
 // set on ticket_status_history. Progress is the last id finished, stored in
-// audit_role_fill, so a restart resumes where the committed batches stopped.
-//
-// A role change, in its own transaction, stamps the unfilled rows of the person
-// who changed first (the trigger users_role_change_stamp_trg), with the role they
-// held before. So a fill that is slow never gives a requester who became staff
-// the later role on an entry written as a requester. The fill reads the role
-// when it runs: it never overwrites a stamp that is already there.
+// audit_role_fill, so a restart resumes where the committed batches stopped. A
+// batch that fails is rolled back whole, and Run tries again after Retry.
 //
 // One runner at a time, across replicas, by an advisory lock held for the whole
 // pass. When every row is filled, the CHECKs that migration 000098 added NOT VALID
-// are validated, and the table is marked done.
+// are validated, the snapshot is dropped, and each table is marked done.
 //
 // Logs carry counts and table names only, never ids or values.
 package rolefill
@@ -51,9 +51,10 @@ var tables = []table{
 		name: "audit_log",
 		pick: `SELECT id FROM audit_log WHERE id > $1 AND NOT roles_filled ORDER BY id LIMIT $2`,
 		fill: `UPDATE audit_log a SET
-    actor_role = coalesce(a.actor_role, CASE WHEN a.actor_id IS NULL THEN NULL
-                   ELSE (SELECT u.role FROM users u WHERE u.id = a.actor_id) END),
-    named_roles = NULLIF(coalesce(audit_named_roles(a.before, a.after), '{}'::jsonb) || coalesce(a.named_roles, '{}'::jsonb), '{}'::jsonb),
+    actor_role = CASE WHEN a.actor_id IS NULL THEN NULL
+                   ELSE (SELECT s.role FROM audit_role_snapshot s WHERE s.id = a.actor_id) END,
+    named_roles = (SELECT jsonb_object_agg(s.id::text, s.role) FROM audit_role_snapshot s
+                   WHERE s.id = ANY(audit_named_user_ids(a.before, a.after))),
     roles_filled = true
 WHERE a.id = ANY($1::uuid[]) AND NOT a.roles_filled`,
 		checks: []string{"audit_log_actor_role_check", "audit_log_actor_role_present"},
@@ -63,7 +64,7 @@ WHERE a.id = ANY($1::uuid[]) AND NOT a.roles_filled`,
 		pick: `SELECT id FROM ticket_status_history
 WHERE id > $1 AND changed_by_role IS NULL AND changed_by_user_id IS NOT NULL ORDER BY id LIMIT $2`,
 		fill: `UPDATE ticket_status_history h SET
-    changed_by_role = (SELECT u.role FROM users u WHERE u.id = h.changed_by_user_id)
+    changed_by_role = (SELECT s.role FROM audit_role_snapshot s WHERE s.id = h.changed_by_user_id)
 WHERE h.id = ANY($1::uuid[]) AND h.changed_by_role IS NULL`,
 		checks: []string{"ticket_status_history_changed_by_role_check", "ticket_status_history_changed_by_role_present"},
 	},
@@ -85,6 +86,9 @@ type Filler struct {
 	// OnBatch, if set, is called after each committed batch with the table and
 	// the rows it filled. For tests.
 	OnBatch func(table string, filled int64)
+	// BeforeBatch, if set, is called before each batch; a non-nil error fails that
+	// batch, as a database error would. For tests.
+	BeforeBatch func(table string) error
 }
 
 // New returns a Filler with production settings.
@@ -148,6 +152,9 @@ func (f *Filler) Pass(ctx context.Context) (Result, error) {
 	}
 	if err := f.validate(ctx); err != nil {
 		return res, err
+	}
+	if _, err := f.DB.ExecContext(ctx, `DROP TABLE IF EXISTS audit_role_snapshot`); err != nil {
+		return res, fmt.Errorf("role fill: dropping the snapshot: %w", err)
 	}
 	res.Done = true
 	if res.Filled > 0 {
@@ -229,6 +236,11 @@ func (f *Filler) pick(ctx context.Context, t table, cursor uuid.UUID) ([]uuid.UU
 // only moves forward, so a second runner that got past this one cannot push it
 // back.
 func (f *Filler) batch(ctx context.Context, t table, ids []uuid.UUID, last uuid.UUID) (int64, error) {
+	if f.BeforeBatch != nil {
+		if err := f.BeforeBatch(t.name); err != nil {
+			return 0, fmt.Errorf("role fill: a batch of %s: %w", t.name, err)
+		}
+	}
 	tx, err := f.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("role fill: beginning a batch of %s: %w", t.name, err)

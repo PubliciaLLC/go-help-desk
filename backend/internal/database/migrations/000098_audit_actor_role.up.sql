@@ -3,24 +3,30 @@
 -- later made staff stays hidden on what they did as a requester, and a staff
 -- member later made a requester stays named on what they did as staff.
 --
--- This migration only adds the columns, the functions and the triggers. It
--- touches no existing row, so it takes a few milliseconds at any size. The rows
--- written before it are stamped by the background fill (internal/database/
--- rolefill), in small batches, while the server runs. Until a row is filled its
--- stamp is NULL, and a reader falls back to the role the person holds now.
+-- This migration adds columns, functions, triggers and a snapshot of every
+-- account's role. It changes no existing row, and it is instant at any size.
+-- The rows written before it are stamped by the background fill
+-- (internal/database/rolefill), in small batches, while the server runs. A
+-- row's stamp is NULL until the fill reaches it; a reader that needs one must
+-- read the snapshot, not users.role (see the design note on the fallback).
 --
 --   * A new row is stamped by the database at insert (BEFORE INSERT triggers),
---     inside the writer's transaction, and roles_filled is set true.
---   * A role change stamps the unfilled rows of that person first, in the same
---     transaction (users_role_change_stamp_trg), with the role they held before.
---     This covers every path that changes a role: it is the one table, not a
---     query list. The trigger does nothing once the fill has finished.
+--     inside the writer's transaction, and roles_filled is true from the start.
+--   * The snapshot audit_role_snapshot holds each account's role as it was when
+--     this migration ran. The fill stamps the older rows from the snapshot, so a
+--     role change made after the upgrade never reaches them. A role change
+--     touches no audit row at all: there is no trigger on users.
 --   * The presence CHECKs are added NOT VALID: they apply to every new row at
---     once, and the fill validates them for the old rows when it is done.
+--     once, and the fill validates them for the old rows when it finishes.
+--   * The fill drops the snapshot when it is done.
 --
+-- Lock timeout: a lock this migration cannot get within five seconds makes it
+-- fail and roll back. golang-migrate does not retry a failed migration, so the
+-- server does not start until it is run again (a restart).
+SET LOCAL lock_timeout = '5s';
+
 -- named_roles holds the role of each person the diff names under
--- audit.UserIDKeys (assignee, follower, reporter), keyed by user id. A key that
--- a role change stamped is kept; the fill adds the rest.
+-- audit.UserIDKeys (assignee, follower, reporter), keyed by user id.
 ALTER TABLE audit_log
     ADD COLUMN IF NOT EXISTS actor_role  TEXT NULL,
     ADD COLUMN IF NOT EXISTS named_roles JSONB NULL,
@@ -32,9 +38,17 @@ ALTER TABLE audit_log ALTER COLUMN roles_filled SET DEFAULT true;
 ALTER TABLE ticket_status_history
     ADD COLUMN IF NOT EXISTS changed_by_role TEXT NULL;
 
+-- Each account's role when this migration ran. Rerunning keeps the rows it has.
+CREATE TABLE IF NOT EXISTS audit_role_snapshot (
+    id   UUID PRIMARY KEY,
+    role TEXT NOT NULL
+);
+INSERT INTO audit_role_snapshot (id, role) SELECT id, role FROM users
+ON CONFLICT DO NOTHING;
+
 -- The fill's progress: one row per table. cursor_id is the last id it has
 -- finished (the all-zero uuid at the start). done is set when the table has no
--- unfilled row left and its CHECKs are validated.
+-- unfilled row left.
 CREATE TABLE IF NOT EXISTS audit_role_fill (
     name      TEXT PRIMARY KEY CHECK (name IN ('audit_log', 'ticket_status_history')),
     cursor_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
@@ -57,7 +71,8 @@ LANGUAGE sql IMMUTABLE AS $$
 $$;
 
 -- The current role of each person audit_named_user_ids names, NULL when it names
--- nobody who has an account. Deleted accounts keep their role.
+-- nobody who has an account. Deleted accounts keep their role. Used at insert
+-- only; the fill reads the snapshot.
 CREATE OR REPLACE FUNCTION audit_named_roles(b jsonb, a jsonb) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
     SELECT jsonb_object_agg(u.id::text, u.role)
@@ -85,26 +100,6 @@ BEGIN
     RETURN NEW;
 END $$;
 
--- A role change, in the same transaction, before the fill reaches the rows. The
--- rows it stamps get the role the person held before the change (OLD.role). It
--- does nothing once the fill has finished, so it costs nothing after that.
-CREATE OR REPLACE FUNCTION users_role_change_stamp() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM audit_role_fill WHERE NOT done) THEN
-        RETURN NEW;
-    END IF;
-    UPDATE audit_log SET actor_role = OLD.role
-    WHERE actor_id = NEW.id AND actor_role IS NULL;
-    UPDATE audit_log SET named_roles = coalesce(named_roles, '{}'::jsonb) || jsonb_build_object(NEW.id::text, OLD.role)
-    WHERE NOT roles_filled
-      AND audit_named_user_ids(before, after) @> ARRAY[NEW.id]
-      AND NOT (coalesce(named_roles, '{}'::jsonb) ? NEW.id::text);
-    UPDATE ticket_status_history SET changed_by_role = OLD.role
-    WHERE changed_by_user_id = NEW.id AND changed_by_role IS NULL;
-    RETURN NEW;
-END $$;
-
 DROP TRIGGER IF EXISTS audit_log_stamp_roles_trg ON audit_log;
 CREATE TRIGGER audit_log_stamp_roles_trg
     BEFORE INSERT ON audit_log
@@ -115,17 +110,10 @@ CREATE TRIGGER ticket_status_history_stamp_role_trg
     BEFORE INSERT ON ticket_status_history
     FOR EACH ROW EXECUTE FUNCTION ticket_status_history_stamp_role();
 
-DROP TRIGGER IF EXISTS users_role_change_stamp_trg ON users;
-CREATE TRIGGER users_role_change_stamp_trg
-    AFTER UPDATE OF role ON users
-    FOR EACH ROW WHEN (OLD.role IS DISTINCT FROM NEW.role)
-    EXECUTE FUNCTION users_role_change_stamp();
-
 -- Dropped first so a rerun is a no-op rather than an error (the test runs up twice).
 -- NOT VALID: checked on every new and changed row, not on the rows the fill has
--- yet to reach. An unfilled row may lack its actor's role (a role change may
--- still stamp its named ids first); a filled one may not. The fill validates
--- them when it finishes.
+-- yet to reach. An unfilled row may lack its actor's role; a filled one may not.
+-- The fill validates them when it finishes.
 ALTER TABLE audit_log
     DROP CONSTRAINT IF EXISTS audit_log_actor_role_check,
     DROP CONSTRAINT IF EXISTS audit_log_actor_role_present,

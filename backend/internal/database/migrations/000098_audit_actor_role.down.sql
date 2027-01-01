@@ -1,11 +1,16 @@
--- Removes the stamps. They are lost: a later up stamps again from the roles held
--- at that time (the fill runs again on every up). See the upgrade notes.
+-- Removes what up added, and the stamps with it. They are lost: a later up stamps
+-- again, from a new snapshot of the roles held at that time. See the upgrade notes.
 --
--- The four functions stay. Nothing calls them once the triggers are gone, and
--- up replaces them with CREATE OR REPLACE. Dropping them is refused while any
--- trigger on a table still uses them, which a test that runs down against a
--- stand-in table hits (the real table keeps its trigger there).
-DROP TRIGGER IF EXISTS users_role_change_stamp_trg ON users;
+-- Dropped here: the two insert triggers, the four CHECKs, the three audit_log
+-- columns and changed_by_role, and the tables audit_role_fill and
+-- audit_role_snapshot (which the fill normally drops itself when it is done).
+--
+-- Kept, and not dropped: the four functions audit_named_user_ids,
+-- audit_named_roles, audit_log_stamp_roles and ticket_status_history_stamp_role.
+-- Nothing calls them once the triggers are gone, and up replaces them with
+-- CREATE OR REPLACE. PostgreSQL refuses to drop a function while a trigger on
+-- any table still uses it, and a test runs down against a stand-in table while
+-- the real one keeps its trigger.
 DROP TRIGGER IF EXISTS audit_log_stamp_roles_trg ON audit_log;
 DROP TRIGGER IF EXISTS ticket_status_history_stamp_role_trg ON ticket_status_history;
 
@@ -21,3 +26,4 @@ ALTER TABLE ticket_status_history
     DROP COLUMN IF EXISTS changed_by_role;
 
 DROP TABLE IF EXISTS audit_role_fill;
+DROP TABLE IF EXISTS audit_role_snapshot;

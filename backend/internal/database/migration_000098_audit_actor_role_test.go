@@ -66,7 +66,7 @@ func shape098(t *testing.T, tx *sql.Tx) (columns, triggers, constraints int) {
 		AND ((table_name = 'audit_log' AND column_name IN ('actor_role', 'named_roles', 'roles_filled'))
 		  OR (table_name = 'ticket_status_history' AND column_name = 'changed_by_role'))`).Scan(&columns))
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger
-		WHERE tgrelid IN ('pg_temp.audit_log'::regclass, 'pg_temp.ticket_status_history'::regclass, 'pg_temp.users'::regclass)
+		WHERE tgrelid IN ('pg_temp.audit_log'::regclass, 'pg_temp.ticket_status_history'::regclass)
 		AND NOT tgisinternal`).Scan(&triggers))
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint
 		WHERE conrelid IN ('pg_temp.audit_log'::regclass, 'pg_temp.ticket_status_history'::regclass)
@@ -94,8 +94,11 @@ func TestMigration098_AddsOnlyAndStampsNothing(t *testing.T) {
 	execMigrationFile(t, ctx, tx, migration098Up, nil)
 	c, tr, cons = shape098(t, tx)
 	require.Equal(t, 4, c, "up adds the four stamp columns")
-	require.Equal(t, 3, tr, "and the three triggers")
+	require.Equal(t, 2, tr, "and the two insert triggers; a role change has none")
 	require.Equal(t, 4, cons, "and the four CHECKs")
+	var snap sql.NullString
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT to_regclass('audit_role_snapshot')::text`).Scan(&snap))
+	require.True(t, snap.Valid, "the snapshot of account roles exists")
 
 	// The row written before up is untouched: no stamp, and not marked filled, so
 	// the fill will reach it.
@@ -116,7 +119,7 @@ func TestMigration098_AddsOnlyAndStampsNothing(t *testing.T) {
 	// Up again: the objects exist, nothing is changed.
 	execMigrationFile(t, ctx, tx, migration098Up, nil)
 	c2, tr2, cons2 := shape098(t, tx)
-	require.Equal(t, []int{4, 3, 4}, []int{c2, tr2, cons2}, "up again keeps the same shape")
+	require.Equal(t, []int{4, 2, 4}, []int{c2, tr2, cons2}, "up again keeps the same shape")
 
 	execMigrationFile(t, ctx, tx, migration098Down, nil)
 	c, tr, cons = shape098(t, tx)
@@ -124,7 +127,7 @@ func TestMigration098_AddsOnlyAndStampsNothing(t *testing.T) {
 
 	execMigrationFile(t, ctx, tx, migration098Up, nil)
 	c, tr, cons = shape098(t, tx)
-	require.Equal(t, []int{4, 3, 4}, []int{c, tr, cons}, "down then up rebuilds the shape")
+	require.Equal(t, []int{4, 2, 4}, []int{c, tr, cons}, "down then up rebuilds the shape")
 }
 
 // TestMigration098_PresenceCheckCatchesAMissingStamp: a writer that inserts an
