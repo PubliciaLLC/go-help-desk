@@ -2672,7 +2672,7 @@ paths:
     get:
       operationId: health
       summary: Liveness probe.
-      description: Outside /api/v1. Answers 200 whenever the process is serving requests, and does not check the database.
+      description: Outside /api/v1. Answers 200 whenever the process is serving requests, and does not check the database. While stored secrets wait for `server rotate-secrets`, it answers 503 `{"status":"maintenance"}` (with a Retry-After of 30 seconds); use it for readiness, and a TCP check for liveness.
       tags: ['Health']
       x-ghd-handler: handleHealth
       security: []
@@ -2688,6 +2688,17 @@ paths:
                   status:
                     type: string
                     enum: [ok]
+        '503':
+          description: Stored secrets wait for `server rotate-secrets`. Every other route answers the maintenance page, or 503 `maintenance` under /api/ and /mcp, with a Retry-After of 30 seconds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [maintenance]
   /.well-known/oauth-protected-resource:
     get:
       operationId: oauthProtectedResourceRoot

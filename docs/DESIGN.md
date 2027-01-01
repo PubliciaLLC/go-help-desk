@@ -7375,7 +7375,11 @@ random nonce would break the SQL match on `url`); and the staged values in
   `/oauth/` and `/.well-known/`, and `/health` 503 `{"status":"maintenance"}`, all with
   `Retry-After: 30` and `Cache-Control: no-store`. The page is fixed text: it reads
   nothing from the database and names no key id, reason or command. Sessions are
-  not carried across a rotation: everyone signs in again.
+  not carried across a rotation: everyone signs in again. A browser tab that is
+  already open shows the same words full screen: the app enters maintenance on a
+  503 `maintenance`, polls `/health` every 15 seconds (backing off to 60), and
+  reloads once it says ok. It never sends the person to sign in; the first call
+  after the reload does, once.
 - **Commands.** All three refuse while another connection named `go-help-desk` is
   open to the database (the fence), so stop every running replica first. Waiting
   replicas do not count for `rotate-secrets` and `adopt-secrets-key`, which release
