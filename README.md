@@ -102,12 +102,12 @@ To restore, check out the release the backup was made with, or a newer one, put 
 
 ```sh
 docker compose down &&
-sudo mv data/postgres data/postgres.old &&   # delete it once the restore is checked
+sudo mv data/postgres data/postgres.old &&
 docker compose up -d --wait db &&
 docker compose exec -T db psql -U helpdesk -v ON_ERROR_STOP=1 --single-transaction helpdesk < helpdesk.sql
 ```
 
-Continue only if this finished without an error.
+Continue only if this finished without an error. Delete `data/postgres.old` once the restore is checked.
 
 ```sh
 sudo tar -xzf attachments.tar.gz &&
