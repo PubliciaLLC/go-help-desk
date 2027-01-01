@@ -406,6 +406,10 @@ var shownKeys = map[string]bool{
 	"requesternamemask": true,
 	// A client's secret being replaced (#622): the fact, not the secret.
 	"credentialreplaced": true,
+	// Outgoing email (#872): the TLS mode of the server, a fixed vocabulary
+	// (auto, starttls, tls, none), and the step a test send reached, a fixed
+	// vocabulary. Never the host, the port, a user name or an address.
+	"smtpsecurity": true, "smtpstage": true,
 	// A generated SAML service-provider certificate (saml_cert_generated and
 	// saml_cert_regenerated): when it expires and its SHA-256 fingerprint. Both
 	// are public, they are what the identity provider shows. The private key is

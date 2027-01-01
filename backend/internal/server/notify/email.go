@@ -547,6 +547,70 @@ func (d *EmailDispatcher) SendTest(ctx context.Context, to string, p Preview) er
 	return d.sendMessage(eff.Config, to, "[Test] "+p.Subject, []byte(p.Body), htmlBody)
 }
 
+// smtpTestTimeout bounds one test send: the dial and the whole exchange come
+// to at most twice this, under the handler's write timeout.
+const smtpTestTimeout = 10 * time.Second
+
+// SMTPTestResult is the outcome of one test send (#872). OK means the server
+// accepted the message; otherwise Stage is the step that failed. Code is the
+// server's reply code, or 0 when the step gave none. Message is one of the fixed
+// sentences of the delivery, or empty. No banner, reply text or credential is
+// ever in it.
+type SMTPTestResult struct {
+	OK            bool   `json:"ok"`
+	Stage         string `json:"stage"`
+	TLS           string `json:"tls"`
+	Authenticated bool   `json:"authenticated"`
+	Code          int    `json:"code"`
+	Message       string `json:"message"`
+}
+
+// SendSMTPTest sends one fixed message to to, through c: the configuration the
+// caller chose, whichever source it came from. The switch is not read, and the
+// whole delivery runs as it does for real mail (the dial guard, the certificate
+// checks, the credential rules).
+func (d *EmailDispatcher) SendSMTPTest(ctx context.Context, c admin.SMTPConfig, to string) SMTPTestResult {
+	site, base := "the help desk", ""
+	if d.site != nil {
+		if n := d.site.SiteName(ctx); n != "" {
+			site = n
+		}
+	}
+	if d.cfg != nil {
+		base = d.cfg.BaseURL
+	}
+	subject := "[Test] Outgoing email from " + site
+	body := fmt.Sprintf("This is a test from %s (%s). If you can read it, outgoing email works.", site, base)
+	o := smtpOptionsFor(c)
+	o.Timeout = smtpTestTimeout
+	return smtpTestSend(o, c.From, to, subject, body)
+}
+
+// smtpTestSend is SendSMTPTest over the given options, so a test can aim it at
+// a fake server.
+func smtpTestSend(o smtpOptions, from, to, subject, body string) SMTPTestResult {
+	tr := &smtpTrace{stage: "connect", tls: "none"}
+	o.trace = tr
+	// A sender or recipient the message builder refuses is a fault of the
+	// configuration, found before anything is said to the server: its parser
+	// text is never the result.
+	if _, _, err := validateSendAddresses(to, from); err != nil {
+		return SMTPTestResult{Stage: "mail_from", TLS: "none", Message: "The sender or recipient address is not valid for this server."}
+	}
+	err := deliver(o, from, to, subject, []byte(body), nil, nil)
+	res := SMTPTestResult{Stage: tr.stage, TLS: tr.tls, Authenticated: tr.authenticated}
+	if err == nil {
+		res.OK, res.Stage = true, "done"
+		return res
+	}
+	res.Message = err.Error()
+	var rep *smtpReplyError
+	if errors.As(err, &rep) {
+		res.Code, res.Message = rep.code, rep.Error()
+	}
+	return res
+}
+
 // eventToEmail decides what to send. It deliberately sends no content.
 //
 // Ticket emails used to carry the ticket subject and the reply body. That makes
@@ -845,7 +909,16 @@ func (d *EmailDispatcher) sendMessage(c admin.SMTPConfig, to, subject string, bo
 // sendMessageWith is sendMessage with extra header lines, each "Name: value",
 // written after Subject. The lines are the server's own, never request text.
 func (d *EmailDispatcher) sendMessageWith(c admin.SMTPConfig, to, subject string, body, htmlBody []byte, headers []string) error {
-	toAddr, fromAddr, err := validateSendAddresses(to, c.From)
+	opts := smtpOptionsFor(c)
+	opts.Timeout = smtpTimeout
+	return deliver(opts, c.From, to, subject, body, htmlBody, headers)
+}
+
+// deliver builds the message and hands it to the server the options name. The
+// test send (#872) and every real send go through it, so they share one message
+// and one delivery.
+func deliver(opts smtpOptions, from, to, subject string, body, htmlBody []byte, headers []string) error {
+	toAddr, fromAddr, err := validateSendAddresses(to, from)
 	if err != nil {
 		return err
 	}
@@ -896,8 +969,6 @@ func (d *EmailDispatcher) sendMessageWith(c admin.SMTPConfig, to, subject string
 		fmt.Fprintf(&msg, "--%s--\r\n", boundary)
 	}
 
-	opts := smtpOptionsFor(c)
-	opts.Timeout = smtpTimeout
 	return sendMail(opts, fromAddr.Address, toAddr.Address, msg.Bytes())
 }
 
@@ -963,6 +1034,26 @@ type smtpOptions struct {
 	RootCAs *x509.CertPool
 	dial    func(network, addr string, timeout time.Duration) (net.Conn, error)
 	lookup  func(host string) ([]string, error)
+
+	// trace records how far the delivery got, for the test send (#872). Nil for
+	// a real send, which records nothing.
+	trace *smtpTrace
+}
+
+// smtpTrace is the test send's account of one delivery: the step it is at, the
+// TLS mode it reached, and whether the server signed the client in. It holds no
+// text from the server.
+type smtpTrace struct {
+	stage         string
+	tls           string
+	authenticated bool
+}
+
+// at names the step the delivery is about to take, for the trace.
+func (o smtpOptions) at(stage string) {
+	if o.trace != nil {
+		o.trace.stage = stage
+	}
 }
 
 // usesImplicitTLS reports whether a port is the implicit-TLS submission port.
@@ -1144,12 +1235,24 @@ func tlsError(err error) error {
 	return errSMTPTLS
 }
 
+// smtpReplyError is a stage the server refused. Its text is the stage and the
+// reply code, never the server's words: the text is the server's to write, and
+// it can carry a banner or a greeting.
+type smtpReplyError struct {
+	stage string
+	code  int
+}
+
+func (e *smtpReplyError) Error() string {
+	return fmt.Sprintf("SMTP %s: the server replied with code %d", e.stage, e.code)
+}
+
 // stageErr names the stage a server refused, with its reply code and never its
-// text. The text is the server's to write: it can carry a banner or a greeting.
+// text.
 func stageErr(stage string, err error) error {
 	var te *textproto.Error
 	if errors.As(err, &te) {
-		return fmt.Errorf("SMTP %s: the server replied with code %d", stage, te.Code)
+		return &smtpReplyError{stage: stage, code: te.Code}
 	}
 	return fmt.Errorf("SMTP %s failed", stage)
 }
@@ -1176,6 +1279,7 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	if err != nil {
 		return errSMTPAddress
 	}
+	o.at("connect")
 	conn, err := dialSMTP(o)
 	if err != nil {
 		return dialError(err)
@@ -1194,12 +1298,19 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs}
 	encrypted := o.Implicit
 	if o.Implicit {
+		o.at("tls")
 		tc := tls.Client(conn, tlsCfg)
 		if err := tc.Handshake(); err != nil {
 			_ = conn.Close()
 			return tlsError(err)
 		}
 		conn = tc
+		// Implicit TLS is reported once it holds. The greeting that follows
+		// counts as connect, as it does for a plain connection.
+		o.at("connect")
+		if o.trace != nil {
+			o.trace.tls = "implicit"
+		}
 	}
 
 	c, err := smtp.NewClient(conn, host)
@@ -1209,6 +1320,7 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	}
 	defer func() { _ = c.Close() }()
 
+	o.at("tls")
 	if !encrypted && o.Mode != admin.SecurityNone {
 		if ok, _ := c.Extension("STARTTLS"); ok {
 			if err := c.StartTLS(tlsCfg); err != nil {
@@ -1219,6 +1331,9 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 				return tlsError(err)
 			}
 			encrypted = true
+			if o.trace != nil {
+				o.trace.tls = "starttls"
+			}
 		} else if o.Mode == admin.SecurityStartTLS {
 			return errSMTPNoSTARTTLS
 		}
@@ -1233,16 +1348,22 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	// Sending anonymously when credentials are configured would hide a broken
 	// relay behind apparent success.
 	if o.User != "" {
+		o.at("auth")
 		if ok, _ := c.Extension("AUTH"); !ok {
 			return errSMTPNoAUTH
 		}
 		if err := c.Auth(smtp.PlainAuth("", o.User, o.Password.Reveal(), host)); err != nil {
 			return stageErr("authentication", err)
 		}
+		if o.trace != nil {
+			o.trace.authenticated = true
+		}
 	}
+	o.at("mail_from")
 	if err := c.Mail(from); err != nil {
 		return stageErr("MAIL FROM", err)
 	}
+	o.at("rcpt")
 	if err := c.Rcpt(to); err != nil {
 		// 5.1.1 and 5.1.10 say the mailbox does not exist. Other 5xx answers can
 		// be a relay's own misconfiguration (550 5.7.1 "relaying denied"), which
@@ -1253,6 +1374,7 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 		}
 		return stageErr("RCPT TO", err)
 	}
+	o.at("data")
 	w, err := c.Data()
 	if err != nil {
 		return stageErr("DATA", err)
@@ -1265,6 +1387,7 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	}
 	// The relay has accepted the message. A failed QUIT must not report a failed
 	// send, or the worker sends the same mail again.
+	o.at("done")
 	_ = c.Quit()
 	return nil
 }

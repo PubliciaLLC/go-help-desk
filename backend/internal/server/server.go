@@ -382,6 +382,10 @@ type Server struct {
 	// (templateTestsPerWindow in templateTestWindow).
 	templateTestLimiter *ratelimit.Limiter
 
+	// smtpTestLimiter caps the outgoing-mail test sends per administrator
+	// (smtpTestsPerWindow in smtpTestWindow, #872).
+	smtpTestLimiter *ratelimit.Limiter
+
 	// connections is the MCP connection service: OAuth clients,
 	// authorization requests and approved connections. Nil unless
 	// WithConnections gave one, in which case connections are off
@@ -863,6 +867,7 @@ func build(d Deps, opts ...Option) *Server {
 		})
 	}
 	s.templateTestLimiter = ratelimit.New(s.rateStore, "template-test", templateTestsPerWindow, templateTestWindow)
+	s.smtpTestLimiter = ratelimit.New(s.rateStore, "smtp-test", smtpTestsPerWindow, smtpTestWindow)
 	// One budget per account: key "user:<id>", so the store key is
 	// "actor:user:<id>". A limit of 0 allows everything without a store call.
 	s.actorLimiter = ratelimit.New(s.rateStore, "actor", cfg.ActorRateLimitPerMinute, time.Minute)

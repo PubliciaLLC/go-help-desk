@@ -606,7 +606,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		// period. Refused by name, like the presence flags.
 		if admin.IsServerKeptKey(k) {
 			Error(w, http.StatusBadRequest, "readonly_setting",
-				k+" is recorded by the server and cannot be changed")
+				k+" is kept by the server or changed by its own route, not here")
 			return
 		}
 		if strings.HasSuffix(k, "_set") {

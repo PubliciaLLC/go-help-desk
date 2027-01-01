@@ -365,6 +365,17 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"PATCH /api/v1/admin/custom-fields/{id}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "Renamed field"}}
 	},
+	// The outgoing-mail server (#872): a loopback port nothing listens on, so a
+	// test send is refused at once and never depends on the resolver.
+	"PUT /api/v1/admin/email/smtp": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"host": "127.0.0.1", "port": 1, "user": "", "from": "help@example.test", "security": "auto"}}
+	},
+	"PUT /api/v1/admin/email/sending": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"enabled": false}}
+	},
+	"POST /api/v1/admin/email/smtp/test": func(fx *parityFixture) parityBody {
+		return parityBody{Body: map[string]any{"to": "someone@example.test"}}
+	},
 	"PUT /api/v1/admin/email-templates/{name}": func(fx *parityFixture) parityBody {
 		x := fx.parityExtras
 		return parityBody{Body: map[string]any{"subject": x.tplSubject, "body": x.tplBody}}
@@ -752,6 +763,10 @@ func parityPersonaIs(ps ...capability.Persona) func(c parityCaller) bool {
 // the list cannot outlive its reason.
 var parityDeclaredAnswers = map[string][]parityDeclared{
 	// ---- Requests that are meant to be refused for their input.
+	// The test send reads and checks its body, then needs a server to send through.
+	// The matrix's base has none, so the answer is 409 before anything is dialled (#872).
+	"POST /api/v1/admin/email/smtp/test": {{Class: "409:email_not_configured",
+		Why: "the matrix's base has no outgoing-mail server, so the test has nothing to send through: the body is read, and refused before anything is dialled"}},
 	"GET /api/v1/tickets#?limit=0": {{Class: "400:invalid_limit",
 		Why: "a page size of zero is no page size: the paging rule refuses it (§13 DC1) for every caller the list lets in"}},
 	"GET /api/v1/admin/audit#?via=bogus": {{Class: "400:bad_request",
