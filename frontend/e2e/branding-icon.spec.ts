@@ -69,17 +69,21 @@ test.describe('at phone width', () => {
   })
 })
 
-test('the home screen name is reached and ticked from the keyboard', async ({ page }) => {
+test('the home screen name is reached and ticked from the keyboard', async ({ page, browserName }) => {
+  // Safari on a Mac tabs only between text fields and selects unless the user
+  // asks for more; Option+Tab is its way to a checkbox. Linux WebKit (CI) and
+  // Chromium use plain Tab.
+  const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
   await open(page)
   // Site name is the one text box with this placeholder until the home screen
   // name is ticked.
   await page.getByPlaceholder('Go Help Desk').focus()
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(tab)
   const checkbox = page.getByRole('checkbox', { name: 'Use a different name on the home screen' })
   await expect(checkbox).toBeFocused()
   await page.keyboard.press('Space')
   await expect(checkbox).toBeChecked()
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(tab)
   await expect(page.getByLabel('Home screen name', { exact: true })).toBeFocused()
 })
 

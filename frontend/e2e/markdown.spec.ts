@@ -117,6 +117,35 @@ test.describe('the editor in a real browser', () => {
     expect(saved).toContain('before')
   })
 
+  // The plain box stands in until the rich editor's chunk arrives. The swap used
+  // to happen under a writer already typing in it: the focused textarea was
+  // removed, and every key after that went to the page.
+  test('text typed while the rich editor loads is kept, and so is the focus', async ({ page }) => {
+    await mockApi(page)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route(/MilkdownView/, async (route) => {
+      await held
+      await route.continue()
+    })
+    await page.goto('/tickets/new')
+    const box = page.getByRole('textbox', { name: 'Description' })
+    await box.click()
+    await page.keyboard.type('Still')
+
+    const loaded = page.waitForResponse((r) => /MilkdownView.*js/.test(r.url()))
+    release()
+    await (await loaded).finished()
+    // Time for the page to run the chunk and render what it does with it.
+    await page.waitForTimeout(500)
+    await page.keyboard.type(' jammed after the reset')
+    await expect(box).toHaveValue('Still jammed after the reset')
+
+    // The rich editor is one click away, with the text in it.
+    await page.getByRole('button', { name: 'Switch to rich editor' }).click()
+    await expect(page.locator('.md-editor [contenteditable="true"]')).toHaveText('Still jammed after the reset')
+  })
+
   test('Tab leaves the editor, from a list item too', async ({ page }) => {
     await mockApi(page)
     await page.goto('/tickets/new')

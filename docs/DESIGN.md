@@ -5682,7 +5682,8 @@ footnotes or images; an image node is the text "[image: alt]"). A paste is parse
 against that schema, so a pasted image or script is dropped and nothing is
 requested from the network. Tab always leaves the editor (list indent is
 `Mod-]`). While it loads, if it fails, or by the writer's choice ("Switch to plain
-editor"), a plain textarea holds the same Markdown. The webhook and email
+editor"), a plain textarea holds the same Markdown. A writer who enters that
+textarea before the editor has loaded stays in it. The webhook and email
 formats are unchanged: Markdown source reaches a chat as literal characters, and
 email carries no ticket text.
 

@@ -72,6 +72,12 @@ export function MarkdownEditor({ ref, value, onChange, labelId, disabled, placeh
           aria-labelledby={labelId}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          // A writer who starts here before the rich editor has loaded stays here:
+          // swapping the focused box out would drop the focus and every key
+          // typed after it. The button below offers the rich editor.
+          onFocus={() => {
+            if (!View) setChosenPlain(true)
+          }}
           disabled={disabled}
           placeholder={placeholder}
           rows={5}
