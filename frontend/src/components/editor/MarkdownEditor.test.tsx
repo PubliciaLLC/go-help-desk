@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { MarkdownEditor } from './MarkdownEditor'
@@ -91,6 +91,45 @@ describe('MarkdownEditor', () => {
     fireEvent.change(ta, { target: { value: 'hello' } })
     await user.click(screen.getByRole('button', { name: /switch to rich editor/i }))
     await waitFor(() => expect(document.querySelector('.md-editor')?.textContent).toContain('hello'))
+  })
+})
+
+describe('MarkdownEditor while the editor loads', () => {
+  it('does not take the plain box away from a writer who is already in it', async () => {
+    const actual = await import('./MilkdownView')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    vi.doMock('./MilkdownView', async () => {
+      await held
+      return actual
+    })
+    vi.resetModules()
+    const { MarkdownEditor: Fresh } = await import('./MarkdownEditor')
+    function F() {
+      const [v, setV] = useState('')
+      return (
+        <>
+          <span id="lbl">Description</span>
+          <Fresh value={v} onChange={setV} labelId="lbl" />
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    render(<F />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Description' })
+    await user.click(ta)
+    await user.keyboard('Still')
+    await act(async () => {
+      release()
+      await import('./MilkdownView')
+    })
+    await user.keyboard(' jammed')
+    expect(document.activeElement).toBe(ta)
+    expect(ta.value).toBe('Still jammed')
+
+    await user.click(screen.getByRole('button', { name: 'Switch to rich editor' }))
+    await waitFor(() => expect(document.querySelector('.md-editor')?.textContent).toContain('Still jammed'))
+    vi.doUnmock('./MilkdownView')
   })
 })
 
