@@ -199,21 +199,21 @@ one whose issuer was later deleted (src: backend/internal/database/migrations/00
      (test: backend/internal/server/handler_apikey_keys_cannot_make_keys_test.go#TestAdminAPIKeys_AKeyCanStillListAndRevoke)
      (test: backend/internal/middleware/require_resource_own_key_test.go#TestRequireResourceUnlessOwnKey).
   3. The owner is disabled or soft-deleted: `DisableUserUnlessLastAdmin` and `SoftDeleteUserUnlessLastAdmin`
-     delete every key of the account in their own statement (src: backend/queries/users.sql:374) (src: backend/queries/users.sql:411).
+     delete every key of the account in their own statement (src: backend/queries/users.sql:398) (src: backend/queries/users.sql:435).
      `userstore` then runs `DeleteAllAPIKeysForUser` in a second statement of the same transaction, so a key
      whose create was in flight when the change began is removed too
      (src: backend/internal/database/userstore/userstore.go#Store.DisableUnlessLastAdmin)
      (src: backend/internal/database/userstore/userstore.go#Store.SoftDeleteUnlessLastAdmin)
      (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite).
   4. The owner's role changes: `SetUserRoleUnlessLastAdmin` deletes the account's keys in its own statement
-     (src: backend/queries/users.sql:483). With an empty keep-list (the requester role) it deletes every key.
+     (src: backend/queries/users.sql:507). With an empty keep-list (the requester role) it deletes every key.
      Otherwise it deletes each key that holds a scope outside `auth.KeyCeiling` of the new role
      (src: backend/internal/domain/auth/scope.go#KeyCeiling). A promotion deletes nothing of a key whose
      scopes are all in the vocabulary. A key whose scope string no ceiling lists goes on any role change,
      a promotion included. A key with no scopes stays, and every route refuses it. The statement also
-     runs when the role is already held (the `held` CTE), so an out-of-ceiling key still goes (src: backend/queries/users.sql:478)
-     (src: backend/queries/users.sql:535). `RevokeAPIKeysOutsideScopes` is the second step, in the
-     same transaction (src: backend/queries/users.sql:540)
+     runs when the role is already held (the `held` CTE), so an out-of-ceiling key still goes (src: backend/queries/users.sql:502)
+     (src: backend/queries/users.sql:559). `RevokeAPIKeysOutsideScopes` is the second step, in the
+     same transaction (src: backend/queries/users.sql:564)
      (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin).
   5. An administrator resets the password and sends `revoke_api_keys: true`: `AdminSetPassword` deletes
      every key the account owns in the same transaction (src: backend/internal/server/handler_admin_users.go#Server.handleAdminResetPassword)

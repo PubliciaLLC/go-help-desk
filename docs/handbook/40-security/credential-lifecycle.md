@@ -93,9 +93,9 @@ guard as a feature ([[users-and-user-management]]).
    `disabled`, adds one to `session_epoch`, and deletes every API key, every session,
    every `oauth_grants` row and every `oauth_authorization_requests` row of the account,
    unless no other active administrator exists (the statement counts active administrators
-   other than this account and needs at least one, whatever this account's role). (src: backend/queries/users.sql:288) (src: backend/internal/domain/user/service.go#Service.Disable) (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)") (test: backend/internal/database/userstore/key_lifecycle_test.go#TestDisable_RevokesKeys_EnableRestoresNone) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_DeletesConnectionsAndPendingCodes)
+   other than this account and needs at least one, whatever this account's role). (src: backend/queries/users.sql:312) (src: backend/internal/domain/user/service.go#Service.Disable) (spec: DESIGN.md, section "A credential's life follows its owner's (C-03, F5)") (test: backend/internal/database/userstore/key_lifecycle_test.go#TestDisable_RevokesKeys_EnableRestoresNone) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_DeletesConnectionsAndPendingCodes)
 2. Soft-deleting runs `SoftDeleteUserUnlessLastAdmin`: the same, setting `deleted_at`,
-   and it never applies to a service account. (src: backend/queries/users.sql:392) (src: backend/internal/domain/user/service.go#Service.SoftDelete) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSoftDelete_RevokesKeys)
+   and it never applies to a service account. (src: backend/queries/users.sql:416) (src: backend/internal/domain/user/service.go#Service.SoftDelete) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSoftDelete_RevokesKeys)
 3. A role change runs `SetUserRoleUnlessLastAdmin` with the new role's ceiling. When
    the role really changes, it sets the role, adds one to `session_epoch`, clears `domain_exempt` (only an
    administrator may hold it, so a demotion must clear it or the CHECK
@@ -106,7 +106,7 @@ guard as a feature ([[users-and-user-management]]).
    empty. A role it already holds is no refusal: the service reads the account again
    and returns success, and no session, connection or approval ends. A real change
    also writes a `user.role_changed` entry in the same transaction (see Events and
-   audit). (src: backend/queries/users.sql:429) (src: backend/internal/domain/user/service.go#Service.SetRole) (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole) (test: backend/internal/database/userstore/connection_lifecycle_reverse_test.go#TestRoleChange_ToTheSameRoleIsANoOp)
+   audit). (src: backend/queries/users.sql:453) (src: backend/internal/domain/user/service.go#Service.SetRole) (src: backend/internal/database/userstore/userstore.go#Store.SetRoleUnlessLastAdmin) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole) (test: backend/internal/database/userstore/connection_lifecycle_reverse_test.go#TestRoleChange_ToTheSameRoleIsANoOp)
 4. A consequence of rule 3: a demotion from administrator to staff keeps a key that
    holds only staff scopes; a change to the requester role deletes every key, a key
    with no scopes included; a promotion to administrator deletes no key whose scopes
@@ -114,7 +114,7 @@ guard as a feature ([[users-and-user-management]]).
    change, a promotion included: a string that is not a scope at all (such as a legacy
    `*`), or `users:write` or `settings:write`, which `ParseScope` still accepts but no
    role is offered. A promotion to staff also deletes a key holding a valid scope that
-   the staff list does not contain. (src: backend/queries/users.sql:429) (src: backend/internal/domain/auth/scope.go#ScopesForRole) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
+   the staff list does not contain. (src: backend/queries/users.sql:453) (src: backend/internal/domain/auth/scope.go#ScopesForRole) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_DemotionRevokesKeysOutsideTheRole)
 5. The ceiling comes from `auth`: `user.NewService` takes it as a required argument
    and panics when it is nil, and the service hands the store a non-nil list (empty
    for a requester), because a NULL array would make the statement delete nothing.
@@ -125,7 +125,7 @@ guard as a feature ([[users-and-user-management]]).
    nothing. A change to the `admin` role skips the count and is never refused by this
    guard. The service then names a refusal: `ErrNotFound` for a deleted account,
    `ErrServiceAccount` for a service account, otherwise `ErrLastAdmin`; the HTTP
-   answers are in [[users-and-user-management]]. (src: backend/internal/domain/user/service.go#Service.refusalFor) (src: backend/queries/users.sql:288) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_LastAdminRefusalRevokesNothing) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_LastAdminRefusalDeletesNothing)
+   answers are in [[users-and-user-management]]. (src: backend/internal/domain/user/service.go#Service.refusalFor) (src: backend/queries/users.sql:312) (test: backend/internal/database/userstore/key_lifecycle_test.go#TestSetRole_LastAdminRefusalRevokesNothing) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestLifecycle_LastAdminRefusalDeletesNothing)
 
 ### The second sweep and the audit entry
 
@@ -137,7 +137,7 @@ guard as a feature ([[users-and-user-management]]).
    other callers pass no key sweep. The connection sweep is skipped when the role
    statement reports no change (`role_changed` false), because then no connection was
    meant to end. The second statement starts after the first holds the account's row, so
-   it sees a key or approval that committed while the first waited. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) (src: backend/queries/auth.sql:76) (src: backend/queries/users.sql:535) (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
+   it sees a key or approval that committed while the first waited. (src: backend/internal/database/userstore/userstore.go#Store.lifecycleWrite) (src: backend/queries/auth.sql:76) (src: backend/queries/users.sql:559) (test: backend/internal/database/authstore/create_key_test.go#TestLifecycleChangeStartingDuringACreate_DeletesTheNewKey)
 8. When the two deletes removed at least one key, the same transaction writes an
    `api_keys_revoked` audit entry on the account (`entity_type` `user`) with
    `keys_revoked` (the count) and `key_revocation_reason` (`role_change`, `disabled` or
@@ -164,7 +164,7 @@ guard as a feature ([[users-and-user-management]]).
     sweep and end connections only. The administrator's passkey removal also ends every
     session of the person and adds one to `session_epoch` in its statement
     (`RemoveUserPasskey` with `end_sessions` and `end_connections` set). The owner's own
-    factor changes do not run through this helper; see rule 20. An administrator's password set also sets `must_change_password`, so the account must change the password at its next sign-in (the password was chosen by someone else); the console unlock does the same. A factor reset (`ClearFactors`, used by the administrator's Reset MFA and by `reset-factors`) also clears the TOTP failure count and lock (`mfa_failed_attempts`, `mfa_locked_until`), because they guard guesses against the secret it removes and a kept lock would refuse the re-enrolment the reset exists for. (src: backend/queries/users.sql:757) (src: backend/queries/users.sql:730) (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword) (src: backend/internal/database/userstore/userstore.go#Store.ClearFactors) (src: backend/internal/database/userstore/userstore.go#Store.Unlock) (src: backend/internal/database/userstore/userstore.go#Store.SetPasswordHash) (src: backend/internal/database/userstore/factor_change.go#Store.RemovePasskey) (src: backend/internal/domain/user/connection_reasons.go#ConnReasonPasswordReset) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestOwnPasswordChange_DisconnectAppsBox)
+    factor changes do not run through this helper; see rule 20. An administrator's password set also sets `must_change_password`, so the account must change the password at its next sign-in (the password was chosen by someone else); the console unlock does the same. A factor reset (`ClearFactors`, used by the administrator's Reset MFA and by `reset-factors`) also clears the TOTP failure count and lock (`mfa_failed_attempts`, `mfa_locked_until`), because they guard guesses against the secret it removes and a kept lock would refuse the re-enrolment the reset exists for. (src: backend/queries/users.sql:809) (src: backend/queries/users.sql:760) (src: backend/internal/database/userstore/userstore.go#Store.AdminSetPassword) (src: backend/internal/database/userstore/userstore.go#Store.ClearFactors) (src: backend/internal/database/userstore/userstore.go#Store.Unlock) (src: backend/internal/database/userstore/userstore.go#Store.SetPasswordHash) (src: backend/internal/database/userstore/factor_change.go#Store.RemovePasskey) (src: backend/internal/domain/user/connection_reasons.go#ConnReasonPasswordReset) (test: backend/internal/database/userstore/connection_lifecycle_test.go#TestOwnPasswordChange_DisconnectAppsBox)
 12. `POST /me/sessions/revoke` ends every session of the caller's account, by delete
     and by the security epoch, and leaves API keys and OAuth clients alone; with
     `{"disconnect_apps": true}` it also ends the connections in one transaction or

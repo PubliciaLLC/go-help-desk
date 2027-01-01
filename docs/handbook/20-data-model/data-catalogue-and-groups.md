@@ -174,7 +174,7 @@ One row says that one user belongs to one group. A user can belong to many group
 - **Data-repair migrations**: None.
 - **Queries**: `backend/queries/groups.sql` (`AddGroupMember`, `RemoveGroupMember`, `ListGroupMembers`, `ListMailableGroupMembers`, `ListGroupsForUser`, `StaffScopeForUser`). `backend/queries/tickets.sql` (`ListStaffScopeRows`, `ListTicketsFiltered`). `backend/queries/auth.sql` (`ListOAuthClientGroups`, `ListOAuthClientsWithoutGroups`). `backend/queries/statuses.sql` reads it to count. Store: `groupstore.Store`.
 - **Who writes it**: `groupstore.Store.AddMember` and `RemoveMember`, called by the admin group member handlers. (src: backend/internal/database/groupstore/groupstore.go#Store.AddMember) (src: backend/internal/server/handler_admin_groups.go#Server.handleAddGroupMember) (src: backend/internal/server/handler_admin_groups.go#Server.handleRemoveGroupMember)
-- **Lifecycle**: added by an administrator. Adding a member twice writes nothing and succeeds (`ON CONFLICT DO NOTHING`). Removing a pair that does not exist returns not found. Rows go away when the group is deleted, or when a user row is hard-deleted. The application never hard-deletes a user, so a soft-deleted user keeps its memberships: no query removes them. (src: backend/queries/groups.sql:26) (src: backend/queries/users.sql:408)
+- **Lifecycle**: added by an administrator. Adding a member twice writes nothing and succeeds (`ON CONFLICT DO NOTHING`). Removing a pair that does not exist returns not found. Rows go away when the group is deleted, or when a user row is hard-deleted. The application never hard-deletes a user, so a soft-deleted user keeps its memberships: no query removes them. (src: backend/queries/groups.sql:26) (src: backend/queries/users.sql:416)
 - **Used by**: [[groups-and-scope]], [[cti-linked-groups]], [[viewer-layer]], [[data-credentials]] (an OAuth client acts with its service user's groups), [[data-identity-and-sessions]].
 
 ## group_scopes
@@ -252,7 +252,7 @@ G. Creating or renaming a category, type, item or group, adding or removing a me
 7. A category that has an SLA record under one of its policies is refused, and the answer counts the SLA records. (src: backend/internal/database/categorystore/categorystore.go#Store.DeleteCategory) (test: backend/internal/server/handler_admin_clienterrors_cti_test.go#TestAdminCTI_DeleteCategory_BlockedBySLARecord)
 
 8. Archiving a type leaves its items active in the table, and a requester gets none of them. (test: backend/internal/domain/catalogue/tree_test.go#TestItemsOf)
-9. A soft-deleted user keeps every group membership. Mail lists exclude the user, and the member list leaves out a soft-deleted member; a failed read is a 500. (src: backend/queries/users.sql:408) (src: backend/internal/server/handler_admin_groups.go#Server.handleListGroupMembers)
+9. A soft-deleted user keeps every group membership. Mail lists exclude the user, and the member list leaves out a soft-deleted member; a failed read is a 500. (src: backend/queries/users.sql:416) (src: backend/internal/server/handler_admin_groups.go#Server.handleListGroupMembers)
 
 > [!question] No test pins edge case 9. Is it intended that a deleted user's memberships stay in the table?
 
