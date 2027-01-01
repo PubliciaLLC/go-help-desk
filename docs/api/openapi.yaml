@@ -9586,7 +9586,8 @@ paths:
         The keys the server keeps and no request writes are password_rehash_started_at,
         update_check_result and site_logo_url (400 readonly_setting). The outgoing-mail settings
         smtp_host, smtp_port, smtp_user, smtp_from, smtp_security, smtp_password and
-        smtp_enabled are refused with the same code: no request writes them yet.
+        smtp_enabled are refused with the same code: the outgoing-mail server and its
+        switch are written by their own routes (/admin/email/smtp and /admin/email/sending).
 
         A change to a security setting is recorded in the audit log by setting name only,
         never its value (`security_settings_changed`).
@@ -13384,6 +13385,281 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: email_not_configured (email is not set up).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/email/smtp:
+    get:
+      operationId: getSMTP
+      summary: Read the outgoing-mail server and its switch.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). No fresh proof is
+        asked: the answer holds no secret. A key is refused with session_required. The answer is the effective server and where it
+        comes from (source): the environment when SMTP_HOST or SMTP_FROM is set, the saved
+        settings when they are not, or none. While the environment claims SMTP the saved
+        server is kept but not in use (stored_overridden). environment.missing names a variable
+        the environment needs and does not have; environment.ignored names SMTP_USER or
+        SMTP_PASSWORD when they are set without a server. on is true when mail is sent: a
+        complete server and the switch (enabled). A password is never returned: password_set
+        says whether one is in effect, and password_unreadable whether the saved one cannot be
+        opened. Every list is an array.
+      tags: ['Admin: Settings']
+      x-ghd-handler: handleGetSMTP
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      responses:
+        '200':
+          description: The outgoing-mail settings as they stand.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SMTPView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          description: The saved settings could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      operationId: saveSMTP
+      summary: Save the outgoing-mail server.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Asks for a fresh
+        proof of identity (x-ghd-step-up: always): a session whose last proof is more than 15
+        minutes old is refused with 403 reauth_required, and nothing is read or changed. The
+        server is refused with 409 smtp_managed_by_environment while the environment claims SMTP
+        (SMTP_HOST or SMTP_FROM is set); the server then sits in docker/.env and nothing here
+        changes it. Otherwise the save is decided under the outgoing-mail lock, with the field rules
+        and Rule P: a password left out keeps the saved one only for the same host and the same
+        port (the host compared ignoring case); a different host or port needs the password again
+        (400 smtp_password_required). An empty password clears it. A refused field is 400 with its
+        code (invalid_smtp_host, invalid_smtp_port, invalid_smtp_from, invalid_smtp_user,
+        invalid_smtp_security, invalid_smtp_password, smtp_address_refused, smtp_none_needs_private,
+        smtp_credentials_need_tls), and nothing is written. The change and its audit entry
+        (email_smtp_changed, which names the security kind and whether the password was replaced,
+        and no host, port, user or address) commit together. The answer is the view as it now
+        stands.
+      tags: ['Admin: Settings']
+      x-ghd-handler: handlePutSMTP
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SMTPServerDraft'
+      responses:
+        '200':
+          description: Saved. The view as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SMTPView'
+        '400':
+          description: A refused field, with its code and message, or bad_request for a body that is not JSON.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            forbidden, mfa_required or session_required (an API key or OAuth client); reauth_required
+            when the last proof of identity is more than 15 minutes old.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: smtp_managed_by_environment (the environment claims SMTP).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          description: The saved settings could not be read or written. Nothing changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: removeSMTP
+      summary: Remove the saved outgoing-mail server.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Asks for a fresh
+        proof of identity (x-ghd-step-up: always). Removes the saved host, port, user, sender and
+        password, and keeps the switch. Allowed while the environment claims SMTP: the saved rows
+        are then not in use, and removing them only tidies them away. Repeating it is a 200. The
+        audit entry (email_smtp_removed) commits with the change.
+      tags: ['Admin: Settings']
+      x-ghd-handler: handleDeleteSMTP
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      responses:
+        '200':
+          description: Removed. The view as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SMTPView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: forbidden, mfa_required, session_required or reauth_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The saved settings could not be changed. Nothing changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/email/sending:
+    put:
+      operationId: setSendingSwitch
+      summary: Switch outgoing email on or off.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Asks for a fresh
+        proof of identity (x-ghd-step-up: always). Works whatever the source of the server: it is a
+        pause, not configuration. While off, mail is dropped, not queued, and the sign-up, guest,
+        password reset and copy-recipient paths answer as with email off. The audit entry
+        (email_sending_switched) records the switch before and after, and the source. enabled is
+        required: an absent value is 400 bad_request.
+      tags: ['Admin: Settings']
+      x-ghd-handler: handlePutSending
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SMTPSwitch'
+      responses:
+        '200':
+          description: Switched. The view as it now stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SMTPView'
+        '400':
+          description: bad_request, for a body that is not JSON or has no enabled value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: forbidden, mfa_required, session_required or reauth_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The switch could not be written. Nothing changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/email/smtp/test:
+    post:
+      operationId: testSMTP
+      summary: Send one test message through the outgoing-mail server.
+      description: >-
+        Administrators only, in a signed-in session (second factor required). Asks for a fresh
+        proof of identity (x-ghd-step-up: always). Sends one fixed message to the address given,
+        through the server in force: the environment's, the saved one, or a draft given in the body.
+        The switch is not read: a test is the administrator checking a setup before turning
+        sending on. A draft is refused with 409 smtp_managed_by_environment while the environment
+        claims SMTP. A draft with no password keeps the saved one only for the same host and port
+        (400 smtp_password_required otherwise). Not configured is 409 email_not_configured, and
+        spends no budget. With a saved password that cannot be opened the answer is a 200 with
+        ok false at the auth stage, and nothing is dialled. At most 5 per 10 minutes per
+        administrator (429 rate_limited with Retry-After). A failed test is a 200 with ok false:
+        stage is the step that failed (connect, tls, auth, mail_from, rcpt, data) or done, tls is
+        implicit, starttls or none, authenticated says whether the server signed the client in,
+        and code is the server's reply code or null. No server banner or reply text is returned.
+        The audit entry (email_smtp_test_sent) records the source (draft, environment or settings),
+        the security kind and the stage, and never the address or the server.
+      tags: ['Admin: Settings']
+      x-ghd-handler: handleTestSMTP
+      security:
+        - sessionCookie: []
+      x-ghd-roles: [admin]
+      x-ghd-mfa: true
+      x-ghd-step-up: always
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SMTPTestDraft'
+      responses:
+        '200':
+          description: The test ran. ok says whether the server accepted the message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SMTPTestResult'
+        '400':
+          description: bad_request (to is not one address, or the body is not JSON), or a refused field of the draft.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: forbidden, mfa_required, session_required or reauth_required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: smtp_managed_by_environment (a draft while the environment claims SMTP), or email_not_configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          description: The saved settings could not be read. Nothing is sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: not_available, when the mail service is not wired.
           content:
             application/json:
               schema:
@@ -19261,6 +19537,74 @@ components:
             max_subject_bytes: {type: integer}
             html: {type: string, description: 'The HTML part in effect; empty when there is none. There is no default HTML.'}
             max_html_bytes: {type: integer}
+    SMTPView:
+      type: object
+      description: The outgoing-mail server and its switch, as the screen reads them. It has no password field.
+      required: [source, enabled, on, configured, config, password_set, password_unreadable, environment, stored, stored_overridden]
+      properties:
+        source: {type: string, enum: [environment, settings, none]}
+        enabled: {type: boolean, description: The Send email switch. True when no switch row is stored.}
+        on: {type: boolean, description: True when mail is sent: a complete server and the switch.}
+        configured: {type: boolean}
+        config:
+          type: object
+          description: The server in force. For source none, the zero values with port 587 and auto.
+          properties:
+            host: {type: string}
+            port: {type: integer}
+            user: {type: string}
+            from: {type: string}
+            security: {type: string, enum: [auto, starttls, tls, none]}
+        password_set: {type: boolean}
+        password_unreadable: {type: boolean, description: The saved password is sealed under another SESSION_SECRET.}
+        environment:
+          type: object
+          required: [claims, missing, ignored]
+          properties:
+            claims: {type: boolean}
+            missing: {type: array, items: {type: string}}
+            ignored: {type: array, items: {type: string}}
+        stored:
+          type: object
+          required: [host, password_set]
+          properties:
+            host: {type: [string, 'null']}
+            password_set: {type: boolean}
+        stored_overridden: {type: boolean}
+    SMTPServerDraft:
+      type: object
+      required: [host, port, from, security]
+      properties:
+        host: {type: string}
+        port: {type: integer}
+        user: {type: string}
+        from: {type: string}
+        security: {type: string, enum: [auto, starttls, tls, none]}
+        password:
+          type: string
+          description: Left out keeps the saved password for the same host and port. An empty string clears it.
+    SMTPSwitch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    SMTPTestDraft:
+      type: object
+      required: [to]
+      properties:
+        to: {type: string, description: One address. The message goes to it and nowhere else.}
+        draft:
+          $ref: '#/components/schemas/SMTPServerDraft'
+    SMTPTestResult:
+      type: object
+      required: [ok, stage, tls, authenticated, code, message]
+      properties:
+        ok: {type: boolean}
+        stage: {type: string, enum: [connect, tls, auth, mail_from, rcpt, data, done]}
+        tls: {type: string, enum: [implicit, starttls, none]}
+        authenticated: {type: boolean}
+        code: {type: [integer, 'null'], description: The server's reply code, or null.}
+        message: {type: string, description: A fixed sentence, or empty on success.}
     EmailTemplateDraft:
       type: object
       properties:
