@@ -429,4 +429,46 @@ describe('ChangeRequesterControl: notify the new requester', () => {
     await waitFor(() => expect(box()).not.toBeNull())
     expect((box() as HTMLInputElement).checked).toBe(false)
   })
+
+  it('is unticked when the dialog is opened again after a change went through', async () => {
+    const user = userEvent.setup()
+    site({ email_enabled: true, guest_submission_enabled: true })
+    renderWithQuery(<ChangeRequesterControl ticketId={TICKET} />)
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    await user.click(within(dialog()).getByRole('radio', { name: 'Another user' }))
+    await user.type(within(dialog()).getByLabelText('Search users'), 'ada')
+    await user.click(await within(dialog()).findByRole('button', { name: /ada lovelace/i }))
+    await user.click(box() as HTMLElement)
+    await user.click(confirm())
+    await waitFor(() => expect(put).toHaveBeenCalledWith(`/tickets/${TICKET}/requester`, { reporter_user_id: 'u-ada', notify_new_requester: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    expect((box() as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('does not send the flag once the box is hidden by a typed address with guest submission off', async () => {
+    const user = userEvent.setup()
+    site({ email_enabled: true, guest_submission_enabled: false })
+    renderWithQuery(<ChangeRequesterControl ticketId={TICKET} />)
+
+    await openDialog(user)
+    await waitFor(() => expect(box()).not.toBeNull())
+    await user.click(within(dialog()).getByRole('radio', { name: 'Another user' }))
+    await user.type(within(dialog()).getByLabelText('Search users'), 'ada')
+    await user.click(await within(dialog()).findByRole('button', { name: /ada lovelace/i }))
+    await user.click(box() as HTMLElement)
+    await user.click(within(dialog()).getByRole('radio', { name: 'Email address' }))
+    expect(box()).toBeNull()
+    await user.type(within(dialog()).getByLabelText('Requester email'), 'new.person@example.com')
+    await user.type(within(dialog()).getByLabelText('Requester name (required)'), 'Ann Lee')
+    await user.click(confirm())
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(`/tickets/${TICKET}/requester`, { reporter_email: 'new.person@example.com', guest_name: 'Ann Lee' }),
+    )
+  })
 })

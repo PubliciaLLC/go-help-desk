@@ -155,6 +155,22 @@ test.describe('change the requester', () => {
     await expect(dialog).toBeVisible()
   })
 
+  test('the dialog with the notify box shown has no accessibility violations', async ({ page }) => {
+    await mockApi(page)
+    await page.route('**/api/v1/site', (route) =>
+      route.fulfill({ json: { name: 'Go Help Desk', logo_url: '', version: '1.3.0', email_enabled: true, guest_submission_enabled: true } }),
+    )
+    await openChange(page)
+    const dialog = page.getByRole('dialog', { name: 'Change requester' })
+    await expect(dialog.getByRole('checkbox', { name: 'Notify the new requester' })).toBeVisible()
+
+    const { violations } = await new AxeBuilder({ page })
+      .include('[role="dialog"]')
+      .withTags(['wcag2a', 'wcag2aa'])
+      .analyze()
+    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([])
+  })
+
   test('the dialog has no accessibility violations', async ({ page }) => {
     await mockApi(page)
     await openChange(page)
