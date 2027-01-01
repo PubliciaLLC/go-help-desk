@@ -142,12 +142,18 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 		}
 		// A read only: a committed rotation makes a rerun a no-op, so it needs no
 		// secret, and it answers even while a server runs (nothing is written).
-		if id, ok, err := atreststore.CheckRowKeyID(ctx, sqlDB); err != nil {
+		id, ok, err := atreststore.CheckRowKeyID(ctx, sqlDB)
+		if err != nil {
 			return err
-		} else if ok && id == newKey.ID() {
+		}
+		if ok && id == newKey.ID() {
 			fmt.Fprintln(sio.out, "nothing to do: every secret is already sealed under this SESSION_SECRET.")
 			fmt.Fprintf(sio.out, "SESSION_SECRET key id: %s\n", newKey.ID())
 			return nil
+		}
+		// Nothing to rotate from: refused before anyone is asked for a secret.
+		if !ok {
+			return atreststore.ErrNoCheck
 		}
 		if err := atreststore.CheckFence(ctx, sqlDB); err != nil {
 			return err
@@ -307,6 +313,9 @@ func readPrevious(src string, p previousInput, sio secretIO) (oldSecret, error) 
 	return oldSecret{value: secret, src: src, stripped: stripped}, nil
 }
 
+// fileIsTerminal says whether an opened file is a terminal. A seam for the tests.
+var fileIsTerminal = func(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
 // readSecretFile reads the old secret from path. A file readable by anyone but its
 // owner is still read, with a warning on errOut. The errors name the path, never
 // the content.
@@ -316,6 +325,11 @@ func readSecretFile(path string, errOut io.Writer) ([]byte, error) {
 		return nil, fmt.Errorf("reading --previous-secret-file: %w", err)
 	}
 	defer f.Close()
+	if fileIsTerminal(f) {
+		return nil, usageError{"--previous-secret-file names a terminal (for example /dev/stdin), so the secret would show " +
+			"on screen as it is typed. Run the command with no source to get the hidden prompt, or pipe the file in: " +
+			"--previous-secret-file - < FILE"}
+	}
 	if info, err := f.Stat(); err == nil && info.Mode().Perm()&0o077 != 0 {
 		fmt.Fprintf(errOut, "warning: %s is readable by other users (mode %04o); make it readable by its owner only\n",
 			path, info.Mode().Perm())
@@ -354,25 +368,44 @@ func trimOneNewline(b []byte) ([]byte, bool) {
 // terminalOps are the terminal calls of the hidden prompt, a seam for the tests.
 type terminalOps struct {
 	in      io.Reader                   // the terminal, read a byte at a time
-	state   func() (*term.State, error) // the state an interrupt restores
 	makeRaw func() (*term.State, error) // no echo, no line editing, no keys as signals
-	restore func(*term.State) error
+	restore func(*term.State) error     // puts back the state makeRaw returned
 }
 
-// interruptError says the prompt was interrupted. It names the signal and never a value.
+// interruptError says the prompt was interrupted by a signal. It names the
+// signal and never a value.
 type interruptError struct{ sig os.Signal }
 
 func (e interruptError) Error() string {
-	return fmt.Sprintf("interrupted by %v at the prompt; the terminal was restored", e.sig)
+	return fmt.Sprintf("interrupted (%s) at the prompt; the terminal was restored", signalName(e.sig))
 }
 
-// readHiddenLine reads one line without echo. A signal (SIGINT or SIGTERM from
-// outside) that arrives while it waits restores the terminal and returns an
-// interruptError: the process is about to exit, and the read is abandoned.
+// signalName is the name an operator knows a signal by.
+func signalName(sig os.Signal) string {
+	switch sig {
+	case syscall.SIGINT:
+		return "SIGINT"
+	case syscall.SIGTERM:
+		return "SIGTERM"
+	case syscall.SIGHUP:
+		return "SIGHUP"
+	}
+	return sig.String()
+}
+
+// errControlByte refuses a control character typed or pasted into the prompt. It
+// names no value.
+var errControlByte = errors.New("control character in the input; type or paste the secret again")
+
+// readHiddenLine reads one line without echo. The terminal goes raw before the
+// reader starts, and the one state makeRaw returned is restored on every exit: a
+// line read to its end, an error, or a signal (SIGINT, SIGTERM or SIGHUP from
+// outside) that arrives while the reader waits. A signal abandons the read; the
+// process is about to exit, and the reader goroutine does not restore anything.
 func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
-	st, err := t.state()
+	st, err := t.makeRaw()
 	if err != nil {
-		return nil, fmt.Errorf("reading the terminal state: %w", err)
+		return nil, fmt.Errorf("switching the terminal off echo: %w", err)
 	}
 	type result struct {
 		b   []byte
@@ -380,35 +413,36 @@ func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		b, err := readRawLine(t)
+		b, err := readRawLine(t.in)
 		done <- result{b, err}
 	}()
+	var r result
+	var sig os.Signal
 	select {
-	case r := <-done:
-		return r.b, r.err
-	case sig := <-sigs:
-		if err := t.restore(st); err != nil {
-			return nil, fmt.Errorf("restoring the terminal after %v: %w", sig, err)
-		}
+	case r = <-done:
+	case sig = <-sigs:
+	}
+	if err := t.restore(st); err != nil {
+		clear(r.b)
+		return nil, fmt.Errorf("restoring the terminal: %w", err)
+	}
+	if sig != nil {
 		return nil, interruptError{sig: sig}
 	}
+	return r.b, r.err
 }
 
-// readRawLine reads one line with the terminal in raw mode, and restores the
-// terminal when it returns. term.ReadPassword is not used: it reads a zero-byte
-// result as "keep reading", so Ctrl-D at an empty prompt hung it. Here a key
-// that would be a signal (Ctrl-C) arrives as a byte and is an interrupt, and
-// Ctrl-D at the start of the line is end of file.
-func readRawLine(t terminalOps) ([]byte, error) {
-	st, err := t.makeRaw()
-	if err != nil {
-		return nil, fmt.Errorf("switching the terminal off echo: %w", err)
-	}
-	defer func() { _ = t.restore(st) }()
+// readRawLine reads one line from a terminal in raw mode. term.ReadPassword is
+// not used: it reads a zero-byte result as "keep reading", so Ctrl-D at an empty
+// prompt hung it. Here the keys are read as bytes: Ctrl-C is an interrupt,
+// Ctrl-D at the start of the line is end of file, backspace edits, Ctrl-U clears
+// the line, and any other control byte refuses the line, because it would
+// otherwise become part of the secret.
+func readRawLine(in io.Reader) ([]byte, error) {
 	var line []byte
 	one := make([]byte, 1)
 	for {
-		n, err := t.in.Read(one)
+		n, err := in.Read(one)
 		if n == 0 {
 			if err == nil {
 				err = io.EOF // a terminal read that gives no byte is end of file
@@ -419,21 +453,27 @@ func readRawLine(t terminalOps) ([]byte, error) {
 			clear(line)
 			return nil, err
 		}
-		switch c := one[0]; c {
-		case '\n', '\r':
+		switch c := one[0]; {
+		case c == '\n' || c == '\r':
 			return line, nil
-		case 0x03: // Ctrl-C
+		case c == 0x03: // Ctrl-C
 			clear(line)
 			return nil, interruptError{sig: os.Interrupt}
-		case 0x04: // Ctrl-D: end of file at the start of the line, end of the line after it
+		case c == 0x04: // Ctrl-D: end of file at the start of the line, end of the line after it
 			if len(line) == 0 {
 				return nil, io.EOF
 			}
 			return line, nil
-		case 0x7f, 0x08: // backspace
+		case c == 0x7f || c == 0x08: // backspace
 			if len(line) > 0 {
 				line = line[:len(line)-1]
 			}
+		case c == 0x15: // Ctrl-U: clear the line
+			clear(line)
+			line = line[:0]
+		case c < 0x20:
+			clear(line)
+			return nil, errControlByte
 		default:
 			line = append(line, c)
 		}
@@ -450,11 +490,10 @@ func processIO() secretIO {
 		isTerminal: term.IsTerminal(fd),
 		readHidden: func() ([]byte, error) {
 			sigs := make(chan os.Signal, 1)
-			signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+			signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 			defer signal.Stop(sigs)
 			return readHiddenLine(terminalOps{
 				in:      os.Stdin,
-				state:   func() (*term.State, error) { return term.GetState(fd) },
 				makeRaw: func() (*term.State, error) { return term.MakeRaw(fd) },
 				restore: func(s *term.State) error { return term.Restore(fd, s) },
 			}, sigs)
@@ -464,9 +503,6 @@ func processIO() secretIO {
 
 // rotateSecrets re-seals every stored secret from previous to current.
 func rotateSecrets(ctx context.Context, db *sql.DB, current, previous string, confirm bool, out io.Writer) error {
-	if previous == "" {
-		return errors.New("the old SESSION_SECRET is empty: give it with the prompt, --previous-secret-file or SESSION_SECRET_PREVIOUS")
-	}
 	if previous == current {
 		return errors.New("the old SESSION_SECRET is the same as SESSION_SECRET: give the value the stored secrets were sealed under")
 	}

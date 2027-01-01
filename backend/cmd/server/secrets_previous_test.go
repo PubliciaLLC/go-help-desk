@@ -48,8 +48,8 @@ func unsetEnv(t *testing.T, key string) {
 	})
 }
 
-// The old secret comes from exactly one source, and each source reads the same
-// value: one trailing newline is not part of it.
+// The old secret comes from exactly one source. A file or stdin drops one
+// trailing newline; the flag and the environment variable are taken as they are.
 func TestReadPrevious_Sources(t *testing.T) {
 	const old = "0123456789abcdef0123456789abcdef-old-secret"
 	dir := t.TempDir()
@@ -672,9 +672,8 @@ func TestSecretsExitCode(t *testing.T) {
 	require.Equal(t, 1, secretsExitCode(fmt.Errorf("loading: %w", atreststore.ErrNeitherKey)))
 }
 
-// processIO is the terminal and streams of this process. The terminal check
-// that decides the prompt is the real one. A pty run was done by hand with
-// script(1): the typed secret did not echo.
+// processIO wires the real terminal and streams: the check that decides
+// whether the prompt is offered is the real one.
 func TestProcessIO_WiresTheRealStreams(t *testing.T) {
 	sio := processIO()
 	require.Equal(t, os.Stdin, sio.stdin)
@@ -692,7 +691,7 @@ func TestReadPrevious_PromptEOFIsAnError(t *testing.T) {
 	require.ErrorContains(t, err, "no old SESSION_SECRET entered")
 }
 
-// F2: a key that legitimately ends in a newline is given verbatim by the
+// A key that legitimately ends in a newline is given verbatim by the
 // environment; a file's line ending is not part of the key, so the same key in a
 // file is refused with a hint that names the newline.
 func TestSecretsCommand_TrailingNewlineInTheKey(t *testing.T) {
@@ -749,69 +748,103 @@ func (b blockingTerminal) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// recordedRestores is a restore seam that records each state it is given.
-type recordedRestores struct {
+// terminalLog records the calls the hidden prompt makes on the terminal, in order.
+type terminalLog struct {
 	mu     sync.Mutex
-	states []*term.State
+	events []string
+	raw    *term.State
 }
 
-func (r *recordedRestores) restore(s *term.State) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.states = append(r.states, s)
+func (l *terminalLog) add(e string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, e)
+}
+
+func (l *terminalLog) got() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.events...)
+}
+
+func (l *terminalLog) makeRaw() (*term.State, error) {
+	l.add("raw")
+	l.raw = &term.State{}
+	return l.raw, nil
+}
+
+// restore records the state it is given: only the one makeRaw returned counts.
+func (l *terminalLog) restore(s *term.State) error {
+	if s == l.raw {
+		l.add("restore")
+	} else {
+		l.add("restore-other-state")
+	}
 	return nil
 }
 
-func (r *recordedRestores) got() []*term.State {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]*term.State(nil), r.states...)
+// loggingTerminal reads a line, recording each read in the log.
+type loggingTerminal struct {
+	log  *terminalLog
+	data *strings.Reader
 }
 
-// F1: an interrupt that arrives while the prompt waits restores the terminal state
-// it had, once, and returns an interrupt that names the signal and no value.
-func TestReadHiddenLine_InterruptRestoresTheTerminal(t *testing.T) {
-	cooked := &term.State{}
-	raw := &term.State{}
-	release := make(chan struct{})
-	defer close(release)
-	rec := &recordedRestores{}
-	ops := terminalOps{
-		in:      blockingTerminal{release: release},
-		state:   func() (*term.State, error) { return cooked, nil },
-		makeRaw: func() (*term.State, error) { return raw, nil },
-		restore: rec.restore,
-	}
-	sigs := make(chan os.Signal, 1)
-	sigs <- os.Interrupt
-	got, err := readHiddenLine(ops, sigs)
-	var ie interruptError
-	require.ErrorAs(t, err, &ie)
-	require.Nil(t, got)
-	require.Equal(t, []*term.State{cooked}, rec.got(), "the state the terminal had is restored once, on the interrupt")
-	require.Equal(t, 130, secretsExitCode(err))
-	require.NotContains(t, err.Error(), cliOldSecret)
+func (t loggingTerminal) Read(p []byte) (int, error) {
+	t.log.add("read")
+	return t.data.Read(p)
 }
 
-// A line read to its end leaves the terminal in the state the read set, restored
-// once by the read itself.
-func TestReadRawLine_NormalReadRestoresOnce(t *testing.T) {
-	raw := &term.State{}
-	rec := &recordedRestores{}
+// The terminal is made raw before the reader starts, and the one state made is
+// restored once, after the read, in that order.
+func TestReadHiddenLine_RawBeforeReadAndRestoredOnce(t *testing.T) {
+	log := &terminalLog{}
 	ops := terminalOps{
-		in:      strings.NewReader(cliOldSecret + "\n"),
-		state:   func() (*term.State, error) { return &term.State{}, nil },
-		makeRaw: func() (*term.State, error) { return raw, nil },
-		restore: rec.restore,
+		in:      loggingTerminal{log: log, data: strings.NewReader(cliOldSecret + "\n")},
+		makeRaw: log.makeRaw,
+		restore: log.restore,
 	}
 	got, err := readHiddenLine(ops, make(chan os.Signal, 1))
 	require.NoError(t, err)
 	require.Equal(t, cliOldSecret, string(got))
-	require.Equal(t, []*term.State{raw}, rec.got())
+	ev := log.got()
+	require.Equal(t, "raw", ev[0], "the terminal is made raw before the first read")
+	require.Equal(t, "restore", ev[len(ev)-1], "and restored after the last")
+	for _, e := range ev[1 : len(ev)-1] {
+		require.Equal(t, "read", e)
+	}
 }
 
-// Ctrl-D at the start of the prompt is end of file, and does not hang; Ctrl-C is
-// an interrupt; a backspace edits; Ctrl-D after some text ends the line.
+// A signal that arrives while the prompt waits abandons the read and restores the
+// state made, once. makeRaw is never called after the restore, whatever the
+// signal: the terminal is never left without echo.
+func TestReadHiddenLine_SignalRestoresOnceAndNeverMakesRawAfter(t *testing.T) {
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(signalName(sig), func(t *testing.T) {
+			release := make(chan struct{})
+			defer close(release)
+			log := &terminalLog{}
+			ops := terminalOps{
+				in:      blockingTerminal{release: release},
+				makeRaw: log.makeRaw,
+				restore: log.restore,
+			}
+			sigs := make(chan os.Signal, 1)
+			sigs <- sig
+			got, err := readHiddenLine(ops, sigs)
+			var ie interruptError
+			require.ErrorAs(t, err, &ie)
+			require.Equal(t, sig, ie.sig)
+			require.Nil(t, got)
+			require.Equal(t, []string{"raw", "restore"}, log.got(),
+				"the terminal is made raw once, before the read, and restored once: nothing is made raw after the restore")
+			require.Contains(t, err.Error(), signalName(sig))
+			require.NotContains(t, err.Error(), cliOldSecret)
+		})
+	}
+}
+
+// A control byte other than the ones readRawLine handles refuses the line, and the
+// error names no part of what was typed.
 func TestReadRawLine_Keys(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -819,37 +852,71 @@ func TestReadRawLine_Keys(t *testing.T) {
 		want  string
 		err   error
 		intr  bool
+		bad   string // an error that must be errControlByte
 	}{
 		{name: "ctrl-d at the start is end of file", input: "\x04", err: io.EOF},
 		{name: "ctrl-d with no more input is end of file", input: "", err: io.EOF},
 		{name: "ctrl-c is an interrupt", input: "abc\x03", intr: true},
 		{name: "backspace edits the line", input: "abc\x7fd\r", want: "abd"},
+		{name: "ctrl-u clears the line", input: "abc\x15de\r", want: "de"},
 		{name: "ctrl-d after text ends the line", input: "ab\x04", want: "ab"},
 		{name: "carriage return ends the line", input: "xy\r\n", want: "xy"},
+		{name: "a tab is refused", input: "ab\tc\r", bad: "ab"},
+		{name: "an escape from an arrow key is refused", input: "ab\x1b[A\r", bad: "ab"},
+		{name: "a control byte after text is refused", input: "hunter2\x01\r", bad: "hunter2"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := &recordedRestores{}
-			ops := terminalOps{
-				in:      strings.NewReader(tc.input),
-				makeRaw: func() (*term.State, error) { return &term.State{}, nil },
-				restore: rec.restore,
-			}
-			got, err := readRawLine(ops)
+			got, err := readRawLine(strings.NewReader(tc.input))
 			switch {
 			case tc.intr:
 				var ie interruptError
 				require.ErrorAs(t, err, &ie)
 				require.Equal(t, os.Interrupt, ie.sig)
+			case tc.bad != "":
+				require.ErrorIs(t, err, errControlByte)
+				require.Contains(t, err.Error(), "type or paste the secret again")
+				require.Nil(t, got)
+				require.NotContains(t, err.Error(), tc.bad)
 			case tc.err != nil:
 				require.ErrorIs(t, err, tc.err)
 			default:
 				require.NoError(t, err)
 				require.Equal(t, tc.want, string(got))
 			}
-			require.Len(t, rec.got(), 1, "the terminal is restored when the read returns")
 		})
 	}
+}
+
+// A file that is a terminal (for example /dev/stdin) is refused before it is read,
+// as a usage error; the refusal names no value.
+func TestReadSecretFile_RefusesATerminal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old")
+	require.NoError(t, os.WriteFile(path, []byte(cliOldSecret+"\n"), 0o600))
+	prev := fileIsTerminal
+	fileIsTerminal = func(*os.File) bool { return true }
+	t.Cleanup(func() { fileIsTerminal = prev })
+	var errOut bytes.Buffer
+	got, err := readSecretFile(path, &errOut)
+	require.True(t, isUsage(err), "a terminal is a usage refusal, exit 2")
+	require.ErrorContains(t, err, "names a terminal")
+	require.Nil(t, got)
+	require.NotContains(t, err.Error(), cliOldSecret)
+	require.NotContains(t, errOut.String(), cliOldSecret)
+}
+
+// With no check row there is nothing to rotate from: refused before the old secret
+// is asked for, on a terminal or not.
+func TestSecretsCommand_NoCheckRowRefusesBeforeThePrompt(t *testing.T) {
+	dsn := startDSN(t)
+	setCLIEnv(t, dsn)
+	sio, _, _ := oldSecretInput("", true, "")
+	sio.readHidden = func() ([]byte, error) {
+		t.Error("the old secret was asked for with no check row")
+		return nil, nil
+	}
+	err := secretsCommand(context.Background(), "rotate-secrets", nil, sio)
+	require.ErrorIs(t, err, atreststore.ErrNoCheck)
 }
 
 // The exit status of an interrupted run is 128 plus the signal, as a shell reports it.
@@ -859,7 +926,7 @@ func TestSecretsExitCode_InterruptsAreTheShellStatus(t *testing.T) {
 	require.Equal(t, 130, secretsExitCode(fmt.Errorf("reading: %w", interruptError{sig: os.Interrupt})))
 }
 
-// M19: the real process exits 2 for a usage refusal and 1 for a failure, with the
+// The real process exits 2 for a usage refusal and 1 for a failure, with the
 // environment cleared: the re-exec pattern of args_test.go.
 func TestMainSecretsExitCodes(t *testing.T) {
 	if args := os.Getenv("GHD_TEST_SECRETS_ARGS"); args != "" {
@@ -889,7 +956,7 @@ func TestMainSecretsExitCodes(t *testing.T) {
 	}
 }
 
-// M21: adopt-secrets-key and unseal-secrets never read SESSION_SECRET_PREVIOUS.
+// adopt-secrets-key and unseal-secrets never read SESSION_SECRET_PREVIOUS.
 func TestSecretsCommand_OtherCommandsIgnorePreviousSecret(t *testing.T) {
 	const marker = "marker-env-previous-never-read-0123456789abcdef-zz"
 	for _, name := range []string{"adopt-secrets-key", "unseal-secrets"} {
@@ -910,7 +977,7 @@ func TestSecretsCommand_OtherCommandsIgnorePreviousSecret(t *testing.T) {
 	}
 }
 
-// M25 and F4: a positional argument, or a flag with a value, is refused without
+// A positional argument, or a flag with a value, is refused without
 // echoing what was typed, and the flag package writes nothing of its own.
 func TestSecretsCommand_UsageNeverEchoesWhatWasTyped(t *testing.T) {
 	const marker = "marker-typed-on-command-line-0123456789abcdef-zz"
