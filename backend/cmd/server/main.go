@@ -436,7 +436,7 @@ func run(ctx context.Context) error {
 	// Outgoing mail reads its configuration on every send (#872): the
 	// environment when it sets SMTP, else the settings saved on the screen, and
 	// the Send email switch. Nothing is cached here.
-	mailConfig := adminSvc.EffectiveEmailSource(smtpEnv(cfg))
+	mailConfig := adminSvc.EffectiveEmailSource(server.SMTPEnv(cfg))
 	emailDisp, err := notify.NewEmailDispatcher(cfg, mailConfig)
 	if err != nil {
 		return fmt.Errorf("initialising email dispatcher: %w", err)
@@ -450,7 +450,9 @@ func run(ctx context.Context) error {
 	notify.WarnBrokenTemplates(ctx, emailTemplates, slog.Default())
 	// Said once at startup so "why did nobody get an email" has an answer in
 	// the log (#456). Half a configuration is a warning, not a quiet off.
-	if msg, misconfigured := cfg.EmailStatus(); misconfigured {
+	if eff, err := mailConfig(ctx); err != nil {
+		slog.Warn("outgoing email settings could not be read at start", "error", err)
+	} else if msg, warn := emailStartLine(cfg, eff); warn {
 		slog.Warn(msg)
 	} else {
 		slog.Info(msg)

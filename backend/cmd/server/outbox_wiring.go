@@ -14,13 +14,16 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/server/notify"
 )
 
-// smtpEnv is the SMTP part of the environment, as the outgoing-mail reader takes
-// it. The password is wrapped, so it cannot print from here on.
-func smtpEnv(cfg *config.Config) admin.SMTPEnv {
-	return admin.SMTPEnv{
-		Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
-		Password: admin.NewSMTPSecret(cfg.SMTPPassword), From: cfg.SMTPFrom,
+// emailStartLine is the one line the log says about outgoing mail at start
+// (#456, #872). Its warning is the environment's half-set case, and nothing else.
+func emailStartLine(cfg *config.Config, eff admin.EffectiveEmail) (msg string, warn bool) {
+	switch {
+	case eff.Configured() && !eff.SwitchOn:
+		return "email switched off: nothing is sent", false
+	case eff.Source == admin.SourceSettings && eff.On():
+		return "email enabled (saved settings)", false
 	}
+	return cfg.EmailStatus()
 }
 
 // emailChannel is the email channel as the outbox runs it (#872): the off gate
