@@ -218,8 +218,9 @@ func (s *Server) adminRouter() *chi.Mux {
 
 	// Who may call each route, and which ones ask for a fresh proof (C-02), is
 	// written once, in routePolicy (route_policy_test.go), and a test fails when
-	// a route and its row disagree. "always" rows carry RequireRecentAuth here;
-	// the "conditional" ones ask in their handler, for the bodies that need it.
+	// a route and its row disagree. "always" rows carry RequireRecentAuth here, or
+	// RequireLocalProof where they clear single sign-on links; the "conditional"
+	// ones ask in their handler, for the bodies that need it.
 	//
 	// Keys can't write users (Erik, 2026-10-16). An API key or OAuth client may
 	// only READ users; every write needs a signed-in administrator. A key that
@@ -248,8 +249,8 @@ func (s *Server) adminRouter() *chi.Mux {
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/passkeys/{credId}", s.handleAdminDeletePasskey)
 		// The way out of an account bound to the wrong identity or provider: clears
 		// its SAML and OIDC subjects so the next sign-in links it again. Session
-		// only, with a fresh proof; audited.
-		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Delete("/{id}/sso-binding", s.handleAdminClearSSOBinding)
+		// only, with a local proof every time; audited.
+		r.With(authmw.DenyMachineCredentials, authmw.RequireLocalProof(time.Now)).Delete("/{id}/sso-binding", s.handleAdminClearSSOBinding)
 		// Exempts an administrator from the allowed-domain list, or ends it.
 		// Session only, with a fresh proof, never on your own account; audited.
 		r.With(authmw.DenyMachineCredentials, authmw.RequireRecentAuth(time.Now)).Put("/{id}/domain-exemption", s.handleAdminSetDomainExemption)

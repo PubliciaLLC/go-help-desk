@@ -163,10 +163,7 @@ api.interceptors.response.use(
         config._lateResent = true
         return api.request(config)
       }
-      // The header is for a caller that cannot know: only the server knows whether
-      // the link being cleared is at an earlier provider.
-      const local = config._localProof || err.response.headers?.['x-reauth-proof'] === 'local'
-      if (await reauth.request({ local })) {
+      if (await reauth.request({ local: config._localProof })) {
         proofs++
         config._reauthRetried = true
         return api.request(config)

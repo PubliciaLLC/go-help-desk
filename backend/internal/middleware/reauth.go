@@ -70,9 +70,6 @@ func RequireRecentAuth(now func() time.Time) func(http.Handler) http.Handler {
 	}
 }
 
-// ProofHeader marks a reauth_required that only a local proof answers.
-const ProofHeader = "X-Reauth-Proof"
-
 // LocalProofOrRefuse is for an action that asks every time: the session must
 // have proved who it is with a password, a passkey or an authenticator code,
 // here, in the last auth.LocalProofWindow. An identity provider's word is not
@@ -85,8 +82,6 @@ func LocalProofOrRefuse(w http.ResponseWriter, r *http.Request, now func() time.
 		return false
 	}
 	if a := GetActor(r); a.ProvedBySSO || now().Sub(a.ProvedAt) > auth.LocalProofWindow {
-		// Tells the page not to offer single sign-on, which would be refused again.
-		w.Header().Set(ProofHeader, "local")
 		apierr.Write(w, http.StatusForbidden, "reauth_required", "Confirm with your password, a passkey or your authenticator app to continue.")
 		return false
 	}

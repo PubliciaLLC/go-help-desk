@@ -182,7 +182,7 @@ export async function removeUserPasskey(id: string, credId: string): Promise<voi
  * administrator with no password, whose binding is their only way in.
  */
 export async function clearSSOBinding(id: string): Promise<void> {
-  await api.delete(`/admin/users/${seg(id)}/sso-binding`)
+  await api.delete(`/admin/users/${seg(id)}/sso-binding`, { _localProof: true })
 }
 
 /**

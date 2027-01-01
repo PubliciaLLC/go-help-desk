@@ -8,7 +8,7 @@ import { reauth } from '@/lib/reauth'
 // rotates the session id, so a request that was already in flight with the old
 // cookie answers 401 and is not a sign-out.
 
-type Answer = { status: number; data?: unknown; headers?: Record<string, string> }
+type Answer = { status: number; data?: unknown }
 type Handler = (config: InternalAxiosRequestConfig, call: number) => Answer | Promise<Answer>
 
 let calls: InternalAxiosRequestConfig[]
@@ -20,7 +20,7 @@ function serve(handler: Handler) {
   api.defaults.adapter = async (config) => {
     calls.push(config)
     const answer = await handler(config, calls.length)
-    const response = { data: answer.data ?? {}, status: answer.status, statusText: '', headers: answer.headers ?? {}, config }
+    const response = { data: answer.data ?? {}, status: answer.status, statusText: '', headers: {}, config }
     if (answer.status >= 400) {
       throw new AxiosError('failed', String(answer.status), config, null, response as never)
     }
@@ -54,18 +54,6 @@ afterEach(() => {
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
 describe('403 reauth_required', () => {
-  // The caller cannot always know: clearing one account's binding needs a local
-  // proof only when the link is at an earlier provider, which the server knows.
-  it('asks for a local proof when the refusal says only one will do', async () => {
-    serve((_c, n) => (n === 1 ? { ...refused('reauth_required'), headers: { 'x-reauth-proof': 'local' } } : { status: 204 }))
-    const done = api.delete('/admin/users/u-2/sso-binding')
-    await tick()
-    expect(reauth.isLocal()).toBe(true)
-    reauth.settle(true)
-    await done
-    expect(calls).toHaveLength(2)
-  })
-
   it('opens the dialog, and sends the request again once the person has proved it', async () => {
     serve((_c, n) => (n === 1 ? refused('reauth_required') : { status: 201, data: { ok: true } }))
     const done = api.post('/me/api-keys', { name: 'x' })

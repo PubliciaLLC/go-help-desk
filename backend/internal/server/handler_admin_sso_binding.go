@@ -1,16 +1,13 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -24,10 +21,9 @@ import (
 // who decides that.
 //
 // Session only (a key that could clear a binding could hand an account to
-// whoever signs in next) and it asks for a fresh proof, like every route that
-// changes how someone signs in. A link at a provider that is not in use asks
-// more: the local proof that clearing all of that provider's links asks
-// (authmw.LocalProofOrRefuse). Audited by the service as sso_binding_cleared.
+// whoever signs in next), and it asks what clearing all of a provider's links
+// asks: a password, passkey or authenticator code given here, every time
+// (RequireLocalProof on the route). Audited by the service as sso_binding_cleared.
 // 204 whether or not a subject was there; 404 for an account that does not exist
 // or is deleted; 400 for an administrator whose only way in is the binding.
 func (s *Server) handleAdminClearSSOBinding(w http.ResponseWriter, r *http.Request) {
@@ -41,42 +37,11 @@ func (s *Server) handleAdminClearSSOBinding(w http.ResponseWriter, r *http.Reque
 		Error(w, http.StatusUnauthorized, "unauthorized", "sign in first")
 		return
 	}
-	target, err := s.users.GetByIDAdmin(r.Context(), id)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	elsewhere, err := s.linkedElsewhere(r.Context(), target)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-	if elsewhere && !authmw.LocalProofOrRefuse(w, r, time.Now) {
-		return
-	}
 	if _, err := s.users.ClearSSOBinding(r.Context(), id, &actor.UserID); err != nil {
 		handleError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// linkedElsewhere reports whether u holds a link at a provider that is not in
-// use. "In use" is what clearSSOLinks refuses to clear: the loaded SAML
-// provider, and OIDC's saved issuer or loaded one. With SAML not loaded no SAML
-// link counts as in use.
-func (s *Server) linkedElsewhere(ctx context.Context, u user.User) (bool, error) {
-	if u.SAMLSubject != "" && u.SAMLProvider != s.samlProviderNow() {
-		return true, nil
-	}
-	if u.OIDCSubject == "" {
-		return false, nil
-	}
-	cfg, err := s.adminSvc.OIDCSettings(ctx)
-	if err != nil {
-		return false, err
-	}
-	return u.OIDCProvider != cfg.IssuerURL && u.OIDCProvider != s.oidcProviderNow(), nil
 }
 
 // DELETE /api/v1/admin/saml/links?provider=<entity ID>

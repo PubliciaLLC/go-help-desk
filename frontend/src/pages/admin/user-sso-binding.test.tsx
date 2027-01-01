@@ -60,7 +60,7 @@ describe('Clearing a single sign-on binding on the admin user page', () => {
     expect(await screen.findByText(/linked to that sign-in again/i)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
 
-    await waitFor(() => expect(del).toHaveBeenCalledWith('/admin/users/u-2/sso-binding'))
+    await waitFor(() => expect(del).toHaveBeenCalledWith('/admin/users/u-2/sso-binding', { _localProof: true }))
     expect(del).toHaveBeenCalledTimes(1)
   })
 

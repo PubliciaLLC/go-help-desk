@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewjam/saml"
 	"github.com/crewjam/saml/samlsp"
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -138,68 +137,25 @@ func TestRefuseIfOrphaning_KeptLinkThatStays(t *testing.T) {
 	}
 }
 
-type boundUser struct {
-	user.Store
-	u       user.User
-	cleared *int
-}
-
-func (b boundUser) GetByIDAdmin(context.Context, uuid.UUID) (user.User, error) { return b.u, nil }
-func (b boundUser) ClearSSOBinding(context.Context, uuid.UUID) (user.ClearedBinding, bool, error) {
-	*b.cleared++
-	return user.ClearedBinding{}, true, nil
-}
-
-// Clearing one account's link from a provider that is not in use asks for the
-// proof that clearing all of them asks. A link at the provider in use asks what
-// it did before.
-func TestClearSSOBinding_LinkAtAnotherProviderNeedsALocalProof(t *testing.T) {
-	const now, earlier = "https://now.test", "https://earlier.test"
-	savedOIDC := map[string][]byte{admin.KeyOIDCIssuerURL: []byte(`"` + now + `"`)}
-	sso := authmw.Actor{ProvedAt: time.Now(), ProvedBySSO: true}
-	stale := authmw.Actor{ProvedAt: time.Now().Add(-5 * time.Minute)}
-	local := authmw.Actor{ProvedAt: time.Now()}
-	for _, tc := range []struct {
-		name  string
-		u     user.User
-		actor authmw.Actor
-		ok    bool
-	}{
-		{"SAML, another provider, proof through SSO", user.User{SAMLSubject: "s", SAMLProvider: earlier}, sso, false},
-		{"SAML, another provider, proof five minutes old", user.User{SAMLSubject: "s", SAMLProvider: earlier}, stale, false},
-		{"SAML, another provider, local proof", user.User{SAMLSubject: "s", SAMLProvider: earlier}, local, true},
-		{"SAML, the provider in use", user.User{SAMLSubject: "s", SAMLProvider: now}, sso, true},
-		{"OIDC, another provider", user.User{OIDCSubject: "s", OIDCProvider: earlier}, sso, false},
-		{"OIDC, the saved issuer, not loaded", user.User{OIDCSubject: "s", OIDCProvider: now}, sso, true},
-		{"one of two links at another provider", user.User{SAMLSubject: "s", SAMLProvider: now, OIDCSubject: "s", OIDCProvider: earlier}, sso, false},
-		{"no link", user.User{}, sso, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cleared := 0
-			s := &Server{
-				users:    user.NewService(boundUser{u: tc.u, cleared: &cleared}, func(user.Role) []string { return nil }),
-				adminSvc: admin.NewService(linkSettings{values: savedOIDC}),
-			}
-			s.samlHandler = &samlsp.Middleware{ServiceProvider: saml.ServiceProvider{IDPMetadata: &saml.EntityDescriptor{EntityID: now}}}
-
-			rc := chi.NewRouteContext()
-			rc.URLParams.Add("id", uuid.NewString())
-			actor := tc.actor
-			actor.UserID = uuid.New()
-			r := httptest.NewRequest(http.MethodDelete, "/", nil)
-			r = r.WithContext(authmw.WithActor(context.WithValue(r.Context(), chi.RouteCtxKey, rc), &actor))
-			w := httptest.NewRecorder()
-			s.handleAdminClearSSOBinding(w, r)
-
-			if tc.ok {
-				require.Equal(t, http.StatusNoContent, w.Code, "body: %s", w.Body)
-				require.Equal(t, 1, cleared)
-				return
-			}
-			require.Equal(t, http.StatusForbidden, w.Code, "body: %s", w.Body)
-			require.Contains(t, w.Body.String(), "reauth_required")
-			require.Equal(t, "local", w.Header().Get("X-Reauth-Proof"), "the page must not offer single sign-on")
-			require.Zero(t, cleared)
-		})
+// Clearing a link, one account's or all of a provider's, asks for a password,
+// passkey or authenticator code given here. Through the real router, so the rule
+// is the route's.
+func TestClearSSOLinkRoutes_NeedALocalProof(t *testing.T) {
+	router := (&Server{}).adminRouter()
+	for _, path := range []string{"/users/" + uuid.NewString() + "/sso-binding", "/saml/links?provider=x", "/oidc/links?provider=x"} {
+		for name, actor := range map[string]authmw.Actor{
+			"proof through SSO":        {ProvedAt: time.Now(), ProvedBySSO: true},
+			"proof five minutes old":   {ProvedAt: time.Now().Add(-5 * time.Minute)},
+			"proof twenty minutes old": {ProvedAt: time.Now().Add(-20 * time.Minute)},
+		} {
+			t.Run(path[:6]+" "+name, func(t *testing.T) {
+				actor.UserID, actor.Role, actor.MFAPassed = uuid.New(), user.RoleAdmin, true
+				r := httptest.NewRequest(http.MethodDelete, path, nil)
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, r.WithContext(authmw.WithActor(r.Context(), &actor)))
+				require.Equal(t, http.StatusForbidden, w.Code, "body: %s", w.Body)
+				require.Contains(t, w.Body.String(), "reauth_required")
+			})
+		}
 	}
 }

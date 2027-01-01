@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -680,6 +681,17 @@ func TestAdminClearsAnSSOBinding(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "the-oidc-subject", got.OIDCSubject, "nothing was cleared")
 		require.Empty(t, auditActionsOf(h.entriesFor(t, "user", bound.ID), "sso_binding_cleared"))
+	})
+
+	t.Run("a proof through single sign-on is not enough, whichever provider the link is at", func(t *testing.T) {
+		sd := auth.SessionData{UserID: h.adminID, Role: user.RoleAdmin, MFAPassed: true, ProvedAt: time.Now(), ProvedBySSO: true}
+		sess := &session{h: h, jar: cookiesFrom(h.sessionCookieFor(t, sd))}
+		res, body := sess.send(t, http.MethodDelete, path, nil)
+		require.Equal(t, http.StatusForbidden, res.StatusCode, "body: %s", body)
+		require.Equal(t, "reauth_required", errorCodeOf(t, body))
+		got, err := h.userSvc.GetByIDAdmin(ctx, bound.ID)
+		require.NoError(t, err)
+		require.Equal(t, "the-oidc-subject", got.OIDCSubject, "nothing was cleared")
 	})
 
 	t.Run("an administrator can, and it is audited", func(t *testing.T) {

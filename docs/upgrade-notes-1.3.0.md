@@ -126,7 +126,7 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
 - `POST /admin/users`, `POST /admin/users/{id}/password`, `DELETE /admin/users/{id}/passkeys/{credId}`;
-- `DELETE /admin/users/{id}/sso-binding` (clear an account's single sign-on binding; for a link to an earlier provider, not through the identity provider), `PUT /admin/users/{id}/domain-exemption` (exempt an administrator from the allowed-domain list, or end it);
+- `DELETE /admin/users/{id}/sso-binding` (clear an account's single sign-on binding; asks every time, and not through the identity provider), `PUT /admin/users/{id}/domain-exemption` (exempt an administrator from the allowed-domain list, or end it);
 - `PUT /admin/saml`, `PUT /admin/oidc`, `PUT /admin/email-templates/{name}`;
 - `DELETE /admin/saml/links`, `DELETE /admin/oidc/links` (clear the links to an earlier provider; these ask every time, and not through the identity provider);
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
