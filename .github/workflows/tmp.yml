@@ -1,0 +1,26 @@
+name: TMP golden
+on: pull_request
+jobs:
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: docker compose -f docker/docker-compose.test.yml up -d --wait
+      - name: regenerate and test
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
+        run: |
+          go test -timeout 30m -run 'TestParityMatrix_REST$|TestParityMatrix_RESTSSO$' ./internal/server/ -update-parity | tail -40
+          git diff --stat
+          go test -timeout 30m -run 'UserImport|Import|Parity|RoutePolicy|StepUp|AlwaysAsk|JSONHygiene|Capability|OpenAPI' ./internal/server/ > out.txt 2>&1 || true
+          grep -nE -A12 '^\s*--- FAIL|^FAIL|^ok' out.txt | grep -v 'level=INFO' | head -300
+      - uses: actions/upload-artifact@v4
+        with:
+          name: golden
+          path: backend/internal/server/testdata/parity/rest.golden
