@@ -234,7 +234,7 @@ func TestTicketTransactions_NeverWaitForTheirOwnPool(t *testing.T) {
 		{"requester changed on a ticket with copies", func(ctx context.Context, t *testing.T) error {
 			id := in(t, "New")
 			copied(t, id, agent)
-			_, err := svc.ChangeRequester(ctx, id, ticket.Requester{UserID: &other.ID}, asAgent)
+			_, err := svc.ChangeRequester(ctx, id, ticket.Requester{UserID: &other.ID}, asAgent, false)
 			return err
 		}},
 		// Every sign-in by OIDC or SAML, signup verification and password reset.

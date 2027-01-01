@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -84,7 +85,7 @@ func TestChangeRequester_Directions(t *testing.T) {
 			h := newHarness(t)
 			seeded := seedRequesterTicket(h, tc.from, h.newStatus.ID)
 
-			got, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, changerActor())
+			got, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, changerActor(), false)
 			require.NoError(t, err)
 
 			wantAccount := tc.to.UserID != nil
@@ -131,7 +132,7 @@ func TestChangeRequester_SameRequesterWritesNothing(t *testing.T) {
 			seeded := seedRequesterTicket(h, from, h.newStatus.ID)
 			audits := len(h.auditStore.entries)
 
-			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.req, changerActor())
+			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.req, changerActor(), false)
 			require.NoError(t, err)
 			require.Equal(t, 0, h.store.requesterWrites, "a repeat is not a write")
 			require.Len(t, h.auditStore.entries, audits, "a repeat is not audited")
@@ -147,7 +148,7 @@ func TestChangeRequester_GuestNameOnlyKeepsLinks(t *testing.T) {
 	seeded := seedRequesterTicket(h, guestReq("ann@example.test", "Ann", ""), h.newStatus.ID)
 	require.NoError(t, h.store.CreateGuestToken(ctx, uuid.New(), seeded.ID, "link", time.Now().Add(time.Hour)))
 
-	got, err := h.svc.ChangeRequester(ctx, seeded.ID, guestReq("ann@example.test", "Ann Lee", "+1 555 0100"), changerActor())
+	got, err := h.svc.ChangeRequester(ctx, seeded.ID, guestReq("ann@example.test", "Ann Lee", "+1 555 0100"), changerActor(), false)
 	require.NoError(t, err)
 	require.Equal(t, "Ann Lee", got.GuestName)
 	require.Equal(t, 1, h.store.requesterWrites, "the name change is a write")
@@ -172,7 +173,7 @@ func TestChangeRequester_NewAddressDeletesGuestLinks(t *testing.T) {
 			seeded := seedRequesterTicket(h, guestReq("old@example.test", "Old", ""), tc.status(h))
 			require.NoError(t, h.store.CreateGuestToken(ctx, uuid.New(), seeded.ID, "old-link", time.Now().Add(time.Hour)))
 
-			_, err := h.svc.ChangeRequester(ctx, seeded.ID, guestReq("new@example.test", "New", ""), changerActor())
+			_, err := h.svc.ChangeRequester(ctx, seeded.ID, guestReq("new@example.test", "New", ""), changerActor(), false)
 			require.NoError(t, err)
 			require.Equal(t, 0, guestLinks(h.store, seeded.ID), "the old address's links are revoked")
 		})
@@ -186,7 +187,7 @@ func TestChangeRequester_GuestToAccountDeletesGuestLinks(t *testing.T) {
 	seeded := seedRequesterTicket(h, guestReq("old@example.test", "Old", ""), h.newStatus.ID)
 	require.NoError(t, h.store.CreateGuestToken(ctx, uuid.New(), seeded.ID, "old-link", time.Now().Add(time.Hour)))
 
-	_, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(uuid.New()), changerActor())
+	_, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(uuid.New()), changerActor(), false)
 	require.NoError(t, err)
 	require.Equal(t, 0, guestLinks(h.store, seeded.ID))
 }
@@ -209,7 +210,7 @@ func TestChangeRequester_AnyStatus(t *testing.T) {
 			st := tc.status(h)
 			seeded := seedRequesterTicket(h, accountReq(uuid.New()), st.ID)
 
-			got, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), changerActor())
+			got, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), changerActor(), false)
 			require.NoError(t, err, "no status refuses the change")
 			require.Equal(t, st.ID, got.StatusID)
 			require.Equal(t, seeded.ResolvedAt, got.ResolvedAt)
@@ -246,7 +247,7 @@ func TestChangeRequester_RefusesRequesterSide(t *testing.T) {
 			reporter := uuid.New()
 			seeded := seedRequesterTicket(h, accountReq(reporter), h.newStatus.ID)
 
-			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), tc.actor(reporter, uuid.New()))
+			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), tc.actor(reporter, uuid.New()), false)
 			require.ErrorIs(t, err, ticket.ErrForbidden)
 			require.Equal(t, 0, h.store.requesterWrites)
 			require.Empty(t, h.auditStore.entries)
@@ -262,7 +263,7 @@ func TestChangeRequester_RefusesIneligibleAccount(t *testing.T) {
 	h.store.notRequesters = map[uuid.UUID]bool{target: true}
 	seeded := seedRequesterTicket(h, guestReq("old@example.test", "Old", ""), h.newStatus.ID)
 
-	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(target), changerActor())
+	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(target), changerActor(), false)
 	require.ErrorIs(t, err, ticket.ErrValidation)
 	require.Equal(t, 0, h.store.requesterWrites)
 	require.Empty(t, h.auditStore.entries)
@@ -289,7 +290,7 @@ func TestChangeRequester_ValidatesShape(t *testing.T) {
 			h := newHarness(t)
 			seeded := seedRequesterTicket(h, accountReq(uuid.New()), h.newStatus.ID)
 
-			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, changerActor())
+			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, changerActor(), false)
 			require.ErrorIs(t, err, ticket.ErrValidation)
 			require.Equal(t, 0, h.store.requesterWrites)
 			require.Empty(t, h.auditStore.entries)
@@ -303,7 +304,7 @@ func TestChangeRequester_StoresTheNormalisedAddress(t *testing.T) {
 	seeded := seedRequesterTicket(h, accountReq(uuid.New()), h.newStatus.ID)
 
 	got, err := h.svc.ChangeRequester(context.Background(), seeded.ID,
-		guestReq("  Ann.Lee@Example.TEST ", "Ann Lee", ""), changerActor())
+		guestReq("  Ann.Lee@Example.TEST ", "Ann Lee", ""), changerActor(), false)
 	require.NoError(t, err)
 	require.NotNil(t, got.GuestEmail)
 	require.Equal(t, "ann.lee@example.test", *got.GuestEmail)
@@ -328,7 +329,7 @@ func TestChangeRequester_RemovesCopyThatIsTheNewRequester(t *testing.T) {
 	unrelated := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "cc@example.test", AddedBy: "requester"}
 	h.store.ccs[seeded.ID] = []ticket.CCRecord{byID, byAddress, unrelated}
 
-	_, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor())
+	_, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor(), false)
 	require.NoError(t, err)
 
 	left, err := h.store.ListCCs(ctx, seeded.ID)
@@ -363,13 +364,13 @@ func TestChangeRequester_AuditCarriesIdsOnly(t *testing.T) {
 			h := newHarness(t)
 			seeded := seedRequesterTicket(h, tc.from, h.newStatus.ID)
 
-			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, changerActor())
+			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, changerActor(), false)
 			require.NoError(t, err)
 			require.Len(t, h.auditStore.entries, 1)
 			e := h.auditStore.entries[0]
 			require.Equal(t, "requester_changed", e.Action)
 			require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(e.Before))
-			require.Equal(t, []string{"reporter_user_id", "requester_kind"}, sortedKeys(e.After))
+			require.Equal(t, []string{"notified", "reporter_user_id", "requester_kind"}, sortedKeys(e.After))
 			require.Equal(t, tc.want[0], e.Before["requester_kind"])
 			require.Equal(t, tc.want[1], e.After["requester_kind"])
 			for _, m := range []map[string]any{e.Before, e.After} {
@@ -389,7 +390,7 @@ func TestChangeRequester_RaisesNoEvent(t *testing.T) {
 	h := newHarness(t)
 	seeded := seedRequesterTicket(h, accountReq(uuid.New()), h.newStatus.ID)
 
-	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, guestReq("new@example.test", "New", ""), changerActor())
+	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, guestReq("new@example.test", "New", ""), changerActor(), false)
 	require.NoError(t, err)
 	require.Empty(t, h.dispatcher.types(), "no event is raised for a requester change")
 }
@@ -402,7 +403,7 @@ func TestChangeRequester_OneTransaction(t *testing.T) {
 	seeded := seedRequesterTicket(h, accountReq(original), h.newStatus.ID)
 	h.auditStore.failOnCall = 1
 
-	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), changerActor())
+	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), changerActor(), false)
 	require.Error(t, err)
 
 	stored, err := h.store.GetByID(context.Background(), seeded.ID)
@@ -438,7 +439,7 @@ func TestChangeRequester_CopyAlreadyGoneIsNotAnError(t *testing.T) {
 	h.store.ccs[seeded.ID] = []ticket.CCRecord{gone, other}
 	h.store.vanishedCCs = map[uuid.UUID]bool{gone.ID: true}
 
-	got, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor())
+	got, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor(), false)
 	require.NoError(t, err, "a copy already gone must not roll the change back")
 	require.NotNil(t, got.ReporterUserID)
 	require.Equal(t, target, *got.ReporterUserID)
@@ -463,7 +464,7 @@ func TestChangeRequester_GuestAddressRemovesMatchingEmailOnlyCopy(t *testing.T) 
 	keep := ticket.CCRecord{ID: uuid.New(), TicketID: seeded.ID, Email: "cc@example.test", AddedBy: "requester"}
 	h.store.ccs[seeded.ID] = []ticket.CCRecord{match, keep}
 
-	_, err := h.svc.ChangeRequester(ctx, seeded.ID, guestReq("bo@example.test", "Bo", ""), changerActor())
+	_, err := h.svc.ChangeRequester(ctx, seeded.ID, guestReq("bo@example.test", "Bo", ""), changerActor(), false)
 	require.NoError(t, err)
 
 	left, err := h.store.ListCCs(ctx, seeded.ID)
@@ -480,9 +481,11 @@ func TestChangeRequester_LaterFailureRollsEverythingBack(t *testing.T) {
 	cases := []struct {
 		name   string
 		inject func(h *harness)
+		notify bool
 	}{
-		{"the copy's audit write fails", func(h *harness) { h.auditStore.failOnCall = 2 }},
-		{"the copy's deletion fails", func(h *harness) { h.store.errDeleteCC = errStoreDown }},
+		{"the copy's audit write fails", func(h *harness) { h.auditStore.failOnCall = 2 }, false},
+		{"the copy's deletion fails", func(h *harness) { h.store.errDeleteCC = errStoreDown }, false},
+		{"the copy's deletion fails, ticked", func(h *harness) { h.store.errDeleteCC = errStoreDown }, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -498,8 +501,9 @@ func TestChangeRequester_LaterFailureRollsEverythingBack(t *testing.T) {
 			h.store.ccs[seeded.ID] = []ticket.CCRecord{byID, byAddress}
 			tc.inject(h)
 
-			_, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor())
+			_, err := h.svc.ChangeRequester(ctx, seeded.ID, accountReq(target), changerActor(), tc.notify)
 			require.Error(t, err)
+			require.Empty(t, h.dispatcher.types(), "a rolled back change queues no mail")
 
 			stored, err := h.store.GetByID(ctx, seeded.ID)
 			require.NoError(t, err)
@@ -515,4 +519,93 @@ func TestChangeRequester_LaterFailureRollsEverythingBack(t *testing.T) {
 			require.Equal(t, 1, h.atomic.rollbacks)
 		})
 	}
+}
+
+// Ticking the box queues one mail, to the new requester, in the change's own
+// transaction. The old requester's address is never the recipient, and a guest
+// recipient is given a link when the mail is sent.
+func TestChangeRequester_NotifyRaisesOneEventToTheNewRequester(t *testing.T) {
+	cases := []struct {
+		name      string
+		from      ticket.Requester
+		to        ticket.Requester
+		recipient string
+		guestLink bool
+	}{
+		{"guest to account", guestReq("old@example.test", "Old", ""), accountReq(uuid.New()), "bo@example.test", false},
+		{"account to guest", accountReq(uuid.New()), guestReq("new@example.test", "New", ""), "new@example.test", true},
+		{"guest to guest", guestReq("old@example.test", "Old", ""), guestReq("new@example.test", "New", ""), "new@example.test", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return "bo@example.test", nil })
+			seeded := seedRequesterTicket(h, tc.from, h.newStatus.ID)
+
+			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, changerActor(), true)
+			require.NoError(t, err)
+			require.Len(t, h.dispatcher.events, 1, "one mail, and no other event")
+			ev := h.dispatcher.events[0]
+			require.Equal(t, []notification.EventType{notification.EventTicketRequesterChanged}, ev.Kinds)
+			require.Equal(t, tc.recipient, ev.Recipient)
+			require.Equal(t, tc.guestLink, ev.GuestLink)
+			require.Equal(t, "HD-000900", ev.TrackingNumber)
+			require.NotEqual(t, "old@example.test", ev.Recipient, "the old requester is never mailed")
+		})
+	}
+}
+
+// A change that has no new person to tell raises nothing, and audits notified as
+// false: the same requester, a name or phone corrected for the same address,
+// and an actor who made the change to themselves.
+func TestChangeRequester_NotifyMailsNobody(t *testing.T) {
+	self := uuid.New()
+	cases := []struct {
+		name  string
+		from  ticket.Requester
+		to    ticket.Requester
+		actor ticket.Actor
+	}{
+		{"the same account", accountReq(self), accountReq(self), changerActor()},
+		{"the same address with a new name", guestReq("old@example.test", "Old", ""), guestReq("old@example.test", "New", "+1 555 0100"), changerActor()},
+		{"the actor names themselves", guestReq("old@example.test", "Old", ""), accountReq(self),
+			ticket.Actor{UserID: &self, Role: user.RoleStaff}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			seeded := seedRequesterTicket(h, tc.from, h.newStatus.ID)
+
+			_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, tc.to, tc.actor, true)
+			require.NoError(t, err)
+			require.Empty(t, h.dispatcher.types(), "nobody is mailed")
+			if len(h.auditStore.entries) > 0 {
+				require.Equal(t, false, h.auditStore.entries[0].After["notified"])
+			}
+		})
+	}
+}
+
+// A change that is not ticked raises nothing and audits notified as false.
+func TestChangeRequester_UntickedRaisesNothing(t *testing.T) {
+	h := newHarness(t)
+	seeded := seedRequesterTicket(h, guestReq("old@example.test", "Old", ""), h.newStatus.ID)
+
+	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), changerActor(), false)
+	require.NoError(t, err)
+	require.Empty(t, h.dispatcher.types())
+	require.Len(t, h.auditStore.entries, 1)
+	require.Equal(t, false, h.auditStore.entries[0].After["notified"])
+}
+
+// A ticked change that queues a mail audits notified as true.
+func TestChangeRequester_NotifyAuditsNotified(t *testing.T) {
+	h := newHarness(t)
+	h.svc.SetUserEmailLookup(func(context.Context, uuid.UUID) (string, error) { return "bo@example.test", nil })
+	seeded := seedRequesterTicket(h, guestReq("old@example.test", "Old", ""), h.newStatus.ID)
+
+	_, err := h.svc.ChangeRequester(context.Background(), seeded.ID, accountReq(uuid.New()), changerActor(), true)
+	require.NoError(t, err)
+	require.Len(t, h.auditStore.entries, 1)
+	require.Equal(t, true, h.auditStore.entries[0].After["notified"])
 }

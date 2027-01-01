@@ -277,6 +277,9 @@ var shownKeys = map[string]bool{
 	// is for now (an id, nil for a guest), and each requester's kind, a fixed
 	// vocabulary (account or guest). Never an address or a name.
 	"reporteruserid": true, "requesterkind": true,
+	// Whether a change of requester (#1124) queued the new requester's mail: a
+	// flag, never an address.
+	"notified":     true,
 	"forcedreopen": true, "closedreopenpolicy": true,
 	// A reclassification (1.3.0 audit D3): the ticket's category, type and item,
 	// as ids.

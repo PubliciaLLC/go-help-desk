@@ -88,6 +88,12 @@ const (
 	// made from it, and no hook is ever told of it, so it is in neither
 	// KindOrder nor WebhookEvents.
 	EventTicketCCAdded EventType = "ticket.cc_added"
+
+	// EventTicketRequesterChanged names the new requester of a ticket, who is
+	// told the ticket has been moved to them (#1124). It is internal: the mail is
+	// the one row made from it, and no hook is told of it, so it is in neither
+	// KindOrder nor WebhookEvents.
+	EventTicketRequesterChanged EventType = "ticket.requester_changed"
 )
 
 // IsSLA reports whether e is one of the two events the SLA sweep raises.
