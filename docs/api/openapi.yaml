@@ -13580,6 +13580,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           description: The switch could not be written. Nothing changes.
           content:
@@ -19543,8 +19547,12 @@ components:
       required: [source, enabled, on, configured, config, password_set, password_unreadable, environment, stored, stored_overridden]
       properties:
         source: {type: string, enum: [environment, settings, none]}
-        enabled: {type: boolean, description: The Send email switch. True when no switch row is stored.}
-        on: {type: boolean, description: True when mail is sent: a complete server and the switch.}
+        enabled:
+          type: boolean
+          description: "The Send email switch. True when no switch row is stored."
+        on:
+          type: boolean
+          description: "True when mail is sent: a complete server and the switch."
         configured: {type: boolean}
         config:
           type: object
@@ -19556,7 +19564,9 @@ components:
             from: {type: string}
             security: {type: string, enum: [auto, starttls, tls, none]}
         password_set: {type: boolean}
-        password_unreadable: {type: boolean, description: The saved password is sealed under another SESSION_SECRET.}
+        password_unreadable:
+          type: boolean
+          description: "The saved password is sealed under another SESSION_SECRET."
         environment:
           type: object
           required: [claims, missing, ignored]
@@ -19592,7 +19602,9 @@ components:
       type: object
       required: [to]
       properties:
-        to: {type: string, description: One address. The message goes to it and nowhere else.}
+        to:
+          type: string
+          description: "One address. The message goes to it and nowhere else."
         draft:
           $ref: '#/components/schemas/SMTPServerDraft'
     SMTPTestResult:
@@ -19603,8 +19615,12 @@ components:
         stage: {type: string, enum: [connect, tls, auth, mail_from, rcpt, data, done]}
         tls: {type: string, enum: [implicit, starttls, none]}
         authenticated: {type: boolean}
-        code: {type: [integer, 'null'], description: The server's reply code, or null.}
-        message: {type: string, description: A fixed sentence, or empty on success.}
+        code:
+          type: [integer, 'null']
+          description: "The server's reply code, or null."
+        message:
+          type: string
+          description: "A fixed sentence, or empty on success."
     EmailTemplateDraft:
       type: object
       properties:
