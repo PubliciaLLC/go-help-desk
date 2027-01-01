@@ -367,9 +367,11 @@ func trimOneNewline(b []byte) ([]byte, bool) {
 
 // terminalOps are the terminal calls of the hidden prompt, a seam for the tests.
 type terminalOps struct {
-	in      io.Reader                   // the terminal, read a byte at a time
-	makeRaw func() (*term.State, error) // no echo, no line editing, no keys as signals
-	restore func(*term.State) error     // puts back the state makeRaw returned
+	in io.Reader // the terminal, read a byte at a time
+	// makeRaw turns echo and line editing off, and returns the restore that puts
+	// the terminal back. The restore also discards input the terminal has queued
+	// and not read, so a paste's later lines do not reach the shell.
+	makeRaw func() (restore func() error, err error)
 }
 
 // interruptError says the prompt was interrupted by a signal. It names the
@@ -398,12 +400,12 @@ func signalName(sig os.Signal) string {
 var errControlByte = errors.New("control character in the input; type or paste the secret again")
 
 // readHiddenLine reads one line without echo. The terminal goes raw before the
-// reader starts, and the one state makeRaw returned is restored on every exit: a
-// line read to its end, an error, or a signal (SIGINT, SIGTERM or SIGHUP from
-// outside) that arrives while the reader waits. A signal abandons the read; the
-// process is about to exit, and the reader goroutine does not restore anything.
+// reader starts, and the restore makeRaw returned runs once on every exit: a line
+// read to its end, an error, or a signal (SIGINT, SIGTERM or SIGHUP from outside)
+// that arrives while the reader waits. A signal abandons the read; the process is
+// about to exit, and the reader goroutine does not restore anything.
 func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
-	st, err := t.makeRaw()
+	restore, err := t.makeRaw()
 	if err != nil {
 		return nil, fmt.Errorf("switching the terminal off echo: %w", err)
 	}
@@ -422,7 +424,7 @@ func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
 	case r = <-done:
 	case sig = <-sigs:
 	}
-	if err := t.restore(st); err != nil {
+	if err := restore(); err != nil {
 		clear(r.b)
 		return nil, fmt.Errorf("restoring the terminal: %w", err)
 	}
@@ -435,17 +437,26 @@ func readHiddenLine(t terminalOps, sigs <-chan os.Signal) ([]byte, error) {
 // readRawLine reads one line from a terminal in raw mode. term.ReadPassword is
 // not used: it reads a zero-byte result as "keep reading", so Ctrl-D at an empty
 // prompt hung it. Here the keys are read as bytes: Ctrl-C is an interrupt,
-// Ctrl-D at the start of the line is end of file, backspace edits, Ctrl-U clears
-// the line, and any other control byte refuses the line, because it would
-// otherwise become part of the secret.
+// Ctrl-D at the start of the line is end of file, backspace edits, and Ctrl-U
+// clears the line.
+//
+// Any other control byte marks the line bad: the line is cleared, and the rest of
+// it is read and discarded up to its CR, LF, Ctrl-D or end of input, so nothing
+// of it is kept. The refusal is errControlByte. Input after that line's end is
+// not read here; the terminal restore discards it.
 func readRawLine(in io.Reader) ([]byte, error) {
 	var line []byte
+	bad := false
 	one := make([]byte, 1)
 	for {
 		n, err := in.Read(one)
 		if n == 0 {
 			if err == nil {
 				err = io.EOF // a terminal read that gives no byte is end of file
+			}
+			if bad {
+				clear(line)
+				return nil, errControlByte
 			}
 			if errors.Is(err, io.EOF) && len(line) > 0 {
 				return line, nil
@@ -455,15 +466,25 @@ func readRawLine(in io.Reader) ([]byte, error) {
 		}
 		switch c := one[0]; {
 		case c == '\n' || c == '\r':
+			if bad {
+				clear(line)
+				return nil, errControlByte
+			}
 			return line, nil
 		case c == 0x03: // Ctrl-C
 			clear(line)
 			return nil, interruptError{sig: os.Interrupt}
 		case c == 0x04: // Ctrl-D: end of file at the start of the line, end of the line after it
+			if bad {
+				clear(line)
+				return nil, errControlByte
+			}
 			if len(line) == 0 {
 				return nil, io.EOF
 			}
 			return line, nil
+		case bad:
+			// discarding the rest of a bad line
 		case c == 0x7f || c == 0x08: // backspace
 			if len(line) > 0 {
 				line = line[:len(line)-1]
@@ -473,7 +494,8 @@ func readRawLine(in io.Reader) ([]byte, error) {
 			line = line[:0]
 		case c < 0x20:
 			clear(line)
-			return nil, errControlByte
+			line = line[:0]
+			bad = true
 		default:
 			line = append(line, c)
 		}
@@ -494,8 +516,7 @@ func processIO() secretIO {
 			defer signal.Stop(sigs)
 			return readHiddenLine(terminalOps{
 				in:      os.Stdin,
-				makeRaw: func() (*term.State, error) { return term.MakeRaw(fd) },
-				restore: func(s *term.State) error { return term.Restore(fd, s) },
+				makeRaw: func() (func() error, error) { return rawTerminal(fd) },
 			}, sigs)
 		},
 	}

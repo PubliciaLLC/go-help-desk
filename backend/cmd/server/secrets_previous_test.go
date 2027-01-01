@@ -752,7 +752,6 @@ func (b blockingTerminal) Read([]byte) (int, error) {
 type terminalLog struct {
 	mu     sync.Mutex
 	events []string
-	raw    *term.State
 }
 
 func (l *terminalLog) add(e string) {
@@ -767,20 +766,13 @@ func (l *terminalLog) got() []string {
 	return append([]string(nil), l.events...)
 }
 
-func (l *terminalLog) makeRaw() (*term.State, error) {
+// makeRaw records the raw switch and returns the restore that belongs to it.
+func (l *terminalLog) makeRaw() (func() error, error) {
 	l.add("raw")
-	l.raw = &term.State{}
-	return l.raw, nil
-}
-
-// restore records the state it is given: only the one makeRaw returned counts.
-func (l *terminalLog) restore(s *term.State) error {
-	if s == l.raw {
+	return func() error {
 		l.add("restore")
-	} else {
-		l.add("restore-other-state")
-	}
-	return nil
+		return nil
+	}, nil
 }
 
 // loggingTerminal reads a line, recording each read in the log.
@@ -801,7 +793,6 @@ func TestReadHiddenLine_RawBeforeReadAndRestoredOnce(t *testing.T) {
 	ops := terminalOps{
 		in:      loggingTerminal{log: log, data: strings.NewReader(cliOldSecret + "\n")},
 		makeRaw: log.makeRaw,
-		restore: log.restore,
 	}
 	got, err := readHiddenLine(ops, make(chan os.Signal, 1))
 	require.NoError(t, err)
@@ -826,7 +817,6 @@ func TestReadHiddenLine_SignalRestoresOnceAndNeverMakesRawAfter(t *testing.T) {
 			ops := terminalOps{
 				in:      blockingTerminal{release: release},
 				makeRaw: log.makeRaw,
-				restore: log.restore,
 			}
 			sigs := make(chan os.Signal, 1)
 			sigs <- sig
@@ -864,6 +854,8 @@ func TestReadRawLine_Keys(t *testing.T) {
 		{name: "a tab is refused", input: "ab\tc\r", bad: "ab"},
 		{name: "an escape from an arrow key is refused", input: "ab\x1b[A\r", bad: "ab"},
 		{name: "a control byte after text is refused", input: "hunter2\x01\r", bad: "hunter2"},
+		{name: "ctrl-d after a control byte is refused", input: "ab\tc\x04", bad: "ab"},
+		{name: "ctrl-c after a control byte is still an interrupt", input: "ab\tc\x03", intr: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -886,6 +878,28 @@ func TestReadRawLine_Keys(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The rest of a bad line is read and discarded up to its end, and input after that
+// line is left for the next read: the caller's terminal restore discards it.
+func TestReadRawLine_BadLineIsReadToItsEnd(t *testing.T) {
+	r := strings.NewReader("ab\tcd\x7fef\x1b[A\rsecond line\r")
+	got, err := readRawLine(r)
+	require.ErrorIs(t, err, errControlByte)
+	require.Nil(t, got)
+	rest, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, "second line\r", string(rest), "the bad line ends at its CR; the next line is not read here")
+}
+
+// Every exit restores the terminal once, after the read, including a read that
+// ends at end of file.
+func TestReadHiddenLine_RestoresOnEndOfFile(t *testing.T) {
+	log := &terminalLog{}
+	ops := terminalOps{in: strings.NewReader(""), makeRaw: log.makeRaw}
+	_, err := readHiddenLine(ops, make(chan os.Signal, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.Equal(t, []string{"raw", "restore"}, log.got())
 }
 
 // A file that is a terminal (for example /dev/stdin) is refused before it is read,

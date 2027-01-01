@@ -694,14 +694,15 @@ These affect scripts and integrations that call the API. Eight can make a reques
     chmod 600 ~/ghd-old-secret.txt
     ```
 
-  - A bare binary, from the running server's process (`systemd` service, `EnvironmentFile` or not):
+  - A bare binary, from the running server's process, as root or as the service user (the process's environment is not readable by other users). Find the PID from the service unit (`systemctl show -p MainPID --value go-help-desk`, with your unit's name), or with `pgrep -o -x server` when the binary is started by its name; when it was started by full path, `pgrep -o -f /server` finds it:
 
     ```sh
-    tr '\0' '\n' < /proc/$(pgrep -o -x server)/environ | sed -n 's/^SESSION_SECRET=//p' > ~/ghd-old-secret.txt
-    chmod 600 ~/ghd-old-secret.txt
+    umask 077
+    pid=$(systemctl show -p MainPID --value go-help-desk)
+    tr '\0' '\n' < /proc/$pid/environ | sed -n 's/^SESSION_SECRET=//p' > ~/ghd-old-secret.txt
     ```
 
-  Do not copy the value by eye from `docker/.env` or the env file, and do not trust the raw line in them. The text there may differ from the value the process holds: a quoted value keeps its quotes, and Compose and the shell interpolate `$` in some places but not others. The file from the running process is the value. Check the file is non-empty and at least 32 bytes before you continue, and keep it until the rotation is confirmed.
+  Do not copy the value by eye from `docker/.env` or the env file, and do not trust the raw line in them. The text there may differ from the value the process holds: a quoted value keeps its quotes, and Compose and the shell interpolate `$` in some places but not others. The file from the running process is the value. Check that `~/ghd-old-secret.txt` is non-empty and at least 32 bytes before you continue. Keep it until the rotation is confirmed, then delete it with `rm -f ~/ghd-old-secret.txt`; it is the key to the stored secrets, so do not leave it in a shared or backed-up place.
 
   Procedure, with Docker Compose (the app service of `docker/docker-compose.yml`):
 
@@ -719,7 +720,7 @@ These affect scripts and integrations that call the API. Eight can make a reques
   From a script, with no terminal, pipe the OLD value in as a file. `--previous-secret-file PATH` names a path inside the container, so it needs a bind mount readable by the container's user; `-` reads stdin, and the redirect below feeds it:
 
   ```sh
-  docker compose -f docker/docker-compose.yml run --rm --no-deps -T app rotate-secrets --previous-secret-file - --confirm < old-secret.txt
+  docker compose -f docker/docker-compose.yml run --rm --no-deps -T app rotate-secrets --previous-secret-file - --confirm < ~/ghd-old-secret.txt
   ```
 
   The environment form, `-e SESSION_SECRET_PREVIOUS`, also works, but it puts the value in `docker inspect` for that run's container and in `/proc/1/environ` of it while it runs; for a bare binary it is in `/proc/<pid>/environ`. Prefer the prompt or the file.
