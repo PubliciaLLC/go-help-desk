@@ -200,7 +200,7 @@ func TestUserImport_PreviewRefusals(t *testing.T) {
 func TestUserImport_Authorisation(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
-	resp := h.createCredential(t, "/api/v1/admin/oauth-clients", map[string]any{"name": "import probe", "scopes": []string{"users:read"}})
+	resp := h.createCredential(t, "/api/v1/admin/oauth-clients", map[string]any{"name": "import probe", "scopes": []string{"tickets:write"}})
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	var client struct {
 		ClientID     string `json:"client_id"`
