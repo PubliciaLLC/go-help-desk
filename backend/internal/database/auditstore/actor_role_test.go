@@ -18,7 +18,7 @@ import (
 )
 
 // The role an audit row and a status row carry is stamped by the database when
-// the row is inserted (migration 000091), from the role its actor held then. The
+// the row is inserted (migration 000098), from the role its actor held then. The
 // tests below drive each writer path and read the stamp back. Each runs in a
 // rolled-back transaction.
 
