@@ -88,6 +88,9 @@ func allScopes() []string {
 
 // harness is a test server wired against a real (rolled-back) DB transaction.
 type harness struct {
+	// deps is what srv was built from, for a test that builds a second server
+	// over the same services with other options.
+	deps     server.Deps
 	cfg      *config.Config
 	srv      *server.Server
 	apiKey   string // raw token for the seeded staff user
@@ -555,28 +558,29 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	srvOpts = append(srvOpts, server.WithSiteIcons(siteiconstore.New(q)))
 	// First-run setup, in the harness transaction like everything else.
 	srvOpts = append(srvOpts, server.WithSetupStore(setupstore.New(q, adminDB)))
-	srv := server.New(
-		cfg,
-		sessionStore,
-		userSvc,
-		ticketSvc,
-		categorySvc,
-		passkeySvc,
-		passkeyStore,
-		groupSvc,
-		tagSvc,
-		adminSvc,
-		customFieldSvc,
-		slaPolicySvc,
-		plugin.NewRegistry(),
-		apiKeyLookup,
-		authSt,
-		authSt,
-		registrationSvc,
-		cannedResponseSvc,
-		report.NewService(tStore),
-		srvOpts...,
-	)
+	deps := server.Deps{
+		Config:          cfg,
+		Sessions:        sessionStore,
+		Users:           userSvc,
+		Tickets:         ticketSvc,
+		Categories:      categorySvc,
+		Passkeys:        passkeySvc,
+		PasskeyStore:    passkeyStore,
+		Groups:          groupSvc,
+		Tags:            tagSvc,
+		Admin:           adminSvc,
+		CustomFields:    customFieldSvc,
+		SLAPolicies:     slaPolicySvc,
+		Plugins:         plugin.NewRegistry(),
+		APIKeyLookup:    apiKeyLookup,
+		OAuthClients:    authSt,
+		AuthStore:       authSt,
+		Registration:    registrationSvc,
+		CannedResponses: cannedResponseSvc,
+		Reports:         report.NewService(tStore),
+	}
+	srv, err := server.New(deps, srvOpts...)
+	require.NoError(t, err)
 
 	dispatcher.prepare = srv.PrepareGuestLink
 	srv.SetSAMLMetadataClientForTest(testTLSClient())
@@ -584,6 +588,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	resetNow.Dispatcher = notify.NewVerificationDispatcher(registrationSvc.SendVerification).
 		WithPasswordReset(srv.SendPasswordReset)
 	h := &harness{
+		deps:            deps,
 		cfg:             cfg,
 		verifyMail:      verifyMail,
 		resetMail:       resetMail,
@@ -2146,29 +2151,29 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	})
 
 	passkeySvc, passkeyStore := testPasskeys(q)
-	srv := server.New(
-		cfg,
-		sessionStore,
-		userSvc,
-		ticketSvc,
-		categorySvc,
-		passkeySvc,
-		passkeyStore,
-		groupSvc,
-		tagSvc,
-		adminSvc,
-		customFieldSvc,
-		sla.NewService(slastore.New(q), nil),
-		plugin.NewRegistry(),
-		apiKeyLookup,
-		authSt,
-		authSt,
-		nil, // registration service not needed in integration tests
-		cannedResponseSvc,
-		report.NewService(tStore),
-		server.WithAuditStore(auStore),
-		server.WithSetupStore(setupstore.New(q, setupDB)),
-	)
+	deps := server.Deps{
+		Config:          cfg,
+		Sessions:        sessionStore,
+		Users:           userSvc,
+		Tickets:         ticketSvc,
+		Categories:      categorySvc,
+		Passkeys:        passkeySvc,
+		PasskeyStore:    passkeyStore,
+		Groups:          groupSvc,
+		Tags:            tagSvc,
+		Admin:           adminSvc,
+		CustomFields:    customFieldSvc,
+		SLAPolicies:     sla.NewService(slastore.New(q), nil),
+		Plugins:         plugin.NewRegistry(),
+		APIKeyLookup:    apiKeyLookup,
+		OAuthClients:    authSt,
+		AuthStore:       authSt,
+		Registration:    registration.NewService(registrationstore.New(q), userSvc, nil, nil, "https://help.example.com"),
+		CannedResponses: cannedResponseSvc,
+		Reports:         report.NewService(tStore),
+	}
+	srv, err := server.New(deps, server.WithAuditStore(auStore), server.WithSetupStore(setupstore.New(q, setupDB)))
+	require.NoError(t, err)
 
 	h := &harness{srv: srv}
 	cleanup := func() {

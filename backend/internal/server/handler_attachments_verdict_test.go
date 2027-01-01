@@ -13,7 +13,6 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/plugin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
 	"github.com/publiciallc/go-help-desk/backend/internal/server"
@@ -203,35 +202,17 @@ func newVerdictRig(t *testing.T, h *harness, respond http.HandlerFunc) *verdictR
 	}))
 	t.Cleanup(ts.Close)
 
-	apiKeyLookup := server.APIKeyLookup(h.authStore, h.userSvc)
-
-	srv := server.New(
-		&config.Config{
-			SessionSecret: "test-session-secret-32-bytes-long!",
-			JWTSecret:     "test-jwt-secret",
-			BaseURL:       "http://localhost:8080",
-		},
-		h.sessions,
-		h.userSvc,
-		h.ticketSvc,
-		h.categorySvc,
-		h.passkeySvc,
-		h.passkeyStore,
-		h.groupSvc,
-		nil, // tags: no route here touches them
-		h.adminSvc,
-		nil, // custom fields: likewise
-		nil, // SLA: likewise
-		plugin.NewRegistry(),
-		apiKeyLookup,
-		h.authStore,
-		h.authStore,
-		nil, // registration
-		h.cannedResponses,
-		nil, // reports: likewise
+	deps := h.deps
+	deps.Config = &config.Config{
+		SessionSecret: "test-session-secret-32-bytes-long!",
+		JWTSecret:     "test-jwt-secret",
+		BaseURL:       "http://localhost:8080",
+	}
+	srv, err := server.New(deps,
 		server.WithReputationLookup(newMemVerdictStore(), reputation.WithBaseURL(ts.URL)),
 		server.WithAuditStore(h.auditStore),
 	)
+	require.NoError(t, err)
 
 	return &verdictRig{srv: srv, admin: h.adminSvc, hits: &hits, h: h}
 }
