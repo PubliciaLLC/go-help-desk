@@ -72,11 +72,15 @@ test('each tab opens by a click, with one h1, the tab bar and no sideways scroll
   }
 })
 
-test('the keyboard reaches the next tab and opens it', async ({ page }) => {
+// WebKit on macOS does not move focus between links with Tab; Alt+Tab does
+// (the same rule as admin-hubs.spec.ts).
+const tabKey = (browserName: string) => (browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab')
+
+test('the keyboard reaches the next tab and opens it', async ({ page, browserName }) => {
   await mockAdminApi(page)
   await page.goto('/admin/settings/authentication')
   await tab(page, 'General').focus()
-  await page.keyboard.press('Tab')
+  await page.keyboard.press(tabKey(browserName))
   await expect(tab(page, 'SAML')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/saml$/)

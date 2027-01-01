@@ -587,7 +587,7 @@ What to check: nothing unless a script relied on the `400`.
 Passwords are now stored more strongly (bcrypt cost 12; earlier releases used 10). Each password is upgraded automatically the next time its owner signs in. **Anyone who has not signed in by 30 days after you first start 1.3.0 (change this under Admin → System → Authentication → Passwords) must reset their password before they can sign in again, using Forgot password or with an administrator's help.** Administrators are never blocked. A correct password on an old hash is refused with 403 `password_reset_required` and the message "Your password was saved in an older, weaker form and must be reset before you can sign in." until it is reset. With email on, that refusal also emails the person the same reset link "Forgot password" sends, and the message says to check their email; with email off it says to ask an administrator.
 
 - **Clock:** starts when 1.3.0 first runs against the database (migration 000044 records it once).
-- **N:** Admin → System → Authentication → Passwords, default 30, 1 to 365. Changing it moves the deadline for everyone.
+- **N:** Admin → System → Authentication → General → Passwords, default 30, 1 to 365. Changing it moves the deadline for everyone.
 - **Exempt:** all administrators, so an instance cannot lock itself out. They are upgraded at their next sign-in like everyone else. Staff and requesters are refused. When SAML restricts password sign-in to administrators, others get `401 invalid_credentials`, as for a wrong password (see *Require SAML: a right password no longer says it is right* under Security).
 - **How people reset:** "Forgot password?" on the sign-in page (see *Forgot Password by Email (#451)* under New features; it needs email), or an administrator sets a new password for them. With email off only the administrator route works.
 - **What to check:** people who sign in rarely (seasonal staff, requesters) are the ones affected. Tell them, or have an administrator reset them, before day 30.
@@ -1137,7 +1137,7 @@ What to check: any script that pastes command output, a log or a stack trace int
 
 ### Staff Can Create Their Own API Keys (#450)
 
-API keys can now be made by staff, issued by an administrator on a staff member's behalf, and every new key has a maximum lifetime. **Two new settings**, both under Admin → System → Authentication → API keys and both session only (an API key or OAuth client cannot change them) and **both ask for a proof of identity from the last 15 minutes** (see *Confirm it's you* in the API hardening section above):
+API keys can now be made by staff, issued by an administrator on a staff member's behalf, and every new key has a maximum lifetime. **Two new settings**, both under Admin → System → Authentication → API and both session only (an API key or OAuth client cannot change them) and **both ask for a proof of identity from the last 15 minutes** (see *Confirm it's you* in the API hardening section above):
 
 | Setting | Key | Default | Values |
 |---|---|---|---|
@@ -1575,7 +1575,7 @@ Until now an administrator who learned that somebody had lost one key could only
 
 ### Require a Passkey for a Role (#616)
 
-**Admin → System → Authentication → Multi-factor authentication** has a new row, **Require passkeys for roles** (setting `passkey_required_roles`, a list of `admin`, `staff` and `user`; empty after the upgrade, so nothing changes until you tick a role). People in a ticked role must finish **every** sign-in with a passkey.
+**Admin → System → Authentication → General → Multi-factor authentication** has a new row, **Require passkeys for roles** (setting `passkey_required_roles`, a list of `admin`, `staff` and `user`; empty after the upgrade, so nothing changes until you tick a role). People in a ticked role must finish **every** sign-in with a passkey.
 
 - **An authenticator app code is not enough for them.** It still proves a factor, but does not let them in. Someone with a passkey registered is asked for it (even if they also have an authenticator). Someone with only an authenticator enters the code and then registers a passkey. Someone with neither registers a passkey; they are never sent to set up an authenticator app.
 - **A browser on the cleanup screen in a ticked role, on an account with an authenticator app and no passkey, verifies with the code and is then taken to register a key.**

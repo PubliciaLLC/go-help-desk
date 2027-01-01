@@ -3399,9 +3399,7 @@ The guard covers every router navigation: sidebar links, tab links, in-page
 links such as Open OAuth clients, and Back and Forward. Reloading or closing
 the tab gets the browser's own prompt. It covers the draft, and the SAML and
 OIDC forms (#885), which are tabs of their own now and so must not lose typed
-text on one click. Their flag counts what is typed and not yet saved, and does
-not count while that form's save is running: confirming through an identity
-provider leaves the page, and the browser must not add its own prompt. The SLA
+text on one click. Their flag counts what is typed and not yet saved, and is not counted only while that form's own save is running, because that save may open "Confirm it's you" and leave for the identity provider. Nothing else is exempt: any other unsaved text asks, and the browser's own prompt is accurate for it. The SLA
 and template forms keep their own state, as they do when you leave the Settings
 page today. The Email tabs follow from **One route, one
 component**: from Notifications with unsaved edits, the Templates tab link
@@ -5079,7 +5077,7 @@ Pinned by `TestLinkRefusal`, `TestLinkWritesAskTheSameRules`, `TestOIDCSignIn_*`
 
 A visitor creates a `User`-role account for themselves and proves they own the address before it exists.
 
-- Settings, all auth-critical (a machine credential cannot change them): `self_signup_enabled` (off), under **Admin → System → Authentication → Registration**; `allowed_email_domains` (one domain per line), under **Admin → System → Authentication → Allowed email domains**, a section of its own that is shown whether sign-up is on or off, because the same list also gates SAML and OIDC sign-in; and `open_registration_enabled`, under Registration, shown only while sign-up is on. With a non-empty domain list only those domains may sign up. With an empty list, signup is refused (`422 domain_not_allowed`) unless open registration is on, so "anyone with any address" is a separate, confirmed choice and never the accident of a blank list. The same domain list also gates SAML provisioning and OIDC sign-in (above).
+- Settings, all auth-critical (a machine credential cannot change them): `self_signup_enabled` (off), under **Admin → System → Authentication → General → Registration**; `allowed_email_domains` (one domain per line), under **Admin → System → Authentication → General → Allowed email domains**, a section of its own that is shown whether sign-up is on or off, because the same list also gates SAML and OIDC sign-in; and `open_registration_enabled`, under Registration, shown only while sign-up is on. With a non-empty domain list only those domains may sign up. With an empty list, signup is refused (`422 domain_not_allowed`) unless open registration is on, so "anyone with any address" is a separate, confirmed choice and never the accident of a blank list. The same domain list also gates SAML provisioning and OIDC sign-in (above).
 - **A mailed link follows these settings as they are when it is used.** While signup is off (`self_signup_enabled`), both `verify-email` routes answer `403 signup_disabled`, as the signup request does. An address that the domain list no longer admits (or, with no list, while open registration is off) is answered `422 domain_not_allowed`. Neither refusal uses up the link, so it works again if the setting is restored within its 24 hours; the `/verify-email` page shows the server's message in place of the form. A read of either setting that fails is `500`.
 - `GET /api/v1/auth/signup/status` (public) returns `{enabled, open_registration, restricted_by_domain_list, saml_enabled}`; the login page offers "Create one" from it. `enabled` is signup switched on **and** Require SAML off (next bullet). `open_registration` is what is in force: the setting **and** no domain list, because a non-empty list overrides open registration. `restricted_by_domain_list` is true when such a list limits signup, which is why `open_registration` can be false while its setting is on (#421). Who may sign up is unchanged.
 - **No email signup while Require SAML is on** (`saml_enabled`). Signup makes an account that has only a password, which sign-in would then refuse. `POST /api/v1/auth/signup` and both `verify-email` routes answer `403 signup_disabled` ("sign in with single sign-on: this help desk does not take email signups"), and `enabled` above is false. A link mailed before the switch went on is refused without being used up, so it works if the switch goes off again within its 24 hours; the `/verify-email` page shows the server's message in place of the form. A read of the setting that fails is `500`, never "off". Accounts that SAML or OIDC create are not affected.
@@ -7827,7 +7825,7 @@ one is a permission decision with one switch and no per-user exceptions.
   It is returned by both key lists, and the Account page says "Issued for you by
   an administrator" and the admin page "Issued on their behalf".
 - **Maximum key lifetime** (`api_key_max_lifetime_years`, Admin → System →
-  Authentication → API keys). Every key made through `/me/api-keys` or
+  Authentication → API). Every key made through `/me/api-keys` or
   `POST /admin/api-keys`, own or on someone's behalf, must expire, and no later
   than this: **2 years by default**, set on a slider with six stops, 1 to 5 years
   and Never. Stored as the integer 1 to 5, or `-1` for Never; `0`, `6`, a
