@@ -108,7 +108,7 @@ func TestPatchSettings_RefusesAnOIDCSaveThatCannotBeLoaded(t *testing.T) {
 		res, raw := sess.send(t, http.MethodPatch, "/api/v1/admin/settings", body)
 		require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", raw)
 		require.Equal(t, codeInvalidOIDCConfig, errorCodeOf(t, raw))
-		require.False(t, h.adminSvc.GetOIDCConfig(ctx).Enabled, "nothing was written")
+		require.False(t, oidcSettings(t, h.adminSvc, ctx).Enabled, "nothing was written")
 	}
 
 	t.Run("switching it off needs no discovery", func(t *testing.T) {
@@ -248,7 +248,7 @@ func TestGetOIDCConfig_ShowsTheRedirectURLInUse(t *testing.T) {
 	// A save keeps a stored one as it is, and does not replace it with the default.
 	res, body := putOIDC(t, sess, idp.issuer(), true)
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-	require.Equal(t, stored, h.adminSvc.GetOIDCConfig(ctx).RedirectURL)
+	require.Equal(t, stored, oidcSettings(t, h.adminSvc, ctx).RedirectURL)
 	login := h.rawGet(t, "/api/v1/auth/oidc/login", nil)
 	login.Body.Close()
 	loc, err := url.Parse(login.Header.Get("Location"))
@@ -292,7 +292,7 @@ func TestSaveOIDCConfig_UnfreezesAStoredRedirectURLThatIsTheDefault(t *testing.T
 
 	res, body := putOIDC(t, sess, idp.issuer(), true)
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
-	require.Empty(t, h.adminSvc.GetOIDCConfig(ctx).RedirectURL, "the frozen default is gone")
+	require.Empty(t, oidcSettings(t, h.adminSvc, ctx).RedirectURL, "the frozen default is gone")
 	require.Equal(t, true, adminGet(t, sess, oidcAdminPath)["live"])
 }
 

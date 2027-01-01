@@ -127,7 +127,7 @@ function OIDCSection() {
       </div>
 
       <div className="space-y-1">
-        <label className="block text-sm font-medium text-fg-soft">
+        <label htmlFor="oidc-issuer-url" className="block text-sm font-medium text-fg-soft">
           Issuer URL
         </label>
         <Input
@@ -136,6 +136,7 @@ function OIDCSection() {
           data-lpignore="true"
           data-bwignore="true"
           data-form-type="other"
+          id="oidc-issuer-url"
           placeholder="https://login.example.com"
           value={issuerURL}
           onChange={(e) => setIssuerURL(e.target.value)}
@@ -151,7 +152,7 @@ function OIDCSection() {
       </div>
 
       <div className="space-y-1">
-        <label className="block text-sm font-medium text-fg-soft">
+        <label htmlFor="oidc-client-id" className="block text-sm font-medium text-fg-soft">
           Client ID
         </label>
         <Input
@@ -160,6 +161,7 @@ function OIDCSection() {
           data-lpignore="true"
           data-bwignore="true"
           data-form-type="other"
+          id="oidc-client-id"
           placeholder="your-client-id"
           value={clientID}
           onChange={(e) => setClientID(e.target.value)}
@@ -168,7 +170,7 @@ function OIDCSection() {
       </div>
 
       <div className="space-y-1">
-        <label className="block text-sm font-medium text-fg-soft">
+        <label htmlFor="oidc-client-secret" className="block text-sm font-medium text-fg-soft">
           Client secret
           {configured && !clientSecret && (
             <span className="ml-2 text-xs font-normal text-fg-faint">
@@ -177,6 +179,7 @@ function OIDCSection() {
           )}
         </label>
         <Input
+          id="oidc-client-secret"
           type="password"
           autoComplete="new-password"
           data-1p-ignore

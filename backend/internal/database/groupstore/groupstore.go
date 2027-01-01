@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
@@ -33,7 +32,7 @@ func (s *Store) Create(ctx context.Context, g group.Group) error {
 		Description: g.Description,
 	})
 	if err != nil {
-		if isGroupNameTaken(err) {
+		if database.IsConstraint(err, "23505", "groups_name_key") {
 			return fmt.Errorf("%w: %s", group.ErrNameTaken, g.Name)
 		}
 		return fmt.Errorf("creating group: %w", err)
@@ -65,7 +64,7 @@ func (s *Store) Update(ctx context.Context, g group.Group, actor *uuid.UUID) err
 			Active:      g.Active,
 		})
 		if err != nil {
-			if isGroupNameTaken(err) {
+			if database.IsConstraint(err, "23505", "groups_name_key") {
 				return fmt.Errorf("%w: %s", group.ErrNameTaken, g.Name)
 			}
 			return fmt.Errorf("updating group: %w", err)
@@ -104,10 +103,10 @@ func (s *Store) List(ctx context.Context) ([]group.Group, error) {
 func (s *Store) AddMember(ctx context.Context, groupID, userID uuid.UUID) error {
 	err := s.q.AddGroupMember(ctx, dbgen.AddGroupMemberParams{GroupID: groupID, UserID: userID})
 	if err != nil {
-		if isGroupMemberGroupFKViolation(err) {
+		if database.IsConstraint(err, "23503", "group_members_group_id_fkey") {
 			return fmt.Errorf("group %s: %w", groupID, group.ErrNotFound)
 		}
-		if isGroupMemberUserFKViolation(err) {
+		if database.IsConstraint(err, "23503", "group_members_user_id_fkey") {
 			return fmt.Errorf("user %s: %w", userID, group.ErrInvalidReference)
 		}
 		return fmt.Errorf("adding group member: %w", err)
@@ -180,10 +179,14 @@ func (s *Store) AddScope(ctx context.Context, sc group.GroupScope) error {
 		TypeID:     database.NullUUID(sc.TypeID),
 	})
 	if err != nil {
-		if isGroupScopeGroupFKViolation(err) {
+		if database.IsConstraint(err, "23503", "group_scopes_group_id_fkey") {
 			return fmt.Errorf("group %s: %w", sc.GroupID, group.ErrNotFound)
 		}
-		if isGroupScopeCategoryFKViolation(err) || isGroupScopeTypeFKViolation(err) || isGroupScopeTypeCategoryFKViolation(err) {
+		// group_scopes_type_category_fk (migration 13) fires when the type exists
+		// but belongs to a different category than the one in the request body.
+		if database.IsConstraint(err, "23503", "group_scopes_category_id_fkey") ||
+			database.IsConstraint(err, "23503", "group_scopes_type_id_fkey") ||
+			database.IsConstraint(err, "23503", "group_scopes_type_category_fk") {
 			return fmt.Errorf("scope reference: %w", group.ErrInvalidReference)
 		}
 		return fmt.Errorf("adding scope: %w", err)
@@ -252,43 +255,6 @@ func (s *Store) ListGroupsForExactScope(ctx context.Context, categoryID uuid.UUI
 	return out, nil
 }
 
-func isGroupNameTaken(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "groups_name_key"
-}
-
-func isGroupMemberGroupFKViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_members_group_id_fkey"
-}
-
-func isGroupMemberUserFKViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_members_user_id_fkey"
-}
-
-func isGroupScopeGroupFKViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_scopes_group_id_fkey"
-}
-
-func isGroupScopeCategoryFKViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_scopes_category_id_fkey"
-}
-
-func isGroupScopeTypeFKViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_scopes_type_id_fkey"
-}
-
-// group_scopes_type_category_fk (migration 13) fires when the type exists but
-// belongs to a different category than the one in the request body.
-func isGroupScopeTypeCategoryFKViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "group_scopes_type_category_fk"
-}
-
 // Delete removes a group no ticket holds, with its members and scope rows (they
 // cascade), and writes its group_deleted entry in the same transaction. The row is
 // locked first and the count runs after the lock, so a ticket assigned in the
@@ -313,7 +279,7 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) erro
 		}
 		rows, err := q.DeleteGroup(ctx, id)
 		if err != nil {
-			if isTicketGroupFKViolation(err) {
+			if database.IsConstraint(err, "23503", "tickets_assignee_group_id_fkey") {
 				return fmt.Errorf("%w: a ticket was assigned to it while it was being deleted", group.ErrInUse)
 			}
 			return fmt.Errorf("deleting group %s: %w", id, err)
@@ -323,9 +289,4 @@ func (s *Store) Delete(ctx context.Context, id uuid.UUID, actor *uuid.UUID) erro
 		}
 		return nil
 	})
-}
-
-func isTicketGroupFKViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "tickets_assignee_group_id_fkey"
 }

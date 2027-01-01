@@ -225,15 +225,8 @@ func (s *Service) SetSAMLEnabled(ctx context.Context, v bool) error {
 	return s.SetBool(ctx, KeySAMLEnabled, v)
 }
 
-// GetSAMLConfig returns the three SAML SP fields stored in settings.
-// Missing keys are returned as empty strings (treated as unconfigured).
-func (s *Service) GetSAMLConfig(ctx context.Context) (metadataURL, certPEM, keyPEM string) {
-	metadataURL, _, certPEM, keyPEM, _ = s.SAMLSettings(ctx)
-	return
-}
-
 // SAMLSettings reads the four SAML settings in one query. An unset setting reads
-// as "", but a read that FAILS is an error, which GetSAMLConfig and
+// as "" (treated as unconfigured), but a read that FAILS is an error, which
 // GetSAMLMetadataXML cannot tell apart from unset: a reload that mistook a
 // database hiccup for "SAML is not configured" would unload a working SAML.
 func (s *Service) SAMLSettings(ctx context.Context) (metadataURL, metadataXML, certPEM, keyPEM string, err error) {
@@ -251,15 +244,9 @@ func (s *Service) SAMLSettings(ctx context.Context) (metadataURL, metadataXML, c
 	return str(KeySAMLMetadataURL), str(KeySAMLMetadataXML), str(KeySAMLCertPEM), str(KeySAMLKeyPEM), nil
 }
 
-// GetOIDCConfig returns the OIDC configuration stored in settings.
-func (s *Service) GetOIDCConfig(ctx context.Context) auth.OIDCConfig {
-	cfg, _ := s.OIDCSettings(ctx)
-	return cfg
-}
-
-// OIDCSettings is GetOIDCConfig for a caller that acts on "off": an unset
-// setting reads as its zero value, but a read that FAILS is an error, which
-// GetOIDCConfig cannot tell apart from unset. A sweep that mistook a database
+// OIDCSettings reads the OIDC configuration stored in settings. An unset
+// setting reads as its zero value, but a read that FAILS is an error: a caller
+// that acts on "off" must not take one for the other. A sweep that mistook a database
 // hiccup for "OIDC is switched off" would unload a working provider.
 func (s *Service) OIDCSettings(ctx context.Context) (auth.OIDCConfig, error) {
 	all, err := s.store.List(ctx)
@@ -289,14 +276,14 @@ func (s *Service) OIDCSettings(ctx context.Context) (auth.OIDCConfig, error) {
 // SAMLConfigured returns true when the IdP metadata (a URL or XML), the
 // certificate and the key are all non-empty.
 func (s *Service) SAMLConfigured(ctx context.Context) bool {
-	u, c, k := s.GetSAMLConfig(ctx)
+	u, _, c, k, _ := s.SAMLSettings(ctx)
 	return (u != "" || s.GetSAMLMetadataXML(ctx) != "") && c != "" && k != ""
 }
 
 // OIDCConfigured returns true when required OIDC settings exist.
 func (s *Service) OIDCConfigured(ctx context.Context) bool {
 
-	cfg := s.GetOIDCConfig(ctx)
+	cfg, _ := s.OIDCSettings(ctx)
 
 	return cfg.IssuerURL != "" &&
 		cfg.ClientID != "" &&

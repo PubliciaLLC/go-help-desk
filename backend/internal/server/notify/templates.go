@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
 	"text/template/parse"
 	"time"
@@ -178,8 +180,12 @@ var contentDefs = []struct {
 }
 
 // Templates returns every editable template: the content templates, then
-// the shared header and footer.
-func Templates() []TemplateDef {
+// the shared header and footer. The slice is the caller's own.
+func Templates() []TemplateDef { return slices.Clone(allTemplates()) }
+
+// allTemplates is built once: the registry and the embedded files cannot change
+// while the program runs, and LookupTemplate is called several times per mail.
+var allTemplates = sync.OnceValue(func() []TemplateDef {
 	out := make([]TemplateDef, 0, len(contentDefs)+2)
 	for _, c := range contentDefs {
 		body, err := templateFS.ReadFile("templates/" + c.name + ".tmpl")
@@ -204,11 +210,11 @@ func Templates() []TemplateDef {
 		TemplateDef{Name: NameFooter, Label: "Footer", Group: GroupShared, Vars: []Variable{varSite}, Shell: true},
 	)
 	return out
-}
+})
 
 // LookupTemplate finds one template by its registry name.
 func LookupTemplate(name string) (TemplateDef, bool) {
-	for _, d := range Templates() {
+	for _, d := range allTemplates() {
 		if d.Name == name {
 			return d, true
 		}
