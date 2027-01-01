@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -586,3 +587,56 @@ func TestSettingPolicy_SMTPRows(t *testing.T) {
 	}
 	require.Contains(t, admin.SecretKeys(), admin.KeySMTPPassword)
 }
+
+// smtpReadStore is a store whose saved outgoing-mail state the test changes
+// between reads, and which can be made to fail a read.
+type smtpReadStore struct {
+	*fakeAdminStore
+	st    admin.StoredSMTP
+	err   error
+	reads int
+}
+
+func (r *smtpReadStore) ReadSMTP(context.Context) (admin.StoredSMTP, error) {
+	r.reads++
+	return r.st, r.err
+}
+
+func (r *smtpReadStore) SaveSMTP(context.Context, admin.SMTPSettings, *admin.SMTPSecret, admin.SaveAudit) error {
+	return errors.New("not used")
+}
+
+func (r *smtpReadStore) ClearSMTP(context.Context, admin.StateAudit) error { return errors.New("not used") }
+
+func (r *smtpReadStore) SetSMTPEnabled(context.Context, bool, admin.StateAudit) error {
+	return errors.New("not used")
+}
+
+// The mail sender's reader reads the saved state on every call, so a change
+// between two sends is the one the second send uses, and a failed read is an
+// error, never a configuration that says "off".
+func TestEffectiveEmailSource_ReadsEveryCall(t *testing.T) {
+	store := &smtpReadStore{fakeAdminStore: newFakeAdminStore()}
+	svc := admin.NewService(store)
+	env := admin.SMTPEnv{}
+	read := svc.EffectiveEmailSource(env)
+
+	store.st = admin.StoredSMTP{Host: "mail.example.com", From: "h@example.com"}
+	eff, err := read(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, admin.SourceSettings, eff.Source)
+	require.True(t, eff.On())
+
+	store.st = admin.StoredSMTP{Host: "mail.example.com", From: "h@example.com", Enabled: ptrBool(false)}
+	eff, err = read(context.Background())
+	require.NoError(t, err)
+	require.False(t, eff.On(), "the second read sees the switch")
+	require.Equal(t, 2, store.reads)
+
+	boom := errors.New("database unavailable")
+	store.err = boom
+	_, err = read(context.Background())
+	require.ErrorIs(t, err, boom)
+}
+
+func ptrBool(b bool) *bool { return &b }

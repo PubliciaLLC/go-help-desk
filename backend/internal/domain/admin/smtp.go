@@ -728,6 +728,19 @@ func (s *Service) ClearSMTP(ctx context.Context, build StateAudit) error {
 	return w.ClearSMTP(ctx, build)
 }
 
+// EffectiveEmailSource returns the reader the mail sender calls on every send.
+// It reads the stored settings each time, with no cache, and decides with
+// EffectiveSMTP against the environment the process started with.
+func (s *Service) EffectiveEmailSource(env SMTPEnv) func(context.Context) (EffectiveEmail, error) {
+	return func(ctx context.Context) (EffectiveEmail, error) {
+		st, err := s.StoredSMTP(ctx)
+		if err != nil {
+			return EffectiveEmail{}, err
+		}
+		return EffectiveSMTP(env, st), nil
+	}
+}
+
 // SetSMTPEnabled writes the Send email switch and its audit entry in one transaction.
 func (s *Service) SetSMTPEnabled(ctx context.Context, on bool, build StateAudit) error {
 	w, err := s.smtpStore()
