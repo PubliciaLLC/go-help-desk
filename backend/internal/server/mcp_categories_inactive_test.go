@@ -17,7 +17,7 @@ func TestMCP_ListCategoriesIncludeInactiveIsForStaff(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	retired, err := h.categorySvc.CreateCategory(ctx, "Retired Hardware", 90)
+	retired, err := h.categorySvc.CreateCategory(ctx, "Retired Hardware", "", 90)
 	require.NoError(t, err)
 	require.NoError(t, h.categorySvc.UpdateCategory(ctx, category.Category{
 		ID: retired.ID, Name: retired.Name, SortOrder: retired.SortOrder, Active: false}, nil))

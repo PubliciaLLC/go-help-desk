@@ -22,7 +22,7 @@ func TestUpdateTicket_Reclassify_IsAuditedHTTP(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	other, err := h.categorySvc.CreateCategory(ctx, "Reclassify target", 91)
+	other, err := h.categorySvc.CreateCategory(ctx, "Reclassify target", "", 91)
 	require.NoError(t, err)
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 		Subject: "Printer", Description: "d", CategoryID: h.catID, Priority: ticket.PriorityMedium, ReporterUserID: &h.userID,
@@ -84,7 +84,7 @@ func TestUpdateTicket_Reclassify_RefusedOnResolvedAndClosedHTTP(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	other, err := h.categorySvc.CreateCategory(ctx, "Reclassify refused", 92)
+	other, err := h.categorySvc.CreateCategory(ctx, "Reclassify refused", "", 92)
 	require.NoError(t, err)
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 	admin := ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}

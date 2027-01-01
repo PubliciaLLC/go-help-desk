@@ -84,7 +84,7 @@ One row is one top-level node of the classification tree, such as "Hardware". A 
 - **Triggers**: None.
 - **Data-repair migrations**: None. Migration 000069 adds the column with a constant default and rewrites no row.
 - **Queries**: `backend/queries/categories.sql` (`CreateCategory`, `GetCategory`, `GetCategoryForUpdate`, `UpdateCategory`, `DeleteCategory`, `ListCategories`, `GetCategoryNamesByIDs`, and `CountTicketsByCategory` for the refusal count). `backend/queries/setup.sql` (`AnyCategoryExists`). Store: `categorystore.Store` (`backend/internal/database/categorystore/categorystore.go`). Setup also writes the first category through `setupstore.Store.Run`.
-- **Who writes it**: the admin CTI handlers through `category.Service` (`CreateCategoryWithDescription`, `UpdateCategory`, `DeleteCategory`), and setup when no category exists. (src: backend/internal/domain/category/service.go#Service.CreateCategoryWithDescription) (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateCategory) (src: backend/internal/database/setupstore/setupstore.go#Store.Run)
+- **Who writes it**: the admin CTI handlers through `category.Service` (`CreateCategory`, `UpdateCategory`, `DeleteCategory`), and setup when no category exists. (src: backend/internal/domain/category/service.go#Service.CreateCategory) (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateCategory) (src: backend/internal/database/setupstore/setupstore.go#Store.Run)
 - **Lifecycle**: created active. Archived by `active = false`; restored by `active = true`. An update locks the row (`GetCategoryForUpdate`) and, only when `active` changes, writes the `category_archived` or `category_restored` entry in the same transaction; a rename alone writes none. (src: backend/internal/database/categorystore/categorystore.go#Store.UpdateCategory) (src: backend/internal/database/categorystore/audit.go#activeChange) An archive does not cascade to the children. Deleted only when no ticket and no SLA record names it. The delete also removes every child node (see the Rules). Descriptions were added by migration 000069; before it there was no description.
 - **Used by**: [[cti-classification]], [[cti-linked-groups]], [[requester-view-and-visibility]], [[canned-responses]], [[sla-tracking]], [[ticket-lifecycle]], [[pkg-category]], [[pkg-catalogue]].
 
@@ -108,7 +108,7 @@ One row is one second-level node, under one category, such as "Laptop" under "Ha
 - **Triggers**: None.
 - **Data-repair migrations**: None.
 - **Queries**: `backend/queries/categories.sql` (`CreateType`, `GetType`, `GetTypeForUpdate`, `UpdateType`, `DeleteType`, `ListTypes`, `GetTypeNamesByIDs`, and `CountTicketsByType`). `backend/queries/tickets.sql` reads it in `CTIIsCoherent` and `ArchivedCTINode`. Store: `categorystore.Store`.
-- **Who writes it**: `category.Service.CreateTypeWithDescription` and the admin type handlers. The admin update handler does not move a type to another category: it ignores `category_id` in the body and writes the category the row already holds. (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateType)
+- **Who writes it**: `category.Service.CreateType` and the admin type handlers. The admin update handler does not move a type to another category: it ignores `category_id` in the body and writes the category the row already holds. (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateType)
 - **Lifecycle**: created active under an existing category; the service checks the category exists first. Archived by `active = false`. Deleted only when no ticket names it (the store counts tickets first). Deleting it cascades to its items, its group scopes and its canned responses.
 - **Used by**: [[cti-classification]], [[cti-linked-groups]], [[groups-and-scope]], [[canned-responses]], [[requester-view-and-visibility]], [[pkg-category]].
 
@@ -132,7 +132,7 @@ One row is one third-level node, under one type, such as "Docking station" under
 - **Triggers**: None.
 - **Data-repair migrations**: None.
 - **Queries**: `backend/queries/categories.sql` (`CreateItem`, `GetItem`, `GetItemForUpdate`, `UpdateItem`, `DeleteItem`, `ListItems`, `GetItemNamesByIDs`, `CountTicketsByItem`). `backend/queries/tickets.sql:57` checks an item belongs to its type and category at ticket creation and on reclassification. Store: `categorystore.Store`.
-- **Who writes it**: `category.Service.CreateItemWithDescription` and the admin item handlers. The admin update handler ignores `type_id` in the body, so an item does not move between types. (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateItem)
+- **Who writes it**: `category.Service.CreateItem` and the admin item handlers. The admin update handler ignores `type_id` in the body, so an item does not move between types. (src: backend/internal/server/handler_admin_cti.go#Server.handleUpdateItem)
 - **Lifecycle**: created active under an existing type. Archived by `active = false`. Deleted only when no ticket names it; the delete also removes its custom field assignments and audits each one. (src: backend/queries/categories.sql:123)
 - **Used by**: [[cti-classification]], [[custom-fields]], [[requester-view-and-visibility]], [[pkg-category]].
 
@@ -219,7 +219,7 @@ Rules the schema enforces. Each one holds whatever the application does.
 
 These are not in the schema. A rebuilder must keep them in the code.
 
-A. A category, type, item or group name is non-empty after trimming, and none of the names or descriptions holds a NUL character. The schema accepts an empty string, and Postgres cannot store a NUL. Each refusal is a validation error, answered 400 `bad_request`. (src: backend/internal/domain/category/service.go#checkName) (src: backend/internal/domain/group/service.go#checkText) (src: backend/internal/domain/category/service.go#Service.CreateCategoryWithDescription) (src: backend/internal/domain/category/service.go#Service.UpdateType) (src: backend/internal/domain/group/service.go#Service.Create) (src: backend/internal/server/respond.go#handleError)
+A. A category, type, item or group name is non-empty after trimming, and none of the names or descriptions holds a NUL character. The schema accepts an empty string, and Postgres cannot store a NUL. Each refusal is a validation error, answered 400 `bad_request`. (src: backend/internal/domain/category/service.go#checkName) (src: backend/internal/domain/group/service.go#checkText) (src: backend/internal/domain/category/service.go#Service.CreateCategory) (src: backend/internal/domain/category/service.go#Service.UpdateType) (src: backend/internal/domain/group/service.go#Service.Create) (src: backend/internal/server/respond.go#handleError)
 
 A2. A category, type or item `sort_order` outside the range of a 32-bit integer (below -2,147,483,648 or above 2,147,483,647) is refused on create and on update with a validation error, answered 400 `bad_request`, rather than wrapped by the `int32` cast. The value at either bound is accepted. (src: backend/internal/domain/category/service.go#checkSortOrder) (test: backend/internal/domain/category/validation_test.go#TestService_SortOrderOutOfRangeIsErrValidation) (test: backend/internal/domain/category/validation_test.go#TestService_SortOrderAtTheInt32BoundsIsAccepted) (test: backend/internal/server/handler_admin_sortorder_test.go#TestAdminSortOrder_OutOfRangeIs400)
 
@@ -256,7 +256,7 @@ G. Creating or renaming a category, type, item or group, adding or removing a me
 
 > [!question] No test pins edge case 9. Is it intended that a deleted user's memberships stay in the table?
 
-10. Two categories, two types under one category, or two items under one type may share a name. Two groups may not share a name. (src: backend/internal/domain/category/service.go#Service.CreateCategoryWithDescription) (src: backend/internal/database/migrations/000001_init.up.sql:60)
+10. Two categories, two types under one category, or two items under one type may share a name. Two groups may not share a name. (src: backend/internal/domain/category/service.go#Service.CreateCategory) (src: backend/internal/database/migrations/000001_init.up.sql:60)
 
 > [!question] The schema and the service allow duplicate names for categories, types and items. Is that intended?
 

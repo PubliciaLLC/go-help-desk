@@ -86,7 +86,16 @@ func TestOneChange_OneEvent(t *testing.T) {
 		{"requester reply that reopens", func(t *testing.T, h *prioHarness) {
 			tk := h.seedFinished("resolved", ticket.PriorityMedium)
 			a := ticket.Actor{UserID: tk.ReporterUserID, Role: user.RoleUser}
-			_, err := h.svc.AddReply(ctx, tk.ID, "again", ticket.TextFormatPlain, false, true, "r@example.test", a, 30, h.newStatus.ID)
+			_, err := h.svc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             tk.ID,
+				Body:                 "again",
+				Format:               ticket.TextFormatPlain,
+				NotifyCustomer:       true,
+				ReporterEmail:        "r@example.test",
+				Actor:                a,
+				ReopenWindowDays:     30,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			require.NoError(t, err)
 		}, [][]notification.EventType{K(reopened, statusChg, priority, replied)}},
 		{"POST /reopen", func(t *testing.T, h *prioHarness) {
@@ -123,7 +132,15 @@ func TestOneChange_OneEvent(t *testing.T) {
 		}, [][]notification.EventType{K(closed, statusChg)}},
 		{"an internal note", func(t *testing.T, h *prioHarness) {
 			tk := h.seedMedium()
-			_, err := h.svc.AddReply(ctx, tk.ID, "n", ticket.TextFormatPlain, true, false, "", reopenStaff, 30, h.newStatus.ID)
+			_, err := h.svc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             tk.ID,
+				Body:                 "n",
+				Format:               ticket.TextFormatPlain,
+				Internal:             true,
+				Actor:                reopenStaff,
+				ReopenWindowDays:     30,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			require.NoError(t, err)
 		}, [][]notification.EventType{K(note)}},
 		{"a link", func(t *testing.T, h *prioHarness) {

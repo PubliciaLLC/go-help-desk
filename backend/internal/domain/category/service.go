@@ -63,14 +63,9 @@ type Service struct{ store Store }
 // NewService returns a Service backed by the given Store.
 func NewService(store Store) *Service { return &Service{store: store} }
 
-func (s *Service) CreateCategory(ctx context.Context, name string, sortOrder int) (Category, error) {
-	return s.CreateCategoryWithDescription(ctx, name, "", sortOrder)
-}
-
-// CreateCategoryWithDescription is CreateCategory with the optional description
-// (see Description). It is a method of its own, not a new parameter, so the
-// callers that have no description (setup, most tests) stay as they are.
-func (s *Service) CreateCategoryWithDescription(ctx context.Context, name, description string, sortOrder int) (Category, error) {
+// CreateCategory adds a category. description is optional (see Description);
+// "" means none.
+func (s *Service) CreateCategory(ctx context.Context, name, description string, sortOrder int) (Category, error) {
 	description, err := cleanDescription(description)
 	if err != nil {
 		return Category{}, err
@@ -123,12 +118,8 @@ func (s *Service) ListCategories(ctx context.Context, activeOnly bool) ([]Catego
 	return s.store.ListCategories(ctx, activeOnly)
 }
 
-func (s *Service) CreateType(ctx context.Context, categoryID uuid.UUID, name string, sortOrder int) (Type, error) {
-	return s.CreateTypeWithDescription(ctx, categoryID, name, "", sortOrder)
-}
-
-// CreateTypeWithDescription is CreateType with the optional description.
-func (s *Service) CreateTypeWithDescription(ctx context.Context, categoryID uuid.UUID, name, description string, sortOrder int) (Type, error) {
+// CreateType adds a type under a category. description is optional.
+func (s *Service) CreateType(ctx context.Context, categoryID uuid.UUID, name, description string, sortOrder int) (Type, error) {
 	// Verify the category exists.
 	if _, err := s.store.GetCategory(ctx, categoryID); err != nil {
 		return Type{}, fmt.Errorf("category not found: %w", err)
@@ -186,12 +177,8 @@ func (s *Service) ListTypes(ctx context.Context, categoryID uuid.UUID, activeOnl
 	return s.store.ListTypes(ctx, categoryID, activeOnly)
 }
 
-func (s *Service) CreateItem(ctx context.Context, typeID uuid.UUID, name string, sortOrder int) (Item, error) {
-	return s.CreateItemWithDescription(ctx, typeID, name, "", sortOrder)
-}
-
-// CreateItemWithDescription is CreateItem with the optional description.
-func (s *Service) CreateItemWithDescription(ctx context.Context, typeID uuid.UUID, name, description string, sortOrder int) (Item, error) {
+// CreateItem adds an item under a type. description is optional.
+func (s *Service) CreateItem(ctx context.Context, typeID uuid.UUID, name, description string, sortOrder int) (Item, error) {
 	if _, err := s.store.GetType(ctx, typeID); err != nil {
 		return Item{}, fmt.Errorf("type not found: %w", err)
 	}

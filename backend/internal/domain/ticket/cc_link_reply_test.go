@@ -31,8 +31,13 @@ func TestAddCopyReplyByLink_TheCopyReplies(t *testing.T) {
 	env := newCCEnv(t)
 	row := copyRowOn(env, env.tk, true)
 
-	got, err := env.h.svc.AddCopyReplyByLink(context.Background(), env.tk.ID, row.ID, linkReply,
-		ticket.TextFormatPlain, 7, uuid.New())
+	got, err := env.h.svc.AddCopyReplyByLink(context.Background(), row.ID, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 linkReply,
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.NoError(t, err)
 	require.NotNil(t, got.CCID)
 	require.Equal(t, row.ID, *got.CCID, "the reply names the copy row it came by")
@@ -49,8 +54,13 @@ func TestAddCopyReplyByLink_ReadOnlyIsForbidden(t *testing.T) {
 	env := newCCEnv(t)
 	row := copyRowOn(env, env.tk, false)
 
-	_, err := env.h.svc.AddCopyReplyByLink(context.Background(), env.tk.ID, row.ID, linkReply,
-		ticket.TextFormatPlain, 7, uuid.New())
+	_, err := env.h.svc.AddCopyReplyByLink(context.Background(), row.ID, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 linkReply,
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.ErrorIs(t, err, ticket.ErrForbidden)
 	require.Empty(t, env.h.store.replies[env.tk.ID], "a read-only copy writes nothing")
 }
@@ -62,8 +72,13 @@ func TestAddCopyReplyByLink_LifecycleIsTheRequestersOwn(t *testing.T) {
 		staff := env.staff()
 		require.NoError(t, env.h.svc.Close(context.Background(), env.tk.ID, staff))
 
-		_, err := env.h.svc.AddCopyReplyByLink(context.Background(), env.tk.ID, row.ID, linkReply,
-			ticket.TextFormatPlain, 7, uuid.New())
+		_, err := env.h.svc.AddCopyReplyByLink(context.Background(), row.ID, ticket.ReplyInput{
+			TicketID:             env.tk.ID,
+			Body:                 linkReply,
+			Format:               ticket.TextFormatPlain,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: uuid.New(),
+		})
 		require.ErrorIs(t, err, ticket.ErrClosed)
 	})
 
@@ -73,16 +88,25 @@ func TestAddCopyReplyByLink_LifecycleIsTheRequestersOwn(t *testing.T) {
 		tk := env.h.seedResolved(reporter)
 		row := copyRowOn(env, tk, true)
 
-		_, err := env.h.svc.AddCopyReplyByLink(context.Background(), tk.ID, row.ID, linkReply,
-			ticket.TextFormatPlain, 0, uuid.New())
+		_, err := env.h.svc.AddCopyReplyByLink(context.Background(), row.ID, ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 linkReply,
+			Format:               ticket.TextFormatPlain,
+			ReopenTargetStatusID: uuid.New(),
+		})
 		require.ErrorIs(t, err, ticket.ErrReopenWindowClosed)
 	})
 }
 
 func TestAddCopyReplyByLink_UnknownRowIsNotFound(t *testing.T) {
 	env := newCCEnv(t)
-	_, err := env.h.svc.AddCopyReplyByLink(context.Background(), env.tk.ID, uuid.New(), linkReply,
-		ticket.TextFormatPlain, 7, uuid.New())
+	_, err := env.h.svc.AddCopyReplyByLink(context.Background(), uuid.New(), ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 linkReply,
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.ErrorIs(t, err, ticket.ErrNotFound)
 }
 
@@ -93,7 +117,12 @@ func TestAddCopyReplyByLink_RowOfAnotherTicketIsNotFound(t *testing.T) {
 	other := env.h.seedOpen()
 	row := copyRowOn(env, other, true)
 
-	_, err := env.h.svc.AddCopyReplyByLink(context.Background(), env.tk.ID, row.ID, linkReply,
-		ticket.TextFormatPlain, 7, uuid.New())
+	_, err := env.h.svc.AddCopyReplyByLink(context.Background(), row.ID, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 linkReply,
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: uuid.New(),
+	})
 	require.ErrorIs(t, err, ticket.ErrNotFound)
 }
