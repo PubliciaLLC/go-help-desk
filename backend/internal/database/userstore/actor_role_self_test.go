@@ -38,6 +38,8 @@ func TestSetRole_SelfDemotionStampsTheRoleBefore(t *testing.T) {
 	// A second administrator, so the last-administrator guard lets f.admin go.
 	other := f.person(user.RoleAdmin)
 	f.key(f.admin, "groups:read")
+	app, clientID := seedApp(t, f.ctx, f.tx)
+	seedConnection(t, f.ctx, f.tx, f.admin.ID, app, clientID)
 
 	applied, _, err := f.store.SetRoleUnlessLastAdmin(f.ctx, f.admin.ID, "user", nil, []uuid.UUID{other.ID}, &f.admin.ID)
 	require.NoError(t, err)
@@ -46,8 +48,15 @@ func TestSetRole_SelfDemotionStampsTheRoleBefore(t *testing.T) {
 	roles := stampOfEntries(t, f, f.admin.ID, "user.role_changed")
 	require.Equal(t, []sql.NullString{{String: "admin", Valid: true}}, roles,
 		"the role change is stamped with the administrator's role before it")
-	for _, r := range stampOfEntries(t, f, f.admin.ID, "api_keys_revoked") {
-		require.Equal(t, "admin", r.String, "the key revocation of the same change is stamped the same way")
+	keys := stampOfEntries(t, f, f.admin.ID, "api_keys_revoked")
+	require.NotEmpty(t, keys, "the key revocation of the same change is written")
+	for _, r := range keys {
+		require.Equal(t, "admin", r.String, "and stamped the same way")
+	}
+	conns := stampOfEntries(t, f, f.admin.ID, "connections_revoked")
+	require.NotEmpty(t, conns, "the connection revocation of the same change is written")
+	for _, r := range conns {
+		require.Equal(t, "admin", r.String, "and stamped the same way")
 	}
 
 	// The same administrator, a moment later, acts as a requester: that entry is
