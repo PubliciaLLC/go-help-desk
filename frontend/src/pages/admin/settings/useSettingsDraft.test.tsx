@@ -194,7 +194,7 @@ describe('useSettingsDraft', () => {
     patchSpy.mockRejectedValueOnce(refusal('email_required', 'raw'))
     act(() => result.current.setBool('sla_enabled', true))
     act(() => result.current.save())
-    await waitFor(() => expect(result.current.error).toMatch(/SMTP_HOST and SMTP_FROM/))
+    await waitFor(() => expect(result.current.error).toMatch(/System → Email → Sending/))
   })
 
   it.each([

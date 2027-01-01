@@ -133,7 +133,7 @@ Generated from the frontmatter of every note by `go run ./tools/handbookcheck -w
 | [[markdown-pipeline]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[moc-frontend]] | draft | e732b69b64130313d8a4959069e1ff855a217956 |
 | [[routing-and-guards]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |
-| [[settings-shell-and-drafts]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
+| [[settings-shell-and-drafts]] | stale | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[small-screens]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[state-stores]] | draft | 075d1109ff3de6c45ec3cac99f62bed492af42ca |
 | [[theme-and-no-flash]] | draft | 8e0829e97b23b8a88ab0a59bf6120f474145f56d |

@@ -1,5 +1,6 @@
 import { createContext, useContext, useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { LockIcon } from 'lucide-react'
 import { getSecurityWarnings } from '@/api/admin'
 import { getSettingsPolicy } from '@/api/settingsPolicy'
@@ -59,9 +60,9 @@ export function EmailStatusNote({ on }: { on: boolean }) {
   if (!email || email.enabled) return null
   return (
     <p role="note" className="px-5 pb-4 text-sm text-warning-fg">
-      Email is not set up ({email.missing.join(' and ')} not set in docker/.env)
-      {on ? ": people using this aren't getting their mail." : ', so this cannot be turned on until it is.'} Set{' '}
-      {email.missing.length === 1 ? 'it' : 'both'} and restart the server.
+      Email is {email.switched_off ? 'switched off' : 'not set up'}
+      {on ? ": people using this aren't getting their mail." : ', so this cannot be turned on.'}{' '}
+      <Link to="/admin/settings/email/sending" className="font-medium underline">Open Email sending</Link>
     </p>
   )
 }
@@ -85,18 +86,21 @@ function useStepUpKeys(): ReadonlySet<string> {
   return new Set(Array.isArray(data?.step_up) ? data.step_up : [])
 }
 
-/** The lock beside a field whose key is step-up. Nothing for any other key. */
-export function StepUpLock({ settingKey }: { settingKey: string | string[] }) {
-  const stepUp = useStepUpKeys()
-  const keys = Array.isArray(settingKey) ? settingKey : [settingKey]
-  if (!keys.some((k) => stepUp.has(k))) return null
-  // A span carries the title: an svg's own title is not reliably shown, and the
-  // span is what a pointer rests on.
+/** The padlock itself. A span carries the title: an svg's own title is not reliably shown, and the span is what a pointer rests on. */
+export function StepUpMark() {
   return (
     <span role="img" aria-label={LOCK_TEXT} title={LOCK_TEXT} className="inline-flex shrink-0 text-fg-faint">
       <LockIcon aria-hidden="true" className="h-3.5 w-3.5" />
     </span>
   )
+}
+
+/** The lock beside a field whose key is step-up. Nothing for any other key. */
+export function StepUpLock({ settingKey }: { settingKey: string | string[] }) {
+  const stepUp = useStepUpKeys()
+  const keys = Array.isArray(settingKey) ? settingKey : [settingKey]
+  if (!keys.some((k) => stepUp.has(k))) return null
+  return <StepUpMark />
 }
 
 export function SettingRow({

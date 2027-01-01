@@ -17,6 +17,7 @@ import { FeaturesSettingsPage } from './FeaturesSettingsPage'
 import { BrandingSettingsPage } from './BrandingSettingsPage'
 import { EmailSettingsPage } from './EmailSettingsPage'
 import { EmailTemplatesSettingsPage } from './EmailTemplatesSettingsPage'
+import { EmailSendingSettingsPage } from './EmailSendingSettingsPage'
 import { AttachmentSettingsPage } from './AttachmentSettingsPage'
 import { GuestAccessSettingsPage } from './GuestAccessSettingsPage'
 import { AuthenticationSettingsPage } from './AuthenticationSettingsPage'
@@ -66,12 +67,26 @@ const TEMPLATES: PageDef = {
   h2: ['Email templates'],
 }
 
-const ALL_ROUTES = [...PAGES, TEMPLATES]
+const SENDING: PageDef = {
+  path: '/admin/settings/email/sending',
+  Page: EmailSendingSettingsPage,
+  h1: 'Email',
+  h2: ['Sending', 'Mail server', 'Send a test'],
+}
+
+const ALL_ROUTES = [...PAGES, TEMPLATES, SENDING]
 
 let dump: Record<string, unknown>
 let patchSpy: ReturnType<typeof vi.spyOn>
 
 const DEFAULT_DUMP = { sla_enabled: false, ticket_prefix: 'GHD', staff_email_assigned_override: 'user' }
+const SMTP_VIEW = {
+  source: 'settings', enabled: true, on: true, configured: true,
+  config: { host: 'smtp.example.com', port: 587, user: '', from: 'help@example.com', security: 'auto' },
+  password_set: false, password_unreadable: false,
+  environment: { claims: false, missing: [], ignored: [] },
+  stored: { host: 'smtp.example.com', password_set: false }, stored_overridden: false,
+}
 
 beforeEach(() => {
   dump = { ...DEFAULT_DUMP }
@@ -89,6 +104,7 @@ beforeEach(() => {
   vi.spyOn(api, 'get').mockImplementation(((url: string) => {
     if (url === '/admin/settings') return Promise.resolve({ data: { ...dump } })
     if (url === '/admin/security-warnings') return Promise.resolve({ data: { insecure_secrets: [] } })
+    if (url === '/admin/email/smtp') return Promise.resolve({ data: SMTP_VIEW })
     if (url === '/site') return Promise.resolve({ data: {} })
     return Promise.resolve({ data: [] })
   }) as never)
@@ -167,12 +183,13 @@ describe('the Email tabs', () => {
   it.each([
     ['/admin/settings/email', 'Notifications', 'Templates'],
     ['/admin/settings/email/templates', 'Templates', 'Notifications'],
+    ['/admin/settings/email/sending', 'Sending', 'Notifications'],
   ])('%s shows h1 Email and both tab links, %s current', async (path, current, other) => {
     renderAt(path)
     await screen.findByRole('heading', { level: 1, name: 'Email' })
     const nav = screen.getByRole('navigation', { name: 'Email sections' })
     const links = within(nav).getAllByRole('link')
-    expect(links.map((a) => a.textContent)).toEqual(['Notifications', 'Templates'])
+    expect(links.map((a) => a.textContent)).toEqual(['Notifications', 'Templates', 'Sending'])
     expect(within(nav).getByRole('link', { name: current }).getAttribute('aria-current')).toBe('page')
     expect(within(nav).getByRole('link', { name: other }).getAttribute('aria-current')).toBeNull()
   })
