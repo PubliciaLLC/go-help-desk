@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
@@ -22,12 +21,17 @@ type emailOffGate struct {
 }
 
 func (g emailOffGate) Dispatch(ctx context.Context, ev notification.Event) error {
-	eff, err := g.src(ctx)
+	eff, err := readEffective(ctx, g.src)
 	if err != nil {
-		return fmt.Errorf("reading outgoing email settings: %w", err)
+		return err
 	}
 	if !eff.On() {
 		return nil
+	}
+	// Checked before anything is minted: a row that cannot be sent is retried,
+	// and no guest link is rotated for mail that cannot go out.
+	if eff.PasswordUnreadable {
+		return ErrSMTPPasswordUnreadable
 	}
 	return g.next.Dispatch(ctx, ev)
 }

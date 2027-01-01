@@ -159,14 +159,14 @@ func TestSendMail_PasswordWithoutSTARTTLSSaysWhy(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
 	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second, RootCAs: srv.pool},
 		"from@example.com", "to@example.com", testMsg)
-	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted: refusing to send")
+	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send")
 }
 
 func TestSendMail_PublicServerWithoutSTARTTLSSaysWhy(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
 	err := sendMail(smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second, RootCAs: srv.pool, dial: dialAs(publicIP)},
 		"from@example.com", "to@example.com", testMsg)
-	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted: refusing to send")
+	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted, to an address that is not private: refusing to send")
 }
 
 // AUTH is often advertised only after STARTTLS, so it is checked after it.

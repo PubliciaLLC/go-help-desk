@@ -142,7 +142,7 @@ func mustDispatcher(t *testing.T, e admin.EffectiveEmail) *EmailDispatcher {
 // straight through send.
 func smtpOf(t *testing.T, d *EmailDispatcher) admin.SMTPConfig {
 	t.Helper()
-	eff, err := d.effective(context.Background())
+	eff, err := readEffective(context.Background(), d.src)
 	require.NoError(t, err)
 	return eff.Config
 }

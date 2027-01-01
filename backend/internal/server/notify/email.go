@@ -22,6 +22,7 @@ import (
 	"net/textproto"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/template"
 	"time"
 
@@ -88,23 +89,35 @@ func NewEmailDispatcher(cfg *config.Config, src EmailConfig) (*EmailDispatcher, 
 	return &EmailDispatcher{cfg: cfg, src: src, templates: tmpl}, nil
 }
 
-// effective reads the effective configuration. A failed read is an error.
-func (d *EmailDispatcher) effective(ctx context.Context) (admin.EffectiveEmail, error) {
-	if d.src == nil {
+// SettingsReadError is a failed read of the outgoing-mail settings. Its text is
+// the cause's, which is the store's own message and may name the database, so
+// it is for the log. A handler that answers a browser does not show it: the
+// template test send answers with a fixed 500 for this type.
+type SettingsReadError struct{ err error }
+
+func (e SettingsReadError) Error() string { return e.err.Error() }
+func (e SettingsReadError) Unwrap() error { return e.err }
+
+// readEffective reads the effective configuration through src. A failed read is
+// a SettingsReadError, which the worker retries.
+func readEffective(ctx context.Context, src EmailConfig) (admin.EffectiveEmail, error) {
+	if src == nil {
 		return admin.EffectiveEmail{}, errNoEmailConfig
 	}
-	eff, err := d.src(ctx)
+	eff, err := src(ctx)
 	if err != nil {
-		return admin.EffectiveEmail{}, fmt.Errorf("reading outgoing email settings: %w", err)
+		return admin.EffectiveEmail{}, SettingsReadError{err: err}
 	}
 	return eff, nil
 }
 
 // sendConfig is the configuration one send of mail uses. ok is false, with no
 // error, when mail is not to be sent: the switch is off, or nothing is set up.
-// The caller settles the row; nothing is retried.
+// The caller settles the row; nothing is retried. The off gate has read the same
+// state just before this send; the two reads are milliseconds apart and both are
+// kept, so that each send reads what it sends with.
 func (d *EmailDispatcher) sendConfig(ctx context.Context) (c admin.SMTPConfig, ok bool, err error) {
-	eff, err := d.effective(ctx)
+	eff, err := readEffective(ctx, d.src)
 	if err != nil || !eff.On() {
 		return admin.SMTPConfig{}, false, err
 	}
@@ -515,7 +528,7 @@ func (d *EmailDispatcher) PreviewDraftHTML(ctx context.Context, def TemplateDef,
 // subject, so it cannot be mistaken for a real notification. The caller picks
 // the address; the request that triggers this carries none.
 func (d *EmailDispatcher) SendTest(ctx context.Context, to string, p Preview) error {
-	eff, err := d.effective(ctx)
+	eff, err := readEffective(ctx, d.src)
 	if err != nil {
 		return err
 	}
@@ -942,10 +955,14 @@ type smtpOptions struct {
 	Implicit bool
 	Timeout  time.Duration
 
-	// Test hooks. Production leaves both nil: RootCAs nil means the system
-	// roots, and verification is never switched off, only extended.
+	// Test hooks. Production leaves them nil: RootCAs nil means the system
+	// roots, and verification is never switched off, only extended. dial
+	// replaces the whole connect (and with it the pre-connect guard); lookup
+	// stands in for the resolver, so a test can make a name resolve to several
+	// addresses.
 	RootCAs *x509.CertPool
 	dial    func(network, addr string, timeout time.Duration) (net.Conn, error)
+	lookup  func(host string) ([]string, error)
 }
 
 // usesImplicitTLS reports whether a port is the implicit-TLS submission port.
@@ -968,8 +985,11 @@ func implicitTLS(mode admin.Security, port int) bool {
 // smtpOptionsFor builds the delivery for one effective configuration. It is
 // built per send, from the configuration that send read.
 func smtpOptionsFor(c admin.SMTPConfig) smtpOptions {
+	// An IPv6 host may be typed in brackets, as SMTP_HOST=[::1] always was. The
+	// join adds its own brackets, so one pair is taken off first.
+	host := strings.TrimSuffix(strings.TrimPrefix(c.Host, "["), "]")
 	return smtpOptions{
-		Addr:     net.JoinHostPort(c.Host, strconv.Itoa(c.Port)),
+		Addr:     net.JoinHostPort(host, strconv.Itoa(c.Port)),
 		Mode:     c.Security,
 		User:     c.User,
 		Password: c.Password,
@@ -1018,12 +1038,12 @@ func refusedPeer(conn net.Conn) bool {
 // administrator's warning, and the reply text is the server's to choose.
 var (
 	errSMTPConnect     = errors.New("could not connect to the SMTP server")
+	errSMTPNoName      = errors.New("The name does not resolve.")
 	errSMTPAddress     = errors.New("the SMTP server address is not a host and a port")
 	errSMTPRefused     = errors.New("the SMTP server address is not allowed: it is link-local, a cloud metadata address, unspecified or multicast")
 	errSMTPDeadline    = errors.New("could not set the SMTP deadline")
 	errSMTPGreeting    = errors.New("SMTP greeting failed")
 	errSMTPNoSTARTTLS  = errors.New("SMTP server does not offer STARTTLS, which this configuration requires")
-	errSMTPPlain       = errors.New("SMTP server does not offer STARTTLS, and the connection is not encrypted: refusing to send")
 	errSMTPNoAUTH      = errors.New("SMTP server does not offer AUTH but a user name is set")
 	errSMTPCertUntrust = errors.New("SMTP TLS: the server's certificate is not trusted")
 	errSMTPCertName    = errors.New("SMTP TLS: the server's certificate is for another name")
@@ -1031,6 +1051,82 @@ var (
 	errSMTPTLS         = errors.New("SMTP TLS handshake failed")
 	errSMTPWrite       = errors.New("could not write the message to the SMTP server")
 )
+
+// plainRefused is the refusal of an unencrypted connection, with its cause: the
+// credentials it would carry, or the address it goes to. The mode is in the
+// sentence because none never tries STARTTLS, so it must not say it was offered.
+func plainRefused(mode admin.Security, creds bool) error {
+	switch {
+	case creds && mode == admin.SecurityNone:
+		return errors.New("the SMTP connection is not encrypted, and a user name or password is set: refusing to send")
+	case creds:
+		return errors.New("SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send")
+	case mode == admin.SecurityNone:
+		return errors.New("the SMTP connection is not encrypted, and the address is not private: refusing to send")
+	}
+	return errors.New("SMTP server does not offer STARTTLS, and the connection is not encrypted, to an address that is not private: refusing to send")
+}
+
+// refuseControl is the dial guard's first line. net.Dialer calls it with each
+// address it is about to connect to, after name resolution, and a refused
+// address is never connected to: no SYN goes out, so the answer does not depend
+// on whether the port is open. The dialer then tries the next address.
+func refuseControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return errSMTPRefused
+	}
+	a, err := netip.ParseAddr(host)
+	if err != nil || admin.SMTPAddressRefused(a) {
+		return errSMTPRefused
+	}
+	return nil
+}
+
+// dialSMTP connects to the server. The dialer's Control is the guard before the
+// connect; the caller still checks the peer reached (the second line).
+func dialSMTP(o smtpOptions) (net.Conn, error) {
+	if o.dial != nil {
+		return o.dial("tcp", o.Addr, o.Timeout)
+	}
+	d := net.Dialer{Timeout: o.Timeout, Control: refuseControl}
+	if o.lookup == nil {
+		return d.Dial("tcp", o.Addr)
+	}
+	host, port, err := net.SplitHostPort(o.Addr)
+	if err != nil {
+		return nil, errSMTPAddress
+	}
+	ips, err := o.lookup(host)
+	if err != nil {
+		return nil, err
+	}
+	var last error = errSMTPConnect
+	for _, ip := range ips {
+		conn, err := d.Dial("tcp", net.JoinHostPort(ip, port))
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+	}
+	return nil, last
+}
+
+// dialError names why the connect failed, in fixed words. A refused address, a
+// name that does not resolve, and anything else are told apart; the reason the
+// network gave is not shown.
+func dialError(err error) error {
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, errSMTPRefused):
+		return errSMTPRefused
+	case errors.Is(err, errSMTPAddress):
+		return errSMTPAddress
+	case errors.As(err, &dns):
+		return errSMTPNoName
+	}
+	return errSMTPConnect
+}
 
 // tlsError names a failed handshake by its cause, in fixed words.
 func tlsError(err error) error {
@@ -1076,17 +1172,13 @@ func stageErr(stage string, err error) error {
 // pool), and the peer address is refused before anything is said to it when it
 // is one no SMTP server lives on.
 func sendMail(o smtpOptions, from, to string, msg []byte) error {
-	dial := o.dial
-	if dial == nil {
-		dial = net.DialTimeout
-	}
 	host, _, err := net.SplitHostPort(o.Addr)
 	if err != nil {
 		return errSMTPAddress
 	}
-	conn, err := dial("tcp", o.Addr, o.Timeout)
+	conn, err := dialSMTP(o)
 	if err != nil {
-		return errSMTPConnect
+		return dialError(err)
 	}
 	if refusedPeer(conn) {
 		_ = conn.Close()
@@ -1120,6 +1212,10 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	if !encrypted && o.Mode != admin.SecurityNone {
 		if ok, _ := c.Extension("STARTTLS"); ok {
 			if err := c.StartTLS(tlsCfg); err != nil {
+				var te *textproto.Error
+				if errors.As(err, &te) {
+					return stageErr("STARTTLS", err)
+				}
 				return tlsError(err)
 			}
 			encrypted = true
@@ -1128,8 +1224,9 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 		}
 	}
 	// Plain is allowed only to a private peer, and only without credentials.
-	if !encrypted && (o.User != "" || o.Password.IsSet() || !isPrivateIP(peerIP(conn))) {
-		return errSMTPPlain
+	creds := o.User != "" || o.Password.IsSet()
+	if !encrypted && (creds || !isPrivateIP(peerIP(conn))) {
+		return plainRefused(o.Mode, creds)
 	}
 
 	// After STARTTLS: AUTH is often advertised only on the encrypted session.
