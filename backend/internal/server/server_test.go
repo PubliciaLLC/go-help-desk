@@ -547,7 +547,10 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 	// saves roll back with it. The dispatcher is the real one: SMTP is off
 	// unless a test sets it, and preview needs none.
 	tmplStore := emailtemplatestore.New(q)
-	emailDisp, err := notify.NewEmailDispatcher(cfg)
+	emailDisp, err := notify.NewEmailDispatcher(cfg, adminSvc.EffectiveEmailSource(admin.SMTPEnv{
+		Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
+		Password: admin.NewSMTPSecret(cfg.SMTPPassword), From: cfg.SMTPFrom,
+	}))
 	require.NoError(t, err)
 	emailDisp.WithTemplates(tmplStore, adminSvc)
 	srvOpts = append(srvOpts, server.WithEmailTemplates(tmplStore, emailDisp))

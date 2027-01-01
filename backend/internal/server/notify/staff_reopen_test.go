@@ -251,7 +251,7 @@ func TestEventToEmail_ReopenStaffMail(t *testing.T) {
 }
 
 func TestStaffTemplates_ReopenRender(t *testing.T) {
-	d, err := NewEmailDispatcher(&config.Config{SMTPHost: "smtp.example.com", SMTPFrom: "desk@example.com", BaseURL: "https://help.example.com"})
+	d, err := NewEmailDispatcher(testBase(), fixedSource(onEffective()))
 	require.NoError(t, err)
 	for _, name := range []string{"staff_reopened.tmpl", "staff_reopened_group.tmpl", "staff_reopened_follow.tmpl"} {
 		var b strings.Builder

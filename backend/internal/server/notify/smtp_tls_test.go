@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 )
 
 var testMsg = []byte("Subject: x\r\n\r\nbody")
@@ -51,15 +51,35 @@ func TestIsPrivateIP(t *testing.T) {
 }
 
 func TestSMTPOptionsFor_PortDecidesImplicitTLS(t *testing.T) {
-	o := smtpOptionsFor(&config.Config{SMTPHost: "mail.example.com", SMTPPort: 465, SMTPUser: "u", SMTPPassword: "p"})
+	o := smtpOptionsFor(admin.SMTPConfig{Host: "mail.example.com", Port: 465, Security: admin.SecurityAuto,
+		User: "u", Password: admin.NewSMTPSecret("p")})
 	require.True(t, o.Implicit)
 	require.Equal(t, "mail.example.com:465", o.Addr)
 	require.Equal(t, "u", o.User)
-	require.Equal(t, "p", o.Password)
+	require.Equal(t, "p", o.Password.Reveal())
 
-	o = smtpOptionsFor(&config.Config{SMTPHost: "mail.example.com", SMTPPort: 587})
+	o = smtpOptionsFor(admin.SMTPConfig{Host: "mail.example.com", Port: 587, Security: admin.SecurityAuto})
 	require.False(t, o.Implicit)
 	require.Equal(t, "mail.example.com:587", o.Addr)
+}
+
+// The mode decides implicit TLS, not the port, except in auto.
+func TestSMTPOptionsFor_ModeDecidesImplicitTLS(t *testing.T) {
+	for _, tc := range []struct {
+		mode admin.Security
+		port int
+		want bool
+	}{
+		{admin.SecurityTLS, 587, true},
+		{admin.SecurityTLS, 465, true},
+		{admin.SecurityStartTLS, 465, false},
+		{admin.SecurityNone, 465, false},
+		{admin.SecurityAuto, 465, true},
+		{admin.SecurityAuto, 587, false},
+	} {
+		require.Equal(t, tc.want, smtpOptionsFor(admin.SMTPConfig{Host: "h", Port: tc.port, Security: tc.mode}).Implicit,
+			"%s on %d", tc.mode, tc.port)
+	}
 }
 
 // Every row of the rule. The server is always on loopback; dialAs makes the
@@ -108,7 +128,7 @@ func TestSendMail_TLSRule(t *testing.T) {
 				f.hideSTARTTLS = tc.hideSTARTTLS
 			})
 			opts := smtpOptions{
-				Addr: srv.addr(), Password: tc.password, Implicit: tc.implicit,
+				Addr: srv.addr(), Password: admin.NewSMTPSecret(tc.password), Implicit: tc.implicit,
 				Timeout: 5 * time.Second, RootCAs: srv.pool, dial: dialAs(tc.peer),
 			}
 			if tc.password != "" || tc.userOnly {
@@ -137,27 +157,25 @@ func TestSendMail_TLSRule(t *testing.T) {
 // The clear error names the cause, so the admin warning can show it.
 func TestSendMail_PasswordWithoutSTARTTLSSaysWhy(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
-	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: "p", Timeout: 5 * time.Second, RootCAs: srv.pool},
+	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second, RootCAs: srv.pool},
 		"from@example.com", "to@example.com", testMsg)
-	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: "+
-		"refusing to send the password unencrypted")
+	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted: refusing to send")
 }
 
 func TestSendMail_PublicServerWithoutSTARTTLSSaysWhy(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
 	err := sendMail(smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second, RootCAs: srv.pool, dial: dialAs(publicIP)},
 		"from@example.com", "to@example.com", testMsg)
-	require.EqualError(t, err, "SMTP server does not offer STARTTLS and is not on a private address: "+
-		"refusing to send mail unencrypted")
+	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted: refusing to send")
 }
 
 // AUTH is often advertised only after STARTTLS, so it is checked after it.
 // A relay that never offers it fails the send instead of sending anonymously.
 func TestSendMail_UserSetButNoAUTHFails(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideAUTH = true })
-	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: "p", Timeout: 5 * time.Second, RootCAs: srv.pool},
+	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second, RootCAs: srv.pool},
 		"from@example.com", "to@example.com", testMsg)
-	require.EqualError(t, err, "SMTP server does not offer AUTH but SMTP_USER is set")
+	require.EqualError(t, err, "SMTP server does not offer AUTH but a user name is set")
 	delivered, auth, mail, _ := srv.snapshot()
 	require.Zero(t, delivered)
 	require.Zero(t, auth)
@@ -192,10 +210,9 @@ func TestSendMail_ImplicitTLSAgainstAPlainServerFailsFast(t *testing.T) {
 // adds a root; without it the self-signed certificate must be refused.
 func TestSendMail_UntrustedCertificateIsRefused(t *testing.T) {
 	srv := newFakeSMTP(t, nil)
-	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: "p", Timeout: 5 * time.Second},
+	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second},
 		"from@example.com", "to@example.com", testMsg)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "STARTTLS")
+	require.EqualError(t, err, "SMTP TLS: the server's certificate is not trusted")
 	delivered, auth, _, _ := srv.snapshot()
 	require.Zero(t, delivered)
 	require.Zero(t, auth)

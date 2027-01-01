@@ -227,7 +227,7 @@ func TestEmailChannel_CopyMailGoesThroughItsPrepareStep(t *testing.T) {
 	id, _ := ccLinkOn(t, h, tk.ID, "copied@test.local")
 
 	rec := &recordingChannel{}
-	chain := notify.NewEmailChannel(func() bool { return true }, rec, h.userSvc, h.srv, h.srv.PrepareGuestLink, h.srv.PrepareCCMail)
+	chain := notify.NewEmailChannel(rec, h.userSvc, h.srv, h.srv.PrepareGuestLink, h.srv.PrepareCCMail)
 	ev := notification.Event{Type: notification.EventTicketReplied, TicketID: tk.ID,
 		TrackingNumber: string(tk.TrackingNumber), CCMail: []uuid.UUID{id}}
 	require.NoError(t, chain.Dispatch(ctx, ev))

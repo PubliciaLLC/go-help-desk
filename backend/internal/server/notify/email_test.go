@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -89,12 +90,12 @@ func TestSendRejectsHeaderInjection(t *testing.T) {
 // server here), not on address validation — i.e. that validateSendAddresses
 // really is wired into send() and not bypassed.
 func TestSend_DialFailureIsNotMisreportedAsInvalidAddress(t *testing.T) {
-	d := &EmailDispatcher{cfg: &config.Config{
-		SMTPHost: "localhost",
-		SMTPPort: 1, // nothing listens on port 1; dial fails fast
-		SMTPFrom: "noreply@example.com",
-	}}
-	err := d.send("user@example.com", "test subject", []byte("body"))
+	d := &EmailDispatcher{}
+	err := d.send(admin.SMTPConfig{
+		Host: "localhost",
+		Port: 1, // nothing listens on port 1; dial fails fast
+		From: "noreply@example.com",
+	}, "user@example.com", "test subject", []byte("body"))
 	if err == nil {
 		t.Fatal("expected a dial error with nothing listening on the configured port")
 	}

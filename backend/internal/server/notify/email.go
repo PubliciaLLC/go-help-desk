@@ -20,11 +20,13 @@ import (
 	"net/netip"
 	"net/smtp"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
@@ -33,9 +35,11 @@ import (
 var templateFS embed.FS
 
 // EmailDispatcher sends email notifications on ticket events.
-// It is a no-op when SMTP is not configured.
+// It sends nothing while the effective configuration says mail is not on.
 type EmailDispatcher struct {
 	cfg *config.Config
+	// src is the effective outgoing-mail configuration, read on every send.
+	src EmailConfig
 	// templates holds the compiled defaults, by file name. An admin's edited
 	// version, when there is one, is read at send time instead (#158).
 	templates *template.Template
@@ -56,20 +60,58 @@ func (d *EmailDispatcher) WithTemplates(r emailtemplate.Reader, site SiteNamer) 
 	return d
 }
 
+// EmailConfig reads the effective outgoing-mail configuration (#872). The
+// dispatcher calls it on every send: nothing is cached, so a change made on any
+// replica is the one the next send uses. A read that fails is returned to the
+// worker, which retries it; it is never taken for "off".
+type EmailConfig func(ctx context.Context) (admin.EffectiveEmail, error)
+
 // ErrEmailNotConfigured is returned by SendTest when SMTP is not set up.
 var ErrEmailNotConfigured = errors.New("email is not configured")
 
-// NewEmailDispatcher loads templates and returns an EmailDispatcher.
-// Returns a no-op dispatcher when SMTP is not configured.
-func NewEmailDispatcher(cfg *config.Config) (*EmailDispatcher, error) {
-	if !cfg.EmailEnabled() {
-		return &EmailDispatcher{cfg: cfg}, nil
-	}
+// ErrSMTPPasswordUnreadable is returned when the stored SMTP password does not
+// open: it was sealed under another SESSION_SECRET. Mail is not sent without
+// it, and it is not sent anonymously either.
+var ErrSMTPPasswordUnreadable = errors.New("the stored SMTP password cannot be read: it was sealed under another " +
+	"SESSION_SECRET; enter it again under Admin, System, Email")
+
+var errNoEmailConfig = errors.New("no outgoing email configuration is wired")
+
+// NewEmailDispatcher parses the templates, whatever the state of the
+// configuration, so mail that is switched on later can be sent. The
+// configuration is read from src on every send.
+func NewEmailDispatcher(cfg *config.Config, src EmailConfig) (*EmailDispatcher, error) {
 	tmpl, err := template.ParseFS(templateFS, "templates/*.tmpl")
 	if err != nil {
 		return nil, fmt.Errorf("parsing email templates: %w", err)
 	}
-	return &EmailDispatcher{cfg: cfg, templates: tmpl}, nil
+	return &EmailDispatcher{cfg: cfg, src: src, templates: tmpl}, nil
+}
+
+// effective reads the effective configuration. A failed read is an error.
+func (d *EmailDispatcher) effective(ctx context.Context) (admin.EffectiveEmail, error) {
+	if d.src == nil {
+		return admin.EffectiveEmail{}, errNoEmailConfig
+	}
+	eff, err := d.src(ctx)
+	if err != nil {
+		return admin.EffectiveEmail{}, fmt.Errorf("reading outgoing email settings: %w", err)
+	}
+	return eff, nil
+}
+
+// sendConfig is the configuration one send of mail uses. ok is false, with no
+// error, when mail is not to be sent: the switch is off, or nothing is set up.
+// The caller settles the row; nothing is retried.
+func (d *EmailDispatcher) sendConfig(ctx context.Context) (c admin.SMTPConfig, ok bool, err error) {
+	eff, err := d.effective(ctx)
+	if err != nil || !eff.On() {
+		return admin.SMTPConfig{}, false, err
+	}
+	if eff.PasswordUnreadable {
+		return admin.SMTPConfig{}, false, ErrSMTPPasswordUnreadable
+	}
+	return eff.Config, true, nil
 }
 
 // sanitizeHeader strips CR and LF so user-controlled values interpolated into
@@ -90,8 +132,9 @@ var ErrPermanent = errors.New("permanent delivery error")
 // returned: the outbox worker retries the second and fails the first at once
 // (ErrPermanent), and either shows up in the admin email-health warning.
 func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event) error {
-	if !d.cfg.EmailEnabled() {
-		return nil
+	c, ok, err := d.sendConfig(ctx)
+	if err != nil || !ok {
+		return err
 	}
 
 	templateName, subject, to, data, ok := d.eventToEmail(event)
@@ -115,7 +158,7 @@ func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event
 		notice := ccNotice(d.siteName(ctx), event.TrackingNumber, d.cfg.BaseURL, event.CCAddedByRequester, event.CCReadOnly)
 		body, htmlBody = endWith(body, htmlBody, notice)
 	}
-	return d.sendMessageWith(to, subject, body, htmlBody, headers)
+	return d.sendMessageWith(c, to, subject, body, htmlBody, headers)
 }
 
 // endWith ends a copy's mail with line: a line of the text part, and a
@@ -471,15 +514,24 @@ func (d *EmailDispatcher) PreviewDraftHTML(ctx context.Context, def TemplateDef,
 // SendTest mails a preview to one address with "[Test] " in front of the
 // subject, so it cannot be mistaken for a real notification. The caller picks
 // the address; the request that triggers this carries none.
-func (d *EmailDispatcher) SendTest(_ context.Context, to string, p Preview) error {
-	if !d.cfg.EmailEnabled() {
+func (d *EmailDispatcher) SendTest(ctx context.Context, to string, p Preview) error {
+	eff, err := d.effective(ctx)
+	if err != nil {
+		return err
+	}
+	// The switch does not matter here: a test is the administrator mailing
+	// themselves on purpose, so only a complete configuration is needed.
+	if !eff.Configured() {
 		return ErrEmailNotConfigured
+	}
+	if eff.PasswordUnreadable {
+		return ErrSMTPPasswordUnreadable
 	}
 	var htmlBody []byte
 	if p.HTML != "" {
 		htmlBody = []byte(p.HTML)
 	}
-	return d.sendMessage(to, "[Test] "+p.Subject, []byte(p.Body), htmlBody)
+	return d.sendMessage(eff.Config, to, "[Test] "+p.Subject, []byte(p.Body), htmlBody)
 }
 
 // eventToEmail decides what to send. It deliberately sends no content.
@@ -708,10 +760,11 @@ func targetMask(ts []notification.SLATarget) (m uint8, ok bool) {
 // SendVerificationEmail sends a transactional email containing the account
 // verification link. It implements registration.Mailer.
 func (d *EmailDispatcher) SendVerificationEmail(ctx context.Context, to, token, baseURL string) error {
-	if !d.cfg.EmailEnabled() {
-		return nil
+	c, ok, err := d.sendConfig(ctx)
+	if err != nil || !ok {
+		return err
 	}
-	return d.sendAccountMail(ctx, to, "email_verification", map[string]string{
+	return d.sendAccountMail(ctx, c, to, "email_verification", map[string]string{
 		"VerifyURL": baseURL + "/verify-email#token=" + token,
 	})
 }
@@ -721,15 +774,16 @@ func (d *EmailDispatcher) SendVerificationEmail(ctx context.Context, to, token, 
 // comes from baseURL, which the caller takes from configuration, never from a
 // request.
 func (d *EmailDispatcher) SendPasswordResetEmail(ctx context.Context, to, token, baseURL string) error {
-	if !d.cfg.EmailEnabled() {
-		return nil
+	c, ok, err := d.sendConfig(ctx)
+	if err != nil || !ok {
+		return err
 	}
-	return d.sendAccountMail(ctx, to, "password_reset", map[string]string{
+	return d.sendAccountMail(ctx, c, to, "password_reset", map[string]string{
 		"ResetURL": baseURL + "/reset-password#token=" + token,
 	})
 }
 
-func (d *EmailDispatcher) sendAccountMail(ctx context.Context, to, name string, view map[string]string) error {
+func (d *EmailDispatcher) sendAccountMail(ctx context.Context, c admin.SMTPConfig, to, name string, view map[string]string) error {
 	def, _ := LookupTemplate(name)
 	defaultSubject, err := execute(def, def.DefaultSubject, view)
 	if err != nil {
@@ -739,7 +793,7 @@ func (d *EmailDispatcher) sendAccountMail(ctx context.Context, to, name string, 
 	if err != nil {
 		return err
 	}
-	return d.sendMessage(to, subject, body, htmlBody)
+	return d.sendMessage(c, to, subject, body, htmlBody)
 }
 
 // send builds a MIME message with sanitized headers and quoted-printable-encoded
@@ -763,22 +817,22 @@ func validateSendAddresses(to, from string) (toAddr, fromAddr *mail.Address, err
 	return toAddr, fromAddr, nil
 }
 
-func (d *EmailDispatcher) send(to, subject string, body []byte) error {
-	return d.sendMessage(to, subject, body, nil)
+func (d *EmailDispatcher) send(c admin.SMTPConfig, to, subject string, body []byte) error {
+	return d.sendMessage(c, to, subject, body, nil)
 }
 
 // sendMessage is send with an optional HTML part. With none the message is one
 // text/plain part, byte for byte what it was before the HTML part existed; with
 // one it is multipart/alternative, text first (the last part is the one a
 // client prefers).
-func (d *EmailDispatcher) sendMessage(to, subject string, body, htmlBody []byte) error {
-	return d.sendMessageWith(to, subject, body, htmlBody, nil)
+func (d *EmailDispatcher) sendMessage(c admin.SMTPConfig, to, subject string, body, htmlBody []byte) error {
+	return d.sendMessageWith(c, to, subject, body, htmlBody, nil)
 }
 
 // sendMessageWith is sendMessage with extra header lines, each "Name: value",
 // written after Subject. The lines are the server's own, never request text.
-func (d *EmailDispatcher) sendMessageWith(to, subject string, body, htmlBody []byte, headers []string) error {
-	toAddr, fromAddr, err := validateSendAddresses(to, d.cfg.SMTPFrom)
+func (d *EmailDispatcher) sendMessageWith(c admin.SMTPConfig, to, subject string, body, htmlBody []byte, headers []string) error {
+	toAddr, fromAddr, err := validateSendAddresses(to, c.From)
 	if err != nil {
 		return err
 	}
@@ -829,7 +883,7 @@ func (d *EmailDispatcher) sendMessageWith(to, subject string, body, htmlBody []b
 		fmt.Fprintf(&msg, "--%s--\r\n", boundary)
 	}
 
-	opts := smtpOptionsFor(d.cfg)
+	opts := smtpOptionsFor(c)
 	opts.Timeout = smtpTimeout
 	return sendMail(opts, fromAddr.Address, toAddr.Address, msg.Bytes())
 }
@@ -879,10 +933,12 @@ const smtpTimeout = 20 * time.Second
 
 // smtpOptions is everything one delivery needs to know about the server.
 type smtpOptions struct {
-	Addr     string // host:port
+	Addr string // host:port
+	// Mode is how the connection is secured. The empty mode is auto.
+	Mode     admin.Security
 	User     string
-	Password string
-	// Implicit means TLS from the first byte (port 465), not STARTTLS.
+	Password admin.SMTPSecret
+	// Implicit means TLS from the first byte, not STARTTLS.
 	Implicit bool
 	Timeout  time.Duration
 
@@ -893,17 +949,31 @@ type smtpOptions struct {
 }
 
 // usesImplicitTLS reports whether a port is the implicit-TLS submission port.
-// Chosen by port rather than a setting: 465 speaks TLS from the first byte, so
-// a STARTTLS client waited on a banner that never came and hung until the
-// timeout. No working setup changes.
+// Chosen by port in auto mode: 465 speaks TLS from the first byte, so a
+// STARTTLS client waited on a banner that never came and hung until the timeout.
 func usesImplicitTLS(port int) bool { return port == 465 }
 
-func smtpOptionsFor(cfg *config.Config) smtpOptions {
+// implicitTLS decides from the mode: tls is always implicit, starttls and none
+// never are, and auto keeps today's rule, which is by port.
+func implicitTLS(mode admin.Security, port int) bool {
+	switch mode {
+	case admin.SecurityTLS:
+		return true
+	case admin.SecurityStartTLS, admin.SecurityNone:
+		return false
+	}
+	return usesImplicitTLS(port)
+}
+
+// smtpOptionsFor builds the delivery for one effective configuration. It is
+// built per send, from the configuration that send read.
+func smtpOptionsFor(c admin.SMTPConfig) smtpOptions {
 	return smtpOptions{
-		Addr:     fmt.Sprintf("%s:%d", cfg.SMTPHost, cfg.SMTPPort),
-		User:     cfg.SMTPUser,
-		Password: cfg.SMTPPassword,
-		Implicit: usesImplicitTLS(cfg.SMTPPort),
+		Addr:     net.JoinHostPort(c.Host, strconv.Itoa(c.Port)),
+		Mode:     c.Security,
+		User:     c.User,
+		Password: c.Password,
+		Implicit: implicitTLS(c.Security, c.Port),
 	}
 }
 
@@ -933,46 +1003,109 @@ func peerIP(conn net.Conn) net.IP {
 	return net.ParseIP(host)
 }
 
-// The TLS rule, the whole of it:
-//
-//   - A password is never sent unencrypted, to any address, private or not.
-//     Implicit TLS on 465, STARTTLS everywhere else; if STARTTLS is not
-//     offered the send fails. A man in the middle stripping STARTTLS from the
-//     greeting therefore costs a failed send, not a password.
-//   - With no password, plain SMTP is allowed only to a private address
-//     (loopback, RFC 1918, fc00::/7): an internal relay. A public address
-//     still requires TLS. STARTTLS is used whenever it is offered.
-//
-// sendMail is net/smtp.SendMail with those rules, a dial timeout, and a
+// refusedPeer is the dial guard. It looks at the address the connection
+// reached, so a name that resolves to a refused address is refused too, and
+// an address it cannot read is refused. Link-local (which holds the cloud
+// metadata services), unspecified, multicast and the other ranges in
+// admin.SMTPAddressRefused are never spoken to.
+func refusedPeer(conn net.Conn) bool {
+	a, ok := netip.AddrFromSlice(peerIP(conn))
+	return !ok || admin.SMTPAddressRefused(a)
+}
+
+// The fixed sentences a delivery fails with. None carries a server's banner,
+// its reply text, or a credential: an error reaches the log and the
+// administrator's warning, and the reply text is the server's to choose.
+var (
+	errSMTPConnect     = errors.New("could not connect to the SMTP server")
+	errSMTPAddress     = errors.New("the SMTP server address is not a host and a port")
+	errSMTPRefused     = errors.New("the SMTP server address is not allowed: it is link-local, a cloud metadata address, unspecified or multicast")
+	errSMTPDeadline    = errors.New("could not set the SMTP deadline")
+	errSMTPGreeting    = errors.New("SMTP greeting failed")
+	errSMTPNoSTARTTLS  = errors.New("SMTP server does not offer STARTTLS, which this configuration requires")
+	errSMTPPlain       = errors.New("SMTP server does not offer STARTTLS, and the connection is not encrypted: refusing to send")
+	errSMTPNoAUTH      = errors.New("SMTP server does not offer AUTH but a user name is set")
+	errSMTPCertUntrust = errors.New("SMTP TLS: the server's certificate is not trusted")
+	errSMTPCertName    = errors.New("SMTP TLS: the server's certificate is for another name")
+	errSMTPCertExpired = errors.New("SMTP TLS: the server's certificate has expired")
+	errSMTPTLS         = errors.New("SMTP TLS handshake failed")
+	errSMTPWrite       = errors.New("could not write the message to the SMTP server")
+)
+
+// tlsError names a failed handshake by its cause, in fixed words.
+func tlsError(err error) error {
+	var unknown x509.UnknownAuthorityError
+	var name x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &unknown):
+		return errSMTPCertUntrust
+	case errors.As(err, &name):
+		return errSMTPCertName
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return errSMTPCertExpired
+	}
+	return errSMTPTLS
+}
+
+// stageErr names the stage a server refused, with its reply code and never its
+// text. The text is the server's to write: it can carry a banner or a greeting.
+func stageErr(stage string, err error) error {
+	var te *textproto.Error
+	if errors.As(err, &te) {
+		return fmt.Errorf("SMTP %s: the server replied with code %d", stage, te.Code)
+	}
+	return fmt.Errorf("SMTP %s failed", stage)
+}
+
+// sendMail is net/smtp.SendMail with the TLS rule, the dial guard, and a
 // deadline covering the whole conversation.
+//
+// The TLS rule, in the modes of the configuration:
+//
+//   - A user name or a password is never sent unencrypted, to any address.
+//     auto uses implicit TLS on 465 and STARTTLS otherwise; tls is implicit
+//     TLS on any port; starttls requires STARTTLS. If STARTTLS is not offered
+//     the send fails, so a man in the middle stripping it costs a failed send.
+//   - Without credentials, plain SMTP is allowed only to a private address
+//     (loopback, RFC 1918, fc00::/7): an internal relay. STARTTLS is used
+//     whenever auto or starttls offers it. none never uses STARTTLS, so it
+//     sends plain, and only to a private address, without credentials.
+//
+// The certificate is always verified against the system roots (or the test's
+// pool), and the peer address is refused before anything is said to it when it
+// is one no SMTP server lives on.
 func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	dial := o.dial
 	if dial == nil {
 		dial = net.DialTimeout
 	}
+	host, _, err := net.SplitHostPort(o.Addr)
+	if err != nil {
+		return errSMTPAddress
+	}
 	conn, err := dial("tcp", o.Addr, o.Timeout)
 	if err != nil {
-		return fmt.Errorf("dialing SMTP server: %w", err)
+		return errSMTPConnect
+	}
+	if refusedPeer(conn) {
+		_ = conn.Close()
+		return errSMTPRefused
 	}
 	// One deadline for the whole exchange, so a relay that answers the dial and
 	// then stalls mid-conversation cannot hold the goroutine either.
 	if err := conn.SetDeadline(time.Now().Add(o.Timeout)); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("setting SMTP deadline: %w", err)
+		return errSMTPDeadline
 	}
 
-	host, _, err := net.SplitHostPort(o.Addr)
-	if err != nil {
-		_ = conn.Close()
-		return fmt.Errorf("parsing SMTP address: %w", err)
-	}
 	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs}
-
+	encrypted := o.Implicit
 	if o.Implicit {
 		tc := tls.Client(conn, tlsCfg)
 		if err := tc.Handshake(); err != nil {
 			_ = conn.Close()
-			return fmt.Errorf("SMTP implicit TLS: %w", err)
+			return tlsError(err)
 		}
 		conn = tc
 	}
@@ -980,27 +1113,23 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("SMTP handshake: %w", err)
+		return errSMTPGreeting
 	}
 	defer func() { _ = c.Close() }()
 
-	if !o.Implicit {
+	if !encrypted && o.Mode != admin.SecurityNone {
 		if ok, _ := c.Extension("STARTTLS"); ok {
 			if err := c.StartTLS(tlsCfg); err != nil {
-				return fmt.Errorf("STARTTLS: %w", err)
+				return tlsError(err)
 			}
-		} else if o.Password != "" {
-			return errors.New("SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: " +
-				"refusing to send the password unencrypted")
-		} else if o.User != "" {
-			// AUTH PLAIN goes out below for any user name, so a user with no
-			// password still puts a credential on the wire.
-			return errors.New("SMTP server does not offer STARTTLS, and SMTP_USER is set: " +
-				"refusing to send credentials unencrypted")
-		} else if !isPrivateIP(peerIP(conn)) {
-			return errors.New("SMTP server does not offer STARTTLS and is not on a private address: " +
-				"refusing to send mail unencrypted")
+			encrypted = true
+		} else if o.Mode == admin.SecurityStartTLS {
+			return errSMTPNoSTARTTLS
 		}
+	}
+	// Plain is allowed only to a private peer, and only without credentials.
+	if !encrypted && (o.User != "" || o.Password.IsSet() || !isPrivateIP(peerIP(conn))) {
+		return errSMTPPlain
 	}
 
 	// After STARTTLS: AUTH is often advertised only on the encrypted session.
@@ -1008,14 +1137,14 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 	// relay behind apparent success.
 	if o.User != "" {
 		if ok, _ := c.Extension("AUTH"); !ok {
-			return errors.New("SMTP server does not offer AUTH but SMTP_USER is set")
+			return errSMTPNoAUTH
 		}
-		if err := c.Auth(smtp.PlainAuth("", o.User, o.Password, host)); err != nil {
-			return fmt.Errorf("SMTP auth: %w", err)
+		if err := c.Auth(smtp.PlainAuth("", o.User, o.Password.Reveal(), host)); err != nil {
+			return stageErr("authentication", err)
 		}
 	}
 	if err := c.Mail(from); err != nil {
-		return fmt.Errorf("SMTP MAIL FROM: %w", err)
+		return stageErr("MAIL FROM", err)
 	}
 	if err := c.Rcpt(to); err != nil {
 		// 5.1.1 and 5.1.10 say the mailbox does not exist. Other 5xx answers can
@@ -1023,19 +1152,19 @@ func sendMail(o smtpOptions, from, to string, msg []byte) error {
 		// an administrator may fix while the mail is still being retried.
 		var te *textproto.Error
 		if errors.As(err, &te) && te.Code >= 500 && strings.HasPrefix(te.Msg, "5.1.1") {
-			return fmt.Errorf("SMTP RCPT TO: %w: %w", ErrPermanent, err)
+			return fmt.Errorf("%w: %w", ErrPermanent, stageErr("RCPT TO", err))
 		}
-		return fmt.Errorf("SMTP RCPT TO: %w", err)
+		return stageErr("RCPT TO", err)
 	}
 	w, err := c.Data()
 	if err != nil {
-		return fmt.Errorf("SMTP DATA: %w", err)
+		return stageErr("DATA", err)
 	}
 	if _, err := w.Write(msg); err != nil {
-		return fmt.Errorf("writing message: %w", err)
+		return errSMTPWrite
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("closing message: %w", err)
+		return stageErr("DATA", err)
 	}
 	// The relay has accepted the message. A failed QUIT must not report a failed
 	// send, or the worker sends the same mail again.

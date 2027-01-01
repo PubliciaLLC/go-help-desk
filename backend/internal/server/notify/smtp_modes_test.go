@@ -137,7 +137,7 @@ func TestSendMail_ErrorsCarryNoBannerReplyOrPassword(t *testing.T) {
 		want  string
 	}{
 		{"banner", func(f *fakeSMTP) { f.banner = "554 BANNER-MARKER go away" }, "SMTP greeting"},
-		{"auth reply", func(f *fakeSMTP) { f.authAnswer = "535 5.7.8 AUTH-MARKER bad" }, "SMTP authentication failed"},
+		{"auth reply", func(f *fakeSMTP) { f.authAnswer = "535 5.7.8 AUTH-MARKER bad" }, "SMTP authentication"},
 		{"rcpt reply", func(f *fakeSMTP) { f.rcptAnswer = "550 5.7.1 RELAY-MARKER denied" }, "SMTP RCPT TO"},
 	}
 	for _, tc := range cases {
@@ -196,7 +196,7 @@ func TestSendMail_RcptFailureClassesAndNoText(t *testing.T) {
 	c := admin.SMTPConfig{Port: 587, Security: admin.SecurityNone, Host: "127.0.0.1"}
 	for reply, permanent := range map[string]bool{
 		"550 5.1.1 no such user RCPT-MARKER": true,
-		"550 5.7.1 relaying denied":         false,
+		"550 5.7.1 relaying denied":          false,
 	} {
 		f := newFakeSMTP(t, func(f *fakeSMTP) { f.rcptAnswer = reply })
 		err := sendMail(modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)

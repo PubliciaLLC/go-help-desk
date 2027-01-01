@@ -766,7 +766,7 @@ func TestEventToEmail_GroupMembersAreToldItIsTheirGroupsTicket(t *testing.T) {
 
 // Both templates parse and render with the view the dispatcher builds.
 func TestStaffTemplates_Render(t *testing.T) {
-	d, err := NewEmailDispatcher(&config.Config{SMTPHost: "smtp.example.com", SMTPFrom: "desk@example.com", BaseURL: "https://help.example.com"})
+	d, err := NewEmailDispatcher(testBase(), fixedSource(onEffective()))
 	require.NoError(t, err)
 	for _, name := range []string{"staff_assigned.tmpl", "staff_requester_replied.tmpl", "staff_assigned_group.tmpl", "staff_requester_replied_group.tmpl", "staff_assigned_follow.tmpl", "staff_requester_replied_follow.tmpl"} {
 		var b strings.Builder

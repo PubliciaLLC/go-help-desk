@@ -86,7 +86,7 @@ func TestSendPasswordResetEmail_TemplateFailureIsAPermanentError(t *testing.T) {
 
 func TestSendPasswordResetEmail_SendsNothingWhenEmailIsOff(t *testing.T) {
 	d := brokenDispatcher()
-	d.cfg.SMTPHost = ""
+	d.src = fixedSource(offEffective())
 	require.NoError(t, d.SendPasswordResetEmail(context.Background(), "to@example.com", "tok", "https://help.example.com"),
 		"with email off there is nothing to deliver and nothing to retry")
 }

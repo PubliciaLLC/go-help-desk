@@ -138,3 +138,16 @@ func mustDispatcher(t *testing.T, e admin.EffectiveEmail) *EmailDispatcher {
 	return d
 }
 
+// smtpOf is the configuration the dispatcher reads now, for a test that sends
+// straight through send.
+func smtpOf(t *testing.T, d *EmailDispatcher) admin.SMTPConfig {
+	t.Helper()
+	eff, err := d.effective(context.Background())
+	require.NoError(t, err)
+	return eff.Config
+}
+
+// onEffective is a complete environment configuration with the switch on.
+func onEffective() admin.EffectiveEmail {
+	return admin.EffectiveSMTP(admin.SMTPEnv{Host: "smtp.example.com", From: "desk@example.com"}, admin.StoredSMTP{})
+}
