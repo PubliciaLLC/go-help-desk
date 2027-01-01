@@ -468,10 +468,11 @@ var shownKeys = map[string]bool{
 	// never a password), and the ids of the accounts it created joined into one
 	// string (import_user_ids, as scopes is). The per-account entry (user_created)
 	// holds auth ("local" or "none") and import_id, the import it came from. The
-	// role counts are flattened: the view drops containers.
+	// role counts are flattened: the view drops containers. notify is a bool:
+	// whether the accounts were mailed.
 	"importrows": true, "importcreated": true, "importexists": true, "importerrors": true,
 	"importreleased": true, "importroleuser": true, "importrolestaff": true, "importuserids": true,
-	"credentialmode": true, "importid": true, "auth": true,
+	"credentialmode": true, "importid": true, "auth": true, "notify": true,
 }
 
 // Redact returns copies of before/after showing only allow-listed keys

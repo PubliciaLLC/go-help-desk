@@ -6,10 +6,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
 // PasswordMode is how an imported account gets its credential (#876). Generate
@@ -30,6 +32,8 @@ type ImportInput struct {
 	DisplayName string
 	Role        Role
 	Mode        PasswordMode
+	// Notify queues the account-created mail with the account (#876).
+	Notify bool
 }
 
 // ImportOutcome is what CreateImported did with the address.
@@ -99,7 +103,17 @@ func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, i
 	if err != nil {
 		return User{}, "", err
 	}
-	released, err := s.store.CreateReleasingDeleted(ctx, u, ReleaseAnyDeleted)
+	var mail []notification.NewRow
+	if in.Notify {
+		row, err := accountCreatedRow(u.ID, in.Mode == PasswordNone)
+		if err != nil {
+			return User{}, "", err
+		}
+		mail = append(mail, row)
+	}
+	// The mail is queued by the create's own transaction: an account that exists
+	// already queues nothing, so sending a chunk again mails nobody twice.
+	released, err := s.store.CreateReleasingDeleted(ctx, u, ReleaseAnyDeleted, mail...)
 	if err != nil {
 		if errors.Is(err, ErrEmailTaken) {
 			return User{}, ImportExists, nil
@@ -112,6 +126,20 @@ func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, i
 		return u, ImportReleased, nil
 	}
 	return u, ImportCreated, nil
+}
+
+// accountCreatedRow is the outbox row for a new account's mail. It names the
+// account by id; sso picks which of the two mails is sent.
+func accountCreatedRow(id uuid.UUID, sso bool) (notification.NewRow, error) {
+	body, err := notification.EncodeEvent(notification.Event{
+		Type:       notification.EventAccountCreated,
+		OccurredAt: time.Now(),
+		Payload:    map[string]any{"user_id": id.String(), "sso": sso},
+	})
+	if err != nil {
+		return notification.NewRow{}, fmt.Errorf("encoding the account-created event: %w", err)
+	}
+	return notification.NewRow{ID: uuid.New(), Channel: notification.ChannelVerification, Event: body}, nil
 }
 
 // liveHolder reports whether a live account (any role, disabled or a service

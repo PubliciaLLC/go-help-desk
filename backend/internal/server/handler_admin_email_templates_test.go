@@ -126,7 +126,7 @@ func TestEmailTemplates_OnlyASignedInAdministrator(t *testing.T) {
 
 // ── reading ──────────────────────────────────────────────────────────────────
 
-func TestEmailTemplates_ListHasAllThirtyInGroups(t *testing.T) {
+func TestEmailTemplates_ListHasAllThirtyTwoInGroups(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	res := h.doAsAdminSession(t, http.MethodGet, tmplPath, nil)
@@ -139,7 +139,7 @@ func TestEmailTemplates_ListHasAllThirtyInGroups(t *testing.T) {
 		Broken     bool   `json:"broken"`
 	}
 	require.NoError(t, json.Unmarshal(b, &list))
-	require.Len(t, list, 30, "the 25 mail templates, the three copy mails (#696), and the two shells")
+	require.Len(t, list, 32, "the 25 mail templates, the three copy mails (#696), the two account-created mails (#876), and the two shells")
 	groups := map[string]int{}
 	for _, e := range list {
 		groups[e.Group]++

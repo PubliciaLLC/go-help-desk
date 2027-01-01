@@ -30,3 +30,13 @@ func TestCarries_SLAOnlyForANewTicket(t *testing.T) {
 		require.Zero(t, notification.QueueDelay(ch), ch)
 	}
 }
+
+// #876: the account-created mail travels on "verification" with the other
+// account mail, and on nothing else. It is never a webhook event.
+func TestCarries_AccountCreatedOnlyOnVerification(t *testing.T) {
+	ev := notification.Event{Type: notification.EventAccountCreated, Payload: map[string]any{"user_id": "x", "sso": true}}
+	for ch, want := range map[string]bool{"verification": true, "email": false, "webhook": false, notification.ChannelSLA: false} {
+		require.Equal(t, want, notification.Carries(ch, ev), ch)
+	}
+	require.False(t, notification.IsWebhookEvent(string(notification.EventAccountCreated)))
+}

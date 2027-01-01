@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
 // impStore answers CreateReleasingDeleted and nothing else; any other Store
@@ -27,10 +28,12 @@ type impStore struct {
 	// holder, when set, is the account already holding the address.
 	holder *User
 	looked int
+	queued []notification.NewRow
 }
 
-func (f *impStore) CreateReleasingDeleted(_ context.Context, u User, _ ReleaseScope) ([]uuid.UUID, error) {
+func (f *impStore) CreateReleasingDeleted(_ context.Context, u User, _ ReleaseScope, queue ...notification.NewRow) ([]uuid.UUID, error) {
 	f.got = append(f.got, u)
+	f.queued = append(f.queued, queue...)
 	return f.released, f.err
 }
 
@@ -395,5 +398,72 @@ func TestGeneratePassword(t *testing.T) {
 	}
 	if len(seen) != draws {
 		t.Fatalf("%d distinct passwords in %d draws", len(seen), draws)
+	}
+}
+
+// Notify hands the store one outbox row for the new account, to be written in
+// the create's own transaction. The row names the account by id and says how it
+// signs in: no address, name or password.
+func TestCreateImported_Notify(t *testing.T) {
+	const addr, name = "notify.me@example.com", "Nora Notify"
+	for _, tc := range []struct {
+		name    string
+		mode    PasswordMode
+		notify  bool
+		wantSSO bool
+	}{
+		{name: "generate", mode: PasswordGenerated, notify: true},
+		{name: "none", mode: PasswordNone, notify: true, wantSSO: true},
+		{name: "not asked", mode: PasswordNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &impStore{}
+			svc := NewService(st, func(Role) []string { return nil }, WithBcryptCost(4))
+			svc.newPassword = impMarkerSource()
+			u, _, err := svc.CreateImported(context.Background(), ImportInput{
+				Email: addr, DisplayName: name, Role: RoleUser, Mode: tc.mode, Notify: tc.notify,
+			}, uuid.New(), uuid.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.notify {
+				if len(st.queued) != 0 {
+					t.Fatalf("queued %d rows without notify", len(st.queued))
+				}
+				return
+			}
+			if len(st.queued) != 1 || st.queued[0].Channel != notification.ChannelVerification || st.queued[0].ID == uuid.Nil {
+				t.Fatalf("queued = %+v", st.queued)
+			}
+			body := string(st.queued[0].Event)
+			for _, leak := range []string{addr, name, impMarker, "@"} {
+				if strings.Contains(body, leak) {
+					t.Errorf("the queued event carries %q: %s", leak, body)
+				}
+			}
+			ev, err := notification.DecodeEvent(st.queued[0].Event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ev.Type != notification.EventAccountCreated || ev.Payload["user_id"] != u.ID.String() || ev.Payload["sso"] != tc.wantSSO {
+				t.Fatalf("event = %s %v", ev.Type, ev.Payload)
+			}
+		})
+	}
+}
+
+// A row that skips an existing account queues nothing, so a resent chunk never
+// mails anybody twice.
+func TestCreateImported_NotifyQueuesNothingForAnExistingAccount(t *testing.T) {
+	st := &impStore{holder: &User{ID: uuid.New()}}
+	svc := NewService(st, func(Role) []string { return nil }, WithBcryptCost(4))
+	_, outcome, err := svc.CreateImported(context.Background(), ImportInput{
+		Email: "held@example.com", DisplayName: "Held", Role: RoleUser, Mode: PasswordGenerated, Notify: true,
+	}, uuid.New(), uuid.New())
+	if err != nil || outcome != ImportExists {
+		t.Fatalf("outcome = %v, %v", outcome, err)
+	}
+	if len(st.queued) != 0 || len(st.got) != 0 {
+		t.Fatalf("queued %d rows, created %d", len(st.queued), len(st.got))
 	}
 }

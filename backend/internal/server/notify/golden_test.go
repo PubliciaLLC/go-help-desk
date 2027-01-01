@@ -86,6 +86,12 @@ func goldenCases() []goldenCase {
 		{"password_reset", func(d *EmailDispatcher) error {
 			return sendReset(d, "to@example.com", "reset-token", "https://help.example.com")
 		}},
+		{"account_created", func(d *EmailDispatcher) error {
+			return d.SendAccountCreatedEmail(context.Background(), "to@example.com", false)
+		}},
+		{"account_created_sso", func(d *EmailDispatcher) error {
+			return d.SendAccountCreatedEmail(context.Background(), "to@example.com", true)
+		}},
 	}
 	for _, ev := range []struct {
 		prefix string
@@ -180,7 +186,7 @@ func TestGolden_EveryMailIsByteIdenticalWithNoOverride(t *testing.T) {
 	}
 }
 
-// The 28 templates are all reached by the cases above.
+// The 30 templates are all reached by the cases above.
 func TestGolden_CoversEveryTemplate(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range goldenCases() {
@@ -189,7 +195,7 @@ func TestGolden_CoversEveryTemplate(t *testing.T) {
 	}
 	files, err := templateFS.ReadDir("templates")
 	require.NoError(t, err)
-	require.Len(t, files, 28)
+	require.Len(t, files, 30)
 	for _, f := range files {
 		name := strings.TrimSuffix(f.Name(), ".tmpl")
 		require.True(t, seen[name], "no golden case for %s", name)

@@ -36,13 +36,14 @@ func emailChannel(mail notify.EmailConfig, send notification.Dispatcher, users n
 // verificationChannel is the verification channel behind the same gate: with
 // mail off no token is made for a mail that will not be sent.
 func verificationChannel(mail notify.EmailConfig, verify func(context.Context, uuid.UUID) error,
-	reset func(context.Context, notification.Event) error) notification.Dispatcher {
-	return notify.NewEmailOffGate(notify.NewVerificationDispatcher(verify).WithPasswordReset(reset), mail)
+	reset, created func(context.Context, notification.Event) error) notification.Dispatcher {
+	return notify.NewEmailOffGate(notify.NewVerificationDispatcher(verify).WithPasswordReset(reset).WithAccountCreated(created), mail)
 }
 
 // outboxChannels are the channels requests queue notifications for (#164).
 // "verification" carries the account email that holds a link to follow: signup
-// verification (#348) and password reset (#451); nothing else queues for it.
+// verification (#348), password reset (#451) and account created (#876);
+// nothing else queues for it.
 func outboxChannels() []string {
 	return []string{"email", "webhook", "verification", notification.ChannelSLA}
 }
