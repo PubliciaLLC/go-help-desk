@@ -520,3 +520,55 @@ func TestCreateDoor_NoLinkSentWarning(t *testing.T) {
 		})
 	}
 }
+
+// countingSMTP is the real store with its reads counted. From the failFrom-th
+// read on (1-based; 0 never) each read fails.
+type countingSMTP struct {
+	*adminstore.Store
+	calls    *int
+	failFrom int
+}
+
+func (c countingSMTP) ReadSMTP(ctx context.Context) (admin.StoredSMTP, error) {
+	*c.calls++
+	if c.failFrom > 0 && *c.calls >= c.failFrom {
+		return admin.StoredSMTP{}, errors.New("outgoing email settings could not be read (test)")
+	}
+	return c.Store.ReadSMTP(ctx)
+}
+
+// TestUpdateSettings_EmailReadOnlyForTurningOn: the #456 refusal reads the mail
+// state only when a switch is set to true. Turning one off, or naming another
+// key, never reads, so a failed read cannot block them.
+func TestUpdateSettings_EmailReadOnlyForTurningOn(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		body   map[string]any
+		status int
+		reads  int
+	}{
+		{"turning guest submission off is not read", map[string]any{admin.KeyGuestSubmissionEnabled: false}, http.StatusNoContent, 0},
+		{"turning signup off is not read", map[string]any{admin.KeySelfSignupEnabled: false}, http.StatusNoContent, 0},
+		{"an unrelated key is not read", map[string]any{admin.KeyTicketPrefix: "HD"}, http.StatusNoContent, 0},
+		{"turning guest submission on is read and fails closed", map[string]any{admin.KeyGuestSubmissionEnabled: true}, http.StatusInternalServerError, 1},
+		{"turning signup on is read and fails closed", map[string]any{admin.KeySelfSignupEnabled: true}, http.StatusInternalServerError, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, cleanup := newHarnessCfg(t, 0, "", smtpDev)
+			defer cleanup()
+			calls := 0
+			h.srv.SetAdminServiceForTest(admin.NewService(countingSMTP{Store: h.adminStore, calls: &calls, failFrom: 1}))
+			status, e := patchEmailSettings(t, h, c.body)
+			require.Equal(t, c.status, status, e.Error.Code)
+			require.Equal(t, c.reads, calls, "reads of the mail state")
+			if status == http.StatusInternalServerError {
+				for key := range c.body {
+					on, _ := h.adminSvc.GetBool(ctx, key)
+					require.False(t, on, "a refused write was stored: %s", key)
+				}
+			}
+		})
+	}
+}

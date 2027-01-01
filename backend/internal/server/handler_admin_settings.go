@@ -273,7 +273,6 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// bodyNamesAny reports whether the body names any of keys.
 // emailKeys are the switches that end in an email the person needs, so they
 // are refused while email is off (#456).
 var emailKeys = []string{
@@ -281,8 +280,17 @@ var emailKeys = []string{
 	admin.KeyGuestCCEnabled, admin.KeyTicketCCEnabled, admin.KeyTicketCCAttachmentsEnabled,
 }
 
+// bodyNamesAny reports whether the body names any of keys.
 func bodyNamesAny(body map[string]json.RawMessage, keys []string) bool {
 	return slices.ContainsFunc(keys, func(k string) bool { _, ok := body[k]; return ok })
+}
+
+// turnsOnAny reports whether the body sets one of keys to true.
+func turnsOnAny(body map[string]json.RawMessage, keys []string) bool {
+	return slices.ContainsFunc(keys, func(k string) bool {
+		var on bool
+		return json.Unmarshal(body[k], &on) == nil && on
+	})
 }
 
 // settingCheck is one key's own check. A value that is stored and then ignored
@@ -663,8 +671,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// settings page PATCHes the whole object, so an install that already has
 	// either on with email off would otherwise get a 400 on every unrelated
 	// save. Those installs are warned (security-warnings), not switched off.
-	// Only a body that names one of these keys pays for the read (#872).
-	if bodyNamesAny(body, emailKeys) {
+	// Only a body that turns one of these on pays for the read (#872). Turning
+	// one off, or naming any other key, never reads: a failed read cannot block it.
+	if turnsOnAny(body, emailKeys) {
 		on, err := s.emailOn(r.Context())
 		if err != nil {
 			handleError(w, err)
