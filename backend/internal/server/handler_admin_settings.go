@@ -581,10 +581,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A key that is not a setting is refused, and the whole body with it (#421): a typo
-	// such as "mfa_enabld" used to answer 204 and change nothing. Runs before any
-	// validation that can write. Sorted, so the same body names the same key
-	// (TestUpdateSettings_UnknownKeyRefusesTheWholeBody).
+	// A key that is not a setting is refused, and the whole body with it (#421,
+	// TestUpdateSettings_UnknownKeyRefusesTheWholeBody): a typo such as
+	// "mfa_enabld" used to answer 204 and change nothing. Runs before any
+	// validation that can write. Sorted, so the same body names the same key.
 	var unknown []string
 	for k := range body {
 		if !admin.IsKnownKey(k) {
