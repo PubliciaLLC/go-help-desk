@@ -1537,7 +1537,7 @@ Free-form labels that staff can attach to any ticket. Rules:
 
 The ticket list includes a live search bar with a 300 ms debounce:
 
-- Searches **tracking number** (prefix match — e.g. `GHD-2025-0` matches all tickets in that series), plus **subject** and **description** via Postgres full-text search (`tsvector`/`tsquery`), ranked by relevance.
+- Searches **tracking number** (a prefix match when the search text starts with a letter A to Z and contains a hyphen, e.g. `GHD-2025-0` matches all tickets in that series; any other text matches anywhere in the number), plus **subject** and **description** via Postgres full-text search (`tsvector`/`tsquery`), ranked by relevance.
 - The query is tokenized into words and each word is prefix-matched (e.g. `print jam` requires a word starting with "print" **and** a word starting with "jam", in any order) — this is what keeps "search as you type" working on partial words, not just whole ones.
 - Subject is weighted higher than description, so a match in the subject line ranks above one buried in a long description.
 - Results are ordered by relevance rank (highest first), then by creation date — a tracking-number-only hit (no content match) ranks after every content match, ordered by recency among itself.
@@ -1785,7 +1785,7 @@ The `scope` key is dropped in the rewrite; the API `scope` is derived from the v
 
 ([#675](https://github.com/PubliciaLLC/go-help-desk/issues/675), 1.3.x; owner decisions 2026-11-23.) The dashboard (`frontend/src/pages/DashboardPage.tsx`) was one card per status and, for administrators, a By Client list. It gains **four blocks, and only four**: a queue strip, a needs-attention list, a 30-day volume trend and, for administrators, a health card. The status cards, the **View all tickets** button and By Client stay exactly as they are, with the same data and the same links, except that for staff and administrators **View all tickets** opens the Search view (a bare `/tickets` opens on Assigned to Me, which is not all).
 
-**One request, one rule.** The strip, the list and the trend come from **one new endpoint**, `GET /api/v1/dashboard`. Reusing `GET /tickets?limit=1` was rejected: the list answers a bare array with no total, so it cannot count, and adding a total would change every list response. Every number and every row the endpoint returns is computed by the **same path as `GET /tickets`**: the handler resolves the caller's visibility with `Server.TicketVisibility` and the queue with `ticket.ResolveQueue` (#676), builds a `ticket.Filter`, and the store answers it with the list query's own `WHERE` (below). There is no second definition of who may see what. With `ticket_scope_enforced` on, a staff member's numbers count only what their scope admits, because they are counts of the list they would open.
+**One request, one rule.** The strip, the list and the trend come from **one new endpoint**, `GET /api/v1/dashboard`. Reusing `GET /tickets?limit=1` was rejected: the list answers a bare array with no total, so it cannot count, and adding a total would change every list response. Every number and every row the endpoint returns is computed by the **same path as `GET /tickets`**: the handler takes the caller's visibility from `ticket.TicketVisibility` (on the caller's viewer) and resolves the queue with `ticket.ResolveQueue` (#676), builds a `ticket.Filter`, and the store answers it with the list query's own `WHERE` (below). There is no second definition of who may see what. With `ticket_scope_enforced` on, a staff member's numbers count only what their scope admits, because they are counts of the list they would open.
 
 **Who sees which block.**
 
@@ -2017,7 +2017,7 @@ The dashboard draws `AreaChart` with `labels` the 30 dates, series Created (blue
 
 ([#131](https://github.com/PubliciaLLC/go-help-desk/issues/131), 1.3.x; owner decisions 2026-11-23.) A **Reports** page shows staff and administrators how the desk is doing over a period: how long tickets take to resolve and to get a first response, how many met their SLA, how many came back, how old the open work is, how much arrived and who holds it. It reads what is already captured (`tickets`, `sla_records`); **nothing new is recorded and no table is added**. Every number is computed on the server, live, by set-based SQL; the browser formats and draws. Scheduled and emailed reports are not part of it (they stay in v1.4 with the rest of #131's original list).
 
-**One rule for who sees what.** The page is for staff and administrators; a requester has no Reports item and the endpoint answers them `403`. Every query carries the ticket list's visibility block (the one between `-- visibility: begin` and `-- visibility: end`, #675), filled from `Server.TicketVisibility` exactly as `GET /tickets` fills it, so a number counts only tickets the caller could open:
+**One rule for who sees what.** The page is for staff and administrators; a requester has no Reports item and the endpoint answers them `403`. Every query carries the ticket list's visibility block (the one between `-- visibility: begin` and `-- visibility: end`, #675), filled from `ticket.TicketVisibility` exactly as `GET /tickets` fills it, so a number counts only tickets the caller could open:
 
 | Caller | `ticket_scope_enforced` off | `ticket_scope_enforced` on |
 | --- | --- | --- |
@@ -2209,7 +2209,7 @@ All of a request's queries run in **one read-only `REPEATABLE READ` transaction*
 
 1. `tz`: the dashboard's syntax check, the one function both handlers call (`parseTZ(r *http.Request) (string, error)` in `internal/server/tz.go`; it is `validTZ`, which #675 left inline in `handleGetDashboard`, moved there unchanged) → `400` "invalid tz".
 2. `report.ParseQuery(r.URL.Query())`, which checks its parameters in a fixed order, `from`/`to` together, `from`, `to`, `category_id`, `priority`, `assignee_group_id`, and returns the first error → `400` with its message.
-3. `s.TicketVisibility(ctx, actor)` → `500` on failure.
+3. `ticket.TicketVisibility` on the caller's viewer. It returns no error, so nothing is answered here.
 4. `s.reports.Today(ctx, tz, now)` → `400` "unknown time zone" for `ticket.ErrUnknownTimeZone`, `500` otherwise.
 5. `query.Period(today)` → `400` "from must not be after to", "from is too early" or "the range is longer than 366 days".
 6. `s.adminSvc.SLAEnabled(ctx)` → an error is logged and reads as `false`.
@@ -2783,8 +2783,8 @@ Accessibility: the switch is a native radio group (`fieldset` with the legend
 arrow keys move between and select the options, as for any radio group. Each icon
 option has an accessible name ("Light", "Dark", "Match my device") and the same
 words as a tooltip (`title`). The selected option is visibly filled, not marked
-by colour alone. Targets are 28 px (44 px on a coarse pointer, as elsewhere in
-the sidebar). The focus ring is the shared `ring` colour, visible in both
+by colour alone. Targets are 28 px square; on a coarse pointer they are 44 px tall
+and 32 px wide, so that Sign out still fits beside them. The focus ring is the shared `ring` colour, visible in both
 themes.
 
 #### Colours: tokens, not palette classes
@@ -8723,11 +8723,10 @@ handler tests and to OpenAPI. `TestOpenAPISpec_AuthMatchesRouter` already holds
 each operation's `security` to the router; it now also requires
 `x-ghd-step-up` to match the table's mark. The full table is `routePolicy` in
 `internal/server/route_policy_test.go`; at the beta it was 189 routes, 117 of them
-machine-reachable; with the rulings below and the routes merged since (the icon
-and branding routes, `PATCH /me/appearance`) it is 220 routes (the eleven of MCP connections and the seven copy-recipient
-routes included), 107 of them machine-reachable (the `machine` class). A route that fails the walk for having
+machine-reachable; the rulings below and the routes merged since have their rows
+in the same table. A route that fails the walk for having
 no row prints the line to paste, as the router measures it. The counts of
-`always` (21) and `conditional` (3) rows stay pinned in
+`always` and `conditional` rows stay pinned in
 `TestRoutePolicy_StepUpCounts`; the class totals are not, because every row's
 class is already measured in both directions.
 
@@ -11079,7 +11078,7 @@ status history and the admin log, open to staff and administrators where
 it masks every view. `ticket.create.phone`
 is session only for staff and administrators.
 
-**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists (220) and
+**Routes and tools.** `RouteCaps` maps every route `routePolicy` lists and
 53 variants (a route called a particular way: `PATCH /tickets/{id}` with a
 status, an assignee, a priority or a classification; a create with a priority,
 an item or an on-behalf reporter; `GET /tickets?scope=visible`; the guest
