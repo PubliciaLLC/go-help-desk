@@ -325,6 +325,8 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 - With email off, `NewEmailDispatcher` parses no templates. The security warning `email` reports `enabled` and names the missing variable in `missing`. (src: backend/internal/server/notify/email.go#NewEmailDispatcher) (src: backend/internal/server/handler_admin_settings.go#Server.emailStatus)
 - On a fresh install `POST /api/v1/setup` turns the two copy-recipient switches on only when email is enabled; see [[copy-recipients]]. (src: backend/internal/server/handler_setup.go#Server.handleSetup) (src: backend/internal/database/setupstore/setupstore.go#FirstAdmin)
 - The SMTP address is `SMTP_HOST:SMTP_PORT`. (src: backend/internal/server/notify/email.go#smtpOptionsFor)
+- A bracketed IPv6 host (`[::1]`) and a bare one (`::1`) both dial. The dial guard refuses, before connecting, the link-local, cloud-metadata, unspecified and multicast addresses, whatever the name resolves to (the upgrade notes give the message). (src: backend/internal/server/notify/email.go#smtpOptionsFor)
+
 
 ### SMTP_PORT
 
@@ -335,15 +337,15 @@ A field's default, where it has one, is in the `envconfig` tag of `Config`. Wher
 
 ### SMTP_USER
 
-- Type string. Default empty. When set, the server sends `AUTH PLAIN` after the session is encrypted, and the send fails with `SMTP server does not offer AUTH but SMTP_USER is set` when the server does not advertise `AUTH`. With no user, no `AUTH` is sent. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_UserSetButNoAUTHFails) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_NoUserNoAUTHDelivers)
-- On a port other than 465, when the server does not offer STARTTLS, a set `SMTP_USER` refuses the send at any address, private or not, with `SMTP server does not offer STARTTLS, and SMTP_USER is set: refusing to send credentials unencrypted`. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_TLSRule)
+- Type string. Default empty. When set, the server sends `AUTH PLAIN` after the session is encrypted, and the send fails with `SMTP server does not offer AUTH but a user name is set` when the server does not advertise `AUTH`. With no user, no `AUTH` is sent. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_UserSetButNoAUTHFails) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_NoUserNoAUTHDelivers)
+- On a port other than 465, when the server does not offer STARTTLS, a set `SMTP_USER` refuses the send at any address, private or not, with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_TLSRule)
 
 > [!question] `docker/.env.example` has this comment block under the SMTP settings: "Both SMTP_HOST and SMTP_FROM are needed; without them email is off." "TLS: port 465 uses TLS from the first byte; any other port uses STARTTLS." "With SMTP_PASSWORD set, TLS is required and a send fails if the server does not offer it. Without a password, plain SMTP is allowed only to a loopback, private (10/8, 172.16/12, 192.168/16) or fc00::/7 address." The code refuses a send over plain SMTP to a private address when `SMTP_USER` is set and `SMTP_PASSWORD` is empty (the case "user only, private, no STARTTLS" in `TestSendMail_TLSRule`).
 
 ### SMTP_PASSWORD
 
 - Type string. Default empty. (src: backend/internal/server/notify/email.go#smtpOptionsFor)
-- On a port other than 465, when the server does not offer STARTTLS, a set password refuses the send with `SMTP server does not offer STARTTLS, and SMTP_PASSWORD is set: refusing to send the password unencrypted`, so the password is never sent in clear text. The password is used only when `SMTP_USER` is set, because `AUTH` is attempted only then. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_PasswordWithoutSTARTTLSSaysWhy)
+- On a port other than 465, when the server does not offer STARTTLS, a set password refuses the send with `SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send`, so the password is never sent in clear text. The password is used only when `SMTP_USER` is set, because `AUTH` is attempted only then. (src: backend/internal/server/notify/email.go#sendMail) (test: backend/internal/server/notify/smtp_tls_test.go#TestSendMail_PasswordWithoutSTARTTLSSaysWhy)
 
 ### SMTP_FROM
 
