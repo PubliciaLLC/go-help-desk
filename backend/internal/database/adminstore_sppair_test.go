@@ -41,7 +41,7 @@ func newSPPairFx(t *testing.T) *spPairFx {
 
 func (f *spPairFx) pair(t *testing.T) (cert, key string) {
 	t.Helper()
-	_, cert, key = f.svc.GetSAMLConfig(f.ctx)
+	_, cert, key = samlSettings(t, f.svc, f.ctx)
 	return cert, key
 }
 

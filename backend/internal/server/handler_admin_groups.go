@@ -13,7 +13,7 @@ import (
 // Admin group management: groups, their members, and their CTI scopes.
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
-// unrelated resources. Moved verbatim: no handler logic changed.
+// unrelated resources.
 
 // ── Groups ───────────────────────────────────────────────────────────────────
 

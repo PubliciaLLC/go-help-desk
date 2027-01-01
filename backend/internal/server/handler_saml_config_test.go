@@ -39,7 +39,7 @@ func TestSaveSAMLConfig_OmittedFieldsPreserveExisting(t *testing.T) {
 	// complete, so the save goes live.
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	url, cert, key := h.adminSvc.GetSAMLConfig(ctx)
+	url, cert, key := samlSettings(t, h.adminSvc, ctx)
 	require.Equal(t, rotated, url)
 	require.Equal(t, validSAMLCert, cert, "an omitted cert_pem must keep the stored certificate")
 	require.Equal(t, validSAMLKey, key, "an omitted key_pem must keep the stored key")
@@ -69,7 +69,7 @@ func TestSaveSAMLConfig_ExplicitEmptyFieldsClear(t *testing.T) {
 	// local admin has a password), so there is no #300 warning to report.
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "body: %s", body)
 
-	url, cert, key := h.adminSvc.GetSAMLConfig(ctx)
+	url, cert, key := samlSettings(t, h.adminSvc, ctx)
 	require.Equal(t, "", url)
 	require.Equal(t, "", cert)
 	require.Equal(t, "", key)
