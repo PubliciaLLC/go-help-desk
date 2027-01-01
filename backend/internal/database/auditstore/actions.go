@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
@@ -18,8 +19,8 @@ func (s *Store) ListByEntityActions(ctx context.Context, entityType string, enti
 		EntityID:       entityID,
 		OnlyActions:    nilIfEmpty(f.Only),
 		ExcludeActions: nilIfEmpty(f.Exclude),
-		PageLimit:      pageInt32(limit),
-		PageOffset:     pageInt32(offset),
+		PageLimit:      database.PageInt32(limit),
+		PageOffset:     database.PageInt32(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing audit entries: %w", err)

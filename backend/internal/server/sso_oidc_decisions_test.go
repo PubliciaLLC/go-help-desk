@@ -559,7 +559,7 @@ func TestSaveOIDCConfig_DoesNotFreezeTheRedirectURL(t *testing.T) {
 	sess := adminSession(t, h)
 	liveOIDC(t, h, sess)
 
-	require.Empty(t, h.adminSvc.GetOIDCConfig(ctx).RedirectURL, "the default is not stored")
+	require.Empty(t, oidcSettings(t, h.adminSvc, ctx).RedirectURL, "the default is not stored")
 
 	res := h.rawGet(t, "/api/v1/auth/oidc/login", nil)
 	res.Body.Close()
@@ -788,7 +788,7 @@ func TestAdminSSOSignInAfterAClearIsRefused(t *testing.T) {
 			in := user.CreateUserInput{
 				Email: "pw-admin@test.local", DisplayName: "PW Admin", Role: user.RoleAdmin, Password: "password",
 			}
-			d.bindOwn(&in, "the-old-subject")
+			d.bindOwn(&in, h.srv.SSOProvidersForTest(), "the-old-subject")
 			u, err := h.userSvc.Create(ctx, in)
 			require.NoError(t, err)
 

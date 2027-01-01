@@ -186,6 +186,8 @@ func TestRoutes_AlwaysAskForAFreshProof(t *testing.T) {
 		{http.MethodPost, "/api/v1/admin/oauth-clients/" + someone + "/rotate-secret", nil, false},
 		{http.MethodPut, "/api/v1/admin/saml", map[string]any{}, false},
 		{http.MethodPut, "/api/v1/admin/oidc", map[string]any{}, false},
+		{http.MethodDelete, "/api/v1/admin/saml/links?provider=x", nil, false},
+		{http.MethodDelete, "/api/v1/admin/oidc/links?provider=x", nil, false},
 		{http.MethodPost, "/api/v1/admin/users", map[string]any{"email": "x@test.local", "display_name": "X", "role": "user"}, false},
 		{http.MethodPost, "/api/v1/admin/users/" + h.staffID.String() + "/password", map[string]any{"new_password": "a-new-password-1"}, false},
 		{http.MethodDelete, "/api/v1/admin/users/" + h.staffID.String() + "/passkeys/abc", nil, false},

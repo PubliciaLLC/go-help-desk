@@ -22,7 +22,7 @@ func TestSaveSAMLConfig_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	ctx := context.Background()
 
 	only, err := h.userSvc.Create(ctx, user.CreateUserInput{
-		Email: "sole-saml-admin@test.local", DisplayName: "SAML Admin", Role: user.RoleAdmin, SAMLSubject: "sole-saml-admin-sub",
+		Email: "sole-saml-admin@test.local", DisplayName: "SAML Admin", Role: user.RoleAdmin, SAMLSubject: "sole-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 	cookie := h.sessionOf(t, only)
@@ -38,7 +38,7 @@ func TestSaveSAMLConfig_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	body = readBody(t, res)
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	url, cert, key := h.adminSvc.GetSAMLConfig(ctx)
+	url, cert, key := samlSettings(t, h.adminSvc, ctx)
 	require.Equal(t, []string{idp.URL, validSAMLCert, validSAMLKey}, []string{url, cert, key}, "the refused save must not be stored")
 	res = h.doSession(t, cookie, http.MethodGet, "/api/v1/admin/saml", nil)
 	var now struct {

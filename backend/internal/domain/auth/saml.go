@@ -89,6 +89,7 @@ func (c HandoverCodec) New(assertion *saml.Assertion) (samlsp.Session, error) {
 	// Whatever the provider sent under the reserved prefix is dropped before
 	// anything of ours is written there.
 	dropReservedSAMLAttrs(claims.Attributes)
+	setSAMLProvider(claims.Attributes, assertion)
 	setSAMLAuthnInstant(claims.Attributes, assertion)
 	setSAMLAuthnContext(claims.Attributes, assertion)
 	setSAMLReauth(claims.Attributes, assertion, c.ReauthRequestIDs)

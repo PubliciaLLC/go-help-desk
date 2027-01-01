@@ -86,8 +86,16 @@ func TestGuestToken_RotatesOnlyOnWhatTheGuestIsTold(t *testing.T) {
 	t.Run("a public reply rotates", func(t *testing.T) {
 		h := newHarness(t)
 		tk, first := guestTicket(t, h)
-		_, err := h.svc.AddReply(context.Background(), tk.ID, "looking into it", ticket.TextFormatPlain,
-			false, true, "guest@example.test", staff, 7, h.newStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "looking into it",
+			Format:               ticket.TextFormatPlain,
+			NotifyCustomer:       true,
+			ReporterEmail:        "guest@example.test",
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		ev := lastEventOfType(t, h, notification.EventTicketReplied)
@@ -104,8 +112,15 @@ func TestGuestToken_RotatesOnlyOnWhatTheGuestIsTold(t *testing.T) {
 	t.Run("an internal note does not rotate", func(t *testing.T) {
 		h := newHarness(t)
 		tk, first := guestTicket(t, h)
-		_, err := h.svc.AddReply(context.Background(), tk.ID, "cost code 4471", ticket.TextFormatPlain,
-			true, false, "", staff, 7, h.newStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "cost code 4471",
+			Format:               ticket.TextFormatPlain,
+			Internal:             true,
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		// A note is ticket.note_added now (#448); same assertions.
@@ -272,7 +287,13 @@ func TestGuestReply_HasNoAuthorAndIsNeverInternal(t *testing.T) {
 	h := newHarness(t)
 	tk, _ := guestTicket(t, h)
 
-	r, err := h.svc.AddGuestReply(context.Background(), tk.ID, "still broken", ticket.TextFormatPlain, 7, h.newStatus.ID)
+	r, err := h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "still broken",
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	require.Nil(t, r.AuthorID, "a guest has no account to be the author")
 	require.False(t, r.Internal, "a guest cannot write a staff-only note")
@@ -290,7 +311,13 @@ func TestGuestReply_ObeysTheLifecycleItDidNotAuthor(t *testing.T) {
 		_, err := h.svc.Resolve(context.Background(), tk.ID, "done", staff)
 		require.NoError(t, err)
 
-		_, err = h.svc.AddGuestReply(context.Background(), tk.ID, "not fixed", ticket.TextFormatPlain, 7, h.newStatus.ID)
+		_, err = h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "not fixed",
+			Format:               ticket.TextFormatPlain,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		after, err := h.store.GetByID(context.Background(), tk.ID)
@@ -305,7 +332,12 @@ func TestGuestReply_ObeysTheLifecycleItDidNotAuthor(t *testing.T) {
 		_, err := h.svc.Resolve(context.Background(), tk.ID, "done", staff)
 		require.NoError(t, err)
 
-		_, err = h.svc.AddGuestReply(context.Background(), tk.ID, "too late", ticket.TextFormatPlain, 0, h.newStatus.ID)
+		_, err = h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "too late",
+			Format:               ticket.TextFormatPlain,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.ErrorIs(t, err, ticket.ErrReopenWindowClosed,
 			"the window does not widen because the reply arrived by link")
 	})
@@ -315,7 +347,13 @@ func TestGuestReply_ObeysTheLifecycleItDidNotAuthor(t *testing.T) {
 		tk, _ := guestTicket(t, h)
 		require.NoError(t, h.svc.Close(context.Background(), tk.ID, staff))
 
-		_, err := h.svc.AddGuestReply(context.Background(), tk.ID, "hello", ticket.TextFormatPlain, 7, h.newStatus.ID)
+		_, err := h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "hello",
+			Format:               ticket.TextFormatPlain,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.ErrorIs(t, err, ticket.ErrClosed)
 	})
 }
@@ -332,7 +370,13 @@ func TestGuestToken_SurvivesEveryReplyThatMailsNothing(t *testing.T) {
 		h := newHarness(t)
 		tk, token := guestTicket(t, h)
 
-		_, err := h.svc.AddGuestReply(context.Background(), tk.ID, "still broken", ticket.TextFormatPlain, 7, h.newStatus.ID)
+		_, err := h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "still broken",
+			Format:               ticket.TextFormatPlain,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		_, err = h.svc.GuestLinkForToken(context.Background(), token)
@@ -344,8 +388,14 @@ func TestGuestToken_SurvivesEveryReplyThatMailsNothing(t *testing.T) {
 		h := newHarness(t)
 		tk, token := guestTicket(t, h)
 
-		_, err := h.svc.AddReply(context.Background(), tk.ID, "noting this", ticket.TextFormatPlain,
-			false, false, "", staff, 7, h.newStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "noting this",
+			Format:               ticket.TextFormatPlain,
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		_, err = h.svc.GuestLinkForToken(context.Background(), token)
@@ -356,8 +406,15 @@ func TestGuestToken_SurvivesEveryReplyThatMailsNothing(t *testing.T) {
 		h := newHarness(t)
 		tk, token := guestTicket(t, h)
 
-		_, err := h.svc.AddReply(context.Background(), tk.ID, "cost code 4471", ticket.TextFormatPlain,
-			true, false, "", staff, 7, h.newStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "cost code 4471",
+			Format:               ticket.TextFormatPlain,
+			Internal:             true,
+			Actor:                staff,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		_, err = h.svc.GuestLinkForToken(context.Background(), token)
@@ -372,11 +429,33 @@ func TestGuestToken_IsNeverMintedWithoutARecipient(t *testing.T) {
 	tk, _ := guestTicket(t, h)
 	ctx := context.Background()
 
-	_, err := h.svc.AddGuestReply(ctx, tk.ID, "one", ticket.TextFormatPlain, 7, h.newStatus.ID)
+	_, err := h.svc.AddGuestReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "one",
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
-	_, err = h.svc.AddReply(ctx, tk.ID, "two", ticket.TextFormatPlain, false, false, "", staff, 7, h.newStatus.ID)
+	_, err = h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "two",
+		Format:               ticket.TextFormatPlain,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
-	_, err = h.svc.AddReply(ctx, tk.ID, "three", ticket.TextFormatPlain, false, true, "guest@example.test", staff, 7, h.newStatus.ID)
+	_, err = h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "three",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "guest@example.test",
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	for _, ev := range h.dispatcher.events {
@@ -510,8 +589,16 @@ func TestGuestLink_ReplyThenCloseDeliversAWorkingLink(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = h.svc.AddReply(ctx, tk.ID, "fixed, replaced the drum", ticket.TextFormatPlain,
-		false, true, email, staff, 7, h.newStatus.ID)
+	_, err = h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "fixed, replaced the drum",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        email,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	require.NoError(t, h.svc.Close(ctx, tk.ID, staff))
 

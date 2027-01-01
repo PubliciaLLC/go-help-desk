@@ -388,8 +388,10 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 	"POST /api/v1/admin/oauth-clients": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"name": "Parity client", "scopes": []string{"tickets:read"}}}
 	},
-	"PUT /api/v1/admin/oidc": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"enabled": false}} },
-	"PUT /api/v1/admin/saml": func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"regenerate_cert": false}} },
+	"DELETE /api/v1/admin/oidc/links": func(fx *parityFixture) parityBody { return parityBody{Query: "provider=https://retired.test"} },
+	"DELETE /api/v1/admin/saml/links": func(fx *parityFixture) parityBody { return parityBody{Query: "provider=https://retired.test"} },
+	"PUT /api/v1/admin/oidc":          func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"enabled": false}} },
+	"PUT /api/v1/admin/saml":          func(fx *parityFixture) parityBody { return parityBody{Body: map[string]any{"regenerate_cert": false}} },
 	"PATCH /api/v1/admin/plugins/{id}": func(fx *parityFixture) parityBody {
 		return parityBody{Body: map[string]any{"enabled": true}}
 	},
@@ -992,12 +994,12 @@ func parityAddExtras(e *parityEnv) {
 	x := &fx.parityExtras
 
 	cat := func(name string, order int) uuid.UUID {
-		c, err := h.categorySvc.CreateCategory(ctx, name, order)
+		c, err := h.categorySvc.CreateCategory(ctx, name, "", order)
 		require.NoError(t, err)
 		return c.ID
 	}
 	typ := func(cat uuid.UUID, name string) uuid.UUID {
-		ty, err := h.categorySvc.CreateType(ctx, cat, name, 1)
+		ty, err := h.categorySvc.CreateType(ctx, cat, name, "", 1)
 		require.NoError(t, err)
 		return ty.ID
 	}
@@ -1005,7 +1007,7 @@ func parityAddExtras(e *parityEnv) {
 	x.spareCat = cat("Parity spare category", 93)
 	x.spareType = typ(x.spareCat, "Parity spare type")
 	x.emptyType = typ(x.spareCat, "Parity empty type")
-	it, err := h.categorySvc.CreateItem(ctx, x.spareType, "Parity spare item", 1)
+	it, err := h.categorySvc.CreateItem(ctx, x.spareType, "Parity spare item", "", 1)
 	require.NoError(t, err)
 	x.spareItem = it.ID
 

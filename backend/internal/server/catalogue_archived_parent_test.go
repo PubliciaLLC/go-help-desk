@@ -24,11 +24,11 @@ func TestCatalogue_ArchivedParentServesNoChildrenToNonStaff(t *testing.T) {
 	setChoice(t, h, guestsTypeItemKey, true)
 	setChoice(t, h, usersItemKey, true)
 
-	cat, err := h.categorySvc.CreateCategoryWithDescription(ctx, "Retired", "Category text", 90)
+	cat, err := h.categorySvc.CreateCategory(ctx, "Retired", "Category text", 90)
 	require.NoError(t, err)
-	tp, err := h.categorySvc.CreateTypeWithDescription(ctx, cat.ID, "Active type", "Type text", 1)
+	tp, err := h.categorySvc.CreateType(ctx, cat.ID, "Active type", "Type text", 1)
 	require.NoError(t, err)
-	_, err = h.categorySvc.CreateItemWithDescription(ctx, tp.ID, "Active item", "Item text", 1)
+	_, err = h.categorySvc.CreateItem(ctx, tp.ID, "Active item", "Item text", 1)
 	require.NoError(t, err)
 
 	typesPath := "/api/v1/categories/" + cat.ID.String() + "/types"

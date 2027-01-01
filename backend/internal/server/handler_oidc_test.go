@@ -785,7 +785,7 @@ func TestOIDCCallback_DisabledUserGetsNoSession(t *testing.T) {
 		Email:       "suspended@test.local",
 		DisplayName: "Suspended",
 		Role:        user.RoleUser,
-		OIDCSubject: "suspended-sub",
+		OIDCSubject: "suspended-sub", OIDCProvider: oh.idp.issuer(),
 	})
 	require.NoError(t, err)
 	require.NoError(t, oh.userSvc.Disable(ctx, u.ID, nil))
@@ -1045,7 +1045,7 @@ func TestOIDCCallback_EmailTakenRedirects(t *testing.T) {
 		Email:       "existing@test.local",
 		DisplayName: "Existing User",
 		Role:        user.RoleUser,
-		OIDCSubject: "existing-sub",
+		OIDCSubject: "existing-sub", OIDCProvider: oh.idp.issuer(),
 	})
 	require.NoError(t, err)
 
@@ -1129,7 +1129,7 @@ func TestSaveOIDCConfig_BlankSecretPreservesStored(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(context.Background())
+	cfg := oidcSettings(t, oh.adminSvc, context.Background())
 	require.Equal(t, "rotated-client-id", cfg.ClientID)
 	require.Equal(t, oh.idp.clientSecret, cfg.ClientSecret,
 		"a blank client_secret must preserve the stored one")

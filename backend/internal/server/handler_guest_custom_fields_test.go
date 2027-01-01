@@ -46,9 +46,9 @@ func newGuestFixture(t *testing.T, h *harness) guestFixture {
 		require.NoError(t, err)
 		return d
 	}
-	other, err := h.categorySvc.CreateCategory(ctx, "Other", 9)
+	other, err := h.categorySvc.CreateCategory(ctx, "Other", "", 9)
 	require.NoError(t, err)
-	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", 1)
+	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", "", 1)
 	require.NoError(t, err)
 
 	f := guestFixture{typeID: typ.ID, otherCat: other.ID}
@@ -132,7 +132,7 @@ func TestGuestFields_Gates(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, code)
 	})
 	t.Run("an archived category", func(t *testing.T) {
-		archived, err := h.categorySvc.CreateCategory(ctx, "Archived", 8)
+		archived, err := h.categorySvc.CreateCategory(ctx, "Archived", "", 8)
 		require.NoError(t, err)
 		err = h.categorySvc.UpdateCategory(ctx, category.Category{ID: archived.ID, Name: "Archived", SortOrder: 8, Active: false}, nil)
 		require.NoError(t, err)

@@ -24,7 +24,7 @@ import (
 // must never be echoed back; see the DumpFlag rows of settingPolicy (admin.SecretKeys).
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
-// unrelated resources. Moved verbatim: no handler logic changed.
+// unrelated resources.
 
 // ── OIDC ──────────────────────────────────────────────────────────────────────
 
@@ -40,7 +40,12 @@ import (
 // other settings. `redirect_url` is the callback URL in use: the stored one, or
 // the default from BASE_URL, which is the one to register at the provider.
 func (s *Server) handleGetOIDCConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := s.adminSvc.GetOIDCConfig(r.Context())
+	cfg, _ := s.adminSvc.OIDCSettings(r.Context())
+	links, err := s.linksAt(r.Context(), "oidc")
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 
 	JSON(w, http.StatusOK, map[string]any{
 		"enabled":       cfg.Enabled,
@@ -50,6 +55,7 @@ func (s *Server) handleGetOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		"redirect_url":  s.oidcRedirectURL(cfg),
 		"configured":    s.adminSvc.OIDCConfigured(r.Context()),
 		"live":          s.oidcLiveNow(cfg),
+		"links":         links,
 	})
 }
 
@@ -62,9 +68,15 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		IssuerURL    string `json:"issuer_url"`
 		ClientID     string `json:"client_id"`
 		ClientSecret string `json:"client_secret"`
+		// KeepLinksFrom names a provider that this one is, under a new name: the
+		// accounts linked there stay linked.
+		KeepLinksFrom string `json:"keep_links_from"`
 	}
 
 	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if !s.mayKeepLinks(w, r, body.KeepLinksFrom) {
 		return
 	}
 
@@ -74,6 +86,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		{"issuer_url", body.IssuerURL},
 		{"client_id", body.ClientID},
 		{"client_secret", body.ClientSecret},
+		{"keep_links_from", body.KeepLinksFrom},
 	} {
 		if !database.StorableText(f.v) {
 			handleError(w, fmt.Errorf("%w: %s must not contain a NUL character", user.ErrValidation, f.name))
@@ -88,7 +101,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	s.oidcReloadMu.Lock()
 	defer s.oidcReloadMu.Unlock()
 
-	existing := s.adminSvc.GetOIDCConfig(ctx)
+	existing, _ := s.adminSvc.OIDCSettings(ctx)
 
 	// An issuer this save sets is https, before anything is fetched or stored.
 	if msg := oidcIssuerRefusal("issuer_url", body.IssuerURL, existing.IssuerURL); msg != "" {
@@ -144,12 +157,24 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	after := s.ssoProvidersNow()
+	before := after.OIDC
+	after.OIDC = ""
+	if reachable {
+		after.OIDC = provider.Issuer
+	}
+	if body.KeepLinksFrom != "" && !reachable {
+		Error(w, http.StatusBadRequest, "bad_request", keepLinksNeedsProvider)
+		return
+	}
+	after.OIDCKept = body.KeepLinksFrom
+
 	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	warning, err := s.refuseIfOrphaning(ctx, s.samlReachableNow(), reachable, domains)
+	warning, err := s.refuseIfOrphaning(ctx, after, domains)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -157,7 +182,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 
 	// Detached: a client that hangs up once the save starts must not get a
 	// false 500 for a change that landed.
-	if err := s.adminSvc.SetOIDCConfig(context.WithoutCancel(ctx), actorIDOf(r), cfg); err != nil {
+	if err := s.adminSvc.SetOIDCConfigKeepingLinks(context.WithoutCancel(ctx), actorIDOf(r), cfg, body.KeepLinksFrom); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -173,12 +198,23 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 		slog.Info("OIDC provider loaded", "issuer", cfg.IssuerURL)
 	}
 
+	warning = joinWarnings(warning, s.otherProviderWarning(ctx, "oidc", before, after.OIDC))
 	resp := map[string]any{"ok": true}
 	if warning != "" {
 		resp["warning"] = warning
 	}
 	JSON(w, http.StatusOK, resp)
 }
+
+// mayKeepLinks: moving links to another provider's name decides who the next
+// sign-in becomes, as clearing them does, so it asks for the same proof
+// (DELETE /admin/{saml,oidc}/links). A save without it asks what every save does.
+func (s *Server) mayKeepLinks(w http.ResponseWriter, r *http.Request, from string) bool {
+	return from == "" || authmw.LocalProofOrRefuse(w, r, time.Now)
+}
+
+// keepLinksNeedsProvider: with nothing loaded there is no name to move links to.
+const keepLinksNeedsProvider = "keep_links_from needs a complete configuration that loads"
 
 // ── SAML ──────────────────────────────────────────────────────────────────────
 
@@ -214,7 +250,7 @@ type oidcIssuerStatus struct {
 // oidcIssuerWarning reads the STORED issuer, so it shows the moment the issuer
 // is saved and clears the moment it is fixed. Nil for a disabled or https one.
 func (s *Server) oidcIssuerWarning(ctx context.Context) *oidcIssuerStatus {
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	cfg, _ := s.adminSvc.OIDCSettings(ctx)
 	if !cfg.Enabled || cfg.IssuerURL == "" {
 		return nil
 	}
@@ -233,7 +269,7 @@ type oidcRedirectStatus struct {
 }
 
 func (s *Server) oidcRedirectWarning(ctx context.Context) *oidcRedirectStatus {
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	cfg, _ := s.adminSvc.OIDCSettings(ctx)
 	if !cfg.Enabled || cfg.RedirectURL == "" {
 		return nil
 	}
@@ -304,6 +340,7 @@ func (s *Server) samlIdPCertificateWarning() *samlIdPCertStatus {
 // the response.
 func (s *Server) reloadSSOAfterSettings(ctx context.Context, body map[string]json.RawMessage) string {
 	var warning string
+	before := s.ssoProvidersNow()
 	if touchesSAML(body) {
 		if err := s.reloadSAML(ctx, samlLoadSaved); err != nil {
 			slog.Error("SAML reload after a settings change failed", "error", err)
@@ -317,7 +354,10 @@ func (s *Server) reloadSSOAfterSettings(ctx context.Context, body map[string]jso
 				"OIDC config saved, but the identity provider could not be reached. Check the issuer URL and the server log.")
 		}
 	}
-	return warning
+	now := s.ssoProvidersNow()
+	return joinWarnings(warning, joinWarnings(
+		s.otherProviderWarning(ctx, "saml", before.SAML, now.SAML),
+		s.otherProviderWarning(ctx, "oidc", before.OIDC, now.OIDC)))
 }
 
 // samlRequiredButNotLoadedWarning says so when saml_enabled ("staff and users
@@ -384,7 +424,7 @@ func (s *Server) generateSPPair(ctx context.Context, actor uuid.UUID, c *samlSet
 		slog.Info("SAML SP certificate generated", "regenerated", regenerate, "fingerprint", info.SHA256)
 		return nil
 	}
-	_, c.CertPEM, c.KeyPEM = s.adminSvc.GetSAMLConfig(ctx)
+	_, _, c.CertPEM, c.KeyPEM, _ = s.adminSvc.SAMLSettings(ctx)
 	return nil
 }
 
@@ -398,8 +438,13 @@ const (
 // `configured` is "the saved settings are complete", `live` is "the SAML
 // middleware is loaded" (see handleGetOIDCConfig).
 func (s *Server) handleGetSAMLConfig(w http.ResponseWriter, r *http.Request) {
-	metadataURL, certPEM, _ := s.adminSvc.GetSAMLConfig(r.Context())
+	metadataURL, _, certPEM, _, _ := s.adminSvc.SAMLSettings(r.Context())
 	configured := s.adminSvc.SAMLConfigured(r.Context())
+	links, err := s.linksAt(r.Context(), "saml")
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	// The expiry and where the certificate came from are read off the
 	// certificate itself. null when none is stored (or what is stored cannot be
 	// read: the pair is then refused at the next save anyway).
@@ -420,6 +465,9 @@ func (s *Server) handleGetSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		"sp_acs_url":      s.cfg.BaseURL + "/api/v1/auth/saml/acs",
 		// Whether an administrator's word covers the provider as loaded now.
 		"idp_requires_signed": s.samlMayProve(r.Context()),
+		// Who is linked at which provider, and the one that is loaded.
+		"links":    links,
+		"provider": s.samlProviderNow(),
 	})
 }
 
@@ -474,8 +522,13 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		// IdPRequiresSigned records (true) or withdraws (false) the
 		// administrator's word that the provider refuses unsigned requests.
 		IdPRequiresSigned *bool `json:"idp_requires_signed"`
+		// KeepLinksFrom: see PUT /admin/oidc.
+		KeepLinksFrom string `json:"keep_links_from"`
 	}
 	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if !s.mayKeepLinks(w, r, body.KeepLinksFrom) {
 		return
 	}
 	// Sent alone: it is about the configuration that is running, not one this
@@ -590,21 +643,36 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 	// Built against the CANDIDATE fields, before anything is persisted — same
 	// reasoning as handleSaveOIDCConfig: the guard needs to know whether SAML
 	// will really answer, not just whether the fields are non-empty.
-	reachable, mw, commit, buildErr := s.buildSAMLMiddleware(ctx, c, samlLoadSaved)
+	_, mw, commit, buildErr := s.buildSAMLMiddleware(ctx, c, samlLoadSaved)
+	// Before the guard, which compares each administrator's link with it. It only
+	// says what this metadata source holds, so a refused save need not undo it.
+	if err := s.nameSAMLProvider(ctx, c, mw); err != nil {
+		handleError(w, err)
+		return
+	}
+	after := s.ssoProvidersNow()
+	before := after.SAML
+	after.SAML = samlEntityID(mw)
+	if body.KeepLinksFrom != "" && after.SAML == "" {
+		Error(w, http.StatusBadRequest, "bad_request", keepLinksNeedsProvider)
+		return
+	}
+	after.SAMLKept = body.KeepLinksFrom
 
 	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	warning, err := s.refuseIfOrphaning(ctx, reachable, s.oidcReachableNow(), domains)
+	warning, err := s.refuseIfOrphaning(ctx, after, domains)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
 
 	// Detached, as the OIDC save is.
-	if err := s.adminSvc.SaveSAMLSettings(context.WithoutCancel(ctx), actorIDOf(r), c.MetadataURL, c.MetadataXML, c.CertPEM, c.KeyPEM); err != nil {
+	if err := s.adminSvc.SaveSAMLSettingsKeepingLinks(context.WithoutCancel(ctx), actorIDOf(r), c.MetadataURL, c.MetadataXML, c.CertPEM, c.KeyPEM,
+		admin.LinksKept{Protocol: "saml", From: body.KeepLinksFrom, To: after.SAML}); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -637,7 +705,7 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 		slog.Info("SAML middleware loaded", "metadata_url", c.MetadataURL, "metadata_xml", c.MetadataXML != "")
 	}
 
-	warning = joinWarnings(warning, s.samlRequiredButNotLoadedWarning(ctx))
+	warning = joinWarnings(warning, joinWarnings(s.samlRequiredButNotLoadedWarning(ctx), s.otherProviderWarning(ctx, "saml", before, after.SAML)))
 
 	if warning != "" {
 		JSON(w, http.StatusOK, map[string]any{"warning": warning})

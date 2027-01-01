@@ -67,7 +67,9 @@ export function ReauthDialog() {
 function Body({ onBusy }: { onBusy: (busy: boolean) => void }) {
   const me = useQuery<User>({ queryKey: ['reauth', 'me'], queryFn: getMe, staleTime: 0, gcTime: 0, retry: false })
   const sso = PROVIDERS.find((p) => p === me.data?.reauth_sso)
-  const offered = offeredMethods(me.data?.reauth_methods, sso)
+  const local = useSyncExternalStore(reauth.subscribe, reauth.isLocal)
+  // Without a provider there is no single sign-on to offer.
+  const offered = offeredMethods(me.data?.reauth_methods, local ? undefined : sso)
   const [error, setError] = useState('')
   const [busy, setBusyState] = useState(false)
   const setBusy = (b: boolean) => { setBusyState(b); onBusy(b) }
@@ -102,13 +104,21 @@ function Body({ onBusy }: { onBusy: (busy: boolean) => void }) {
     <>
       <Dialog.Title className="text-base font-semibold text-fg">Confirm it&apos;s you</Dialog.Title>
       <Dialog.Description className="mt-2 text-sm text-fg-muted">
-        This change needs you to prove who you are again. It&apos;s been more than 15 minutes since you last did.
+        {local
+          ? 'This change asks every time, for your password, a passkey or a code from your authenticator app.'
+          : "This change needs you to prove who you are again. It's been more than 15 minutes since you last did."}
       </Dialog.Description>
 
       {me.isPending && <div className="flex justify-center py-6"><Spinner /></div>}
       {me.isError && <p role="alert" className="mt-3 text-sm text-danger-fg">{extractError(me.error)}</p>}
 
-      {me.isSuccess && offered.length === 0 && (
+      {me.isSuccess && offered.length === 0 && local && (
+        <p className="mt-3 text-sm text-fg-muted">
+          Your account has none of these. Set up a passkey or an authenticator app on your account page first, or ask
+          another administrator to do this.
+        </p>
+      )}
+      {me.isSuccess && offered.length === 0 && !local && (
         <p className="mt-3 text-sm text-fg-muted">
           You can&apos;t confirm it&apos;s you from here. Ask another administrator, or have the server&apos;s operator run
           {' '}<code className="font-mono">server unlock</code> for your account.

@@ -41,8 +41,15 @@ func TestAddReply_WritesOneAuditEntryPerReplyAndNote(t *testing.T) {
 			tk := h.seedOpen()
 			agent := uuid.New()
 
-			reply, err := h.svc.AddReply(context.Background(), tk.ID, "SECRET-BODY-TEXT", ticket.TextFormatPlain, tc.internal, false, "",
-				ticket.Actor{UserID: &agent, Role: user.RoleStaff}, 7, h.newStatus.ID)
+			reply, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+				TicketID:             tk.ID,
+				Body:                 "SECRET-BODY-TEXT",
+				Format:               ticket.TextFormatPlain,
+				Internal:             tc.internal,
+				Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			require.NoError(t, err)
 
 			got := replyEntries(h, tk.ID)
@@ -67,8 +74,14 @@ func TestAddReply_AuditFailureRollsBackTheReply(t *testing.T) {
 	agent := uuid.New()
 	h.auditStore.failOnCall = 1
 
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "hello", ticket.TextFormatPlain, false, false, "",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff}, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "hello",
+		Format:               ticket.TextFormatPlain,
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.Error(t, err)
 
 	require.Empty(t, h.store.replies[tk.ID], "the reply committed without its audit entry")
@@ -79,7 +92,13 @@ func TestAddGuestReply_AuditEntryHasNoActor(t *testing.T) {
 	h := newHarness(t)
 	tk := h.seedOpen()
 
-	_, err := h.svc.AddGuestReply(context.Background(), tk.ID, "still broken", ticket.TextFormatPlain, 7, h.newStatus.ID)
+	_, err := h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "still broken",
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	got := replyEntries(h, tk.ID)
@@ -92,8 +111,14 @@ func TestAddReply_RequesterReplyActorIsTheRequester(t *testing.T) {
 	h := newHarness(t)
 	tk := h.seedOpen()
 
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "hi", ticket.TextFormatPlain, false, false, "",
-		ticket.Actor{UserID: tk.ReporterUserID, Role: user.RoleUser}, 7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "hi",
+		Format:               ticket.TextFormatPlain,
+		Actor:                ticket.Actor{UserID: tk.ReporterUserID, Role: user.RoleUser},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	got := replyEntries(h, tk.ID)
@@ -109,8 +134,15 @@ func TestAddReply_RetryWritesOneAuditEntry(t *testing.T) {
 	svc := h.rerunService(t, func() {})
 	agent := uuid.New()
 
-	_, err := svc.AddReply(context.Background(), tk.ID, "hello", ticket.TextFormatPlain, true, false, "",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff}, 7, h.newStatus.ID)
+	_, err := svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "hello",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	require.Len(t, replyEntries(h, tk.ID), 1, "a retried reply wrote its audit entry twice")

@@ -27,7 +27,7 @@ func createOIDCAdmin(t *testing.T, oh *oidcHarness, email, subject string) []*ht
 		Email:       email,
 		DisplayName: "OIDC Admin",
 		Role:        user.RoleAdmin,
-		OIDCSubject: subject,
+		OIDCSubject: subject, OIDCProvider: oh.idp.issuer(),
 	})
 	require.NoError(t, err)
 
@@ -71,7 +71,7 @@ func TestSaveOIDCConfig_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 	})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.True(t, cfg.Enabled, "the refused write must not have been persisted")
 }
 
@@ -105,7 +105,7 @@ func TestSaveOIDCConfig_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded(t *tes
 	require.Contains(t, string(body), "partial-oidc-admin@test.local",
 		"the warning must name the administrator who would be stranded")
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.False(t, cfg.Enabled, "an allowed change must actually persist")
 }
 
@@ -160,7 +160,7 @@ func TestSaveOIDCConfig_RefusesEnabledButIncompleteConfig(t *testing.T) {
 	})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.Equal(t, oh.idp.issuer(), cfg.IssuerURL,
 		"the refused write must not have clobbered the working configuration")
 }
@@ -181,7 +181,7 @@ func TestUpdateSettings_RefusesEnabledButIncompleteOIDCConfig(t *testing.T) {
 		map[string]any{"oidc_enabled": true})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	cfg := h.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, h.adminSvc, ctx)
 	require.False(t, cfg.Enabled, "the refused write must not have been persisted")
 }
 
@@ -216,7 +216,7 @@ func TestSaveOIDCConfig_RefusesWhenCandidateFailsToBuildEvenIfOldProviderIsLive(
 	})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.Equal(t, oh.idp.issuer(), cfg.IssuerURL,
 		"the refused write must not have clobbered the working configuration")
 }
@@ -241,7 +241,7 @@ func TestSaveSAMLConfig_WarnsEvenWhenOldMiddlewareIsStillLive(t *testing.T) {
 		Email:       "stale-live-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "stale-live-saml-admin-sub",
+		SAMLSubject: "stale-live-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 
@@ -276,7 +276,7 @@ func TestSaveSAMLConfig_WarnsEvenWhenOldMiddlewareIsStillLive(t *testing.T) {
 // than a string) left the guard concluding nothing about reachability had
 // changed, while the SetRaw loop below persisted the malformed value
 // regardless, and the real reader (admin.Service.GetString, under
-// GetSAMLConfig) fails the identical unmarshal and silently returns "" —
+// SAMLSettings) fails the identical unmarshal and silently returns "" —
 // flipping SAML unreachable from that write onward with no warning ever
 // shown, for the one administrator who depends on it.
 func TestUpdateSettings_RefusesMalformedSAMLMetadataURLType(t *testing.T) {
@@ -288,7 +288,7 @@ func TestUpdateSettings_RefusesMalformedSAMLMetadataURLType(t *testing.T) {
 		Email:       "malformed-type-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "malformed-type-saml-admin-sub",
+		SAMLSubject: "malformed-type-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, "https://idp.test/metadata", validSAMLCert, validSAMLKey))
@@ -299,7 +299,7 @@ func TestUpdateSettings_RefusesMalformedSAMLMetadataURLType(t *testing.T) {
 		map[string]any{"saml_metadata_url": 12345})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	metadataURL, _, _ := h.adminSvc.GetSAMLConfig(ctx)
+	metadataURL, _, _ := samlSettings(t, h.adminSvc, ctx)
 	require.Equal(t, "https://idp.test/metadata", metadataURL, "the malformed write must not have been persisted")
 }
 
@@ -319,7 +319,7 @@ func TestUpdateSettings_RefusesMalformedOIDCEnabledType(t *testing.T) {
 		map[string]any{"oidc_enabled": "false"})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.True(t, cfg.Enabled, "the malformed write must not have been persisted")
 }
 
@@ -347,7 +347,7 @@ func TestUpdateSettings_RefusesNullOIDCEnabled(t *testing.T) {
 		map[string]any{"oidc_enabled": nil})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.True(t, cfg.Enabled, "the null write must not have been persisted")
 }
 
@@ -364,7 +364,7 @@ func TestUpdateSettings_RefusesNullSAMLField(t *testing.T) {
 		Email:       "null-field-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "null-field-saml-admin-sub",
+		SAMLSubject: "null-field-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 	require.NoError(t, h.adminSvc.SetSAMLConfig(ctx, "https://idp.test/metadata", validSAMLCert, validSAMLKey))
@@ -375,7 +375,7 @@ func TestUpdateSettings_RefusesNullSAMLField(t *testing.T) {
 		map[string]any{"saml_metadata_url": nil})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	metadataURL, _, _ := h.adminSvc.GetSAMLConfig(ctx)
+	metadataURL, _, _ := samlSettings(t, h.adminSvc, ctx)
 	require.Equal(t, "https://idp.test/metadata", metadataURL, "the null write must not have been persisted")
 }
 
@@ -549,7 +549,7 @@ func TestSaveSAMLConfig_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded(t *tes
 		Email:       "saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "saml-admin-sub",
+		SAMLSubject: "saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 
@@ -574,7 +574,7 @@ func TestSaveSAMLConfig_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded(t *tes
 		"key_pem":      validSAMLKey,
 	})
 	require.Equal(t, http.StatusNoContent, res.StatusCode, "seeding save must succeed cleanly; body: %s", body)
-	metadataURL, _, _ := h.adminSvc.GetSAMLConfig(ctx)
+	metadataURL, _, _ := samlSettings(t, h.adminSvc, ctx)
 	require.Equal(t, idp.URL, metadataURL, "the seeding save must have persisted")
 
 	res, body = sess.send(t, http.MethodPut, "/api/v1/admin/saml", map[string]any{
@@ -586,7 +586,7 @@ func TestSaveSAMLConfig_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded(t *tes
 	require.Contains(t, string(body), "saml-admin@test.local",
 		"the warning must name the administrator who would be stranded")
 
-	metadataURL, _, _ = h.adminSvc.GetSAMLConfig(ctx)
+	metadataURL, _, _ = samlSettings(t, h.adminSvc, ctx)
 	require.Equal(t, "", metadataURL, "an allowed change must actually persist")
 }
 
@@ -610,7 +610,7 @@ func TestSaveSAMLConfig_WarnsEvenWhenFieldsLookComplete(t *testing.T) {
 		Email:       "field-complete-saml-admin@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "field-complete-saml-admin-sub",
+		SAMLSubject: "field-complete-saml-admin-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 
@@ -665,7 +665,7 @@ func TestSaveOIDCConfig_RefusesAConfigThatOnlyLooksComplete(t *testing.T) {
 	})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 	require.Equal(t, "invalid_oidc_config", errorCodeOf(t, body))
-	require.Empty(t, h.adminSvc.GetOIDCConfig(context.Background()).IssuerURL, "nothing was stored")
+	require.Empty(t, oidcSettings(t, h.adminSvc, context.Background()).IssuerURL, "nothing was stored")
 }
 
 // ── The generic settings PATCH: Finding A ───────────────────────────────────
@@ -697,7 +697,7 @@ func TestUpdateSettings_RefusesWhenItWouldOrphanTheInstance(t *testing.T) {
 		map[string]any{"oidc_enabled": false})
 	require.Equal(t, http.StatusBadRequest, res.StatusCode, "body: %s", body)
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.True(t, cfg.Enabled, "the refused write must not have been persisted")
 }
 
@@ -722,7 +722,7 @@ func TestUpdateSettings_WarnsWithoutRefusingWhenOnlySomeAdminsAreStranded(t *tes
 	require.Contains(t, string(body), "partial-oidc-admin-settings@test.local",
 		"the warning must name the administrator who would be stranded")
 
-	cfg := oh.adminSvc.GetOIDCConfig(ctx)
+	cfg := oidcSettings(t, oh.adminSvc, ctx)
 	require.False(t, cfg.Enabled, "an allowed change must actually persist")
 }
 
@@ -738,7 +738,7 @@ func TestUpdateSettings_SAMLFieldBlankWarnsWithoutRefusing(t *testing.T) {
 		Email:       "saml-admin-settings@test.local",
 		DisplayName: "SAML Admin",
 		Role:        user.RoleAdmin,
-		SAMLSubject: "saml-admin-settings-sub",
+		SAMLSubject: "saml-admin-settings-sub", SAMLProvider: samlTestEntityID,
 	})
 	require.NoError(t, err)
 

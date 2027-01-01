@@ -101,7 +101,7 @@ func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, i
 	}
 	released, err := s.store.CreateReleasingDeleted(ctx, u, ReleaseAnyDeleted)
 	if err != nil {
-		if addressTaken(err) {
+		if errors.Is(err, ErrEmailTaken) {
 			return User{}, ImportExists, nil
 		}
 		return User{}, "", fmt.Errorf("creating imported user: %w", err)

@@ -41,7 +41,14 @@ func TestAddReply_LengthLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			seeded := h.seedOpen()
-			_, err := h.svc.AddReply(context.Background(), seeded.ID, tc.body, ticket.TextFormatPlain, false, false, "", staff(), 7, h.newStatus.ID)
+			_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+				TicketID:             seeded.ID,
+				Body:                 tc.body,
+				Format:               ticket.TextFormatPlain,
+				Actor:                staff(),
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			replies, lerr := h.svc.ListReplies(context.Background(), seeded.ID)
 			require.NoError(t, lerr)
 			if tc.ok {
@@ -62,8 +69,20 @@ func TestAddReply_LengthLimit(t *testing.T) {
 func TestAddGuestReply_LengthLimit(t *testing.T) {
 	h := newHarness(t)
 	seeded := h.seedOpen()
-	_, err := h.svc.AddGuestReply(context.Background(), seeded.ID, strings.Repeat("a", ticket.MaxReplyLength+1), ticket.TextFormatPlain, 7, h.newStatus.ID)
+	_, err := h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 strings.Repeat("a", ticket.MaxReplyLength+1),
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.ErrorIs(t, err, ticket.ErrReplyTooLong)
-	_, err = h.svc.AddGuestReply(context.Background(), seeded.ID, strings.Repeat("a", ticket.MaxReplyLength), ticket.TextFormatPlain, 7, h.newStatus.ID)
+	_, err = h.svc.AddGuestReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 strings.Repeat("a", ticket.MaxReplyLength),
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 }

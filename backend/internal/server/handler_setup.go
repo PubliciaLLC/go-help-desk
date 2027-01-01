@@ -96,9 +96,15 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		DisplayName: strings.TrimSpace(body.DisplayName),
 		Role:        user.RoleAdmin,
 		// What the column's default gives the row (#709).
-		Theme:     user.ThemeDevice,
-		CreatedAt: now,
-		UpdatedAt: now,
+		Theme: user.ThemeDevice,
+		// Likewise: the insert leaves these to the columns, which default to
+		// on, and this struct is what the 201 answers with (#1106).
+		EmailNotifyAssigned: true,
+		EmailNotifyActivity: true,
+		EmailNotifyGroup:    true,
+		EmailNotifySLA:      true,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 	if err := u.Validate(); err != nil {
 		handleError(w, err)

@@ -3,9 +3,9 @@
 // .claude/CLAUDE.md, "Project layout": internal/domain is the heart of the system and must not
 // import database, server or any infrastructure package; dependencies point inward. This test
 // parses every non-test Go file under internal/domain and fails when one imports a package of
-// this module that lives outside internal/domain. It looks at module-internal imports only:
-// third-party packages are a separate question. Test files are skipped, because some domain
-// tests wire real stores.
+// this module that lives outside internal/domain, or the Postgres driver (github.com/jackc):
+// a store turns a driver error into a domain error. Other third-party packages are a
+// separate question. Test files are skipped, because some domain tests wire real stores.
 package domain_test
 
 import (
@@ -20,8 +20,12 @@ import (
 
 const module = "github.com/publiciallc/go-help-desk/backend"
 
-// outward reports whether path is a package of this module outside internal/domain.
+// outward reports whether path is a package of this module outside internal/domain, or
+// the Postgres driver.
 func outward(path string) bool {
+	if strings.HasPrefix(path, "github.com/jackc/") {
+		return true
+	}
 	return strings.HasPrefix(path, module+"/") &&
 		!strings.HasPrefix(path, module+"/internal/domain/")
 }
@@ -33,6 +37,7 @@ func TestLayering_Outward(t *testing.T) {
 	}{
 		{"context", false},
 		{"github.com/google/uuid", false},
+		{"github.com/jackc/pgx/v5/pgconn", true},
 		{module + "/internal/domain/user", false},
 		{module + "/internal/ratelimit", true},
 		{module + "/internal/antivirus", true},

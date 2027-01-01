@@ -126,6 +126,30 @@ func (s *Store) Set(ctx context.Context, key string, value []byte) error {
 // SetMany writes every value, and the audit entry when there is one, in one
 // transaction: all or none.
 func (s *Store) SetMany(ctx context.Context, values map[string][]byte, entry *audit.Entry) error {
+	return s.setMany(ctx, values, entry, nil)
+}
+
+// SetManyKeepingLinks is SetMany that also moves the single sign-on links of a
+// renamed provider: the settings and the links change together or not at all.
+func (s *Store) SetManyKeepingLinks(ctx context.Context, values map[string][]byte, entry *audit.Entry, k admin.LinksKept, moved audit.Entry) error {
+	return s.setMany(ctx, values, entry, func(q *dbgen.Queries) error {
+		var n int64
+		var err error
+		if k.Protocol == "saml" {
+			n, err = q.KeepSAMLLinks(ctx, dbgen.KeepSAMLLinksParams{OldProvider: k.From, NewProvider: k.To})
+		} else {
+			n, err = q.KeepOIDCLinks(ctx, dbgen.KeepOIDCLinksParams{OldProvider: k.From, NewProvider: k.To})
+		}
+		if err != nil {
+			return fmt.Errorf("moving single sign-on links: %w", err)
+		}
+		e := moved // a retried transaction starts from the entry as given
+		e.After = map[string]any{"auth": k.Protocol, "count": n}
+		return auditstore.New(q).Create(ctx, e)
+	})
+}
+
+func (s *Store) setMany(ctx context.Context, values map[string][]byte, entry *audit.Entry, also func(*dbgen.Queries) error) error {
 	// Sorted so two saves lock rows in one order (the SAML pair stays
 	// certificate first, as in SetSAMLSPPair).
 	keys := slices.Sorted(maps.Keys(values))
@@ -148,6 +172,9 @@ func (s *Store) SetMany(ctx context.Context, values map[string][]byte, entry *au
 			if err := auditstore.New(q).Create(ctx, *entry); err != nil {
 				return fmt.Errorf("writing audit entry: %w", err)
 			}
+		}
+		if also != nil {
+			return also(q)
 		}
 		return nil
 	})

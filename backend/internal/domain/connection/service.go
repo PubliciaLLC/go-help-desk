@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -513,7 +514,7 @@ func (s *Service) Approve(ctx context.Context, in ApproveInput) (string, error) 
 			return ErrRoleChanged
 		}
 		for _, sc := range chosen {
-			if !contains(r.Scopes, sc) {
+			if !slices.Contains(r.Scopes, sc) {
 				return fmt.Errorf("%w: more than the app asked for", ErrInvalidScope)
 			}
 		}
@@ -596,15 +597,6 @@ func chosenScopes(in []string) ([]string, error) {
 		return nil, fmt.Errorf("%w: none chosen", ErrInvalidScope)
 	}
 	return scopeSet(read, write), nil
-}
-
-func contains(set []string, v string) bool {
-	for _, s := range set {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }
 
 // Deny deletes the request and returns the refusal the app hears: the redirect

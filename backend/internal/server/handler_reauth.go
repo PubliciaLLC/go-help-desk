@@ -36,7 +36,7 @@ const (
 // counted: a notice is not worth showing on a guess.
 //
 // "sso" is listed only where an SSO sign-in would be accepted for the account,
-// the test the callbacks apply: the provider is up, and with "Require SAML for
+// the test the callbacks apply: the provider the account is linked at is up, and with "Require SAML for
 // staff and users" on, a role other than administrator may use SAML and not
 // OIDC. With both usable SAML is the one named: it is the provider an
 // administrator can require.
@@ -68,9 +68,9 @@ func (s *Server) reauthMethods(ctx context.Context, u user.User) (methods []stri
 	switch {
 	// Confirming through SAML rests on the sign-in request reaching the provider
 	// as it was sent (samlMayProve).
-	case u.SAMLSubject != "" && s.samlMayProve(ctx):
+	case u.SAMLSubject != "" && u.SAMLProvider == s.samlProviderNow() && s.samlMayProve(ctx):
 		sso = reauthSSOSAML
-	case u.OIDCSubject != "" && s.oidcReachableNow() && user.MaySignInWithoutSAML(u.Role, samlOn):
+	case u.OIDCSubject != "" && s.oidcReachableNow() && u.OIDCProvider == s.oidcProviderNow() && user.MaySignInWithoutSAML(u.Role, samlOn):
 		sso = reauthSSOOIDC
 	}
 	if sso != "" {
@@ -129,7 +129,7 @@ func (s *Server) handleReauth(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	sd.ProvedAt = time.Now()
+	sd.ProvedAt, sd.ProvedBySSO = time.Now(), false
 	if err := s.writeSession(w, r, sd); err != nil {
 		handleError(w, err)
 		return

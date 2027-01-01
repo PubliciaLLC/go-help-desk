@@ -41,8 +41,14 @@ func raisedClosedTicket(t *testing.T, h *harness) ticket.Ticket {
 	require.NoError(t, err)
 	_, err = h.ticketSvc.Assign(ctx, tk.ID, &h.staffID, nil, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "replaced the board", ticket.TextFormatPlain, false, false, "",
-		ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}, 7, statusIDNamed(t, h, ticket.StatusNameNew))
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "replaced the board",
+		Format:               ticket.TextFormatPlain,
+		Actor:                ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: statusIDNamed(t, h, ticket.StatusNameNew),
+	})
 	require.NoError(t, err)
 	require.NoError(t, h.ticketSvc.Close(ctx, tk.ID, ticket.Actor{UserID: &h.adminID, Role: user.RoleAdmin}))
 	return tk
@@ -120,7 +126,7 @@ func TestRequesterFollowUp_AnAccountHolderIsHeldToTheCreationRules(t *testing.T)
 
 	// An archived category is closed to them, as for a direct create.
 	t.Run("an archived category", func(t *testing.T) {
-		cat, err := h.categorySvc.CreateCategory(ctx, "Retired later", 98)
+		cat, err := h.categorySvc.CreateCategory(ctx, "Retired later", "", 98)
 		require.NoError(t, err)
 		other, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
 			Subject: "Filed under it", Description: "x", CategoryID: cat.ID, ReporterUserID: &h.userID,
@@ -448,7 +454,7 @@ func TestGuestFollowUp_AnArchivedCategoryIsA400WithTheReason(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	enableGuests(t, h)
-	cat, err := h.categorySvc.CreateCategory(ctx, "Retired later", 97)
+	cat, err := h.categorySvc.CreateCategory(ctx, "Retired later", "", 97)
 	require.NoError(t, err)
 	email := "retired@test.local"
 	tk, err := h.ticketSvc.Create(ctx, ticket.CreateInput{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,

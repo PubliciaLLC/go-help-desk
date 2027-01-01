@@ -224,20 +224,14 @@ DELETE FROM oauth_grants g WHERE g.user_id = $1 RETURNING g.id, g.client_id, g.s
 
 -- name: EndSessionsOfUser :one
 -- Ends every session of one person, in the transaction that ends their
--- connections (sign out everywhere with the box ticked; a suspected cloned key;
--- the first second factor): adds one to the account's security epoch and
--- deletes the session rows, so a session minted afterwards by a request that
--- was already in flight is dead too (see GetSession in sessions.sql).
---
--- from_epoch, when given, is the epoch of the session asking (the first second
--- factor, whose caller is handed a new session under the new epoch): the
--- account changes only while it still has that epoch. Returns the new epoch;
--- no row when from_epoch is stale (a recovery came first: the asking session
--- is itself ended) or the account does not exist.
+-- connections (sign out everywhere with the box ticked; a suspected cloned
+-- key): adds one to the account's security epoch and deletes the session rows,
+-- so a session minted afterwards by a request that was already in flight is
+-- dead too (see GetSession in sessions.sql). Returns the new epoch; no row when
+-- the account does not exist.
 WITH bumped AS (
     UPDATE users SET session_epoch = session_epoch + 1
     WHERE users.id = sqlc.arg(user_id)
-      AND (sqlc.narg(from_epoch)::bigint IS NULL OR users.session_epoch = sqlc.narg(from_epoch)::bigint)
     RETURNING users.id, users.session_epoch
 ), ended AS (
     DELETE FROM sessions s USING bumped WHERE s.user_id = bumped.id RETURNING s.id

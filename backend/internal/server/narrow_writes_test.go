@@ -84,7 +84,7 @@ func TestFederatedSignIn_DoesNotWriteBackAnOldRoleOrPassword(t *testing.T) {
 	target, err := h.userSvc.Create(ctx, user.CreateUserInput{
 		Email: "federated@test.local", DisplayName: "Federated",
 		Role: user.RoleAdmin, Password: "the-old-passphrase",
-		OIDCSubject: "sub-abc",
+		OIDCSubject: "sub-abc", OIDCProvider: testIDP,
 	})
 	require.NoError(t, err)
 
@@ -94,7 +94,7 @@ func TestFederatedSignIn_DoesNotWriteBackAnOldRoleOrPassword(t *testing.T) {
 	require.NoError(t, h.userSvc.AdminSetPassword(ctx, target.ID, "the-reset-passphrase", nil))
 
 	// And then they sign in again through the identity provider.
-	back, err := h.userSvc.UpsertOIDCUser(ctx, "sub-abc", "federated@test.local", "Federated", nil)
+	back, err := h.userSvc.UpsertOIDCUser(ctx, testIDP, "sub-abc", "federated@test.local", "Federated", nil)
 	require.NoError(t, err)
 	require.Equal(t, target.ID, back.ID)
 

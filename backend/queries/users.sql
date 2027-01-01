@@ -11,9 +11,11 @@ INSERT INTO users (
     oidc_subject,
     created_at,
     updated_at,
-    mfa_fp
+    mfa_fp,
+    saml_provider,
+    oidc_provider
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL;
@@ -53,11 +55,10 @@ SELECT * FROM users WHERE email = lower($1) AND deleted_at IS NULL AND NOT servi
 SELECT EXISTS (SELECT 1 FROM users WHERE email = lower($1));
 
 -- name: GetUserBySAMLSubject :one
-SELECT * FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_at IS NULL AND NOT service_account;
+SELECT * FROM users WHERE saml_provider = sqlc.arg('saml_provider') AND saml_subject = sqlc.arg('saml_subject') AND saml_subject != '' AND deleted_at IS NULL AND NOT service_account;
 
 -- name: GetUserByOIDCSubject :one
-
-SELECT * FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account;
+SELECT * FROM users WHERE oidc_provider = sqlc.arg('oidc_provider') AND oidc_subject = sqlc.arg('oidc_subject') AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account;
 
 -- name: EnableUser :exec
 UPDATE users SET disabled = FALSE, updated_at = now() WHERE id = $1 AND deleted_at IS NULL;
@@ -776,9 +777,8 @@ SELECT
     (SELECT count(*) FROM connections)::bigint AS connections_revoked;
 
 -- name: AdminSetPassword :one
--- Returns a row only when an account matched, for the same reason as ClearMFA
--- above: a nonexistent id reported success (204, no error) and still wrote an
--- audit entry. Ends the account's MCP connections in the same statement.
+-- Returns a row only when an account matched: a nonexistent id otherwise
+-- reports success (204, no error) and still writes an audit entry. Ends the account's MCP connections in the same statement.
 -- Sets must_change_password: a password an administrator chose is known to the
 -- administrator, so the account must change it at its next sign-in.
 WITH upd AS (
@@ -935,7 +935,8 @@ WHERE id = $1;
 -- WHICH rule refused them. This one is what binds. Writes the subject and the
 -- name and nothing else; an empty name leaves the stored one alone.
 UPDATE users
-SET oidc_subject = sqlc.arg('oidc_subject'),
+SET oidc_provider = sqlc.arg('oidc_provider'),
+    oidc_subject = sqlc.arg('oidc_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE id = sqlc.arg('id')
@@ -966,13 +967,15 @@ SELECT * FROM users WHERE email = lower($1);
 -- deleted, disabled or changed kind between the read and this statement is
 -- not relinked on the strength of the older read. Writes the subject and the
 -- name and nothing else, so the role, the groups and the MFA state it carries
--- are not touched. An empty display name leaves the stored one alone.
+-- are not touched. An empty display name leaves the stored one alone. Only
+-- the provider that has the link may.
 UPDATE users
 SET saml_subject = sqlc.arg('saml_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE id = sqlc.arg('id')
   AND saml_subject <> ''
+  AND saml_provider = sqlc.arg('saml_provider')
   AND deleted_at IS NULL
   AND disabled = FALSE
   AND NOT service_account
@@ -991,6 +994,7 @@ SET saml_subject = sqlc.arg('saml_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE users.id = sqlc.arg('id')
+  AND users.saml_provider = sqlc.arg('saml_provider')
   AND users.saml_subject = sqlc.arg('old_subject')
   AND saml_subject <> ''
   AND deleted_at IS NULL
@@ -998,7 +1002,7 @@ WHERE users.id = sqlc.arg('id')
   AND NOT service_account
   AND NOT EXISTS (
         SELECT 1 FROM users o
-        WHERE o.saml_subject = sqlc.arg('saml_subject') AND o.id <> sqlc.arg('id'))
+        WHERE o.saml_provider = sqlc.arg('saml_provider') AND o.saml_subject = sqlc.arg('saml_subject') AND o.id <> sqlc.arg('id'))
 RETURNING *;
 
 -- name: LinkLocalUserToSAMLSubject :one
@@ -1012,7 +1016,8 @@ RETURNING *;
 -- passkeys, role and the session epoch are untouched. An empty display name
 -- leaves the stored one alone.
 UPDATE users
-SET saml_subject = sqlc.arg('saml_subject'),
+SET saml_provider = sqlc.arg('saml_provider'),
+    saml_subject = sqlc.arg('saml_subject'),
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE id = sqlc.arg('id')
@@ -1038,18 +1043,82 @@ RETURNING *;
 -- No row comes back for a missing or deleted account or for that refusal; the
 -- caller reads the row to say which.
 UPDATE users u
-SET saml_subject = '', oidc_subject = '', updated_at = now()
+SET saml_subject = '', oidc_subject = '', saml_provider = '', oidc_provider = '', updated_at = now()
 FROM (SELECT o.id, o.saml_subject, o.oidc_subject FROM users o WHERE o.id = sqlc.arg('id') FOR UPDATE) old
 WHERE u.id = old.id
   AND u.deleted_at IS NULL
   AND NOT (u.role = 'admin' AND u.password_hash = '')
 RETURNING (old.saml_subject <> '')::boolean AS had_saml, (old.oidc_subject <> '')::boolean AS had_oidc;
 
+-- name: NameSAMLProvider :execrows
+-- Gives the links made under a metadata source (migration 000095) the entity ID
+-- that source turned out to hold. Run whenever SAML loads; it matches nothing
+-- after the first time.
+UPDATE users SET saml_provider = sqlc.arg('entity_id')
+WHERE saml_subject <> '' AND saml_provider = sqlc.arg('source');
+
+-- name: ClearSAMLLinks :many
+-- An administrator unlinks everybody linked at a provider that is no longer used.
+-- An administrator with no password is left (see ClearSSOBinding), and so is a
+-- deleted account, whose link says which provider created it. Returns whose went.
+UPDATE users SET saml_subject = '', saml_provider = '', updated_at = now()
+WHERE saml_subject <> '' AND saml_provider = sqlc.arg('provider')::text
+  AND deleted_at IS NULL
+  AND NOT (role = 'admin' AND password_hash = '')
+RETURNING id;
+
+-- name: ClearOIDCLinks :many
+-- ClearSAMLLinks for OIDC.
+UPDATE users SET oidc_subject = '', oidc_provider = '', updated_at = now()
+WHERE oidc_subject <> '' AND oidc_provider = sqlc.arg('provider')::text
+  AND deleted_at IS NULL
+  AND NOT (role = 'admin' AND password_hash = '')
+RETURNING id;
+
+-- name: ListSAMLLinkedWithoutPassword :many
+-- Whom ClearSAMLLinks leaves.
+SELECT * FROM users
+WHERE saml_subject <> '' AND saml_provider = sqlc.arg('provider')::text
+  AND deleted_at IS NULL AND role = 'admin' AND password_hash = ''
+ORDER BY email;
+
+-- name: ListOIDCLinkedWithoutPassword :many
+-- Whom ClearOIDCLinks leaves.
+SELECT * FROM users
+WHERE oidc_subject <> '' AND oidc_provider = sqlc.arg('provider')::text
+  AND deleted_at IS NULL AND role = 'admin' AND password_hash = ''
+ORDER BY email;
+
+-- name: ListSSOLinks :many
+-- How many people are linked, by protocol and provider. A disabled account is
+-- counted: it can be enabled again.
+SELECT 'saml'::text AS protocol, saml_provider AS provider, count(*) AS accounts
+FROM users WHERE saml_subject <> '' AND deleted_at IS NULL GROUP BY saml_provider
+UNION ALL
+SELECT 'oidc'::text, oidc_provider, count(*)
+FROM users WHERE oidc_subject <> '' AND deleted_at IS NULL GROUP BY oidc_provider
+ORDER BY 1, 3 DESC, 2;
+
+-- name: KeepSAMLLinks :execrows
+-- An administrator says provider old is now called new: its links follow. A
+-- subject somebody already holds at the new name stays where it was.
+UPDATE users u SET saml_provider = sqlc.arg('new_provider')
+WHERE u.saml_subject <> '' AND u.saml_provider = sqlc.arg('old_provider')
+  AND NOT EXISTS (SELECT 1 FROM users o
+                  WHERE o.saml_provider = sqlc.arg('new_provider') AND o.saml_subject = u.saml_subject);
+
+-- name: KeepOIDCLinks :execrows
+-- KeepSAMLLinks for OIDC.
+UPDATE users u SET oidc_provider = sqlc.arg('new_provider')
+WHERE u.oidc_subject <> '' AND u.oidc_provider = sqlc.arg('old_provider')
+  AND NOT EXISTS (SELECT 1 FROM users o
+                  WHERE o.oidc_provider = sqlc.arg('new_provider') AND o.oidc_subject = u.oidc_subject);
+
 -- name: ReleaseDeletedUserEmail :many
 -- Frees an address held by a deleted account, so a new account can have it:
 -- the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
 -- domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.
--- The OIDC one matters: oidc_subject is unique across every row, deleted
+-- The OIDC one matters: it is unique per provider across every row, deleted
 -- included, so a retired row that kept it would stop the person ever signing
 -- in with OIDC again. The row keeps its id, so the tickets, replies and audit
 -- entries that point at it stay on it. Only a deleted row is ever touched.
@@ -1065,6 +1134,8 @@ UPDATE users
 SET email = 'deleted-' || id::text || '@invalid',
     saml_subject = '',
     oidc_subject = '',
+    saml_provider = '',
+    oidc_provider = '',
     updated_at = now()
 WHERE deleted_at IS NOT NULL
   AND (
@@ -1072,7 +1143,7 @@ WHERE deleted_at IS NOT NULL
       AND (sqlc.arg('created_by')::text = ''
         OR (sqlc.arg('created_by')::text = 'saml' AND saml_subject <> '')
         OR (sqlc.arg('created_by')::text = 'oidc' AND oidc_subject <> '')))
-    OR (sqlc.arg('oidc_subject')::text <> '' AND oidc_subject = sqlc.arg('oidc_subject')::text)
+    OR (sqlc.arg('oidc_subject')::text <> '' AND oidc_provider = sqlc.arg('oidc_provider')::text AND oidc_subject = sqlc.arg('oidc_subject')::text)
   )
 RETURNING id;
 
@@ -1080,7 +1151,7 @@ RETURNING id;
 -- Retires the deleted account that holds an OIDC subject, exactly as
 -- ReleaseDeletedUserEmail retires one found by that subject (address to
 -- 'deleted-<id>@invalid', both subjects cleared), so a live account can take
--- it: oidc_subject is unique across every row, deleted included, and a person
+-- it: a provider's subject is unique across every row, deleted included, and a person
 -- who signs in again with an address a live local account holds is adopted
 -- into that account rather than recreated. The row keeps its id, so what
 -- points at it stays. Only a deleted row is ever touched; an empty subject
@@ -1089,9 +1160,12 @@ UPDATE users
 SET email = 'deleted-' || id::text || '@invalid',
     saml_subject = '',
     oidc_subject = '',
+    saml_provider = '',
+    oidc_provider = '',
     updated_at = now()
 WHERE deleted_at IS NOT NULL
   AND sqlc.arg('oidc_subject')::text <> ''
+  AND oidc_provider = sqlc.arg('oidc_provider')::text
   AND oidc_subject = sqlc.arg('oidc_subject')::text
 RETURNING id;
 

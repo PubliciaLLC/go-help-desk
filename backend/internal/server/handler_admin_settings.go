@@ -40,7 +40,7 @@ import (
 // is one table: admin.settingPolicy (docs/DESIGN.md, API hardening -> Settings).
 //
 // Split out of handler_admin.go, which had grown to 1,332 lines across twelve
-// unrelated resources. Moved verbatim: no handler logic changed.
+// unrelated resources.
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -1055,17 +1055,12 @@ func isJSONNull(raw json.RawMessage) bool {
 // PATCH /admin/settings body, when it touches any key that decides SAML's or
 // OIDC's reachability. Merges the body's candidate values over what is
 // currently stored — a key the caller left out keeps its stored value, same
-// as the dedicated endpoints' own "omitted preserves" contract — then reads
-// reachability with samlFieldsLookConfigured/oidcFieldsLookConfigured rather
-// than by actually building the middleware/provider: this endpoint reloads
-// only after the settings are written (reloadSSOAfterSettings), so there is no
-// real construction attempt to observe here the way the two dedicated
-// endpoints have. The one fetch it does make is the SAML metadata URL, when
-// the body sets it: a URL that does not load refuses the whole body
-// (metadataURLLoadRefusal). The field-only read is
-// still a genuine improvement over the no-check-at-all this PATCH had before
-// — it is what stopped this route being a complete, unconditional bypass of
-// the dedicated endpoints' own refusal.
+// as the dedicated endpoints' own "omitted preserves" contract — then asks who
+// each protocol would trust: a touched SAML configuration is built
+// (samlProviderOf), a touched and enabled OIDC one has loaded by then. A metadata
+// URL the body sets that does not load refuses the whole body
+// (metadataURLLoadRefusal). The reload itself is after the write
+// (reloadSSOAfterSettings).
 //
 // saml_enabled is deliberately NOT one of the keys this watches. #304's
 // first draft treated it as SAML's counterpart to oidc_enabled; it turned
@@ -1088,7 +1083,7 @@ func isJSONNull(raw json.RawMessage) bool {
 // through against a sole OIDC-only administrator. Either way the save
 // below persists the malformed value regardless, and the real reader
 // every other code path uses (GetBool/GetString, under OIDCEnabled/
-// GetOIDCConfig/GetSAMLConfig) fails the identical unmarshal and silently
+// OIDCSettings/SAMLSettings) fails the identical unmarshal and silently
 // returns the zero value, flipping the persisted setting to disabled/blank
 // from that write onward. validateReputationConfig's own comment two
 // hundred lines up already refuses the type-mismatch shape for the
@@ -1129,7 +1124,7 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		if err != nil {
 			return "", fmt.Errorf("listing active admins: %w", err)
 		}
-		return domainListGuard(admins, s.samlReachableNow(), s.oidcReachableNow(), domains)
+		return domainListGuard(admins, s.ssoProvidersNow(), domains)
 	}
 
 	c, err := s.storedSAMLSettings(ctx)
@@ -1175,7 +1170,7 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		return "", fmt.Errorf("%w: %s", user.ErrValidation, msg)
 	}
 
-	cfg := s.adminSvc.GetOIDCConfig(ctx)
+	cfg, _ := s.adminSvc.OIDCSettings(ctx)
 	if raw, ok := body[admin.KeyOIDCEnabled]; ok {
 		if err := unmarshalSetting(raw, "oidc_enabled", &cfg.Enabled); err != nil {
 			return "", err
@@ -1221,7 +1216,28 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		}
 	}
 
-	warning, err := s.refuseIfOrphaning(ctx, samlFieldsLookConfigured(c), oidcFieldsLookConfigured(cfg), domains)
+	// A metadata URL the body sets must load, as on PUT /admin/saml. Checked
+	// whether or not the merged pair is complete: this route never generates
+	// one, so the rule is the same on both doors. Before the write loop, so a
+	// refusal takes the whole body down with it.
+	if _, ok := body[admin.KeySAMLMetadataURL]; ok {
+		if msg := s.metadataURLLoadRefusal(ctx, "saml_metadata_url", c.MetadataURL); msg != "" {
+			return "", fmt.Errorf("%w: %s", user.ErrValidation, msg)
+		}
+	}
+	// Who each protocol would sign people in through afterwards. An enabled OIDC
+	// configuration this body touches has just loaded, so its issuer is its own.
+	p := s.ssoProvidersNow()
+	if touchesSAML(body) {
+		p.SAML = s.samlProviderOf(ctx, c)
+	}
+	if touchesOIDC {
+		p.OIDC = ""
+		if cfg.Enabled {
+			p.OIDC = cfg.IssuerURL
+		}
+	}
+	warning, err := s.refuseIfOrphaning(ctx, p, domains)
 	if err != nil {
 		return "", err
 	}
@@ -1231,15 +1247,6 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 			return "", fmt.Errorf("listing active admins: %w", err)
 		}
 		warning = joinWarnings(warning, domainExclusionWarning(user.DomainExcludedAdmins(admins, domains)))
-	}
-	// A metadata URL the body sets must load, as on PUT /admin/saml. Checked
-	// whether or not the merged pair is complete: this route never generates
-	// one, so the rule is the same on both doors. Before the write loop, so a
-	// refusal takes the whole body down with it.
-	if _, ok := body[admin.KeySAMLMetadataURL]; ok {
-		if msg := s.metadataURLLoadRefusal(ctx, "saml_metadata_url", c.MetadataURL); msg != "" {
-			return "", fmt.Errorf("%w: %s", user.ErrValidation, msg)
-		}
 	}
 	return warning, nil
 }

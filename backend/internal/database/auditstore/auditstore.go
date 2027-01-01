@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -141,8 +140,8 @@ func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset i
 		FromTs:       p.from,
 		ToTs:         p.to,
 		QPattern:     p.qPattern,
-		PageLimit:    pageInt32(limit + 1),
-		PageOffset:   pageInt32(offset),
+		PageLimit:    database.PageInt32(limit + 1),
+		PageOffset:   database.PageInt32(offset),
 		Via:          p.via,
 		CredentialID: p.credentialID,
 
@@ -220,7 +219,7 @@ func (s *Store) DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, e
 
 type searchParamValues struct {
 	entityType, action sql.NullString
-	// qPattern is q escaped for ILIKE; see likeLiteral.
+	// qPattern is q escaped for ILIKE; see database.EscapeLike.
 	qPattern sql.NullString
 	actorID  uuid.NullUUID
 	// via and credentialID are the provenance filters; NULL matches anything.
@@ -249,7 +248,7 @@ func searchParams(f audit.Filter) (searchParamValues, error) {
 		maskRequesters: f.MaskRequesterActors,
 	}
 	if f.Q != "" {
-		pattern := likeLiteral(f.Q)
+		pattern := database.EscapeLike(f.Q)
 		p.qPattern = database.NullString(&pattern)
 		path, err := diffPath(audit.SearchableKeys(), f.Q)
 		if err != nil {
@@ -307,13 +306,6 @@ func jsonString(s string) (string, error) {
 	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
-// likeLiteral makes s match itself, and only itself, as an ILIKE operand:
-// "%" and "_" are wildcards and "\" escapes them, so a search for "100%" or
-// "disk_full" would otherwise match far more than it says.
-func likeLiteral(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
-}
-
 // nonEmpty turns an empty filter string into a nil pointer, so an unset
 // EntityType/Action/Q reaches the query as SQL NULL — "match anything" —
 // rather than as the empty string, which would only ever match a row that
@@ -329,8 +321,8 @@ func (s *Store) ListByEntity(ctx context.Context, entityType string, entityID uu
 	rows, err := s.q.ListAuditByEntity(ctx, dbgen.ListAuditByEntityParams{
 		EntityType: entityType,
 		EntityID:   entityID,
-		Limit:      pageInt32(limit),
-		Offset:     pageInt32(offset),
+		Limit:      database.PageInt32(limit),
+		Offset:     database.PageInt32(offset),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing audit entries: %w", err)
@@ -360,21 +352,4 @@ func unmarshalMap(n pqtype.NullRawMessage) map[string]any {
 	var m map[string]any
 	_ = json.Unmarshal(n.RawMessage, &m)
 	return m
-}
-
-// pageInt32 narrows a page bound to what the generated queries accept.
-//
-// sqlc emits int32 for LIMIT and OFFSET. Converting a Go int directly wraps
-// past MaxInt32: 2147483648 goes negative and Postgres answers "OFFSET must not
-// be negative" as a 500, and 4294967296 wraps to zero and silently serves the
-// first page. The HTTP handlers bound their own input, but a store takes any
-// int from any caller, and the conversion is the place the value stops fitting.
-func pageInt32(n int) int32 {
-	if n < 0 {
-		return 0
-	}
-	if n > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	return int32(n)
 }

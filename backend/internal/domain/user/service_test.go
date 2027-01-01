@@ -140,15 +140,15 @@ func (f *fakeUserStore) GetByEmailAnyState(ctx context.Context, email string) (u
 	return f.GetByEmail(ctx, email)
 }
 
-func (f *fakeUserStore) RelinkSAMLSubject(context.Context, uuid.UUID, string, string) (user.User, bool, error) {
+func (f *fakeUserStore) RelinkSAMLSubject(context.Context, uuid.UUID, string, string, string) (user.User, bool, error) {
 	return user.User{}, false, nil
 }
 
-func (f *fakeUserStore) RelinkSAMLSubjectFrom(context.Context, uuid.UUID, string, string, string) (user.User, bool, error) {
+func (f *fakeUserStore) RelinkSAMLSubjectFrom(context.Context, uuid.UUID, string, string, string, string) (user.User, bool, error) {
 	return user.User{}, false, nil
 }
 
-func (f *fakeUserStore) LinkSAMLSubject(context.Context, uuid.UUID, string, string, string) (user.User, bool, error) {
+func (f *fakeUserStore) LinkSAMLSubject(context.Context, uuid.UUID, string, string, string, string) (user.User, bool, error) {
 	return user.User{}, false, nil
 }
 
@@ -185,23 +185,23 @@ func (f *fakeUserStore) GetByEmail(_ context.Context, email string) (user.User, 
 	return u, nil
 }
 
-func (f *fakeUserStore) GetBySAMLSubject(_ context.Context, subject string) (user.User, error) {
+func (f *fakeUserStore) GetBySAMLSubject(_ context.Context, provider, subject string) (user.User, error) {
 	if f.errGetBySAML != nil {
 		return user.User{}, f.errGetBySAML
 	}
 	u, ok := f.bySAML[subject]
-	if !ok {
+	if !ok || u.SAMLProvider != provider {
 		return user.User{}, errFakeNotFound
 	}
 	return u, nil
 }
 
-func (f *fakeUserStore) GetByOIDCSubject(_ context.Context, subject string) (user.User, error) {
+func (f *fakeUserStore) GetByOIDCSubject(_ context.Context, provider, subject string) (user.User, error) {
 	if f.errGetByOIDC != nil {
 		return user.User{}, f.errGetByOIDC
 	}
 	u, ok := f.byOIDC[subject]
-	if !ok {
+	if !ok || u.OIDCProvider != provider {
 		return user.User{}, errFakeNotFound
 	}
 	return u, nil
@@ -442,7 +442,7 @@ func (f *fakeUserStore) SyncFederated(ctx context.Context, id uuid.UUID, email, 
 // AdoptOIDCSubject applies the same conditions the statement does, from the
 // stored row rather than from whatever the caller read earlier — which is the
 // whole reason the real one is a single statement.
-func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email, subject, displayName string) (bool, []uuid.UUID, error) {
+func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email, provider, subject, displayName string) (bool, []uuid.UUID, error) {
 	u, ok := f.byID[id]
 	if !ok {
 		return false, nil, nil
@@ -452,7 +452,7 @@ func (f *fakeUserStore) AdoptOIDCSubject(_ context.Context, id uuid.UUID, email,
 		return false, nil, nil
 	}
 	f.updates++
-	u.OIDCSubject = subject
+	u.OIDCProvider, u.OIDCSubject = provider, subject
 	if displayName != "" {
 		u.DisplayName = displayName
 	}
@@ -1060,3 +1060,14 @@ func TestService_GetByIDs(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
+
+func (f *fakeUserStore) NameSAMLProvider(context.Context, string, string) error { return nil }
+
+func (f *fakeUserStore) ClearSSOLinks(context.Context, string, string, *uuid.UUID) (user.ClearedLinks, error) {
+	return user.ClearedLinks{}, nil
+}
+
+func (f *fakeUserStore) ListSSOLinks(context.Context) ([]user.SSOLinks, error) { return nil, nil }
+
+// testIDP is the identity provider the tests' links belong to.
+const testIDP = "https://idp.test"

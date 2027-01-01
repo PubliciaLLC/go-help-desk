@@ -225,15 +225,8 @@ func (s *Service) SetSAMLEnabled(ctx context.Context, v bool) error {
 	return s.SetBool(ctx, KeySAMLEnabled, v)
 }
 
-// GetSAMLConfig returns the three SAML SP fields stored in settings.
-// Missing keys are returned as empty strings (treated as unconfigured).
-func (s *Service) GetSAMLConfig(ctx context.Context) (metadataURL, certPEM, keyPEM string) {
-	metadataURL, _, certPEM, keyPEM, _ = s.SAMLSettings(ctx)
-	return
-}
-
 // SAMLSettings reads the four SAML settings in one query. An unset setting reads
-// as "", but a read that FAILS is an error, which GetSAMLConfig and
+// as "" (treated as unconfigured), but a read that FAILS is an error, which
 // GetSAMLMetadataXML cannot tell apart from unset: a reload that mistook a
 // database hiccup for "SAML is not configured" would unload a working SAML.
 func (s *Service) SAMLSettings(ctx context.Context) (metadataURL, metadataXML, certPEM, keyPEM string, err error) {
@@ -251,15 +244,9 @@ func (s *Service) SAMLSettings(ctx context.Context) (metadataURL, metadataXML, c
 	return str(KeySAMLMetadataURL), str(KeySAMLMetadataXML), str(KeySAMLCertPEM), str(KeySAMLKeyPEM), nil
 }
 
-// GetOIDCConfig returns the OIDC configuration stored in settings.
-func (s *Service) GetOIDCConfig(ctx context.Context) auth.OIDCConfig {
-	cfg, _ := s.OIDCSettings(ctx)
-	return cfg
-}
-
-// OIDCSettings is GetOIDCConfig for a caller that acts on "off": an unset
-// setting reads as its zero value, but a read that FAILS is an error, which
-// GetOIDCConfig cannot tell apart from unset. A sweep that mistook a database
+// OIDCSettings reads the OIDC configuration stored in settings. An unset
+// setting reads as its zero value, but a read that FAILS is an error: a caller
+// that acts on "off" must not take one for the other. A sweep that mistook a database
 // hiccup for "OIDC is switched off" would unload a working provider.
 func (s *Service) OIDCSettings(ctx context.Context) (auth.OIDCConfig, error) {
 	all, err := s.store.List(ctx)
@@ -289,14 +276,14 @@ func (s *Service) OIDCSettings(ctx context.Context) (auth.OIDCConfig, error) {
 // SAMLConfigured returns true when the IdP metadata (a URL or XML), the
 // certificate and the key are all non-empty.
 func (s *Service) SAMLConfigured(ctx context.Context) bool {
-	u, c, k := s.GetSAMLConfig(ctx)
+	u, _, c, k, _ := s.SAMLSettings(ctx)
 	return (u != "" || s.GetSAMLMetadataXML(ctx) != "") && c != "" && k != ""
 }
 
 // OIDCConfigured returns true when required OIDC settings exist.
 func (s *Service) OIDCConfigured(ctx context.Context) bool {
 
-	cfg := s.GetOIDCConfig(ctx)
+	cfg, _ := s.OIDCSettings(ctx)
 
 	return cfg.IssuerURL != "" &&
 		cfg.ClientID != "" &&
@@ -309,12 +296,19 @@ func (s *Service) SetOIDCConfig(
 	actor *uuid.UUID,
 	cfg auth.OIDCConfig,
 ) error {
+	return s.SetOIDCConfigKeepingLinks(ctx, actor, cfg, "")
+}
+
+// SetOIDCConfigKeepingLinks is SetOIDCConfig for a provider that is only renamed:
+// the accounts linked at keepFrom move to cfg's issuer in the same transaction.
+// "" moves none.
+func (s *Service) SetOIDCConfigKeepingLinks(ctx context.Context, actor *uuid.UUID, cfg auth.OIDCConfig, keepFrom string) error {
 	enabled := []byte(strconv.FormatBool(cfg.Enabled))
 	issuer, _ := json.Marshal(cfg.IssuerURL)
 	clientID, _ := json.Marshal(cfg.ClientID)
 	secret, _ := json.Marshal(cfg.ClientSecret)
 	redirect, _ := json.Marshal(cfg.RedirectURL)
-	if err := s.save(ctx, actor, map[string][]byte{
+	if err := s.saveKeepingLinks(ctx, actor, LinksKept{Protocol: "oidc", From: keepFrom, To: cfg.IssuerURL}, map[string][]byte{
 		KeyOIDCEnabled:      enabled,
 		KeyOIDCIssuerURL:    issuer,
 		KeyOIDCClientID:     clientID,
@@ -328,11 +322,17 @@ func (s *Service) SetOIDCConfig(
 
 // SaveSAMLSettings persists the four SAML fields of PUT /admin/saml, all or none.
 func (s *Service) SaveSAMLSettings(ctx context.Context, actor *uuid.UUID, metadataURL, metadataXML, certPEM, keyPEM string) error {
+	return s.SaveSAMLSettingsKeepingLinks(ctx, actor, metadataURL, metadataXML, certPEM, keyPEM, LinksKept{})
+}
+
+// SaveSAMLSettingsKeepingLinks is SaveSAMLSettings that also moves links: see
+// SetOIDCConfigKeepingLinks.
+func (s *Service) SaveSAMLSettingsKeepingLinks(ctx context.Context, actor *uuid.UUID, metadataURL, metadataXML, certPEM, keyPEM string, kept LinksKept) error {
 	u, _ := json.Marshal(metadataURL)
 	x, _ := json.Marshal(metadataXML)
 	c, _ := json.Marshal(certPEM)
 	k, _ := json.Marshal(keyPEM)
-	if err := s.save(ctx, actor, map[string][]byte{
+	if err := s.saveKeepingLinks(ctx, actor, kept, map[string][]byte{
 		KeySAMLMetadataURL: u,
 		KeySAMLMetadataXML: x,
 		KeySAMLCertPEM:     c,
@@ -1314,7 +1314,7 @@ func (s *Service) SetRawMany(ctx context.Context, actor *uuid.UUID, values map[s
 // like the other settings' (server.settingEntityID).
 const auditActionSecuritySettingsChanged = "security_settings_changed"
 
-var securitySettingsEntityID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("setting:security_settings"))
+var SecuritySettingsEntityID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("setting:security_settings"))
 
 // save writes a settings change. A change to a step-up setting is recorded in
 // the same write, by setting name only: several are secrets, and no value, old
@@ -1323,6 +1323,10 @@ var securitySettingsEntityID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("setting:s
 // The stored values are read before the write, outside its transaction, so two
 // saves at the same instant may each compare with the older value.
 func (s *Service) save(ctx context.Context, actor *uuid.UUID, values map[string][]byte) error {
+	return s.saveKeepingLinks(ctx, actor, LinksKept{}, values)
+}
+
+func (s *Service) saveKeepingLinks(ctx context.Context, actor *uuid.UUID, kept LinksKept, values map[string][]byte) error {
 	var keys []string
 	for _, k := range StepUpKeys() { // sorted
 		if _, ok := values[k]; ok {
@@ -1345,13 +1349,24 @@ func (s *Service) save(ctx context.Context, actor *uuid.UUID, values map[string]
 	if len(changed) > 0 {
 		entry = &audit.Entry{
 			ID: uuid.New(), ActorID: actor, EntityType: "setting",
-			EntityID: securitySettingsEntityID, Action: auditActionSecuritySettingsChanged,
+			EntityID: SecuritySettingsEntityID, Action: auditActionSecuritySettingsChanged,
 			// One string: the audit view drops lists.
 			After:     map[string]any{"changed_settings": strings.Join(changed, ", ")},
 			CreatedAt: time.Now(),
 		}
 	}
-	return s.store.SetMany(ctx, values, entry)
+	if kept.From == "" || kept.From == kept.To {
+		return s.store.SetMany(ctx, values, entry)
+	}
+	w, ok := s.store.(LinkKeeper)
+	if !ok {
+		return errors.New("the settings store cannot move single sign-on links")
+	}
+	return w.SetManyKeepingLinks(ctx, values, entry, kept, audit.Entry{
+		ID: uuid.New(), ActorID: actor, EntityType: "setting",
+		EntityID: SecuritySettingsEntityID, Action: "sso_links_kept",
+		After: map[string]any{"auth": kept.Protocol}, CreatedAt: time.Now(),
+	})
 }
 
 // sameJSON compares decoded values, because jsonb reformats what it stores.

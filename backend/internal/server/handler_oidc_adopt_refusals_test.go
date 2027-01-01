@@ -47,6 +47,9 @@ func TestOIDCCallback_DoesNotAdoptAnAccountAlreadyFederatedElsewhere(t *testing.
 			defer cleanup()
 			ctx := context.Background()
 
+			if tc.input.OIDCSubject != "" {
+				tc.input.OIDCProvider = oh.idp.issuer()
+			}
 			victim, err := oh.userSvc.Create(ctx, tc.input)
 			require.NoError(t, err)
 

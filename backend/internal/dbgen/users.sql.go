@@ -80,9 +80,8 @@ type AdminSetPasswordRow struct {
 	ConnectionsRevoked int64     `json:"connections_revoked"`
 }
 
-// Returns a row only when an account matched, for the same reason as ClearMFA
-// above: a nonexistent id reported success (204, no error) and still wrote an
-// audit entry. Ends the account's MCP connections in the same statement.
+// Returns a row only when an account matched: a nonexistent id otherwise
+// reports success (204, no error) and still writes an audit entry. Ends the account's MCP connections in the same statement.
 // Sets must_change_password: a password an administrator chose is known to the
 // administrator, so the account must change it at its next sign-in.
 func (q *Queries) AdminSetPassword(ctx context.Context, arg AdminSetPasswordParams) (AdminSetPasswordRow, error) {
@@ -94,11 +93,12 @@ func (q *Queries) AdminSetPassword(ctx context.Context, arg AdminSetPasswordPara
 
 const adoptUserByOIDCSubject = `-- name: AdoptUserByOIDCSubject :one
 UPDATE users
-SET oidc_subject = $1,
-    display_name = COALESCE($2, display_name),
+SET oidc_provider = $1,
+    oidc_subject = $2,
+    display_name = COALESCE($3, display_name),
     updated_at   = now()
-WHERE id = $3
-  AND email = lower($4)
+WHERE id = $4
+  AND email = lower($5)
   AND saml_subject = ''
   AND oidc_subject = ''
   AND deleted_at IS NULL
@@ -109,10 +109,11 @@ RETURNING id
 `
 
 type AdoptUserByOIDCSubjectParams struct {
-	OidcSubject string         `json:"oidc_subject"`
-	DisplayName sql.NullString `json:"display_name"`
-	ID          uuid.UUID      `json:"id"`
-	Email       string         `json:"email"`
+	OidcProvider string         `json:"oidc_provider"`
+	OidcSubject  string         `json:"oidc_subject"`
+	DisplayName  sql.NullString `json:"display_name"`
+	ID           uuid.UUID      `json:"id"`
+	Email        string         `json:"email"`
 }
 
 // Binds an OIDC subject to a local account found by email address, and
@@ -141,6 +142,7 @@ type AdoptUserByOIDCSubjectParams struct {
 // name and nothing else; an empty name leaves the stored one alone.
 func (q *Queries) AdoptUserByOIDCSubject(ctx context.Context, arg AdoptUserByOIDCSubjectParams) (uuid.UUID, error) {
 	row := q.db.QueryRowContext(ctx, adoptUserByOIDCSubject,
+		arg.OidcProvider,
 		arg.OidcSubject,
 		arg.DisplayName,
 		arg.ID,
@@ -321,9 +323,75 @@ func (q *Queries) ClearMFAFailures(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const clearOIDCLinks = `-- name: ClearOIDCLinks :many
+UPDATE users SET oidc_subject = '', oidc_provider = '', updated_at = now()
+WHERE oidc_subject <> '' AND oidc_provider = $1::text
+  AND deleted_at IS NULL
+  AND NOT (role = 'admin' AND password_hash = '')
+RETURNING id
+`
+
+// ClearSAMLLinks for OIDC.
+func (q *Queries) ClearOIDCLinks(ctx context.Context, provider string) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, clearOIDCLinks, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const clearSAMLLinks = `-- name: ClearSAMLLinks :many
+UPDATE users SET saml_subject = '', saml_provider = '', updated_at = now()
+WHERE saml_subject <> '' AND saml_provider = $1::text
+  AND deleted_at IS NULL
+  AND NOT (role = 'admin' AND password_hash = '')
+RETURNING id
+`
+
+// An administrator unlinks everybody linked at a provider that is no longer used.
+// An administrator with no password is left (see ClearSSOBinding), and so is a
+// deleted account, whose link says which provider created it. Returns whose went.
+func (q *Queries) ClearSAMLLinks(ctx context.Context, provider string) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, clearSAMLLinks, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearSSOBinding = `-- name: ClearSSOBinding :one
 UPDATE users u
-SET saml_subject = '', oidc_subject = '', updated_at = now()
+SET saml_subject = '', oidc_subject = '', saml_provider = '', oidc_provider = '', updated_at = now()
 FROM (SELECT o.id, o.saml_subject, o.oidc_subject FROM users o WHERE o.id = $1 FOR UPDATE) old
 WHERE u.id = old.id
   AND u.deleted_at IS NULL
@@ -518,9 +586,11 @@ INSERT INTO users (
     oidc_subject,
     created_at,
     updated_at,
-    mfa_fp
+    mfa_fp,
+    saml_provider,
+    oidc_provider
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 `
 
 type CreateUserParams struct {
@@ -536,6 +606,8 @@ type CreateUserParams struct {
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	MfaFp        string    `json:"mfa_fp"`
+	SamlProvider string    `json:"saml_provider"`
+	OidcProvider string    `json:"oidc_provider"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
@@ -552,6 +624,8 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.MfaFp,
+		arg.SamlProvider,
+		arg.OidcProvider,
 	)
 	return err
 }
@@ -754,7 +828,7 @@ func (q *Queries) GetServiceAccountNameByEmail(ctx context.Context, lower string
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE email = lower($1) AND deleted_at IS NULL AND NOT service_account
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE email = lower($1) AND deleted_at IS NULL AND NOT service_account
 `
 
 // This is the lookup behind password login, OIDC adoption by address and
@@ -799,12 +873,14 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const getUserByEmailAnyState = `-- name: GetUserByEmailAnyState :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE email = lower($1)
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE email = lower($1)
 `
 
 // The row that holds this address, whatever it is: live or deleted, person or
@@ -846,12 +922,14 @@ func (q *Queries) GetUserByEmailAnyState(ctx context.Context, lower string) (Use
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE id = $1 AND deleted_at IS NULL
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE id = $1 AND deleted_at IS NULL
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
@@ -885,12 +963,14 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const getUserByIDAdmin = `-- name: GetUserByIDAdmin :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE id = $1
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, error) {
@@ -924,17 +1004,23 @@ func (q *Queries) GetUserByIDAdmin(ctx context.Context, id uuid.UUID) (User, err
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const getUserByOIDCSubject = `-- name: GetUserByOIDCSubject :one
-
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE oidc_subject = $1 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE oidc_provider = $1 AND oidc_subject = $2 AND oidc_subject != '' AND deleted_at IS NULL AND NOT service_account
 `
 
-func (q *Queries) GetUserByOIDCSubject(ctx context.Context, oidcSubject string) (User, error) {
-	row := q.db.QueryRowContext(ctx, getUserByOIDCSubject, oidcSubject)
+type GetUserByOIDCSubjectParams struct {
+	OidcProvider string `json:"oidc_provider"`
+	OidcSubject  string `json:"oidc_subject"`
+}
+
+func (q *Queries) GetUserByOIDCSubject(ctx context.Context, arg GetUserByOIDCSubjectParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, getUserByOIDCSubject, arg.OidcProvider, arg.OidcSubject)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -964,16 +1050,23 @@ func (q *Queries) GetUserByOIDCSubject(ctx context.Context, oidcSubject string) 
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const getUserBySAMLSubject = `-- name: GetUserBySAMLSubject :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE saml_subject = $1 AND saml_subject != '' AND deleted_at IS NULL AND NOT service_account
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE saml_provider = $1 AND saml_subject = $2 AND saml_subject != '' AND deleted_at IS NULL AND NOT service_account
 `
 
-func (q *Queries) GetUserBySAMLSubject(ctx context.Context, samlSubject string) (User, error) {
-	row := q.db.QueryRowContext(ctx, getUserBySAMLSubject, samlSubject)
+type GetUserBySAMLSubjectParams struct {
+	SamlProvider string `json:"saml_provider"`
+	SamlSubject  string `json:"saml_subject"`
+}
+
+func (q *Queries) GetUserBySAMLSubject(ctx context.Context, arg GetUserBySAMLSubjectParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, getUserBySAMLSubject, arg.SamlProvider, arg.SamlSubject)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -1003,6 +1096,8 @@ func (q *Queries) GetUserBySAMLSubject(ctx context.Context, samlSubject string) 
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
@@ -1075,7 +1170,7 @@ func (q *Queries) GetUserMFASecretsPeek(ctx context.Context) ([]GetUserMFASecret
 }
 
 const getUsersByIDs = `-- name: GetUsersByIDs :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
 `
 
 func (q *Queries) GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]User, error) {
@@ -1115,6 +1210,8 @@ func (q *Queries) GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]Us
 			&i.MfaFp,
 			&i.DomainExempt,
 			&i.MfaLockCount,
+			&i.SamlProvider,
+			&i.OidcProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -1129,27 +1226,72 @@ func (q *Queries) GetUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]Us
 	return items, nil
 }
 
+const keepOIDCLinks = `-- name: KeepOIDCLinks :execrows
+UPDATE users u SET oidc_provider = $1
+WHERE u.oidc_subject <> '' AND u.oidc_provider = $2
+  AND NOT EXISTS (SELECT 1 FROM users o
+                  WHERE o.oidc_provider = $1 AND o.oidc_subject = u.oidc_subject)
+`
+
+type KeepOIDCLinksParams struct {
+	NewProvider string `json:"new_provider"`
+	OldProvider string `json:"old_provider"`
+}
+
+// KeepSAMLLinks for OIDC.
+func (q *Queries) KeepOIDCLinks(ctx context.Context, arg KeepOIDCLinksParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, keepOIDCLinks, arg.NewProvider, arg.OldProvider)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const keepSAMLLinks = `-- name: KeepSAMLLinks :execrows
+UPDATE users u SET saml_provider = $1
+WHERE u.saml_subject <> '' AND u.saml_provider = $2
+  AND NOT EXISTS (SELECT 1 FROM users o
+                  WHERE o.saml_provider = $1 AND o.saml_subject = u.saml_subject)
+`
+
+type KeepSAMLLinksParams struct {
+	NewProvider string `json:"new_provider"`
+	OldProvider string `json:"old_provider"`
+}
+
+// An administrator says provider old is now called new: its links follow. A
+// subject somebody already holds at the new name stays where it was.
+func (q *Queries) KeepSAMLLinks(ctx context.Context, arg KeepSAMLLinksParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, keepSAMLLinks, arg.NewProvider, arg.OldProvider)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const linkLocalUserToSAMLSubject = `-- name: LinkLocalUserToSAMLSubject :one
 UPDATE users
-SET saml_subject = $1,
-    display_name = COALESCE($2, display_name),
+SET saml_provider = $1,
+    saml_subject = $2,
+    display_name = COALESCE($3, display_name),
     updated_at   = now()
-WHERE id = $3
-  AND email = lower($4)
+WHERE id = $4
+  AND email = lower($5)
   AND saml_subject = ''
   AND oidc_subject = ''
   AND deleted_at IS NULL
   AND disabled = FALSE
   AND role <> 'admin'
   AND NOT service_account
-RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count
+RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider
 `
 
 type LinkLocalUserToSAMLSubjectParams struct {
-	SamlSubject string         `json:"saml_subject"`
-	DisplayName sql.NullString `json:"display_name"`
-	ID          uuid.UUID      `json:"id"`
-	Email       string         `json:"email"`
+	SamlProvider string         `json:"saml_provider"`
+	SamlSubject  string         `json:"saml_subject"`
+	DisplayName  sql.NullString `json:"display_name"`
+	ID           uuid.UUID      `json:"id"`
+	Email        string         `json:"email"`
 }
 
 // Binds a SAML subject to a live local account at its owner's first SAML
@@ -1163,6 +1305,7 @@ type LinkLocalUserToSAMLSubjectParams struct {
 // leaves the stored one alone.
 func (q *Queries) LinkLocalUserToSAMLSubject(ctx context.Context, arg LinkLocalUserToSAMLSubjectParams) (User, error) {
 	row := q.db.QueryRowContext(ctx, linkLocalUserToSAMLSubject,
+		arg.SamlProvider,
 		arg.SamlSubject,
 		arg.DisplayName,
 		arg.ID,
@@ -1197,12 +1340,14 @@ func (q *Queries) LinkLocalUserToSAMLSubject(ctx context.Context, arg LinkLocalU
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const listActiveAdmins = `-- name: ListActiveAdmins :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
 WHERE role = 'admin'
   AND deleted_at IS NULL
   AND disabled = FALSE
@@ -1248,6 +1393,8 @@ func (q *Queries) ListActiveAdmins(ctx context.Context) ([]User, error) {
 			&i.MfaFp,
 			&i.DomainExempt,
 			&i.MfaLockCount,
+			&i.SamlProvider,
+			&i.OidcProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -1328,8 +1475,170 @@ func (q *Queries) ListAssignableStaff(ctx context.Context) ([]ListAssignableStaf
 	return items, nil
 }
 
+const listOIDCLinkedWithoutPassword = `-- name: ListOIDCLinkedWithoutPassword :many
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
+WHERE oidc_subject <> '' AND oidc_provider = $1::text
+  AND deleted_at IS NULL AND role = 'admin' AND password_hash = ''
+ORDER BY email
+`
+
+// Whom ClearOIDCLinks leaves.
+func (q *Queries) ListOIDCLinkedWithoutPassword(ctx context.Context, provider string) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listOIDCLinkedWithoutPassword, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.DisplayName,
+			&i.Role,
+			&i.PasswordHash,
+			&i.MfaSecret,
+			&i.MfaEnabled,
+			&i.SamlSubject,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Disabled,
+			&i.OidcSubject,
+			&i.MfaFailedAttempts,
+			&i.MfaLockedUntil,
+			&i.ServiceAccount,
+			&i.EmailNotifyAssigned,
+			&i.EmailNotifyActivity,
+			&i.EmailNotifyGroup,
+			&i.MustChangePassword,
+			&i.EmailNotifySla,
+			&i.Theme,
+			&i.SessionEpoch,
+			&i.TotpLastStep,
+			&i.MfaFp,
+			&i.DomainExempt,
+			&i.MfaLockCount,
+			&i.SamlProvider,
+			&i.OidcProvider,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSAMLLinkedWithoutPassword = `-- name: ListSAMLLinkedWithoutPassword :many
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
+WHERE saml_subject <> '' AND saml_provider = $1::text
+  AND deleted_at IS NULL AND role = 'admin' AND password_hash = ''
+ORDER BY email
+`
+
+// Whom ClearSAMLLinks leaves.
+func (q *Queries) ListSAMLLinkedWithoutPassword(ctx context.Context, provider string) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listSAMLLinkedWithoutPassword, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.DisplayName,
+			&i.Role,
+			&i.PasswordHash,
+			&i.MfaSecret,
+			&i.MfaEnabled,
+			&i.SamlSubject,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Disabled,
+			&i.OidcSubject,
+			&i.MfaFailedAttempts,
+			&i.MfaLockedUntil,
+			&i.ServiceAccount,
+			&i.EmailNotifyAssigned,
+			&i.EmailNotifyActivity,
+			&i.EmailNotifyGroup,
+			&i.MustChangePassword,
+			&i.EmailNotifySla,
+			&i.Theme,
+			&i.SessionEpoch,
+			&i.TotpLastStep,
+			&i.MfaFp,
+			&i.DomainExempt,
+			&i.MfaLockCount,
+			&i.SamlProvider,
+			&i.OidcProvider,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSSOLinks = `-- name: ListSSOLinks :many
+SELECT 'saml'::text AS protocol, saml_provider AS provider, count(*) AS accounts
+FROM users WHERE saml_subject <> '' AND deleted_at IS NULL GROUP BY saml_provider
+UNION ALL
+SELECT 'oidc'::text, oidc_provider, count(*)
+FROM users WHERE oidc_subject <> '' AND deleted_at IS NULL GROUP BY oidc_provider
+ORDER BY 1, 3 DESC, 2
+`
+
+type ListSSOLinksRow struct {
+	Protocol string `json:"protocol"`
+	Provider string `json:"provider"`
+	Accounts int64  `json:"accounts"`
+}
+
+// How many people are linked, by protocol and provider. A disabled account is
+// counted: it can be enabled again.
+func (q *Queries) ListSSOLinks(ctx context.Context) ([]ListSSOLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSSOLinks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSSOLinksRow
+	for rows.Next() {
+		var i ListSSOLinksRow
+		if err := rows.Scan(&i.Protocol, &i.Provider, &i.Accounts); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account ORDER BY created_at DESC LIMIT $1 OFFSET $2
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT service_account ORDER BY created_at DESC LIMIT $1 OFFSET $2
 `
 
 type ListUsersParams struct {
@@ -1374,6 +1683,8 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 			&i.MfaFp,
 			&i.DomainExempt,
 			&i.MfaLockCount,
+			&i.SamlProvider,
+			&i.OidcProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -1473,7 +1784,7 @@ func (q *Queries) LockUserForFactorWrite(ctx context.Context, arg LockUserForFac
 }
 
 const lookupRequesterByEmail = `-- name: LookupRequesterByEmail :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
 WHERE email = lower($1) AND deleted_at IS NULL AND disabled = FALSE AND NOT service_account
 `
 
@@ -1515,12 +1826,14 @@ func (q *Queries) LookupRequesterByEmail(ctx context.Context, email string) (Use
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const lookupRequesterByID = `-- name: LookupRequesterByID :one
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
 WHERE id = $1
   AND deleted_at IS NULL
   AND disabled = FALSE
@@ -1562,12 +1875,14 @@ func (q *Queries) LookupRequesterByID(ctx context.Context, id uuid.UUID) (User, 
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
 
 const lookupRequesters = `-- name: LookupRequesters :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
 WHERE deleted_at IS NULL
   AND disabled = FALSE
   AND NOT service_account
@@ -1622,6 +1937,8 @@ func (q *Queries) LookupRequesters(ctx context.Context, q_ string) ([]User, erro
 			&i.MfaFp,
 			&i.DomainExempt,
 			&i.MfaLockCount,
+			&i.SamlProvider,
+			&i.OidcProvider,
 		); err != nil {
 			return nil, err
 		}
@@ -1634,6 +1951,27 @@ func (q *Queries) LookupRequesters(ctx context.Context, q_ string) ([]User, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const nameSAMLProvider = `-- name: NameSAMLProvider :execrows
+UPDATE users SET saml_provider = $1
+WHERE saml_subject <> '' AND saml_provider = $2
+`
+
+type NameSAMLProviderParams struct {
+	EntityID string `json:"entity_id"`
+	Source   string `json:"source"`
+}
+
+// Gives the links made under a metadata source (migration 000095) the entity ID
+// that source turned out to hold. Run whenever SAML loads; it matches nothing
+// after the first time.
+func (q *Queries) NameSAMLProvider(ctx context.Context, arg NameSAMLProviderParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, nameSAMLProvider, arg.EntityID, arg.Source)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const rehashUserPassword = `-- name: RehashUserPassword :execrows
@@ -1666,23 +2004,31 @@ UPDATE users
 SET email = 'deleted-' || id::text || '@invalid',
     saml_subject = '',
     oidc_subject = '',
+    saml_provider = '',
+    oidc_provider = '',
     updated_at = now()
 WHERE deleted_at IS NOT NULL
   AND $1::text <> ''
+  AND oidc_provider = $2::text
   AND oidc_subject = $1::text
 RETURNING id
 `
 
+type ReleaseDeletedOIDCSubjectParams struct {
+	OidcSubject  string `json:"oidc_subject"`
+	OidcProvider string `json:"oidc_provider"`
+}
+
 // Retires the deleted account that holds an OIDC subject, exactly as
 // ReleaseDeletedUserEmail retires one found by that subject (address to
 // 'deleted-<id>@invalid', both subjects cleared), so a live account can take
-// it: oidc_subject is unique across every row, deleted included, and a person
+// it: a provider's subject is unique across every row, deleted included, and a person
 // who signs in again with an address a live local account holds is adopted
 // into that account rather than recreated. The row keeps its id, so what
 // points at it stays. Only a deleted row is ever touched; an empty subject
 // frees none, and every id comes back so each can be audited.
-func (q *Queries) ReleaseDeletedOIDCSubject(ctx context.Context, oidcSubject string) ([]uuid.UUID, error) {
-	rows, err := q.db.QueryContext(ctx, releaseDeletedOIDCSubject, oidcSubject)
+func (q *Queries) ReleaseDeletedOIDCSubject(ctx context.Context, arg ReleaseDeletedOIDCSubjectParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, releaseDeletedOIDCSubject, arg.OidcSubject, arg.OidcProvider)
 	if err != nil {
 		return nil, err
 	}
@@ -1709,6 +2055,8 @@ UPDATE users
 SET email = 'deleted-' || id::text || '@invalid',
     saml_subject = '',
     oidc_subject = '',
+    saml_provider = '',
+    oidc_provider = '',
     updated_at = now()
 WHERE deleted_at IS NOT NULL
   AND (
@@ -1716,21 +2064,22 @@ WHERE deleted_at IS NOT NULL
       AND ($2::text = ''
         OR ($2::text = 'saml' AND saml_subject <> '')
         OR ($2::text = 'oidc' AND oidc_subject <> '')))
-    OR ($3::text <> '' AND oidc_subject = $3::text)
+    OR ($3::text <> '' AND oidc_provider = $4::text AND oidc_subject = $3::text)
   )
 RETURNING id
 `
 
 type ReleaseDeletedUserEmailParams struct {
-	Email       string `json:"email"`
-	CreatedBy   string `json:"created_by"`
-	OidcSubject string `json:"oidc_subject"`
+	Email        string `json:"email"`
+	CreatedBy    string `json:"created_by"`
+	OidcSubject  string `json:"oidc_subject"`
+	OidcProvider string `json:"oidc_provider"`
 }
 
 // Frees an address held by a deleted account, so a new account can have it:
 // the old row's address becomes 'deleted-<id>@invalid' (a reserved top-level
 // domain: it cannot receive mail) and its SAML and OIDC subjects are cleared.
-// The OIDC one matters: oidc_subject is unique across every row, deleted
+// The OIDC one matters: it is unique per provider across every row, deleted
 // included, so a retired row that kept it would stop the person ever signing
 // in with OIDC again. The row keeps its id, so the tickets, replies and audit
 // entries that point at it stay on it. Only a deleted row is ever touched.
@@ -1743,7 +2092,12 @@ type ReleaseDeletedUserEmailParams struct {
 // (an empty subject frees none). The address is lowered, as every stored address
 // is, and every id comes back so each can be audited.
 func (q *Queries) ReleaseDeletedUserEmail(ctx context.Context, arg ReleaseDeletedUserEmailParams) ([]uuid.UUID, error) {
-	rows, err := q.db.QueryContext(ctx, releaseDeletedUserEmail, arg.Email, arg.CreatedBy, arg.OidcSubject)
+	rows, err := q.db.QueryContext(ctx, releaseDeletedUserEmail,
+		arg.Email,
+		arg.CreatedBy,
+		arg.OidcSubject,
+		arg.OidcProvider,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1772,16 +2126,18 @@ SET saml_subject = $1,
     updated_at   = now()
 WHERE id = $3
   AND saml_subject <> ''
+  AND saml_provider = $4
   AND deleted_at IS NULL
   AND disabled = FALSE
   AND NOT service_account
-RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count
+RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider
 `
 
 type RelinkSAMLSubjectParams struct {
-	SamlSubject string         `json:"saml_subject"`
-	DisplayName sql.NullString `json:"display_name"`
-	ID          uuid.UUID      `json:"id"`
+	SamlSubject  string         `json:"saml_subject"`
+	DisplayName  sql.NullString `json:"display_name"`
+	ID           uuid.UUID      `json:"id"`
+	SamlProvider string         `json:"saml_provider"`
 }
 
 // Replaces the SAML subject of an account that was created by SAML, when the
@@ -1790,9 +2146,15 @@ type RelinkSAMLSubjectParams struct {
 // deleted, disabled or changed kind between the read and this statement is
 // not relinked on the strength of the older read. Writes the subject and the
 // name and nothing else, so the role, the groups and the MFA state it carries
-// are not touched. An empty display name leaves the stored one alone.
+// are not touched. An empty display name leaves the stored one alone. Only
+// the provider that has the link may.
 func (q *Queries) RelinkSAMLSubject(ctx context.Context, arg RelinkSAMLSubjectParams) (User, error) {
-	row := q.db.QueryRowContext(ctx, relinkSAMLSubject, arg.SamlSubject, arg.DisplayName, arg.ID)
+	row := q.db.QueryRowContext(ctx, relinkSAMLSubject,
+		arg.SamlSubject,
+		arg.DisplayName,
+		arg.ID,
+		arg.SamlProvider,
+	)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -1822,6 +2184,8 @@ func (q *Queries) RelinkSAMLSubject(ctx context.Context, arg RelinkSAMLSubjectPa
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
@@ -1832,22 +2196,24 @@ SET saml_subject = $1,
     display_name = COALESCE($2, display_name),
     updated_at   = now()
 WHERE users.id = $3
-  AND users.saml_subject = $4
+  AND users.saml_provider = $4
+  AND users.saml_subject = $5
   AND saml_subject <> ''
   AND deleted_at IS NULL
   AND disabled = FALSE
   AND NOT service_account
   AND NOT EXISTS (
         SELECT 1 FROM users o
-        WHERE o.saml_subject = $1 AND o.id <> $3)
-RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count
+        WHERE o.saml_provider = $4 AND o.saml_subject = $1 AND o.id <> $3)
+RETURNING id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider
 `
 
 type RelinkSAMLSubjectFromParams struct {
-	SamlSubject string         `json:"saml_subject"`
-	DisplayName sql.NullString `json:"display_name"`
-	ID          uuid.UUID      `json:"id"`
-	OldSubject  string         `json:"old_subject"`
+	SamlSubject  string         `json:"saml_subject"`
+	DisplayName  sql.NullString `json:"display_name"`
+	ID           uuid.UUID      `json:"id"`
+	SamlProvider string         `json:"saml_provider"`
+	OldSubject   string         `json:"old_subject"`
 }
 
 // The relink an administrator with a password confirms with that password
@@ -1862,6 +2228,7 @@ func (q *Queries) RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubje
 		arg.SamlSubject,
 		arg.DisplayName,
 		arg.ID,
+		arg.SamlProvider,
 		arg.OldSubject,
 	)
 	var i User
@@ -1893,6 +2260,8 @@ func (q *Queries) RelinkSAMLSubjectFrom(ctx context.Context, arg RelinkSAMLSubje
 		&i.MfaFp,
 		&i.DomainExempt,
 		&i.MfaLockCount,
+		&i.SamlProvider,
+		&i.OidcProvider,
 	)
 	return i, err
 }
@@ -1922,7 +2291,7 @@ func (q *Queries) RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIK
 }
 
 const searchUsersAdmin = `-- name: SearchUsersAdmin :many
-SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count FROM users
+SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
 WHERE deleted_at IS NULL
   AND ($1::text = '' OR role = $1::text)
   AND ($2::boolean IS NULL OR service_account = $2::boolean)
@@ -1991,6 +2360,8 @@ func (q *Queries) SearchUsersAdmin(ctx context.Context, arg SearchUsersAdminPara
 			&i.MfaFp,
 			&i.DomainExempt,
 			&i.MfaLockCount,
+			&i.SamlProvider,
+			&i.OidcProvider,
 		); err != nil {
 			return nil, err
 		}

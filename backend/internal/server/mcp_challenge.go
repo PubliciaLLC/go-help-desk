@@ -57,8 +57,9 @@ func (s *Server) connectionUsed(ctx context.Context, grantID uuid.UUID, _ time.T
 	return s.connections.Touch(ctx, grantID)
 }
 
-// connectionsState is connectionsEffective for a request on /mcp: the same
-// answer, but a setting that cannot be read is an error and not "off". Off is a
+// connectionsState is connectionsEffective for a route that has to answer a
+// fault: /mcp, the OAuth routes and the consent page. It gives the same answer,
+// but a setting that cannot be read is an error and not "off". Off is a
 // decision an administrator made; a fault is the server's, and a connection
 // token must not be told it is bad because the help desk could not look (the
 // mcp_enabled gate treats its own setting the same way). It must agree with

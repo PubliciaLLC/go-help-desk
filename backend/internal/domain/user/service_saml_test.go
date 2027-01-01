@@ -40,7 +40,7 @@ func TestUpsertSAMLUser_StoreFailureIsNotNotFound(t *testing.T) {
 	store.errGetBySAML = errStoreDown
 	svc := user.NewService(store, testCeiling)
 
-	_, err := svc.UpsertSAMLUser(context.Background(),
+	_, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-subject-1", "person@example.com", "A Person", nil)
 
 	require.Error(t, err, "a store failure must not be treated as a missing row")
@@ -64,7 +64,7 @@ func TestUpsertSAMLUser_RejectsEmptySubject(t *testing.T) {
 		store := newFakeUserStore()
 		svc := user.NewService(store, testCeiling)
 
-		_, err := svc.UpsertSAMLUser(context.Background(),
+		_, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 			subject, "nameless@example.com", "No Subject", nil)
 
 		require.Error(t, err, "an assertion with no NameID must be refused, got subject %q", subject)
@@ -84,13 +84,13 @@ func TestUpsertSAMLUser_RejectsEmptySubject(t *testing.T) {
 // this in OIDC by syncing only when non-empty.
 func TestUpsertSAMLUser_DoesNotBlankStoredEmail(t *testing.T) {
 	existing := seedUser("keep-me@example.com", "Keep Me", user.RoleUser)
-	existing.SAMLSubject = "saml-keep-email"
+	existing.SAMLProvider, existing.SAMLSubject = testIDP, "saml-keep-email"
 
 	store := newFakeUserStore()
 	store.seed(existing)
 	svc := user.NewService(store, testCeiling)
 
-	got, err := svc.UpsertSAMLUser(context.Background(),
+	got, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-keep-email", "", "Keep Me", nil)
 	require.NoError(t, err)
 
@@ -107,13 +107,13 @@ func TestUpsertSAMLUser_DoesNotBlankStoredEmail(t *testing.T) {
 // this turns a login into a 500.
 func TestUpsertSAMLUser_DoesNotBlankStoredDisplayName(t *testing.T) {
 	existing := seedUser("keepname@example.com", "Real Name", user.RoleUser)
-	existing.SAMLSubject = "saml-keep-name"
+	existing.SAMLProvider, existing.SAMLSubject = testIDP, "saml-keep-name"
 
 	store := newFakeUserStore()
 	store.seed(existing)
 	svc := user.NewService(store, testCeiling)
 
-	got, err := svc.UpsertSAMLUser(context.Background(),
+	got, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-keep-name", "keepname@example.com", "", nil)
 	require.NoError(t, err)
 
@@ -130,7 +130,7 @@ func TestUpsertSAMLUser_NewUserGetsRoleUser(t *testing.T) {
 	store := newFakeUserStore()
 	svc := user.NewService(store, testCeiling)
 
-	got, err := svc.UpsertSAMLUser(context.Background(),
+	got, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-new", "new@example.com", "New Person", nil)
 	require.NoError(t, err)
 
@@ -150,7 +150,7 @@ func TestUpsertSAMLUser_NeverAdoptsAnAccountByEmail(t *testing.T) {
 	store.seed(admin)
 	svc := user.NewService(store, testCeiling)
 
-	got, err := svc.UpsertSAMLUser(context.Background(),
+	got, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"attacker-subject", "admin@example.com", "Not The Admin", nil)
 
 	// Either outcome is acceptable — refusing outright, or creating a separate
@@ -173,7 +173,7 @@ func TestUpsertSAMLUser_DomainCheckIsCaseInsensitive(t *testing.T) {
 	store := newFakeUserStore()
 	svc := user.NewService(store, testCeiling)
 
-	_, err := svc.UpsertSAMLUser(context.Background(),
+	_, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 		"saml-mixed-case", "Person@Example.COM", "Mixed Case", []string{"example.com"})
 
 	require.NoError(t, err,
@@ -186,13 +186,13 @@ func TestUpsertSAMLUser_DomainCheckIsCaseInsensitive(t *testing.T) {
 func TestUpsertSAMLUser_ExistingUserKeepsStoredEmailWhenIdPSendsQuotedAddress(t *testing.T) {
 	for _, idpEmail := range []string{`"a b"@example.com`, `" a"@example.com`} {
 		existing := seedUser("real@example.com", "Real Name", user.RoleUser)
-		existing.SAMLSubject = "saml-existing"
+		existing.SAMLProvider, existing.SAMLSubject = testIDP, "saml-existing"
 
 		store := newFakeUserStore()
 		store.seed(existing)
 		svc := user.NewService(store, testCeiling)
 
-		got, err := svc.UpsertSAMLUser(context.Background(),
+		got, err := svc.UpsertSAMLUser(context.Background(), testIDP,
 			"saml-existing", idpEmail, "New Name", nil)
 		require.NoError(t, err,
 			"an existing user must not be locked out when IdP sends %q", idpEmail)
@@ -212,13 +212,13 @@ func TestUpsertSAMLUser_ExistingUserSyncStoresTheBareAddress(t *testing.T) {
 		`"john"@test.local`: "john@test.local",
 	} {
 		existing := seedUser("real@example.com", "Real Name", user.RoleUser)
-		existing.SAMLSubject = "saml-existing"
+		existing.SAMLProvider, existing.SAMLSubject = testIDP, "saml-existing"
 
 		store := newFakeUserStore()
 		store.seed(existing)
 		svc := user.NewService(store, testCeiling)
 
-		got, err := svc.UpsertSAMLUser(context.Background(), "saml-existing", in, "Real Name", nil)
+		got, err := svc.UpsertSAMLUser(context.Background(), testIDP, "saml-existing", in, "Real Name", nil)
 		require.NoError(t, err)
 		require.Equal(t, want, got.Email, "IdP sent %q", in)
 	}

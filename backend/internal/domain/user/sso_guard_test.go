@@ -15,8 +15,8 @@ func admin(passwordHash, samlSubject, oidcSubject string) user.User {
 		DisplayName:  "Admin",
 		Role:         user.RoleAdmin,
 		PasswordHash: passwordHash,
-		SAMLSubject:  samlSubject,
-		OIDCSubject:  oidcSubject,
+		SAMLSubject:  samlSubject, SAMLProvider: testIDP,
+		OIDCSubject: oidcSubject, OIDCProvider: testIDP,
 	}
 }
 
@@ -105,7 +105,7 @@ func TestStrandedAdmins(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := user.StrandedAdmins(tc.admins, tc.samlReachable, tc.oidcReachable, nil)
+			got := user.StrandedAdmins(tc.admins, providersUp(tc.samlReachable, tc.oidcReachable), nil)
 			require.Len(t, got, tc.wantStranded)
 		})
 	}
@@ -144,7 +144,7 @@ func TestStrandedAdmins_CountsTheDomainList(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Len(t, user.StrandedAdmins(tc.admins, true, true, tc.list), tc.want)
+			require.Len(t, user.StrandedAdmins(tc.admins, providersUp(true, true), tc.list), tc.want)
 		})
 	}
 }
@@ -164,4 +164,36 @@ func TestDomainExcludedAdmins(t *testing.T) {
 	got := user.DomainExcludedAdmins([]user.User{off, offSAML, exempt, noSubject, on, staff}, list)
 	require.Equal(t, []user.User{off, offSAML}, got)
 	require.Empty(t, user.DomainExcludedAdmins([]user.User{off, offSAML}, nil), "an empty list is unrestricted")
+}
+
+// providersUp is the test provider for each protocol that answers.
+func providersUp(saml, oidc bool) (p user.SSOProviders) {
+	if saml {
+		p.SAML = testIDP
+	}
+	if oidc {
+		p.OIDC = testIDP
+	}
+	return p
+}
+
+// A link is a way in only through the provider it was made with, or one that
+// takes over its name in the same save.
+func TestStrandedAdmins_ALinkBelongsToItsProvider(t *testing.T) {
+	const other = "https://other.test"
+	for _, tc := range []struct {
+		name string
+		p    user.SSOProviders
+		want int
+	}{
+		{"its own provider", user.SSOProviders{SAML: testIDP, OIDC: testIDP}, 0},
+		{"another provider", user.SSOProviders{SAML: other, OIDC: other}, 2},
+		{"another provider, links kept", user.SSOProviders{SAML: other, OIDC: other, SAMLKept: testIDP, OIDCKept: testIDP}, 0},
+		{"links kept, provider not answering", user.SSOProviders{SAMLKept: testIDP, OIDCKept: testIDP}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			admins := []user.User{admin("", "saml-sub", ""), admin("", "", "oidc-sub")}
+			require.Len(t, user.StrandedAdmins(admins, tc.p, nil), tc.want)
+		})
+	}
 }

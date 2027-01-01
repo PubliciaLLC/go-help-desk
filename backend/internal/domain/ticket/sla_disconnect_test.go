@@ -66,7 +66,15 @@ func TestSLA_IsRecordedWhenTheClientHangsUpAfterTheCommit(t *testing.T) {
 			return err
 		}, "attached"},
 		{"staff reply", func(ctx context.Context, h *harness, svc *ticket.Service) error {
-			_, err := svc.AddReply(ctx, h.seedOpen().ID, "hello", ticket.TextFormatPlain, false, true, "", staff, 7, h.newStatus.ID)
+			_, err := svc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             h.seedOpen().ID,
+				Body:                 "hello",
+				Format:               ticket.TextFormatPlain,
+				NotifyCustomer:       true,
+				Actor:                staff,
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			return err
 		}, "first response"},
 		{"status change", func(ctx context.Context, h *harness, svc *ticket.Service) error {

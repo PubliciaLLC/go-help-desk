@@ -146,9 +146,26 @@ func TestGuest_ViewHidesInternalNotesAndStaffIdentities(t *testing.T) {
 
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew)
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
-	_, err := h.ticketSvc.AddReply(ctx, tk.ID, "We are on it", ticket.TextFormatPlain, false, true, "guest@test.local", staff, 7, newStatus)
+	_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "We are on it",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "guest@test.local",
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, tk.ID, "INTERNAL: cost code 4471", ticket.TextFormatPlain, true, false, "", staff, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "INTERNAL: cost code 4471",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
 
 	// The reply rotated the link, so fetch a current one.
@@ -455,10 +472,24 @@ func TestGuest_FromYouDistinguishesTheTwoSides(t *testing.T) {
 	tk, token := seedGuestTicket(t, h)
 
 	staff := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
-	_, err := h.ticketSvc.AddReply(ctx, tk.ID, "We are on it", ticket.TextFormatPlain, false, true,
-		"guest@test.local", staff, 7, statusIDNamed(t, h, ticket.StatusNameNew))
+	_, err := h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "We are on it",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "guest@test.local",
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: statusIDNamed(t, h, ticket.StatusNameNew),
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddGuestReply(ctx, tk.ID, "thank you", ticket.TextFormatPlain, 7, statusIDNamed(t, h, ticket.StatusNameNew))
+	_, err = h.ticketSvc.AddGuestReply(ctx, ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "thank you",
+		Format:               ticket.TextFormatPlain,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: statusIDNamed(t, h, ticket.StatusNameNew),
+	})
 	require.NoError(t, err)
 
 	// The staff reply rotated the link, so use a current one.

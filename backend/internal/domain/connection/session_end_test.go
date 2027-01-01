@@ -61,7 +61,7 @@ func TestEndSessionsAndConnections(t *testing.T) {
 				actor = &e.user.id
 			}
 
-			ended, err := e.svc.EndSessionsAndConnections(ctx, actor, e.user.id, tc.reason, nil)
+			ended, err := e.svc.EndSessionsAndConnections(ctx, actor, e.user.id, tc.reason)
 
 			if err != nil || ended.Connections != 1 || ended.Epoch != 1 {
 				t.Fatalf("ended = %+v, err = %v", ended, err)
@@ -94,7 +94,7 @@ func TestEndSessionsAndConnections_AllOrNothing(t *testing.T) {
 			e.approved(webRedirect, "tickets:read")
 			e.f.fail[step] = errors.New("refused")
 
-			if _, err := e.svc.EndSessionsAndConnections(ctx, &e.user.id, e.user.id, ReasonOwnerSignOut, nil); err == nil {
+			if _, err := e.svc.EndSessionsAndConnections(ctx, &e.user.id, e.user.id, ReasonOwnerSignOut); err == nil {
 				t.Fatal("no error")
 			}
 			if len(e.f.s.grants) != 1 || e.user.sessionsEnded {
@@ -108,39 +108,14 @@ func TestEndSessionsAndConnections_AllOrNothing(t *testing.T) {
 // sessions and writes no entry.
 func TestEndSessionsAndConnections_ReasonsAndNothingToDelete(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.svc.EndSessionsAndConnections(ctx, nil, e.user.id, ReasonOwner, nil); !errors.Is(err, ErrInvalidReason) {
+	if _, err := e.svc.EndSessionsAndConnections(ctx, nil, e.user.id, ReasonOwner); !errors.Is(err, ErrInvalidReason) {
 		t.Fatalf("err = %v, want ErrInvalidReason", err)
 	}
 	if e.user.sessionsEnded {
 		t.Fatal("a refused reason ended the sessions")
 	}
-	ended, err := e.svc.EndSessionsAndConnections(ctx, nil, e.user.id, ReasonPasskeySuspect, nil)
+	ended, err := e.svc.EndSessionsAndConnections(ctx, nil, e.user.id, ReasonPasskeySuspect)
 	if err != nil || ended.Connections != 0 || !e.user.sessionsEnded || len(e.f.s.audit) != 0 {
 		t.Fatalf("ended %+v err %v sessions ended %v audit %v", ended, err, e.user.sessionsEnded, e.auditActions())
-	}
-}
-
-// The first second factor hands its caller a new session, so it ends the
-// sessions only while the account still has the epoch of the session asking.
-// When a recovery came first (the epoch moved), the asking session is itself
-// ended: ErrSessionEnded, and nothing changes, connections included.
-func TestEndSessionsAndConnections_FromAStaleEpochChangesNothing(t *testing.T) {
-	e := newEnv(t)
-	e.approved(webRedirect, "tickets:read")
-	e.f.s.audit = nil
-	e.user.epoch = 3
-	stale, current := int64(2), int64(3)
-
-	if _, err := e.svc.EndSessionsAndConnections(ctx, &e.user.id, e.user.id, ReasonFactorEnrolled, &stale); !errors.Is(err, ErrSessionEnded) {
-		t.Fatalf("err = %v, want ErrSessionEnded", err)
-	}
-	if len(e.f.s.grants) != 1 || e.user.sessionsEnded || e.user.epoch != 3 || len(e.f.s.audit) != 0 {
-		t.Fatalf("grants %d, sessions ended %v, epoch %d, audit %v: nothing may change",
-			len(e.f.s.grants), e.user.sessionsEnded, e.user.epoch, e.auditActions())
-	}
-
-	ended, err := e.svc.EndSessionsAndConnections(ctx, &e.user.id, e.user.id, ReasonFactorEnrolled, &current)
-	if err != nil || ended.Epoch != 4 || ended.Connections != 1 {
-		t.Fatalf("ended %+v err %v", ended, err)
 	}
 }

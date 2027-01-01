@@ -116,10 +116,16 @@ func TestAddReply_ReopenPersistFailureIsNotAnnounced(t *testing.T) {
 
 	h.store.errUpdate = errStoreDown
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID,
-		"It is broken again", ticket.TextFormatPlain, false, true, "reporter@example.com",
-		ticket.Actor{UserID: &reporter, Role: user.RoleUser},
-		30, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "It is broken again",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.Error(t, err, "a failed status write must surface, not be discarded")
 	require.ErrorIs(t, err, errStoreDown)
@@ -161,10 +167,16 @@ func TestAddReply_SLAFailureDoesNotLoseTheReply(t *testing.T) {
 
 	h.sla.err = errStoreDown
 
-	reply, err := h.svc.AddReply(context.Background(), seeded.ID,
-		"Have you tried a new battery?", ticket.TextFormatPlain, false, true, "reporter@example.com",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-		30, h.newStatus.ID)
+	reply, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "Have you tried a new battery?",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.NoError(t, err, "an SLA metric failure must not fail the reply")
 	require.NotEmpty(t, reply.ID)
@@ -188,10 +200,16 @@ func TestAddReply_SucceedsAndReopens(t *testing.T) {
 	reporter := uuid.New()
 	seeded := h.seedResolved(reporter)
 
-	reply, err := h.svc.AddReply(context.Background(), seeded.ID,
-		"Still broken", ticket.TextFormatPlain, false, true, "reporter@example.com",
-		ticket.Actor{UserID: &reporter, Role: user.RoleUser},
-		30, h.newStatus.ID)
+	reply, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "Still broken",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.NoError(t, err)
 	require.NotEmpty(t, reply.ID)
@@ -233,10 +251,17 @@ func TestAddReply_InternalNoteNeverNotifiesCustomer(t *testing.T) {
 	h.store.seed(seeded)
 
 	// notifyCustomer is requested, but the note is internal.
-	reply, err := h.svc.AddReply(context.Background(), seeded.ID,
-		"Reporter is mistaken, see ticket 12", ticket.TextFormatPlain, true, true, "reporter@example.com",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-		30, h.newStatus.ID)
+	reply, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "Reporter is mistaken, see ticket 12",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.NoError(t, err)
 	require.True(t, reply.Internal)

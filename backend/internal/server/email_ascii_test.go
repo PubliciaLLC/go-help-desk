@@ -60,7 +60,7 @@ func TestOIDC_ExistingNonASCIIDomainAccountSignsInWithTheXNForm(t *testing.T) {
 			ctx := context.Background()
 			require.NoError(t, oh.userStore.Create(ctx, user.User{
 				ID: uuid.New(), Email: "jim@bücher.de", DisplayName: "Jim", Role: user.RoleUser,
-				OIDCSubject: "sub-idn", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+				OIDCSubject: "sub-idn", OIDCProvider: oh.idp.issuer(), CreatedAt: time.Now(), UpdatedAt: time.Now(),
 			}))
 			require.NoError(t, oh.adminSvc.SetRaw(ctx, admin.KeyAllowedEmailDomains, []byte(tc.allowed)))
 
@@ -82,7 +82,7 @@ func TestSAML_RefusesANonASCIIEmail(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	for _, allowed := range [][]string{nil, {"corp.test"}} {
-		_, err := h.userSvc.UpsertSAMLUser(ctx, "saml-new", "jüm@corp.test", "N", allowed)
+		_, err := h.userSvc.UpsertSAMLUser(ctx, testIDP, "saml-new", "jüm@corp.test", "N", allowed)
 		require.Error(t, err)
 	}
 	_, ok := findUser(t, h, "jüm@corp.test")

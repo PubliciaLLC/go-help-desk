@@ -28,9 +28,9 @@ type overlapFixture struct {
 func newOverlapFixture(t *testing.T, h *harness) overlapFixture {
 	t.Helper()
 	ctx := context.Background()
-	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", 1)
+	typ, err := h.categorySvc.CreateType(ctx, h.catID, "Hardware", "", 1)
 	require.NoError(t, err)
-	item, err := h.categorySvc.CreateItem(ctx, typ.ID, "Laptop", 1)
+	item, err := h.categorySvc.CreateItem(ctx, typ.ID, "Laptop", "", 1)
 	require.NoError(t, err)
 	def, err := h.customFieldSvc.CreateFieldDef(ctx, "Asset tag", customfield.FieldTypeText, nil, 1, nil)
 	require.NoError(t, err)

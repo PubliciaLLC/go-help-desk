@@ -22,8 +22,16 @@ func TestReply_CopiesAreNamedOnAPublicReplyOnly(t *testing.T) {
 	require.NoError(t, err)
 	_ = env.rowFor(t, "copy@example.test")
 
-	_, err = env.h.svc.AddReply(ctx, env.tk.ID, "hi", ticket.TextFormatPlain, false, true, "r@example.test",
-		env.requester(), 7, env.h.newStatus.ID)
+	_, err = env.h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 "hi",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "r@example.test",
+		Actor:                env.requester(),
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: env.h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	evs := env.h.dispatcher.events
 	require.NotEmpty(t, evs)
@@ -31,8 +39,15 @@ func TestReply_CopiesAreNamedOnAPublicReplyOnly(t *testing.T) {
 	require.Equal(t, uuid.Nil, evs[len(evs)-1].CCWriter, "the requester wrote it, so no copy did")
 
 	n := len(evs)
-	_, err = env.h.svc.AddReply(ctx, env.tk.ID, "for staff", ticket.TextFormatPlain, true, false, "",
-		env.staff(), 7, env.h.newStatus.ID)
+	_, err = env.h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 "for staff",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                env.staff(),
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: env.h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	evs = env.h.dispatcher.events
 	require.Greater(t, len(evs), n)
@@ -74,7 +89,17 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 		if notify {
 			to = env.h.svc.ReplyRecipient(ctx, tk, actor)
 		}
-		_, err := env.h.svc.AddReply(ctx, tk.ID, "a reply", ticket.TextFormatPlain, internal, notify, to, actor, 7, env.h.newStatus.ID)
+		_, err := env.h.svc.AddReply(ctx, ticket.ReplyInput{
+			TicketID:             tk.ID,
+			Body:                 "a reply",
+			Format:               ticket.TextFormatPlain,
+			Internal:             internal,
+			NotifyCustomer:       notify,
+			ReporterEmail:        to,
+			Actor:                actor,
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: env.h.newStatus.ID,
+		})
 		return err
 	}
 	signedInCopy := func(c ticket.CCRecord) ticket.Actor {
@@ -113,7 +138,13 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 			}},
 		{name: "copy replies by its own link", want: mailedSet{true, []string{"b"}},
 			run: func(env *ccEnv, tk ticket.Ticket, a ticket.CCRecord) error {
-				_, err := env.h.svc.AddCopyReplyByLink(ctx, tk.ID, a.ID, "a reply", ticket.TextFormatPlain, 7, env.h.newStatus.ID)
+				_, err := env.h.svc.AddCopyReplyByLink(ctx, a.ID, ticket.ReplyInput{
+					TicketID:             tk.ID,
+					Body:                 "a reply",
+					Format:               ticket.TextFormatPlain,
+					ReopenWindowDays:     7,
+					ReopenTargetStatusID: env.h.newStatus.ID,
+				})
 				return err
 			}},
 		{name: "requester replies on own ticket", want: mailedSet{true, nil},
@@ -126,12 +157,24 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 			}},
 		{name: "copy replies by its own link, ticket Closed", closed: true, wantErr: true, want: mailedSet{},
 			run: func(env *ccEnv, tk ticket.Ticket, a ticket.CCRecord) error {
-				_, err := env.h.svc.AddCopyReplyByLink(ctx, tk.ID, a.ID, "a reply", ticket.TextFormatPlain, 7, env.h.newStatus.ID)
+				_, err := env.h.svc.AddCopyReplyByLink(ctx, a.ID, ticket.ReplyInput{
+					TicketID:             tk.ID,
+					Body:                 "a reply",
+					Format:               ticket.TextFormatPlain,
+					ReopenWindowDays:     7,
+					ReopenTargetStatusID: env.h.newStatus.ID,
+				})
 				return err
 			}},
 		{name: "guest requester replies", guest: true, want: mailedSet{},
 			run: func(env *ccEnv, tk ticket.Ticket, _ ticket.CCRecord) error {
-				_, err := env.h.svc.AddGuestReply(ctx, tk.ID, "a reply", ticket.TextFormatPlain, 7, env.h.newStatus.ID)
+				_, err := env.h.svc.AddGuestReply(ctx, ticket.ReplyInput{
+					TicketID:             tk.ID,
+					Body:                 "a reply",
+					Format:               ticket.TextFormatPlain,
+					ReopenWindowDays:     7,
+					ReopenTargetStatusID: env.h.newStatus.ID,
+				})
 				return err
 			}},
 		{name: "staff reply, notify on, guest ticket", guest: true, want: mailedSet{true, []string{"a", "b"}},
@@ -140,7 +183,13 @@ func TestCopyMail_ExactMailedSet(t *testing.T) {
 			}},
 		{name: "copy replies by its own link, guest ticket", guest: true, want: mailedSet{true, []string{"b"}},
 			run: func(env *ccEnv, tk ticket.Ticket, a ticket.CCRecord) error {
-				_, err := env.h.svc.AddCopyReplyByLink(ctx, tk.ID, a.ID, "a reply", ticket.TextFormatPlain, 7, env.h.newStatus.ID)
+				_, err := env.h.svc.AddCopyReplyByLink(ctx, a.ID, ticket.ReplyInput{
+					TicketID:             tk.ID,
+					Body:                 "a reply",
+					Format:               ticket.TextFormatPlain,
+					ReopenWindowDays:     7,
+					ReopenTargetStatusID: env.h.newStatus.ID,
+				})
 				return err
 			}},
 		// A status change mails the requester when the requester is mailed (S1 of
@@ -228,7 +277,16 @@ func TestCopyMail_StaffWriterWithACopyRowIsNotMailed(t *testing.T) {
 	env.h.dispatcher.events = nil
 
 	to := env.h.svc.ReplyRecipient(ctx, env.tk, st)
-	_, err := env.h.svc.AddReply(ctx, env.tk.ID, "a reply", ticket.TextFormatPlain, false, true, to, st, 7, env.h.newStatus.ID)
+	_, err := env.h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 "a reply",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        to,
+		Actor:                st,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: env.h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	evs := env.h.dispatcher.events
 	require.NotEmpty(t, evs)
@@ -252,8 +310,16 @@ func TestCCFromCopy_OnlyACopyActingAsACopyMarksTheChange(t *testing.T) {
 	copyB := env.rowFor(t, "b@example.test")
 
 	staff := ticket.Actor{UserID: &agent.ID, Role: user.RoleStaff}
-	_, err = env.h.svc.AddReply(ctx, env.tk.ID, "from staff", ticket.TextFormatPlain, false, true,
-		env.h.svc.ReplyRecipient(ctx, env.tk, staff), staff, 7, env.h.newStatus.ID)
+	_, err = env.h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 "from staff",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        env.h.svc.ReplyRecipient(ctx, env.tk, staff),
+		Actor:                staff,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: env.h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	evs := env.h.dispatcher.events
 	staffEv := evs[len(evs)-1]
@@ -263,8 +329,16 @@ func TestCCFromCopy_OnlyACopyActingAsACopyMarksTheChange(t *testing.T) {
 
 	id := uuid.New()
 	copyActor := ticket.Actor{UserID: &id, Role: user.RoleUser, CCID: &copyB.ID, CCTier: ticket.CCReply}
-	_, err = env.h.svc.AddReply(ctx, env.tk.ID, "from a copy", ticket.TextFormatPlain, false, true,
-		env.h.svc.ReplyRecipient(ctx, env.tk, copyActor), copyActor, 7, env.h.newStatus.ID)
+	_, err = env.h.svc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             env.tk.ID,
+		Body:                 "from a copy",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        env.h.svc.ReplyRecipient(ctx, env.tk, copyActor),
+		Actor:                copyActor,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: env.h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	evs = env.h.dispatcher.events
 	require.True(t, evs[len(evs)-1].CCFromCopy, "a copy acting as itself made this change")

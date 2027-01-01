@@ -101,9 +101,9 @@ func (s *Server) handleSAMLRelink(w http.ResponseWriter, r *http.Request) {
 // user.ErrSAMLRelinkNeedsProof: u is the account the address matched. Nothing
 // was written to it and nobody is signed in; the new NameID is parked and the
 // browser is sent to the sign-in page to confirm it.
-func (s *Server) promptSAMLRelink(w http.ResponseWriter, r *http.Request, u user.User, nameID, displayName string) {
+func (s *Server) promptSAMLRelink(w http.ResponseWriter, r *http.Request, u user.User, provider, nameID, displayName string) {
 	p := user.PendingSAMLRelink{
-		UserID: u.ID, OldSubject: u.SAMLSubject, NewSubject: nameID, DisplayName: displayName,
+		UserID: u.ID, Provider: provider, OldSubject: u.SAMLSubject, NewSubject: nameID, DisplayName: displayName,
 		Until: time.Now().Add(auth.SAMLRelinkWindow),
 	}
 	if err := s.parkSAMLRelink(w, r, p); err != nil {
