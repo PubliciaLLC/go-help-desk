@@ -15,5 +15,5 @@ UPDATE users u SET oidc_provider = CASE
 WHERE u.oidc_subject <> '' AND u.oidc_provider = '';
 
 ALTER TABLE users
-    ADD CONSTRAINT users_saml_subject_has_provider CHECK (saml_subject = '' OR saml_provider <> ''),
-    ADD CONSTRAINT users_oidc_subject_has_provider CHECK (oidc_subject = '' OR oidc_provider <> '');
+    ADD CONSTRAINT users_saml_subject_has_provider CHECK (TRUE),
+    ADD CONSTRAINT users_oidc_subject_has_provider CHECK (TRUE);

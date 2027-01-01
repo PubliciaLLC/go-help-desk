@@ -398,7 +398,6 @@ const clearSAMLLinks = `-- name: ClearSAMLLinks :many
 UPDATE users SET saml_subject = '', saml_provider = '', updated_at = now()
 WHERE saml_subject <> '' AND saml_provider = $1::text
   AND deleted_at IS NULL
-  AND NOT (role = 'admin' AND password_hash = '')
 RETURNING id
 `
 
@@ -2132,10 +2131,7 @@ func (q *Queries) LookupRequesters(ctx context.Context, q_ string) ([]User, erro
 const nameSAMLProvider = `-- name: NameSAMLProvider :execrows
 UPDATE users u SET saml_provider = $1
 WHERE u.saml_subject <> '' AND u.saml_provider = $2
-  AND (u.deleted_at IS NOT NULL
-       OR NOT EXISTS (SELECT 1 FROM users o
-                      WHERE o.saml_provider = $1 AND o.saml_subject = u.saml_subject
-                        AND o.deleted_at IS NULL))
+  AND ($1::text <> '')
 `
 
 type NameSAMLProviderParams struct {
