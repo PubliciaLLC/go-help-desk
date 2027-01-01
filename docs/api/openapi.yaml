@@ -6961,8 +6961,8 @@ paths:
           an hour, whether or not it has an account; the 41st is 429 rate_limited with
           Retry-After. A picked reporter_user_id spends none.
 
-        Giving both shapes, or neither, is 400 bad_request. A guest submission switch is
-        not read: no link is mailed, so there is no dead link to prevent.
+        Giving both shapes, or neither, is 400 bad_request. The guest submission switch is read
+        only for notify_new_requester (below): a guest's link is not mailed while guest submission is off.
 
         With notify_new_requester (default false, #1124) the new requester is mailed the
         tracking number and a link, and nobody else. The mail is queued only when email is on
