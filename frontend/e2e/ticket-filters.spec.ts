@@ -246,9 +246,10 @@ test.describe('desktop, 1440x900', () => {
     await page.getByRole('button', { name: /^Subject/ }).click()
     await expect(page.getByRole('columnheader', { name: /Subject/ })).toHaveAttribute('aria-sort', 'descending')
 
-    await expect.poll(() => seen.at(-1)?.get('sort')).toBe('subject')
+    // The header follows the address, and the request leaves after it. Wait for
+    // the second click's request: the first one already says sort=subject.
+    await expect.poll(() => `${seen.at(-1)?.get('sort')} ${seen.at(-1)?.get('order')}`).toBe('subject desc')
     const last = seen.at(-1)!
-    expect(last.get('order')).toBe('desc')
     expect(last.getAll('status_id').sort()).toEqual([ST_NEW, ST_PEND, ST_PROG].sort())
     expect(last.getAll('priority')).toEqual(['high'])
     expect(last.get('reporter_id')).toBe(DANA.id)
