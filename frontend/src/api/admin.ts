@@ -1038,10 +1038,14 @@ export interface SecretsAtRest {
 }
 
 export interface EmailWarning {
-  /** False until both SMTP_HOST and SMTP_FROM are set. */
+  /** Mail is sent now: set up, and the switch is on. */
   enabled: boolean
-  /** Which of SMTP_HOST and SMTP_FROM is unset. */
+  /** Which of SMTP_HOST and SMTP_FROM is unset. Empty when the settings source is used. */
   missing: string[]
+  /** Where the mail server comes from. */
+  source?: 'environment' | 'settings' | 'none'
+  /** The sending switch is off (#872). */
+  switched_off?: boolean
   /** A feature that emails the person is on although email is off. */
   signup_without_email: boolean
   guest_submission_without_email: boolean
@@ -1117,6 +1121,47 @@ export async function getPostUpgrade(): Promise<PostUpgrade> {
 /** Queues again the ticket mail that was given up on. */
 export async function resendFailedEmail(): Promise<{ queued: number }> {
   const res = await api.post<{ queued: number }>('/admin/email/resend-failed')
+  return res.data
+}
+
+export type SMTPSecurity = 'auto' | 'starttls' | 'tls' | 'none'
+export interface SMTPConfig { host: string; port: number; user: string; from: string; security: SMTPSecurity }
+/** password: left out keeps the saved one, '' removes it. */
+export interface SMTPDraft extends SMTPConfig { password?: string }
+export interface SMTPView {   // enabled = the switch; on = mail is sent now
+  source: 'environment' | 'settings' | 'none'; enabled: boolean; on: boolean; configured: boolean
+  config: SMTPConfig; password_set: boolean; password_unreadable: boolean
+  environment: { claims: boolean; missing: string[]; ignored: string[] }
+  stored: { host: string | null; password_set: boolean }; stored_overridden: boolean
+}
+export interface SMTPTestResult {
+  ok: boolean; stage: 'connect' | 'tls' | 'auth' | 'mail_from' | 'rcpt' | 'data' | 'done'
+  tls: 'implicit' | 'starttls' | 'none'; authenticated: boolean; code: number | null; message: string
+}
+
+export async function getSMTP(): Promise<SMTPView> {
+  const res = await api.get<SMTPView>('/admin/email/smtp')
+  return res.data
+}
+
+export async function saveSMTP(d: SMTPDraft): Promise<SMTPView> {
+  const res = await api.put<SMTPView>('/admin/email/smtp', d)
+  return res.data
+}
+
+export async function removeSMTP(): Promise<SMTPView> {
+  const res = await api.delete<SMTPView>('/admin/email/smtp')
+  return res.data
+}
+
+export async function setSending(enabled: boolean): Promise<SMTPView> {
+  const res = await api.put<SMTPView>('/admin/email/sending', { enabled })
+  return res.data
+}
+
+/** draft: the form as it stands, when it was edited. Left out, the saved settings are tested. */
+export async function testSMTP(to: string, draft?: SMTPDraft): Promise<SMTPTestResult> {
+  const res = await api.post<SMTPTestResult>('/admin/email/smtp/test', { to, draft })
   return res.data
 }
 
