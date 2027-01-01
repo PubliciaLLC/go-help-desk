@@ -27,19 +27,28 @@ func TestInsecureWarning(t *testing.T) {
 		return out
 	}
 
-	t.Run("SESSION_SECRET: says rotate-secrets and links the steps", func(t *testing.T) {
+	t.Run("SESSION_SECRET: says keep the old value, rotate-secrets if secrets are saved, and links the steps", func(t *testing.T) {
 		got := warn("SESSION_SECRET")
 		require.NotNil(t, got)
 		require.Equal(t, "ERROR", got["level"])
 		require.Contains(t, got["fix"], "openssl rand -base64 32")
+		require.Contains(t, got["fix"], "keep the old SESSION_SECRET")
 		require.Contains(t, got["fix"], "server rotate-secrets --confirm")
 		require.Contains(t, got["fix"], "https://gohelpdesk.org/docs/getting-started#change-session-secret")
 	})
 
-	t.Run("JWT_SECRET alone: the fix is unchanged", func(t *testing.T) {
+	t.Run("SESSION_SECRET: the impact is what the value really exposes", func(t *testing.T) {
+		got := warn("SESSION_SECRET")
+		require.Contains(t, got["impact"], "forge sign-in sessions")
+		require.Contains(t, got["impact"], "copy of the database")
+		require.NotContains(t, got["impact"], "API tokens")
+	})
+
+	t.Run("JWT_SECRET alone: the fix is unchanged and the impact names OAuth tokens", func(t *testing.T) {
 		got := warn("JWT_SECRET")
 		require.NotNil(t, got)
 		require.Equal(t, "generate real values with: openssl rand -base64 32", got["fix"])
+		require.Equal(t, "anyone who knows JWT_SECRET can forge OAuth access tokens", got["impact"])
 	})
 
 	t.Run("nothing insecure: no line at all", func(t *testing.T) {

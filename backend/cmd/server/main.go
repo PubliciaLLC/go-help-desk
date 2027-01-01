@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -861,24 +862,37 @@ func emitOriginLine(log *slog.Logger, accepted, baseURL string) {
 }
 
 // sessionSecretStepsURL is the documentation section on changing SESSION_SECRET
-// (#891). The website provides the anchor.
+// (#891). The website provides it: docs/getting-started.html, with
+// id="change-session-secret".
 const sessionSecretStepsURL = "https://gohelpdesk.org/docs/getting-started#change-session-secret"
 
+// insecureImpact is what each example value really exposes (#891).
+var insecureImpact = map[string]string{
+	"SESSION_SECRET": "anyone who knows SESSION_SECRET can forge sign-in sessions, and anyone with a copy of the database can read the secrets stored in it",
+	"JWT_SECRET":     "anyone who knows JWT_SECRET can forge OAuth access tokens",
+}
+
 // emitInsecureWarning logs the ERROR for example secrets, if there are any. The
-// fix for SESSION_SECRET says what changing it takes: the values stored in the
-// database are sealed under it, so a restart alone leaves the server waiting for
-// `server rotate-secrets`.
+// fix for SESSION_SECRET says what changing it takes: keep the old value, and
+// if secrets are saved in the database the server waits for `server rotate-secrets`.
 func emitInsecureWarning(log *slog.Logger, insecure []string) {
 	if len(insecure) == 0 {
 		return
 	}
+	var impacts []string
+	for _, name := range insecure {
+		if s, ok := insecureImpact[name]; ok {
+			impacts = append(impacts, s)
+		}
+	}
+	impact := strings.Join(impacts, "; ")
 	fix := "generate real values with: openssl rand -base64 32"
 	if slices.Contains(insecure, "SESSION_SECRET") {
-		fix += "; changing SESSION_SECRET once secrets are stored needs `server rotate-secrets --confirm` with the old value: " + sessionSecretStepsURL
+		fix = "generate real values with: openssl rand -base64 32; keep the old SESSION_SECRET: if any secret is saved in the database, changing it needs `server rotate-secrets --confirm` with the old value: " + sessionSecretStepsURL
 	}
 	log.Error("INSECURE CONFIGURATION: example secrets are in use",
 		"secrets", insecure,
-		"impact", "anyone can forge sessions or API tokens for this instance",
+		"impact", impact,
 		"fix", fix)
 }
 
