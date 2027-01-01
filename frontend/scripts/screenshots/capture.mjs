@@ -1250,7 +1250,8 @@ const SHOTS = [
   {
     // The Change requester dialog on a ticket, as an administrator sees it (#857):
     // "Another user" chosen, Casey Nguyen picked from the search (not submitted),
-    // and the notice that nobody is emailed. The dialog is the shot.
+    // and, with email on (the rig's fake SMTP), the "Notify the new requester"
+    // checkbox (#1124), unchecked as it opens. The dialog is the shot.
     file: '67-ticket-change-requester.png', phase: 'extras', role: 'admin', path: ticketPath('T1'), vp: DESK,
     target: { element: (page) => page.getByRole('dialog', { name: 'Change requester' }), padTop: 16, padBottom: 16 },
     async prepare(page) {
@@ -1263,6 +1264,10 @@ const SHOTS = [
       await waitVisible(dialog.getByRole('button', { name: /Casey Nguyen/ }), DATA_WAIT)
       await dialog.getByRole('button', { name: /Casey Nguyen/ }).click()
       await waitVisible(dialog.getByText('New requester:', { exact: false }))
+      // Email is on in this rig, so the checkbox must show, and it opens unchecked.
+      const notify = dialog.getByRole('checkbox', { name: 'Notify the new requester' })
+      await waitVisible(notify)
+      if (await notify.isChecked()) throw new Error('shot 67: "Notify the new requester" is checked; it must open unchecked')
       await page.waitForTimeout(300)
     },
   },
