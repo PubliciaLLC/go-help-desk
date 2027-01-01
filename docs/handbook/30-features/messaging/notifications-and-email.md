@@ -271,9 +271,17 @@ None. Mail is not an MCP surface.
 - `frontend/src/pages/admin/settings/EmailSettingsPage.tsx` and `frontend/src/pages/admin/settings/sections/StaffEmailSection.tsx`: the four overrides and the staff-email settings.
 - `frontend/src/pages/admin/settings/sections/SLAAlertsSection.tsx`: the SLA alerts switch.
 
-![Email notifications settings: four staff email switches set to each person's choice and the SLA alerts switch off](../../assets/screenshots/52-system-email-notifications.png)
+![Email notifications settings with the Notifications, Templates and Sending tabs: four staff email switches set to each person's choice and the SLA alerts switch off](../../assets/screenshots/52-system-email-notifications.png)
 
 *Screen: system settings, email notifications, signed in as Alex Rivera (admin), extras seed. Shot 52-system-email-notifications.png, captured at 7ca7e671078d.*
+
+![Email sending settings with the server set in the environment: the Send email switch on with the line Email is sent through 127.0.0.1, the read-only Mail server details, and a test message the server accepted](../../assets/screenshots/68-system-email-sending-environment.png)
+
+*Screen: system settings, email, Sending, with the mail server set in the environment and a test sent, signed in as Alex Rivera (admin), extras seed. Shot 68-system-email-sending-environment.png, captured at 7ca7e671078d.*
+
+![The Send email switch off, with a line saying that sign-up, guest links, password reset and copy recipients do not work until it is on again](../../assets/screenshots/69-system-email-sending-off.png)
+
+*Screen: system settings, email, Sending, with the Send email switch off, signed in as Alex Rivera (admin), extras seed. Shot 69-system-email-sending-off.png, captured at 7ca7e671078d.*
 
 ## Configuration
 

@@ -14,6 +14,14 @@
 # seed the extras, backdate, capture 02, 22 and 29 and later. The older shots are taken
 # before any history exists, so they look as they always did.
 #
+# Two more captures follow, each after a restart of the server, for the Email,
+# Sending page (70 to 72; 68 and 69 are in the extras capture): where the server
+# reads its mail settings from decides what the page shows. Without SMTP_HOST and
+# SMTP_FROM the saved settings are the server in use (70, 71: the settings are
+# saved through the API by the shot itself), and with them again the saved ones
+# are overridden (72). The server refuses to save while the environment claims
+# SMTP, so that order cannot change.
+#
 #   ./scripts/screenshots.sh                    build, seed and capture into a new output directory
 #   ./scripts/screenshots.sh --publish DIR      also copy the shots this run wrote into DIR/screenshots/
 #                                               (DIR is a checkout of the web branch)
@@ -560,10 +568,14 @@ start_smtp() {
   die "mail stand-in did not start"
 }
 
+# start_server [none]: with "none" the server gets no SMTP_HOST and SMTP_FROM, so
+# its outgoing mail comes from the settings saved in the database (the Email,
+# Sending shots 70 and 71). Anything else, or nothing, points it at the stand-in.
 start_server() {
+  local smtp_env="${1:-env}"
   require_free_port "$port" "SHOTS_PORT"
   mkdir -p "$work/attachments"
-  step "starting the server on http://localhost:$port"
+  step "starting the server on http://localhost:$port (mail settings: $smtp_env)"
   # The subshell execs the server, so $! is the server itself and `kill` reaches
   # it directly. Variables the run must not inherit are cleared first.
   (
@@ -581,9 +593,11 @@ start_server() {
     export JWT_SECRET="$jwt_secret"
     export ATTACHMENT_DIR="$work/attachments"
     export CLAMAV_ADDR="tcp://127.0.0.1:$clamd_port"
-    export SMTP_HOST=127.0.0.1
-    export SMTP_PORT="$smtp_port"
-    export SMTP_FROM=helpdesk@example.com
+    if [ "$smtp_env" != none ]; then
+      export SMTP_HOST=127.0.0.1
+      export SMTP_PORT="$smtp_port"
+      export SMTP_FROM=helpdesk@example.com
+    fi
     export AUTH_RATE_LIMIT_PER_MINUTE=0
     export ACTOR_RATE_LIMIT_PER_MINUTE=0
     export GHD_ALLOW_ZERO_AUTH_THROTTLE=1
@@ -607,6 +621,16 @@ start_server() {
   die "the server did not answer /health within 60s"
 }
 
+# stop_server ends the server started by start_server and waits for it, so the
+# port is free for the next start. The database and the work directory stay.
+stop_server() {
+  [ -n "$server_pid" ] || return 0
+  step "stopping the server"
+  kill "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  server_pid=""
+}
+
 # ── Capture, seed and report ──────────────────────────────────────────────────
 
 export_for_node() {
@@ -617,6 +641,7 @@ export_for_node() {
   # shellcheck disable=SC2031
   export DATABASE_URL="$db_url"
   export SHOTS_MAIL_DIR="$work/mail"
+  export SHOTS_SMTP_PORT="$smtp_port"
   if [ -n "$chromium" ]; then export SHOTS_CHROMIUM="$chromium"; fi
   if [ -n "${SHOTS_WEBHOOK_OK_URL:-}" ]; then export SHOTS_WEBHOOK_OK_URL; fi
 }
@@ -663,10 +688,11 @@ backdate() {
   run_logged "$out/seed.log" pgadmin -d "$db" -f "$shots/backdate.sql" -v spec="$(cat "$out/history.json")"
 }
 
-# The run's manifest is the union of the three phases. It is what --publish and
+# The run's manifest is the union of the phases. It is what --publish and
 # the report read; png/ may hold shots from earlier runs that this one did not write.
 merge_manifest() {
-  cat "$work/manifest.pre-setup" "$work/manifest.main" "$work/manifest.extras" | sort -u > "$out/manifest.txt"
+  cat "$work/manifest.pre-setup" "$work/manifest.main" "$work/manifest.extras" \
+    "$work/manifest.sending" "$work/manifest.sending-env" | sort -u > "$out/manifest.txt"
 }
 
 optimise() {
@@ -816,6 +842,15 @@ main() {
   seed_extras
   backdate
   capture extras
+  # The Email, Sending page depends on where the server reads its mail settings
+  # from, so the last two phases restart it: without SMTP_HOST (the saved settings
+  # are the server in use), then with it again (they are saved and overridden).
+  stop_server
+  start_server none
+  capture sending
+  stop_server
+  start_server env
+  capture sending-env
   merge_manifest
   # The vault import comes before optimise: the vault copy is byte-identical to
   # what the rig captured and is never optimised. --publish gets the optimised PNGs.
