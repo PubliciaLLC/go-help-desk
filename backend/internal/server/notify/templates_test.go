@@ -23,6 +23,7 @@ func allEventShapes() []notification.Event {
 		out = append(out, notification.Event{Type: typ, TicketID: uuid.New(), TrackingNumber: "GHD-1", Recipient: "a@example.com", GuestToken: "g"})
 	}
 	out = append(out, notification.Event{Type: notification.EventTicketCreated, TicketID: uuid.New(), TrackingNumber: "GHD-1", Recipient: "a@example.com", GuestToken: "g", FollowUp: true})
+	out = append(out, notification.Event{Type: notification.EventTicketRequesterChanged, TicketID: uuid.New(), TrackingNumber: "GHD-1", Recipient: "a@example.com", GuestToken: "g", GuestLink: true})
 	for _, typ := range []notification.EventType{notification.EventStaffAssigned, notification.EventStaffRequesterReplied, notification.EventStaffReopened} {
 		for _, r := range []notification.StaffSwitch{notification.SwitchAssigned, notification.SwitchGroup, notification.SwitchFollow} {
 			out = append(out, notification.Event{Type: typ, TicketID: uuid.New(), TrackingNumber: "GHD-1", Recipient: "a@example.com", StaffReason: r})
