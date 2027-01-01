@@ -61,11 +61,10 @@ function switchInRow(label: string) {
 }
 
 async function expectExplained() {
-  const alert = await screen.findByText(/email is not set up/i)
+  const alert = await screen.findByText(/email is off/i)
   const text = alert.textContent ?? ''
-  expect(text).toContain('SMTP_HOST')
-  expect(text).toContain('SMTP_FROM')
-  expect(text).toMatch(/restart/i)
+  expect(text).toContain('System → Email → Sending')
+  expect(text).toMatch(/try again/i)
   // Not the raw setting name from the server's message.
   expect(text).not.toContain('guest_submission_enabled')
   expect(text).not.toContain('self_signup_enabled')
@@ -137,9 +136,8 @@ describe('the email status note', () => {
     await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull())
 
     const note = await screen.findByText(/email is not set up/i)
-    expect(note.textContent).toContain('SMTP_HOST')
-    expect(note.textContent).toContain('SMTP_FROM')
     expect(note.textContent).toMatch(/cannot be turned on/i)
+    expect(note.textContent).toContain('Open Email sending')
   })
 
   it('says people are not getting their mail when the feature is already on', async () => {
