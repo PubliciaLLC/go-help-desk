@@ -1216,7 +1216,7 @@ Under **Admin → System → Branding** an administrator can upload one square i
 
 ### Administrators Can Edit the Wording of the Emails (#158)
 
-Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 28 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
+Under **Admin → System → Email → Templates** an administrator edits the subject and body of all 30 emails, and a shared header and footer that go around every one. Each email, and the header and footer, can also have an optional HTML part; with none, the email is plain text exactly as before. With nothing edited, every email is byte for byte what it was before the editor existed.
 
 - **Still no ticket content.** A template may hold only words, `{{.Name}}` for a value the template has, and `{{if .Name}}...{{else}}...{{end}}`. The ticket emails can print the tracking number and the ticket link, the six SLA alert emails (#670) also a status phrase (`SLAStatus`, one of eight fixed phrases such as "Response breached; resolution at risk", never text anyone typed), the verification and reset emails their link, the header and footer the help desk's name. Anything else is refused with its line and column. Each mail must print its link outside any `if`, because a guest's link is replaced each time.
 - **Limits:** body 8 KiB, subject 200 bytes on one line.
@@ -1685,7 +1685,7 @@ A reporting account may upload 20 files an hour (staff are not limited), and any
 
 Ticket mail that cannot be sent is now retried for about 24 hours instead of about one. After an outage of hours, the mail still inside its day arrives when the relay is back, and the email warning stays up while mail is waiting. Signup and password-reset mail and webhooks keep the hour.
 
-Ticket mail that was given up on can be sent again: an administrator sees it under **System, Email** for the 30 days it is kept, with a **Send again** button.
+Ticket mail (and the CSV import's account-created mail, which is retried the same way) that was given up on can be sent again: an administrator sees it under **System, Email** for the 30 days it is kept, with a **Send again** button.
 
 ### Settings Are Now Pages Under System (#674)
 

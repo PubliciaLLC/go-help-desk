@@ -258,8 +258,8 @@ func TestChunk_NotifyNeedsEmail(t *testing.T) {
 		if err != nil {
 			t.Fatalf("email on: %v", err)
 		}
-		if _, ok := f.audit.entries[0].After["notify"]; ok {
-			t.Fatal("the summary must not record notify: no mail is sent in this change")
+		if f.audit.entries[0].After["notify"] != true {
+			t.Fatal("the summary records notify")
 		}
 	}
 }
@@ -450,11 +450,8 @@ func TestChunk_SummaryEntryReadsBackThroughRedact(t *testing.T) {
 	if n := len(strings.Split(ids, ",")); n != 3 {
 		t.Errorf("import_user_ids holds %d ids, want the 3 created: %q", n, ids)
 	}
-	if _, ok := shown["notify"]; ok {
-		t.Error("the summary must not record notify")
-	}
-	if _, ok := e.After["notify"]; ok {
-		t.Error("the summary must not record notify, shown or not")
+	if shown["notify"] != false {
+		t.Errorf("notify = %v, want false, shown", shown["notify"])
 	}
 }
 
@@ -587,5 +584,28 @@ func TestChunk_SummaryFailureIsLoggedNotReturned(t *testing.T) {
 	logs := f.logs.String()
 	if !strings.Contains(logs, "writing import summary failed") || !strings.Contains(logs, "sqlstate=08006") {
 		t.Fatalf("logs = %q", logs)
+	}
+}
+
+// Notify reaches every row's create, and the summary records it.
+func TestChunk_NotifyIsPassedToEveryRowAndRecorded(t *testing.T) {
+	for _, notify := range []bool{true, false} {
+		t.Run(fmt.Sprint(notify), func(t *testing.T) {
+			f := newFixture()
+			f.emailOn = true
+			in := chunk(user.PasswordNone, rowsN(2)...)
+			in.Notify = notify
+			if _, err := f.service().Chunk(context.Background(), in); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range f.accounts.seen {
+				if c.in.Notify != notify {
+					t.Fatalf("row notify = %v, want %v", c.in.Notify, notify)
+				}
+			}
+			if got := shownSummary(t, f.audit.entries[0].After)["notify"]; got != notify {
+				t.Fatalf("summary notify = %v", got)
+			}
+		})
 	}
 }

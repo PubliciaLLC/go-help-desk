@@ -108,7 +108,7 @@ var httpsOnly = map[string]bool{
 
 // linkVariables are the variables whose value is a link this server built; a
 // whole-value href may be one of them and nothing else.
-var linkVariables = map[string]bool{"TicketURL": true, "VerifyURL": true, "ResetURL": true}
+var linkVariables = map[string]bool{"TicketURL": true, "VerifyURL": true, "ResetURL": true, "SignInURL": true}
 
 var attributeName = regexp.MustCompile(`^[a-z0-9-]+$`)
 
@@ -472,7 +472,7 @@ func (c *htmlCheck) tag(sk *skeleton, tok html.Token, raw string, at int) bool {
 					accepted++ // a link this server built, the whole value
 					continue
 				case string(sentAction):
-					c.fail(sk, at, "an href that is a template must be a link variable ({{.TicketURL}}, {{.VerifyURL}} or {{.ResetURL}}), not any other value")
+					c.fail(sk, at, "an href that is a template must be a link variable ({{.TicketURL}}, {{.VerifyURL}}, {{.ResetURL}} or {{.SignInURL}}), not any other value")
 				default:
 					c.fail(sk, at, "%s", templatesWhere)
 				}

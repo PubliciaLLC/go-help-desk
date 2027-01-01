@@ -665,7 +665,8 @@ func run(ctx context.Context) error {
 			outboxStore, func() { outboxWorker.Wake() },
 			userSvc, groupSvc, tStore, adminSvc.StaffEmailOverrides, slog.Default()),
 		webhookDisp,
-		verificationChannel(mailConfig, registrationSvc.SendVerification, srv.SendPasswordReset),
+		verificationChannel(mailConfig, registrationSvc.SendVerification, srv.SendPasswordReset,
+			notify.AccountCreatedStep(userSvc, emailDisp.SendAccountCreatedEmail)),
 		slaRetry{admin: adminSvc, ensure: ticketSvc.EnsureSLARecord},
 	)
 	if err := checkOutboxWiring(dispatcher.Channels(), outboxSenders); err != nil {

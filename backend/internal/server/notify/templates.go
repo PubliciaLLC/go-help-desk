@@ -107,7 +107,10 @@ var (
 	varTicket   = Variable{"TicketURL", "The link to the ticket. For a guest it is their own link, and it replaces any earlier one."}
 	varVerify   = Variable{"VerifyURL", "The link that verifies the address and activates the account."}
 	varReset    = Variable{"ResetURL", "The link that lets the person choose a new password."}
-	varSite     = Variable{"SiteName", "The help desk's name from System → Branding."}
+	// One name, two pages: signInPath says which.
+	varChoose = Variable{"SignInURL", "The link to the Forgot password page, where the person chooses a password."}
+	varSignIn = Variable{"SignInURL", "The link to the sign-in page."}
+	varSite   = Variable{"SiteName", "The help desk's name from System → Branding."}
 	// varSLAStatus is one of eight fixed phrases the server builds from which
 	// targets breached and which are at risk (slaStatus), never ticket text.
 	varSLAStatus = Variable{"SLAStatus", "Which SLA targets breached or are at risk, in words, such as: Response breached; resolution at risk."}
@@ -180,6 +183,9 @@ var contentDefs = []struct {
 
 	{"email_verification", "Verify your email address", GroupAccount, "Verify your email address", []Variable{varVerify}, "VerifyURL"},
 	{"password_reset", "Reset your password", GroupAccount, "Reset your password", []Variable{varReset}, "ResetURL"},
+	// The CSV import's mails (#876): no name, address or credential.
+	{"account_created", "Account created (password)", GroupAccount, "Your account has been created", []Variable{varChoose}, "SignInURL"},
+	{"account_created_sso", "Account created (single sign-on)", GroupAccount, "Your account has been created", []Variable{varSignIn}, "SignInURL"},
 }
 
 // Templates returns every editable template: the content templates, then
@@ -241,6 +247,8 @@ func SampleVars(def TemplateDef, baseURL, trackingPrefix string) map[string]stri
 			out[v.Name] = base + "/verify-email#token=sample-not-a-real-link"
 		case "ResetURL":
 			out[v.Name] = base + "/reset-password#token=sample-not-a-real-link"
+		case "SignInURL":
+			out[v.Name] = base + signInPath(def.Name)
 		case "SiteName":
 			out[v.Name] = "Go Help Desk"
 		case "SLAStatus":

@@ -73,5 +73,6 @@ func TestOutboxSenderMap(t *testing.T) {
 	require.Same(t, guest, got["email"])
 	require.Same(t, hook, got["webhook"])
 	require.Same(t, verify, got["verification"])
+	require.Same(t, verify, got["welcome"], "the account-created mail is sent by the account mail's dispatcher (#876)")
 	require.Same(t, retry, got["sla"])
 }
