@@ -72,6 +72,11 @@ const STAGE_SENTENCE: Partial<Record<SMTPTestResult['stage'], (host: string) => 
   data: () => 'The message was not accepted.',
 }
 
+// A refused proof is the person cancelling the dialog, not a fault to show.
+function errText(err: unknown): string {
+  return extractErrorCode(err) === 'reauth_required' ? '' : extractError(err)
+}
+
 function statusLine(v: SMTPView): { text: string; good: boolean } {
   const missing = v.environment.missing
   if (missing.length > 0) {
@@ -96,11 +101,14 @@ function statusLine(v: SMTPView): { text: string; good: boolean } {
   if (v.password_unreadable) {
     return { text: 'Email is failing: the saved password cannot be read. Enter it again below.', good: false }
   }
-  return { text: `Email is sent through ${v.config.host}.`, good: true }
+  return { text: `Email is sent through ${v.config.host}.`, good: v.on }
 }
 
-function connectionLine(r: SMTPTestResult): string {
+// Sign-in is only mentioned when the configuration has a user name: a relay
+// without sign-in is not a fault.
+function connectionLine(r: SMTPTestResult, hasUser: boolean): string {
   const how = r.tls === 'none' ? 'The connection was not encrypted' : `The connection was encrypted (${r.tls === 'implicit' ? 'TLS' : 'STARTTLS'})`
+  if (!hasUser) return `${how}.`
   return `${how}${r.authenticated ? ' and signed in.' : ' and not signed in.'}`
 }
 
@@ -147,8 +155,13 @@ function Screen({ view }: { view: SMTPView }) {
   const dirty = !env && (Object.keys(edits) as (keyof Form)[]).some((k) => edits[k] !== stored[k])
   const guard = useLeaveGuard({ dirty })
 
+  // A value typed back to what is saved is not an edit.
   const edit = <K extends keyof Form>(k: K, v: Form[K]) =>
-    setEdits((now) => ({ ...now, [k]: v }) as Partial<Form>)
+    setEdits((now) => {
+      const next = { ...now, [k]: v } as Partial<Form>
+      if (v === stored[k]) delete next[k]
+      return next
+    })
 
   // Every write answers with the new view.
   function applied(v: SMTPView) {
@@ -167,7 +180,12 @@ function Screen({ view }: { view: SMTPView }) {
     mutationFn: (sent: Partial<Form>) => saveSMTP(toDraft({ ...stored, ...sent })),
     onSuccess: (v, sent) => {
       applied(v)
-      setEdits((now) => (now === sent ? {} : now))
+      // Drop what was sent; a field typed during the save keeps its edit.
+      setEdits((now) => {
+        const rest = { ...now }
+        for (const k of Object.keys(sent) as (keyof Form)[]) if (now[k] === sent[k]) delete rest[k]
+        return rest
+      })
     },
     onError: failed,
   })
@@ -182,12 +200,13 @@ function Screen({ view }: { view: SMTPView }) {
       applied(v)
       setEdits({})
       save.reset()
+      test.reset()
       setConfirming(false)
     },
     onError: failed,
   })
   const test = useMutation({
-    mutationFn: (v: { to: string; host: string; draft?: SMTPDraft }) => testSMTP(v.to, v.draft),
+    mutationFn: (v: { to: string; host: string; user: string; draft?: SMTPDraft }) => testSMTP(v.to, v.draft),
     onError: failed,
   })
 
@@ -199,7 +218,7 @@ function Screen({ view }: { view: SMTPView }) {
   function sendTest(e: React.FormEvent) {
     e.preventDefault()
     if (save.isError) save.reset()
-    test.mutate({ to, host: form.host, draft: dirty ? toDraft(form) : undefined })
+    test.mutate({ to, host: form.host, user: form.user, draft: dirty ? toDraft(form) : undefined })
   }
   function openRemove() {
     remove.reset()
@@ -218,11 +237,14 @@ function Screen({ view }: { view: SMTPView }) {
     err(f) ? <p id={`smtp-${f}-error`} role="alert" className="text-sm text-danger-fg">{err(f)}</p> : null
   const hintLine = (f: keyof Form, text: string) => <p id={`smtp-${f}-hint`} className="text-sm text-fg-faint">{text}</p>
 
-  const otherSaveErr = save.error && !FIELD_OF[extractErrorCode(save.error)] ? extractError(save.error) : ''
-  const otherTestErr = test.error && !FIELD_OF[extractErrorCode(test.error)]
-    ? extractErrorCode(test.error) === 'rate_limited'
+  const otherSaveErr = save.error && !FIELD_OF[extractErrorCode(save.error)] ? errText(save.error) : ''
+  const testCode = test.error ? extractErrorCode(test.error) : ''
+  const otherTestErr = test.error && !FIELD_OF[testCode]
+    ? testCode === 'rate_limited'
       ? 'Too many tests. Wait up to 10 minutes, then try again.'
-      : extractError(test.error)
+      : testCode === 'email_not_configured'
+        ? 'Save a mail server above first, then send the test.'
+        : errText(test.error)
     : ''
 
   const status = statusLine(view)
@@ -253,11 +275,11 @@ function Screen({ view }: { view: SMTPView }) {
             />
           </div>
         </SettingRow>
-        <div className="space-y-2 px-5 pb-4">
+        <div className="space-y-2 px-5 pt-3 pb-4">
           <p ref={statusRef} tabIndex={-1} role="status" className={`wrap-anywhere text-sm ${status.good ? 'text-success-fg' : 'text-warning-fg'}`}>
             {status.text}
           </p>
-          {!!sending.error && <p role="alert" className="text-sm text-danger-fg">{extractError(sending.error)}</p>}
+          {!!sending.error && errText(sending.error) && <p role="alert" className="text-sm text-danger-fg">{errText(sending.error)}</p>}
         </div>
       </Section>
 
@@ -269,7 +291,7 @@ function Screen({ view }: { view: SMTPView }) {
               {([
                 ['Host', view.config.host || 'Not set'],
                 ['Port', String(view.config.port)],
-                ['Encryption', SECURITY_LABEL[view.config.security]],
+                ['Encryption', view.config.security === 'auto' ? 'Auto' : SECURITY_LABEL[view.config.security]],
                 ['User name', view.config.user || 'None'],
                 ['Password', view.password_set ? 'Set in the environment' : 'None'],
                 ['From address', view.config.from || 'Not set'],
@@ -465,13 +487,15 @@ function Screen({ view }: { view: SMTPView }) {
               r.ok ? (
                 <>
                   <p className="text-success-fg">{tested.host} accepted the message for {tested.to}. Check that it arrives.</p>
-                  <p className="text-fg-muted">{connectionLine(r)}</p>
+                  <p className="text-fg-muted">{connectionLine(r, tested.user !== '')}</p>
                 </>
               ) : (
                 <>
                   <p className="text-danger-fg">{STAGE_SENTENCE[r.stage]?.(tested.host)}</p>
-                  <p className="text-fg-muted">Details: {r.message}</p>
-                  {r.stage !== 'connect' && r.stage !== 'tls' && <p className="text-fg-muted">{connectionLine(r)}</p>}
+                  {r.message && <p className="text-fg-muted">Details: {r.message}</p>}
+                  {r.stage !== 'connect' && r.stage !== 'tls' && (r.tls !== 'none' || r.code !== null) && (
+                    <p className="text-fg-muted">{connectionLine(r, tested.user !== '')}</p>
+                  )}
                 </>
               )
             )}
@@ -489,7 +513,7 @@ function Screen({ view }: { view: SMTPView }) {
         confirmLabel={env ? 'Clear settings' : 'Remove settings'}
         destructive
         isPending={remove.isPending}
-        error={remove.error ? extractError(remove.error) : undefined}
+        error={remove.error ? errText(remove.error) : undefined}
         onCloseAutoFocus={(e) => {
           // The button that opened this is gone: the focus goes to where email now stands.
           if (remove.isSuccess) {
