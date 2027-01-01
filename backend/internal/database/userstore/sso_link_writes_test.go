@@ -91,17 +91,17 @@ func TestLinkWritesAskTheSameRules(t *testing.T) {
 		}, nil, false},
 		{"an account bound to the other provider", func(t *testing.T, e *samlEnv, w ssoLinkWrite, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET `+w.setOther+` = 'the-other-idps-subject' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET `+w.setOther+` = 'the-other-idps-subject', `+providerColumn(w.setOther)+` = $2 WHERE id = $1`, u.ID, testIDP)
 			return u.ID
 		}, nil, false},
 		{"an account bound to another subject of this provider", func(t *testing.T, e *samlEnv, w ssoLinkWrite, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET `+w.setOwn+` = 'another-subject' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET `+w.setOwn+` = 'another-subject', `+providerColumn(w.setOwn)+` = $2 WHERE id = $1`, u.ID, testIDP)
 			return u.ID
 		}, nil, false},
 		{"an account already bound to this very subject", func(t *testing.T, e *samlEnv, w ssoLinkWrite, addr string) uuid.UUID {
 			u := e.localWithRole(t, addr, user.RoleStaff)
-			e.exec(t, `UPDATE users SET `+w.setOwn+` = 'the-subject' WHERE id = $1`, u.ID)
+			e.exec(t, `UPDATE users SET `+w.setOwn+` = 'the-subject', `+providerColumn(w.setOwn)+` = $2 WHERE id = $1`, u.ID, testIDP)
 			return u.ID
 		}, nil, false},
 		{"an account whose address changed since it was read", seedLinkableStaff, func(addr string) string {
@@ -143,6 +143,9 @@ func TestLinkWritesAskTheSameRules(t *testing.T) {
 		})
 	}
 }
+
+// providerColumn is the provider that goes with a subject column.
+func providerColumn(subject string) string { return strings.Replace(subject, "subject", "provider", 1) }
 
 func seedLinkableStaff(t *testing.T, e *samlEnv, _ ssoLinkWrite, addr string) uuid.UUID {
 	t.Helper()

@@ -1244,6 +1244,8 @@ type Querier interface {
 	ListOAuthClientsWithoutGroups(ctx context.Context) ([]string, error)
 	// Whom ClearOIDCLinks leaves.
 	ListOIDCLinkedWithoutPassword(ctx context.Context, provider string) ([]User, error)
+	// ListSAMLLinksNotKept for KeepOIDCLinks.
+	ListOIDCLinksNotKept(ctx context.Context, arg ListOIDCLinksNotKeptParams) ([]uuid.UUID, error)
 	// Hooks tied to an API key that is no longer a working credential: its row is
 	// gone (revoked, or deleted with its owner), it has expired, or its owner is
 	// disabled or deleted (APIKeyAuth refuses such a key on every request). Judged
@@ -1283,6 +1285,9 @@ type Querier interface {
 	ListResolvedTicketsBefore(ctx context.Context, arg ListResolvedTicketsBeforeParams) ([]ListResolvedTicketsBeforeRow, error)
 	// Whom ClearSAMLLinks leaves.
 	ListSAMLLinkedWithoutPassword(ctx context.Context, provider string) ([]User, error)
+	// Whose link KeepSAMLLinks would leave at the old name. The condition is its
+	// NOT EXISTS turned round; change the two together.
+	ListSAMLLinksNotKept(ctx context.Context, arg ListSAMLLinksNotKeptParams) ([]uuid.UUID, error)
 	// Tickets the breach sweep must evaluate: open, under a policy, with at least
 	// one target that is neither met nor already stamped, using the same
 	// pause-aware elapsed time as sla.Record.Elapsed (see sla.ElapsedFrom's doc
@@ -1589,8 +1594,10 @@ type Querier interface {
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.
 	MarkWebhookDeliveryDropped(ctx context.Context, arg MarkWebhookDeliveryDroppedParams) error
 	// Gives the links made under a metadata source (migration 000095) the entity ID
-	// that source turned out to hold. Run whenever SAML loads; it matches nothing
-	// after the first time.
+	// that source turned out to hold. Run whenever SAML loads; it finds nothing to
+	// change after the first time, except a live link whose subject another live
+	// account already holds at the entity ID. That one keeps the source's name, so
+	// it is listed with the other links and can be cleared.
 	NameSAMLProvider(ctx context.Context, arg NameSAMLProviderParams) (int64, error)
 	NextTicketSeq(ctx context.Context) (int64, error)
 	// Whether there is an unexpired link for this hash, without spending it: the

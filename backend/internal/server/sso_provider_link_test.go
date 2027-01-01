@@ -187,21 +187,23 @@ func TestClearSSOLinks(t *testing.T) {
 
 	t.Run("it asks every time, and an identity provider's word is not enough", func(t *testing.T) {
 		oh, x := setup(t)
-		for name, sd := range map[string]auth.SessionData{
-			"confirmed five minutes ago": {ProvedAt: time.Now().Add(-5 * time.Minute)},
-			"confirmed through SSO":      {ProvedAt: time.Now(), ProvedBySSO: true},
-		} {
-			sd.UserID, sd.Role, sd.MFAPassed = oh.adminID, user.RoleAdmin, true
-			sess := &session{h: oh.harness, jar: cookiesFrom(oh.sessionCookieFor(t, sd))}
-			res, raw := sess.send(t, http.MethodDelete, linksURL("oidc", testIDP), nil)
-			require.Equal(t, http.StatusForbidden, res.StatusCode, "%s: %s", name, raw)
-			require.Equal(t, "reauth_required", errorCodeOf(t, raw), name)
-			require.NotEmpty(t, get(t, oh, x.user).OIDCSubject)
+		for _, protocol := range []string{"saml", "oidc"} {
+			for name, sd := range map[string]auth.SessionData{
+				"confirmed five minutes ago": {ProvedAt: time.Now().Add(-5 * time.Minute)},
+				"confirmed through SSO":      {ProvedAt: time.Now(), ProvedBySSO: true},
+			} {
+				sd.UserID, sd.Role, sd.MFAPassed = oh.adminID, user.RoleAdmin, true
+				sess := &session{h: oh.harness, jar: cookiesFrom(oh.sessionCookieFor(t, sd))}
+				res, raw := sess.send(t, http.MethodDelete, linksURL(protocol, testIDP), nil)
+				require.Equal(t, http.StatusForbidden, res.StatusCode, "%s %s: %s", protocol, name, raw)
+				require.Equal(t, "reauth_required", errorCodeOf(t, raw), name)
+				require.NotEmpty(t, get(t, oh, x.user).OIDCSubject)
 
-			res, raw = sess.send(t, http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "password"})
-			require.Equal(t, http.StatusNoContent, res.StatusCode, "%s: %s", name, raw)
-			res, raw = sess.send(t, http.MethodDelete, linksURL("oidc", "https://nobody.test"), nil)
-			require.Equal(t, http.StatusOK, res.StatusCode, "%s, then the password: %s", name, raw)
+				res, raw = sess.send(t, http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "password"})
+				require.Equal(t, http.StatusNoContent, res.StatusCode, "%s %s: %s", protocol, name, raw)
+				res, raw = sess.send(t, http.MethodDelete, linksURL(protocol, "https://nobody.test"), nil)
+				require.Equal(t, http.StatusOK, res.StatusCode, "%s, then the password: %s", name, raw)
+			}
 		}
 	})
 }

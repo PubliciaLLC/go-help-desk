@@ -126,7 +126,7 @@ A session lasts seven days, so a borrowed one could mint an API key that outlive
 - `POST /me/api-keys`, `POST /admin/api-keys` (create a key);
 - `POST /admin/oauth-clients`, `POST /admin/oauth-clients/{id}/rotate-secret`;
 - `POST /admin/users`, `POST /admin/users/{id}/password`, `DELETE /admin/users/{id}/passkeys/{credId}`;
-- `DELETE /admin/users/{id}/sso-binding` (clear an account's single sign-on binding), `PUT /admin/users/{id}/domain-exemption` (exempt an administrator from the allowed-domain list, or end it);
+- `DELETE /admin/users/{id}/sso-binding` (clear an account's single sign-on binding; asks every time, and not through the identity provider), `PUT /admin/users/{id}/domain-exemption` (exempt an administrator from the allowed-domain list, or end it);
 - `PUT /admin/saml`, `PUT /admin/oidc`, `PUT /admin/email-templates/{name}`;
 - `DELETE /admin/saml/links`, `DELETE /admin/oidc/links` (clear the links to an earlier provider; these ask every time, and not through the identity provider);
 - `POST /admin/webhooks`, `POST /admin/webhooks/{id}/reapprove`;
@@ -343,7 +343,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000095)
+#### Migrations in this release (000072 to 000097)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -378,8 +378,10 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000093 `saml_subject_unique`**: one SAML identity (NameID) now belongs to one live account. If two or more live accounts hold the same one, one keeps it (an enabled account before a disabled one, then an administrator, then the oldest) and the others are **cleared**, with a `saml_subject_cleared` audit entry each naming the account that kept it. A cleared person links again at their next SAML sign-in under the usual rules (their account is matched by address; an administrator, or an account that also signs in with OIDC, is not linked that way). The index on `users.saml_subject` is rebuilt as unique, which locks `users` briefly. The down restores the plain index; cleared identities do not come back.
 - **000094 `mfa_lock_count`**: adds `users.mfa_lock_count` (`int`, default 0), which makes repeated second-factor locks longer. A constant default, so no row is rewritten. The down drops it.
 - **000095 `sso_link_provider`**: records which identity provider each single sign-on link belongs to (`users.saml_provider`, `users.oidc_provider`). Existing links get the provider configured when it runs, so everyone keeps signing in. Both unique indexes are rebuilt per provider, which locks `users` briefly. The down drops the columns; where one subject is linked at two providers, the account changed last keeps it (see *Single sign-on: a link belongs to its identity provider*, below).
+- **000096 `smtp_stale_rows`**: deletes the `smtp_*` rows 1.2.0 could have stored (*Stored `smtp_*` rows from 1.2 are removed*, below). The `down` restores nothing.
+- **000097 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
 
-**The newest migration in 1.3.0 is 000095** (the startup log says `database migrated from 21 to 95`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000097** (the startup log says `database migrated from 21 to 97`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -1988,7 +1990,8 @@ help desk does not know and an account already holds their address. What changes
 Each linked account now records the identity provider it was linked at: the SAML entity ID or the OIDC issuer.
 
 - **At the upgrade, links to your configured provider keep working.** Existing links are recorded as that provider. The exceptions, refused until you clear them, are OIDC links with no issuer set at the upgrade, SAML links with no metadata URL or XML set then, and SAML links whose metadata URL or XML is changed before the server has once loaded it (for example because the provider was unreachable). If you moved to that provider from another one in the past, use **Clear binding** on accounts still linked at the earlier one; they link again at their next sign-in.
-- **When you change the provider**, the save tells you how many accounts are linked at the old one. They cannot use single sign-on until you clear those links: one at a time with **Clear binding** on the user's page, or all together with **Clear links** beside the old provider in the settings. Clearing all asks for your password, a passkey or an authenticator code each time, and is not open to API keys, OAuth clients or MCP. Each person is then linked by address at their next sign-in, with their role and tickets as they were.
+- **When you change the provider**, the save tells you how many accounts are linked at the old one. They cannot use single sign-on until you clear those links: one at a time with **Clear binding** on the user's page, or all together with **Clear links** beside the old provider in the settings. Either way asks for your password, a passkey or an authenticator code each time, and is not open to API keys, OAuth clients or MCP. Each person is then linked by address at their next sign-in, with their role and tickets as they were.
+- **Changing or clearing a provider ends no existing session.** People signed in through the old one stay signed in until their session expires. If you no longer trust that provider, disable the accounts concerned, which signs them out.
 - **Administrators are not linked again.** They sign in with their password, so give every administrator one before the change. An administrator with no password is left linked when you clear, and named. A change that would leave no administrator able to sign in is refused.
 - **When the same provider gets a new name**, choose to keep its accounts when you save, or send `keep_links_from` with the old name to `PUT /admin/saml` or `PUT /admin/oidc`. Recorded as `sso_links_kept`. Saving this way asks for your password, a passkey or an authenticator code every time, as **Clear links** does; single sign-on does not count.
 - `GET /admin/saml` and `GET /admin/oidc` also return `links`, the number of accounts linked at each provider.
@@ -2196,12 +2199,12 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
 
-- `migrating the database from 21 to 95; this can take minutes, do not stop the server`
+- `migrating the database from 21 to 97; this can take minutes, do not stop the server`
 
 and one after:
 
-- `database migrated from 21 to 95`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 95, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 97`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 97, no migrations needed`: an ordinary restart.
 
 Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -2255,6 +2258,10 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000097 `sso_link_needs_provider`** drops its two checks and nothing else. Run its down file before 000095's.
+
+**Migration 000096 `smtp_stale_rows`** has a down that does nothing: the rows it deleted stay deleted.
 
 **Migration 000095 `sso_link_provider`** drops `users.saml_provider` and `users.oidc_provider`, and links are used again whichever provider they were made at. Where one identifier is linked at two providers, the account changed last keeps it. See *Single sign-on: a link belongs to its identity provider*.
 
@@ -2443,4 +2450,4 @@ cd docker
 
 6. **Check it.** Sign in as an administrator, open a few tickets, and download an attachment. `SELECT version, dirty FROM schema_migrations` should say `21 | f`. `docker compose port db 5432` should say `127.0.0.1:5432`.
 
-To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 95`).
+To go forward again, run `git checkout -- docker-compose.yml` in `go-help-desk/docker` to drop the edit from step 4, then `git checkout v1.3.0` (it refuses while the file is changed) and start it: it runs every migration from 22, and says so in the log (`database migrated from 21 to 97`).

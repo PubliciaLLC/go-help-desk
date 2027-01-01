@@ -22,7 +22,7 @@ func TestPatchSettings_AllowedDomainsWarnsOfExcludedAdministrators(t *testing.T)
 		return func(t *testing.T, h *harness) {
 			t.Helper()
 			u, err := h.userSvc.Create(context.Background(), user.CreateUserInput{
-				Email: email, DisplayName: "SSO Admin", Role: user.RoleAdmin, SAMLSubject: "sub-" + email,
+				Email: email, DisplayName: "SSO Admin", Role: user.RoleAdmin, SAMLSubject: "sub-" + email, SAMLProvider: testIDP,
 			})
 			require.NoError(t, err)
 			if exempt {
@@ -104,7 +104,7 @@ func TestPatchSettings_SSOGuardCountsTheDomainList(t *testing.T) {
 	samlIdPFor(t, oh.harness)
 	_, err := oh.userSvc.Create(ctx, user.CreateUserInput{
 		Email: "saml-only@other.example", DisplayName: "SAML Only", Role: user.RoleAdmin,
-		SAMLSubject: "saml-only-sub", SAMLProvider: oh.srv.SSOProvidersForTest().SAML,
+		SAMLSubject: "saml-only-sub", SAMLProvider: orTestIDP(oh.srv.SSOProvidersForTest().SAML),
 	})
 	require.NoError(t, err)
 	require.NoError(t, oh.adminSvc.SetRaw(ctx, admin.KeyAllowedEmailDomains, []byte(`["corp.example"]`)))

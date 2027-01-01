@@ -1536,6 +1536,42 @@ func (q *Queries) ListOIDCLinkedWithoutPassword(ctx context.Context, provider st
 	return items, nil
 }
 
+const listOIDCLinksNotKept = `-- name: ListOIDCLinksNotKept :many
+SELECT u.id FROM users u
+WHERE u.oidc_subject <> '' AND u.oidc_provider = $1
+  AND EXISTS (SELECT 1 FROM users o
+              WHERE o.oidc_provider = $2 AND o.oidc_subject = u.oidc_subject)
+`
+
+type ListOIDCLinksNotKeptParams struct {
+	OldProvider string `json:"old_provider"`
+	NewProvider string `json:"new_provider"`
+}
+
+// ListSAMLLinksNotKept for KeepOIDCLinks.
+func (q *Queries) ListOIDCLinksNotKept(ctx context.Context, arg ListOIDCLinksNotKeptParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, listOIDCLinksNotKept, arg.OldProvider, arg.NewProvider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSAMLLinkedWithoutPassword = `-- name: ListSAMLLinkedWithoutPassword :many
 SELECT id, email, display_name, role, password_hash, mfa_secret, mfa_enabled, saml_subject, created_at, updated_at, deleted_at, disabled, oidc_subject, mfa_failed_attempts, mfa_locked_until, service_account, email_notify_assigned, email_notify_activity, email_notify_group, must_change_password, email_notify_sla, theme, session_epoch, totp_last_step, mfa_fp, domain_exempt, mfa_lock_count, saml_provider, oidc_provider FROM users
 WHERE saml_subject <> '' AND saml_provider = $1::text
@@ -1587,6 +1623,43 @@ func (q *Queries) ListSAMLLinkedWithoutPassword(ctx context.Context, provider st
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSAMLLinksNotKept = `-- name: ListSAMLLinksNotKept :many
+SELECT u.id FROM users u
+WHERE u.saml_subject <> '' AND u.saml_provider = $1
+  AND EXISTS (SELECT 1 FROM users o
+              WHERE o.saml_provider = $2 AND o.saml_subject = u.saml_subject)
+`
+
+type ListSAMLLinksNotKeptParams struct {
+	OldProvider string `json:"old_provider"`
+	NewProvider string `json:"new_provider"`
+}
+
+// Whose link KeepSAMLLinks would leave at the old name. The condition is its
+// NOT EXISTS turned round; change the two together.
+func (q *Queries) ListSAMLLinksNotKept(ctx context.Context, arg ListSAMLLinksNotKeptParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, listSAMLLinksNotKept, arg.OldProvider, arg.NewProvider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1954,8 +2027,12 @@ func (q *Queries) LookupRequesters(ctx context.Context, q_ string) ([]User, erro
 }
 
 const nameSAMLProvider = `-- name: NameSAMLProvider :execrows
-UPDATE users SET saml_provider = $1
-WHERE saml_subject <> '' AND saml_provider = $2
+UPDATE users u SET saml_provider = $1
+WHERE u.saml_subject <> '' AND u.saml_provider = $2
+  AND (u.deleted_at IS NOT NULL
+       OR NOT EXISTS (SELECT 1 FROM users o
+                      WHERE o.saml_provider = $1 AND o.saml_subject = u.saml_subject
+                        AND o.deleted_at IS NULL))
 `
 
 type NameSAMLProviderParams struct {
@@ -1964,8 +2041,10 @@ type NameSAMLProviderParams struct {
 }
 
 // Gives the links made under a metadata source (migration 000095) the entity ID
-// that source turned out to hold. Run whenever SAML loads; it matches nothing
-// after the first time.
+// that source turned out to hold. Run whenever SAML loads; it finds nothing to
+// change after the first time, except a live link whose subject another live
+// account already holds at the entity ID. That one keeps the source's name, so
+// it is listed with the other links and can be cleared.
 func (q *Queries) NameSAMLProvider(ctx context.Context, arg NameSAMLProviderParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, nameSAMLProvider, arg.EntityID, arg.Source)
 	if err != nil {

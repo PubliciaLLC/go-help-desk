@@ -235,7 +235,7 @@ func reauthMethods(t *testing.T, m map[string]any) []string {
 
 func (h *harness) makeSSOOnly(t *testing.T, id uuid.UUID, sub string) {
 	t.Helper()
-	_, err := h.tx.Exec(`UPDATE users SET password_hash = '', oidc_provider = $3, oidc_subject = $2 WHERE id = $1`, id, sub, h.srv.SSOProvidersForTest().OIDC)
+	_, err := h.tx.Exec(`UPDATE users SET password_hash = '', oidc_provider = $3, oidc_subject = $2 WHERE id = $1`, id, sub, orTestIDP(h.srv.SSOProvidersForTest().OIDC))
 	require.NoError(t, err)
 }
 
@@ -324,7 +324,7 @@ func reauthSSO(m map[string]any) string {
 
 func (h *harness) setSubjects(t *testing.T, id uuid.UUID, saml, oidc string) {
 	t.Helper()
-	_, err := h.tx.Exec(`UPDATE users SET password_hash = '', saml_subject = $2, oidc_subject = $3, saml_provider = $4, oidc_provider = $5 WHERE id = $1`, id, saml, oidc, h.srv.SSOProvidersForTest().SAML, h.srv.SSOProvidersForTest().OIDC)
+	_, err := h.tx.Exec(`UPDATE users SET password_hash = '', saml_subject = $2, oidc_subject = $3, saml_provider = $4, oidc_provider = $5 WHERE id = $1`, id, saml, oidc, orTestIDP(h.srv.SSOProvidersForTest().SAML), orTestIDP(h.srv.SSOProvidersForTest().OIDC))
 	require.NoError(t, err)
 }
 

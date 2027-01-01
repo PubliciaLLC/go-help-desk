@@ -193,7 +193,7 @@ func TestPasswordResetStore_AnAccountWithNoPasswordIsNotChanged(t *testing.T) {
 	r.session(t, ada.ID)
 	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "tok", ada.Email, passwordreset.TokenTTL))
 	require.NoError(t, r.query(
-		`UPDATE users SET password_hash = '', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`, ada.ID).scan(new(uuid.UUID)))
+		`UPDATE users SET password_hash = '', oidc_provider = 'https://idp.test', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`, ada.ID).scan(new(uuid.UUID)))
 
 	_, err := r.store.Redeem(r.ctx, "tok", "new-hash")
 
@@ -229,7 +229,7 @@ func TestPasswordResetStore_IsLiveAgreesWithRedeem(t *testing.T) {
 			require.NoError(t, r.query(`UPDATE users SET deleted_at = now() WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
 		}},
 		{name: "an account with no password", ttl: passwordreset.TokenTTL, live: true, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
-			require.NoError(t, r.query(`UPDATE users SET password_hash = '', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
+			require.NoError(t, r.query(`UPDATE users SET password_hash = '', oidc_provider = 'https://idp.test', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`, id).scan(new(uuid.UUID)))
 		}},
 		{name: "a service account", ttl: passwordreset.TokenTTL, live: true, setup: func(t *testing.T, r *resetRig, id uuid.UUID) {
 			// users_service_account_inert forbids a password on a service
@@ -299,7 +299,7 @@ func TestPasswordReset_ALinkForAnAccountThatCannotTakeItIsSpent(t *testing.T) {
 	for name, stmt := range map[string]string{
 		"disabled":    `UPDATE users SET disabled = true WHERE id = $1 RETURNING id`,
 		"deleted":     `UPDATE users SET deleted_at = now() WHERE id = $1 RETURNING id`,
-		"no password": `UPDATE users SET password_hash = '', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`,
+		"no password": `UPDATE users SET password_hash = '', oidc_provider = 'https://idp.test', oidc_subject = 'oidc-ada' WHERE id = $1 RETURNING id`,
 		"service":     `UPDATE users SET service_account = true, password_hash = '' WHERE id = $1 RETURNING id`,
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -67,6 +67,18 @@ func (s *Server) refuseIfOrphaning(ctx context.Context, p user.SSOProviders, dom
 	if err != nil {
 		return "", fmt.Errorf("listing active admins: %w", err)
 	}
+	// A rename moves a link only where the new name does not already have its
+	// subject, so the ones it leaves behind are no way in.
+	if p.SAMLKept != "" {
+		if p.SAMLStays, err = s.users.ListSSOLinksNotKept(ctx, "saml", p.SAMLKept, p.SAML); err != nil {
+			return "", err
+		}
+	}
+	if p.OIDCKept != "" {
+		if p.OIDCStays, err = s.users.ListSSOLinksNotKept(ctx, "oidc", p.OIDCKept, p.OIDC); err != nil {
+			return "", err
+		}
+	}
 	stranded := user.StrandedAdmins(admins, p, domains)
 	if len(stranded) == 0 {
 		return "", nil
@@ -205,7 +217,8 @@ func (s *Server) ssoProvidersNow() user.SSOProviders {
 // nameSAMLProvider gives links from before 1.3.0 the entity ID of mw, which was
 // built from c, when they were made under c's metadata source (migration 000095).
 func (s *Server) nameSAMLProvider(ctx context.Context, c samlSettings, mw *samlsp.Middleware) error {
-	if mw == nil {
+	// Metadata with no entity ID gives the links no name to take.
+	if samlEntityID(mw) == "" {
 		return nil
 	}
 	return s.users.NameSAMLProvider(ctx, user.SAMLMetadataSource(c.MetadataURL, c.MetadataXML), samlEntityID(mw))

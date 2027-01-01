@@ -61,7 +61,7 @@ See also [[sso-shared-signin]] for the account-link rule, refusal codes and re-a
   middleware in front of a stub: `public` (no credential asked for), `guest` (the per-ticket
   guest link), `session` (a signed-in session; every machine credential refused), `machine` (a
   session, or an API key or OAuth client holding the listed scopes). (src: backend/internal/server/route_policy_test.go#routeClass)
-- **Step-up**: `always` (the route carries `RequireRecentAuth`), `conditional` (the handler asks
+- **Step-up**: `always` (the route carries `RequireRecentAuth` or `RequireLocalProof`), `conditional` (the handler asks
   for some bodies), or none. See [[fresh-proof-reauth]]. (src: backend/internal/server/route_policy_test.go#stepUp)
 - **Door**: the first capability of a `RouteCaps` key; it decides who is let through by the
   capability table's cell for the caller's persona. See [[capability-table]] and [[glossary#Capability table]] and [[glossary#Door]].

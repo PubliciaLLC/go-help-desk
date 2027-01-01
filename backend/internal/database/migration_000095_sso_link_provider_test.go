@@ -38,6 +38,7 @@ func TestMigration095_ExistingLinksBelongToTheConfiguredProvider(t *testing.T) {
 			tx, err := db.SQL.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			defer func() { _ = tx.Rollback() }()
+			execMigrationFile(t, ctx, tx, down097, nil)
 			execMigrationFile(t, ctx, tx, down, nil)
 			_, err = tx.ExecContext(ctx, `DELETE FROM settings WHERE key IN ('saml_metadata_url', 'saml_metadata_xml', 'oidc_issuer_url')`)
 			require.NoError(t, err)
@@ -71,6 +72,7 @@ func TestMigration095_DownWithOneSubjectAtTwoProviders(t *testing.T) {
 	tx, err := db.SQL.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
+	execMigrationFile(t, ctx, tx, down097, nil)
 	older, newer := uuid.New(), uuid.New()
 	for i, id := range []uuid.UUID{older, newer} {
 		seedLink(t, tx, id, "", "")

@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 )
 
@@ -20,8 +21,9 @@ import (
 // who decides that.
 //
 // Session only (a key that could clear a binding could hand an account to
-// whoever signs in next) and it asks for a fresh proof, like every route that
-// changes how someone signs in. Audited by the service as sso_binding_cleared.
+// whoever signs in next), and it asks what clearing all of a provider's links
+// asks: a password, passkey or authenticator code given here, every time
+// (RequireLocalProof on the route). Audited by the service as sso_binding_cleared.
 // 204 whether or not a subject was there; 404 for an account that does not exist
 // or is deleted; 400 for an administrator whose only way in is the binding.
 func (s *Server) handleAdminClearSSOBinding(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +61,7 @@ func (s *Server) handleClearSAMLLinks(w http.ResponseWriter, r *http.Request) {
 	// Held to the end: no save may bring the provider back meanwhile.
 	s.samlReloadMu.Lock()
 	defer s.samlReloadMu.Unlock()
-	c, err := s.storedSAMLSettings(r.Context())
+	c, err := s.readSAMLSettings(r.Context()) // not "no SAML saved" on a failed read
 	if err != nil {
 		handleError(w, err)
 		return
@@ -93,7 +95,12 @@ func (s *Server) handleClearOIDCLinks(w http.ResponseWriter, r *http.Request) {
 }
 
 func linksProviderNamed(w http.ResponseWriter, r *http.Request) bool {
-	if r.URL.Query().Get("provider") == "" {
+	provider := r.URL.Query().Get("provider")
+	if !database.StorableText(provider) {
+		Error(w, http.StatusBadRequest, "bad_request", "provider must be valid UTF-8 with no NUL character")
+		return false
+	}
+	if provider == "" {
 		Error(w, http.StatusBadRequest, "bad_request", "provider is required: the identity provider whose links to clear")
 		return false
 	}

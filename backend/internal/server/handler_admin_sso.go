@@ -531,6 +531,11 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 	if !s.mayKeepLinks(w, r, body.KeepLinksFrom) {
 		return
 	}
+	// A text column cannot hold it; as on PUT /admin/oidc.
+	if !database.StorableText(body.KeepLinksFrom) {
+		handleError(w, fmt.Errorf("%w: keep_links_from must not contain a NUL character", user.ErrValidation))
+		return
+	}
 	// Sent alone: it is about the configuration that is running, not one this
 	// save would bring in.
 	if body.IdPRequiresSigned != nil {

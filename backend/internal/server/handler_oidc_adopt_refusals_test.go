@@ -26,7 +26,7 @@ func TestOIDCCallback_DoesNotAdoptAnAccountAlreadyFederatedElsewhere(t *testing.
 			name: "SAML subject set",
 			input: user.CreateUserInput{
 				Email: "saml-person@test.local", DisplayName: "SAML Person",
-				Role: user.RoleUser, SAMLSubject: "saml-name-id",
+				Role: user.RoleUser, SAMLSubject: "saml-name-id", SAMLProvider: testIDP,
 			},
 			bound: func(u user.User) string { return u.SAMLSubject },
 			want:  "saml-name-id",
@@ -35,7 +35,7 @@ func TestOIDCCallback_DoesNotAdoptAnAccountAlreadyFederatedElsewhere(t *testing.
 			name: "bound to a different OIDC subject",
 			input: user.CreateUserInput{
 				Email: "oidc-person@test.local", DisplayName: "OIDC Person",
-				Role: user.RoleUser, OIDCSubject: "the-real-sub",
+				Role: user.RoleUser, OIDCSubject: "the-real-sub", OIDCProvider: testIDP,
 			},
 			bound: func(u user.User) string { return u.OIDCSubject },
 			want:  "the-real-sub",
