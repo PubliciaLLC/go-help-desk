@@ -116,7 +116,7 @@ func (s *Server) canViewTicketID(r *http.Request, id uuid.UUID) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return s.canViewTicket(r, t)
+	return s.canViewTicket(r, t), nil
 }
 
 // ticketNotFound answers exactly as GetByID's own not-found error does — same

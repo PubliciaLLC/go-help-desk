@@ -21,11 +21,11 @@ var accessSites = []string{"requireTicketAccess", "AddReply", "handleUploadAttac
 
 // pureSites ask CanView, which says only whether the viewer is the requester,
 // in scope, or admin. They stay pure on purpose (M3): a copy must not link to
-// the ticket it is copied on, or read history, through them.
+// the ticket it is copied on through them.
 var pureSites = []string{
 	"CreateFollowUp", "StillEntitled", "TicketView", "addThread",
 	"handleAddFollower", "handleAddLink",
-	"handleListStatusHistory", "handleRemoveLink",
+	"handleRemoveLink",
 	// canViewLinkEnd: the other ticket of a link, or a follow-up's original, for
 	// the links list and the audit feed.
 	"canViewLinkEnd",

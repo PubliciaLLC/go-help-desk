@@ -701,7 +701,7 @@ func (s *Server) handlePasskeyLoginStart(w http.ResponseWriter, r *http.Request)
 func (s *Server) refuseSuspectedClone(w http.ResponseWriter, r *http.Request, userID, passkeyID uuid.UUID) {
 	ctx := context.WithoutCancel(r.Context())
 	s.users.RecordPasskeyCloneSuspected(ctx, userID, passkeyID)
-	if _, err := s.endSessionsAndConnections(ctx, nil, userID, connection.ReasonPasskeySuspect, nil); err != nil {
+	if _, err := s.endSessionsAndConnections(ctx, nil, userID, connection.ReasonPasskeySuspect); err != nil {
 		handleError(w, fmt.Errorf("ending sessions and connections after a suspected cloned key: %w", err))
 		return
 	}

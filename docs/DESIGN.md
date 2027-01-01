@@ -637,7 +637,7 @@ assignment before any value is judged and an invalid priority from a requester
 is the same `403` a valid one gets; then the values (an invalid priority);
 then the classification (`ValidateCTI`); then the closed state (a priority or
 a classification change on a ticket that would end up Resolved or Closed,
-`ValidatePriorityChange`, `ValidateReclassify`); then the assignment: an
+`ValidateOpenAfter`); then the assignment: an
 assignee that cannot be given a ticket (unknown, deleted, disabled or a
 reporting user) is **one refusal with one sentence** whatever the reason
 ("that account cannot be given a ticket"), so an id does not say which, and a

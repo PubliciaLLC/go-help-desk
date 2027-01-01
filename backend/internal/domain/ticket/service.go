@@ -1509,14 +1509,11 @@ func (s *Service) ValidatePatch(ctx context.Context, v viewer.Viewer, id uuid.UU
 		if err := s.ValidateCTI(ctx, id, p.CTI.CategoryID, p.CTI.TypeID, p.CTI.ItemID); err != nil {
 			return err
 		}
-		// Classification only happens to an open ticket, asked here so a status
-		// or assignment in the same request is not saved first.
-		if err := s.ValidateReclassify(ctx, id, p.StatusID); err != nil {
-			return err
-		}
 	}
-	if p.Priority != nil {
-		if err := s.ValidatePriorityChange(ctx, id, p.StatusID); err != nil {
+	// Priority and classification only change on an open ticket, asked here so a
+	// status or assignment in the same request is not saved first.
+	if p.CTI != nil || p.Priority != nil {
+		if err := s.ValidateOpenAfter(ctx, id, p.StatusID); err != nil {
 			return err
 		}
 	}
@@ -1791,27 +1788,16 @@ func (s *Service) isFinished(statusID uuid.UUID) bool {
 	return statusID == s.sys.closedID || statusID == s.sys.resolvedID
 }
 
-// ValidatePriorityChange is the closed-state check ChangePriority makes, without
-// writing, for a caller that will apply other changes first. statusAfter is the
-// status the same request moves the ticket to, or nil when it leaves the status
-// alone. The priority is refused (ErrClosed) when the ticket would end up
-// Resolved or Closed: either the request moves it there, or it is already there
-// and the request does not move it out. A move out of Closed that the reopen
-// policy refuses is UpdateStatus's refusal to give; here it counts as moving
-// out. ChangePriority still checks on the locked row, so this is the early
-// answer, not the guarantee.
-func (s *Service) ValidatePriorityChange(ctx context.Context, ticketID uuid.UUID, statusAfter *uuid.UUID) error {
-	return s.validateOpenAfter(ctx, ticketID, statusAfter)
-}
-
-// ValidateReclassify is the same early check for a classification change, which
-// is refused on a Resolved or Closed ticket just as a priority change is. The
-// locked-row check in classifyInTx is the guarantee.
-func (s *Service) ValidateReclassify(ctx context.Context, ticketID uuid.UUID, statusAfter *uuid.UUID) error {
-	return s.validateOpenAfter(ctx, ticketID, statusAfter)
-}
-
-func (s *Service) validateOpenAfter(ctx context.Context, ticketID uuid.UUID, statusAfter *uuid.UUID) error {
+// ValidateOpenAfter is the closed-state check ChangePriority and a
+// classification change make, without writing, for a caller that will apply
+// other changes first. statusAfter is the status the same request moves the
+// ticket to, or nil when it leaves the status alone. The change is refused
+// (ErrClosed) when the ticket would end up Resolved or Closed: either the
+// request moves it there, or it is already there and the request does not move
+// it out. A move out of Closed that the reopen policy refuses is UpdateStatus's
+// refusal to give; here it counts as moving out. ChangePriority and classifyInTx
+// still check on the locked row, so this is the early answer, not the guarantee.
+func (s *Service) ValidateOpenAfter(ctx context.Context, ticketID uuid.UUID, statusAfter *uuid.UUID) error {
 	if statusAfter != nil {
 		if s.isFinished(*statusAfter) {
 			return ErrClosed
@@ -2053,24 +2039,38 @@ func (s *Service) rematchSLA(ctx context.Context, st Store, t Ticket, reopen boo
 	return cur, outcome, start, nil
 }
 
+// ReplyInput is what a reply is made from. AddGuestReply and AddCopyReplyByLink
+// read only TicketID, Body, Format and the two reopen settings: who is writing
+// and who is mailed are theirs to decide, not the caller's.
+type ReplyInput struct {
+	TicketID uuid.UUID
+	Body     string
+	Format   TextFormat
+	// Internal makes the reply a staff-only note.
+	Internal bool
+	// NotifyCustomer controls whether a ticket-update email is sent to the
+	// reporter. It is forced false for internal notes. ReporterEmail is the
+	// recipient address; callers are responsible for looking it up.
+	NotifyCustomer bool
+	ReporterEmail  string
+	Actor          Actor
+
+	ReopenWindowDays     int
+	ReopenTargetStatusID uuid.UUID
+
+	// Claim is the reply's Idempotency-Key, or nil. It is written as the first
+	// statement of the reply's transaction, so it commits with the reply or not
+	// at all. A key that is already taken refuses the reply with
+	// ErrIdempotencyKeyTaken, before the closed re-check, the reply and the
+	// reopen.
+	Claim *IdempotencyClaim
+}
+
 // AddReply appends a reply to a ticket. If the actor is a user replying to a
 // Resolved ticket within the reopen window, the ticket is automatically
 // reopened to the configured target status.
-//
-// notifyCustomer controls whether a ticket-update email is sent to the
-// reporter. It is forced false for internal notes. reporterEmail is the
-// recipient address; callers are responsible for looking it up.
-func (s *Service) AddReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
-	return s.addReply(ctx, ticketID, body, format, internal, notifyCustomer, reporterEmail, actor, reopenWindowDays, reopenTargetStatusID, nil, nil)
-}
-
-// AddReplyClaimed is AddReply with an Idempotency-Key: the claim is written as
-// the first statement of the reply's transaction, so it commits with the reply
-// or not at all. A key that is already taken refuses the reply with
-// ErrIdempotencyKeyTaken, before the closed re-check, the reply and the reopen.
-// A nil claim is AddReply.
-func (s *Service) AddReplyClaimed(ctx context.Context, c *IdempotencyClaim, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
-	return s.addReply(ctx, ticketID, body, format, internal, notifyCustomer, reporterEmail, actor, reopenWindowDays, reopenTargetStatusID, nil, c)
+func (s *Service) AddReply(ctx context.Context, in ReplyInput) (Reply, error) {
+	return s.addReply(ctx, in, nil)
 }
 
 // AddGuestReply appends a reply from a guest, who has no account.
@@ -2087,12 +2087,18 @@ func (s *Service) AddReplyClaimed(ctx context.Context, c *IdempotencyClaim, tick
 // A guest reply is never internal and never notifies: the customer is the one
 // writing, and mailing them their own message back is noise. Staff see it in
 // the thread.
-func (s *Service) AddGuestReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
-	guest := Actor{UserID: nil, Role: user.RoleUser}
-	return s.addReply(ctx, ticketID, body, format, false, false, "", guest, reopenWindowDays, reopenTargetStatusID,
+func (s *Service) AddGuestReply(ctx context.Context, in ReplyInput) (Reply, error) {
+	return s.addReply(ctx, ReplyInput{
+		TicketID:             in.TicketID,
+		Body:                 in.Body,
+		Format:               in.Format,
+		Actor:                Actor{UserID: nil, Role: user.RoleUser},
+		ReopenWindowDays:     in.ReopenWindowDays,
+		ReopenTargetStatusID: in.ReopenTargetStatusID,
+	},
 		func(t Ticket, status Status) error {
-			return CanGuestUpdate(t, status, reopenWindowDays)
-		}, nil)
+			return CanGuestUpdate(t, status, in.ReopenWindowDays)
+		})
 }
 
 // AddCopyReplyByLink appends a reply from a copy recipient that came by its own
@@ -2101,8 +2107,8 @@ func (s *Service) AddGuestReply(ctx context.Context, ticketID uuid.UUID, body st
 // reply is the copy's: it names the row, and it is on the copy side. The
 // lifecycle is the requester's (a Closed ticket, or a Resolved one past its
 // window, takes no reply). A row that is not on this ticket is ErrNotFound.
-func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UUID, body string, format TextFormat, reopenWindowDays int, reopenTargetStatusID uuid.UUID) (Reply, error) {
-	rows, err := s.store.ListCCs(ctx, ticketID)
+func (s *Service) AddCopyReplyByLink(ctx context.Context, ccID uuid.UUID, in ReplyInput) (Reply, error) {
+	rows, err := s.store.ListCCs(ctx, in.TicketID)
 	if err != nil {
 		return Reply{}, fmt.Errorf("reading copy recipients: %w", err)
 	}
@@ -2116,12 +2122,20 @@ func (s *Service) AddCopyReplyByLink(ctx context.Context, ticketID, ccID uuid.UU
 	// Mailed exactly as a signed-in copy's reply is (owner ruling S4): the
 	// requester is sent it at the address ReplyRecipient gives, and the other
 	// copies with them. The door decides nothing here; addReply decides who.
-	t, err := s.store.GetByID(ctx, ticketID)
+	t, err := s.store.GetByID(ctx, in.TicketID)
 	if err != nil {
 		return Reply{}, err
 	}
-	return s.addReply(ctx, ticketID, body, format, false, true, s.ReplyRecipient(ctx, t, actor), actor,
-		reopenWindowDays, reopenTargetStatusID, nil, nil)
+	return s.addReply(ctx, ReplyInput{
+		TicketID:             in.TicketID,
+		Body:                 in.Body,
+		Format:               in.Format,
+		NotifyCustomer:       true,
+		ReporterEmail:        s.ReplyRecipient(ctx, t, actor),
+		Actor:                actor,
+		ReopenWindowDays:     in.ReopenWindowDays,
+		ReopenTargetStatusID: in.ReopenTargetStatusID,
+	}, nil)
 }
 
 // CheckReplyText is the body and format rule every reply door shares: what a
@@ -2220,7 +2234,11 @@ func (s *Service) ticketAndStatus(ctx context.Context, ticketID uuid.UUID) (Tick
 // addReply is the one reply path. authorize replaces the default ownership
 // check when non-nil; everything after it — the reopen, the write, the audit,
 // the dispatch — is shared, so a guest reply cannot drift from a user's.
-func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string, format TextFormat, internal bool, notifyCustomer bool, reporterEmail string, actor Actor, reopenWindowDays int, reopenTargetStatusID uuid.UUID, authorize func(Ticket, Status) error, c *IdempotencyClaim) (Reply, error) {
+func (s *Service) addReply(ctx context.Context, in ReplyInput, authorize func(Ticket, Status) error) (Reply, error) {
+	ticketID, body, format, actor := in.TicketID, in.Body, in.Format, in.Actor
+	internal, notifyCustomer, reporterEmail := in.Internal, in.NotifyCustomer, in.ReporterEmail
+	reopenWindowDays, reopenTargetStatusID := in.ReopenWindowDays, in.ReopenTargetStatusID
+
 	// A reply says something, for every door: ShapeReply asks it first for the
 	// ones that come through it, and this is the one for those that do not (the
 	// guest link) and for a door that forgets.
@@ -2314,7 +2332,7 @@ func (s *Service) addReply(ctx context.Context, ticketID uuid.UUID, body string,
 		// The Idempotency-Key is the first write: a key that is already taken
 		// refuses the reply before the closed re-check and the reopen, and a reply
 		// that does not commit takes the key with it.
-		if err := claim(ctx, st, c, ticketID, &reply.ID); err != nil {
+		if err := claim(ctx, st, in.Claim, ticketID, &reply.ID); err != nil {
 			return err
 		}
 		// A requester's reply is decided AGAIN here, on the locked row (#349).

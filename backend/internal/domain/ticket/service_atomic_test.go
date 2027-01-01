@@ -89,10 +89,16 @@ func TestAddReply_ReopenFailureRollsBackTheReply(t *testing.T) {
 	seeded := h.seedResolved(reporter)
 	h.store.errUpdate = errStoreDown
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID,
-		"It is broken again", ticket.TextFormatPlain, false, true, "reporter@example.com",
-		ticket.Actor{UserID: &reporter, Role: user.RoleUser},
-		30, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "It is broken again",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+		ReopenWindowDays:     30,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 
 	require.Error(t, err)
 
@@ -179,9 +185,16 @@ func TestOperations_CommitOnce(t *testing.T) {
 			name: "AddReply",
 			run: func(h *harness) error {
 				seeded := h.seedOpen()
-				_, err := h.svc.AddReply(context.Background(), seeded.ID, "hello", ticket.TextFormatPlain,
-					false, true, "r@example.com",
-					ticket.Actor{UserID: &agent, Role: user.RoleStaff}, 30, h.newStatus.ID)
+				_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+					TicketID:             seeded.ID,
+					Body:                 "hello",
+					Format:               ticket.TextFormatPlain,
+					NotifyCustomer:       true,
+					ReporterEmail:        "r@example.com",
+					Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+					ReopenWindowDays:     30,
+					ReopenTargetStatusID: h.newStatus.ID,
+				})
 				return err
 			},
 		},

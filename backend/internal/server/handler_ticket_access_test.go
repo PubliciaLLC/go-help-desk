@@ -133,9 +133,25 @@ func TestListReplies_HidesInternalNotesFromTheReporter(t *testing.T) {
 	newStatus := statusIDNamed(t, h, ticket.StatusNameNew)
 	staffActor := ticket.Actor{UserID: &h.staffID, Role: user.RoleStaff}
 
-	_, err = h.ticketSvc.AddReply(ctx, own.ID, "We are looking into it", ticket.TextFormatPlain, false, true, "", staffActor, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             own.ID,
+		Body:                 "We are looking into it",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		Actor:                staffActor,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
-	_, err = h.ticketSvc.AddReply(ctx, own.ID, "INTERNAL: replace under warranty, cost code 4471", ticket.TextFormatPlain, true, false, "", staffActor, 7, newStatus)
+	_, err = h.ticketSvc.AddReply(ctx, ticket.ReplyInput{
+		TicketID:             own.ID,
+		Body:                 "INTERNAL: replace under warranty, cost code 4471",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                staffActor,
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: newStatus,
+	})
 	require.NoError(t, err)
 
 	t.Run("the reporter sees only the public reply", func(t *testing.T) {
@@ -500,6 +516,18 @@ func TestTicketSubtree_RefusesStaffOutsideTheirScope(t *testing.T) {
 	res := h.do(t, http.MethodGet, base, nil)
 	res.Body.Close()
 	require.Equal(t, http.StatusNotFound, res.StatusCode, "precondition: out of scope")
+
+	// The history route answers with the body a ticket that does not exist gets.
+	missing := uuid.NewString()
+	refusal := func(id string) string {
+		res := h.do(t, http.MethodGet, "/api/v1/tickets/"+id+"/history", nil)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusNotFound, res.StatusCode)
+		b, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		return strings.ReplaceAll(string(b), id, "ID")
+	}
+	require.Equal(t, refusal(missing), refusal(outOfScope.ID.String()))
 
 	for _, path := range []string{"/replies", "/history", "/audit", "/tags", "/links", "/custom-fields"} {
 		t.Run(path, func(t *testing.T) {

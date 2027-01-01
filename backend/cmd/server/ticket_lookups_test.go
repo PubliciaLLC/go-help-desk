@@ -181,11 +181,24 @@ func TestTicketTransactions_NeverWaitForTheirOwnPool(t *testing.T) {
 		do   func(ctx context.Context, t *testing.T) error
 	}{
 		{"requester's reply reopens", func(ctx context.Context, t *testing.T) error {
-			_, err := svc.AddReply(ctx, in(t, "Resolved"), "again", ticket.TextFormatPlain, false, false, "", asRequester, 7, statusNew)
+			_, err := svc.AddReply(ctx, ticket.ReplyInput{
+				TicketID:             in(t, "Resolved"),
+				Body:                 "again",
+				Format:               ticket.TextFormatPlain,
+				Actor:                asRequester,
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: statusNew,
+			})
 			return err
 		}},
 		{"guest's reply reopens", func(ctx context.Context, t *testing.T) error {
-			_, err := svc.AddGuestReply(ctx, in(t, "Resolved"), "again", ticket.TextFormatPlain, 7, statusNew)
+			_, err := svc.AddGuestReply(ctx, ticket.ReplyInput{
+				TicketID:             in(t, "Resolved"),
+				Body:                 "again",
+				Format:               ticket.TextFormatPlain,
+				ReopenWindowDays:     7,
+				ReopenTargetStatusID: statusNew,
+			})
 			return err
 		}},
 		{"priority change", func(ctx context.Context, t *testing.T) error {

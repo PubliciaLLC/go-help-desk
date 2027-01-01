@@ -86,8 +86,15 @@ func TestAddReply_AnnouncesTheStoredTrackingNumber(t *testing.T) {
 		return got
 	}
 
-	_, err := h.svc.AddReply(context.Background(), tk.ID, "a reply", ticket.TextFormatPlain, false, true,
-		"reporter@example.com", ticket.Actor{UserID: &staff, Role: user.RoleStaff}, 0, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             tk.ID,
+		Body:                 "a reply",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &staff, Role: user.RoleStaff},
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 
 	var replied *notification.Event

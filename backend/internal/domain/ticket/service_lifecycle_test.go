@@ -536,10 +536,15 @@ func TestReopenPaths_RejectAnUnusableTargetBeforeWriting(t *testing.T) {
 		reporter := uuid.New()
 		seeded := h.seedResolved(reporter)
 
-		_, err := h.svc.AddReply(context.Background(), seeded.ID,
-			"It is broken again", ticket.TextFormatPlain, false, true, "reporter@example.com",
-			ticket.Actor{UserID: &reporter, Role: user.RoleUser},
-			30, uuid.Nil)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:         seeded.ID,
+			Body:             "It is broken again",
+			Format:           ticket.TextFormatPlain,
+			NotifyCustomer:   true,
+			ReporterEmail:    "reporter@example.com",
+			Actor:            ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+			ReopenWindowDays: 30,
+		})
 
 		require.ErrorIs(t, err, ticket.ErrValidation)
 		require.Empty(t, h.store.replies[seeded.ID], "the reply must not be written either")
@@ -950,10 +955,16 @@ func TestStatusTransitions_MaintainSLAPause(t *testing.T) {
 		reporter := uuid.New()
 		seeded := h.seedResolved(reporter)
 
-		_, err := h.svc.AddReply(context.Background(), seeded.ID,
-			"Still broken, please hold", ticket.TextFormatPlain, false, true, "reporter@example.com",
-			ticket.Actor{UserID: &reporter, Role: user.RoleUser},
-			7, h.pendingStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "Still broken, please hold",
+			Format:               ticket.TextFormatPlain,
+			NotifyCustomer:       true,
+			ReporterEmail:        "reporter@example.com",
+			Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.pendingStatus.ID,
+		})
 		require.NoError(t, err)
 
 		stored, err := h.store.GetByID(context.Background(), seeded.ID)
@@ -984,10 +995,16 @@ func TestStatusTransitions_MaintainSLAPause(t *testing.T) {
 		seeded := h.slaSeed(h.pendingStatus.ID, &pendingSince, 0)
 		agent := uuid.New()
 
-		_, err := h.svc.AddReply(context.Background(), seeded.ID,
-			"Looking into it", ticket.TextFormatPlain, false, true, "reporter@example.com",
-			ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-			7, h.newStatus.ID)
+		_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+			TicketID:             seeded.ID,
+			Body:                 "Looking into it",
+			Format:               ticket.TextFormatPlain,
+			NotifyCustomer:       true,
+			ReporterEmail:        "reporter@example.com",
+			Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+			ReopenWindowDays:     7,
+			ReopenTargetStatusID: h.newStatus.ID,
+		})
 		require.NoError(t, err)
 
 		stored, err := h.store.GetByID(context.Background(), seeded.ID)
@@ -1010,17 +1027,28 @@ func TestAddReply_InternalNoteDoesNotSatisfyResponseTarget(t *testing.T) {
 	seeded := h.seedOpen()
 	agent := uuid.New()
 
-	_, err := h.svc.AddReply(context.Background(), seeded.ID,
-		"INTERNAL: waiting on vendor", ticket.TextFormatPlain, true, false, "",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-		7, h.newStatus.ID)
+	_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "INTERNAL: waiting on vendor",
+		Format:               ticket.TextFormatPlain,
+		Internal:             true,
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	require.Zero(t, h.sla.firstResponses, "an internal note must not satisfy the response target")
 
-	_, err = h.svc.AddReply(context.Background(), seeded.ID,
-		"We are looking into it", ticket.TextFormatPlain, false, true, "reporter@example.com",
-		ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-		7, h.newStatus.ID)
+	_, err = h.svc.AddReply(context.Background(), ticket.ReplyInput{
+		TicketID:             seeded.ID,
+		Body:                 "We are looking into it",
+		Format:               ticket.TextFormatPlain,
+		NotifyCustomer:       true,
+		ReporterEmail:        "reporter@example.com",
+		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
+		ReopenWindowDays:     7,
+		ReopenTargetStatusID: h.newStatus.ID,
+	})
 	require.NoError(t, err)
 	require.Equal(t, 1, h.sla.firstResponses, "a subsequent public reply must satisfy it")
 }
@@ -1611,9 +1639,16 @@ func TestReopen_KeepsResolutionNotes(t *testing.T) {
 			return err
 		}},
 		{"reporter reply reopens", false, func(h *harness, id uuid.UUID) error {
-			_, err := h.svc.AddReply(context.Background(), id, "Still broken", ticket.TextFormatPlain,
-				false, true, "reporter@example.com", ticket.Actor{UserID: &reporter, Role: user.RoleUser},
-				30, h.newStatus.ID)
+			_, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
+				TicketID:             id,
+				Body:                 "Still broken",
+				Format:               ticket.TextFormatPlain,
+				NotifyCustomer:       true,
+				ReporterEmail:        "reporter@example.com",
+				Actor:                ticket.Actor{UserID: &reporter, Role: user.RoleUser},
+				ReopenWindowDays:     30,
+				ReopenTargetStatusID: h.newStatus.ID,
+			})
 			return err
 		}},
 		{"force reopen of Closed", true, func(h *harness, id uuid.UUID) error {

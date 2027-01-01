@@ -74,22 +74,13 @@ func refund(ctx context.Context, cs []registerCharge) {
 // metadata create nothing and so cost nothing: their attempt is refunded.
 func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	on, err := s.connectionsState(ctx)
+	allow, ok, err := s.openConnections(ctx)
 	if err != nil {
 		oauthConnectionsFault(ctx, w, err)
 		return
 	}
-	if !on {
+	if !ok {
 		oauthNotFound(w, r)
-		return
-	}
-	allow, err := s.redirectAllowList(ctx)
-	if errors.Is(err, errAllowListUnusable) {
-		oauthNotFound(w, r)
-		return
-	}
-	if err != nil {
-		oauthConnectionsFault(ctx, w, err)
 		return
 	}
 
@@ -188,6 +179,25 @@ func (s *Server) redirectAllowList(ctx context.Context) (connection.AllowList, e
 		return connection.AllowList{}, fmt.Errorf("%w: %w", errAllowListUnusable, err)
 	}
 	return list, nil
+}
+
+// openConnections is what a route that sends a browser or an app somewhere asks
+// first: connections are on and the allow-list can be read. ok false with no
+// error is "unavailable" (off, or a list someone has to fix); an error is a
+// fault. Each route answers both in its own way.
+func (s *Server) openConnections(ctx context.Context) (allow connection.AllowList, ok bool, err error) {
+	on, err := s.connectionsState(ctx)
+	if err != nil || !on {
+		return connection.AllowList{}, false, err
+	}
+	allow, err = s.redirectAllowList(ctx)
+	if errors.Is(err, errAllowListUnusable) {
+		return connection.AllowList{}, false, nil
+	}
+	if err != nil {
+		return connection.AllowList{}, false, err
+	}
+	return allow, true, nil
 }
 
 // readRegistration reads and decodes the body. Unknown members are ignored

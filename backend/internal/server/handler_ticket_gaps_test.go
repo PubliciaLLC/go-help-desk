@@ -160,11 +160,11 @@ func TestPatchTicket_ChangingOnlyTheCategoryClearsTypeAndItem(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
-	tp, err := h.categorySvc.CreateType(ctx, h.catID, "Laptop", 1)
+	tp, err := h.categorySvc.CreateType(ctx, h.catID, "Laptop", "", 1)
 	require.NoError(t, err)
-	item, err := h.categorySvc.CreateItem(ctx, tp.ID, "Dock", 1)
+	item, err := h.categorySvc.CreateItem(ctx, tp.ID, "Dock", "", 1)
 	require.NoError(t, err)
-	other, err := h.categorySvc.CreateCategory(ctx, "Other", 2)
+	other, err := h.categorySvc.CreateCategory(ctx, "Other", "", 2)
 	require.NoError(t, err)
 
 	made := answerOf(t, h.keyed(t, h.asKey(h.adminKey), http.MethodPost, idemCreatePath, nil,
