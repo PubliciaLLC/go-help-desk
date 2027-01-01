@@ -27,7 +27,7 @@ func (s *Server) passwordResetAvailable(ctx context.Context) bool {
 	}
 	on, err := s.emailOn(ctx)
 	if err != nil {
-		slog.ErrorContext(ctx, "reading outgoing email for forgot password failed; it is reported unavailable", "error", err)
+		logEmailReadFailure(ctx, "reading outgoing email for forgot password failed; it is reported unavailable", err)
 		return false
 	}
 	return on
@@ -66,15 +66,17 @@ func (s *Server) requestPasswordReset(ctx context.Context, email string) bool {
 // (SendPasswordReset), off the request, as signup does (#348). Anything that
 // distinguished the two would make this a way to find out who has an account.
 func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
+	// Counted per source address, as signup is: there is no account to key on,
+	// because whether there is one must not be learned. The per-account limit is
+	// on the send, where it costs the requester no information. The budget is
+	// spent before the availability read, so a request is limited the same
+	// whether or not mail is set up.
+	if !allowOrRefuse(r.Context(), w, s.loginLimiter, forgotPasswordKey(r)) {
+		return
+	}
 	if !s.passwordResetAvailable(r.Context()) {
 		Error(w, http.StatusServiceUnavailable, "email_not_configured",
 			"password reset needs email, and this server cannot send it; ask an administrator to reset your password")
-		return
-	}
-	// Counted per source address, as signup is: there is no account to key on,
-	// because whether there is one must not be learned. The per-account limit is
-	// on the send, where it costs the requester no information.
-	if !allowOrRefuse(r.Context(), w, s.loginLimiter, forgotPasswordKey(r)) {
 		return
 	}
 	var body struct {

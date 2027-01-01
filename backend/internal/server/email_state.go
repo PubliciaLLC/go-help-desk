@@ -33,9 +33,19 @@ func (s *Server) effectiveEmail(ctx context.Context) (admin.EffectiveEmail, admi
 func (s *Server) siteEmailEnabled(ctx context.Context) bool {
 	on, err := s.emailOn(ctx)
 	if err != nil {
-		slog.ErrorContext(ctx, "reading outgoing email for the site config failed; it is reported off", "error", err)
+		logEmailReadFailure(ctx, "reading outgoing email for the site config failed; it is reported off", err)
 	}
 	return on
+}
+
+// logEmailReadFailure says once, at WARN, that the mail state could not be read.
+// A request that was cancelled is not logged: the client went away, and the
+// public site asks on every page load, so an outage would flood the log.
+func logEmailReadFailure(ctx context.Context, msg string, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	slog.WarnContext(ctx, msg, "error", err)
 }
 
 // emailOn is the one answer to "will mail be sent". A failed read is returned,

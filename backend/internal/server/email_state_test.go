@@ -1,12 +1,18 @@
 package server
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // emailReaders are the only non-test files that may read the environment's
@@ -63,4 +69,22 @@ func TestEmailOn_OneRule(t *testing.T) {
 			t.Errorf("%s is on the allow-list (%s) but no longer reads the environment: take it off", f, why)
 		}
 	}
+}
+
+// A failed read of the mail state is one WARN line; a request that was
+// cancelled writes nothing, since the public site asks on every page load.
+func TestLogEmailReadFailure(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	logEmailReadFailure(cancelled, "reading outgoing email failed", errors.New("boom"))
+	require.Empty(t, buf.String(), "a cancelled request was logged")
+
+	logEmailReadFailure(context.Background(), "reading outgoing email failed", errors.New("boom"))
+	require.Contains(t, buf.String(), "level=WARN")
+	require.Contains(t, buf.String(), "reading outgoing email failed")
 }
