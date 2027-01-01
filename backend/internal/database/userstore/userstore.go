@@ -346,13 +346,11 @@ func (s *Store) Enable(ctx context.Context, id uuid.UUID) error {
 }
 
 // ClearFactors removes the account's authenticator and every passkey and ends
-// every session it holds, in one statement, and reports how many passkeys were
-// removed. See the ClearFactors query for why it is one statement.
-//
-// It ends the account's MCP connections too: in that statement, with a
-// sweep and the connections_revoked audit entry in the same transaction. actorID
-// is who asked (nil for the server console), reason is what the entry says
-// (user.ConnReasonMFAReset, or user.ConnReasonUnlocked for the unlock command).
+// every session in one statement (see the ClearFactors query), and returns how
+// many passkeys went (TestClearFactors). Its MCP connections end in the same
+// transaction, with a sweep and the connections_revoked entry. actorID is nil
+// for the server console; reason is user.ConnReasonMFAReset or
+// user.ConnReasonUnlocked.
 func (s *Store) ClearFactors(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string) (int, error) {
 	var passkeys int
 	applied, _, err := s.lifecycleWrite(ctx, id, actorID, reason,
@@ -405,16 +403,12 @@ func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string,
 	return n == 1, nil
 }
 
-// AdminSetPassword stores hash as the account's password and ends its MCP
-// connections in the same statement, with a sweep and the
-// connections_revoked audit entry in the same transaction. actorID is who asked.
-//
-// revokeKeys ("also revoke API keys") deletes every key the account owns in
-// that transaction too, after the statement holds the account's row, with the
-// api_keys_revoked entry: a key insert that was waiting on the row (its owner
-// read FOR SHARE) committed before this delete's snapshot and goes with the
-// rest. It used to be a separate step after the reset, which a failure could
-// skip and a key minted in between could survive.
+// AdminSetPassword stores hash and, in the same transaction, ends the account's
+// MCP connections with their connections_revoked entry. With revokeKeys every
+// API key the account owns goes too, after the statement holds the account's
+// row, so a key insert that was waiting on the row is deleted as well. Keep it
+// in this transaction: as a separate step a failure could skip it
+// (TestAdminPasswordReset_AKeyRevocationThatFailsChangesNothing).
 func (s *Store) AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, revokeKeys bool) error {
 	var sweepKeys func(q *dbgen.Queries) (int64, error)
 	if revokeKeys {
@@ -511,18 +505,12 @@ func (s *Store) LookupRequesterByEmail(ctx context.Context, email string) (user.
 }
 
 // DisableUnlessLastAdmin, SoftDeleteUnlessLastAdmin and SetRoleUnlessLastAdmin
-// each do their check and their write in one statement, so two of them racing
-// cannot both decide they are allowed. Each reports whether it applied, and how
-// many API keys it deleted (C-03: a key outlives nothing its owner lost).
-// keepScopes is the ceiling of the NEW role: a key holding a scope outside it
-// goes, and with an empty list every key goes. actorID is who asked, for the
-// audit entry the store writes in the same transaction; nil for no signed-in
-// person. canSignIn is the administrators who have a way in (user.StrandedAdmins):
-// removing one of them needs another of them to remain.
-//
-// The deletion is the CTE in the statement plus a second DELETE in the same
-// transaction (see lifecycleWrite), and the entry is written in that transaction
-// too: it is all one change or none.
+// check and write in one statement, so two racing cannot both be allowed
+// (TestLastAdminGuard_SerialisesTwoRemovals). Each reports whether it applied
+// and how many API keys went (C-03); keepScopes is the NEW role's ceiling
+// (empty: every key goes). canSignIn is the administrators with a way in
+// (user.StrandedAdmins): removing one needs another. Keys and audit entry commit
+// with the change, or nothing does.
 func (s *Store) DisableUnlessLastAdmin(ctx context.Context, id uuid.UUID, canSignIn []uuid.UUID, actorID *uuid.UUID) (bool, int64, error) {
 	return s.lifecycleWrite(ctx, id, actorID, user.ConnReasonDisabled,
 		func(q *dbgen.Queries) (int64, int64, error) {
@@ -665,60 +653,19 @@ func (s *Store) sweepConnections(ctx context.Context, id uuid.UUID) func(q *dbge
 	return func(q *dbgen.Queries) (int64, error) { return q.DeleteUserConnections(ctx, id) }
 }
 
-// lifecycleWrite runs one account change that ends what the account holds: its
-// API keys (the three statements above) and its MCP connections (those and the
-// recovery statements: password reset, MFA reset, unlock, the owner's own
-// password change, an administrator removing a passkey). Every one of them
-// reads its answer here, and every one ends the account's sessions in its own
-// statement, so an approval that queued behind it on the account's row finds
-// its session gone.
+// lifecycleWrite runs one account change that ends the account's API keys and MCP
+// connections, in one transaction: the statement; a second DELETE of keys and of
+// connections (their own snapshot catches a create that was in flight); then the
+// audit entries. "No row" means refused: nothing was written. An entry that cannot
+// be written undoes the whole change (TestLifecycle_AuditFailureUndoesTheChange,
+// TestLifecycle_SweepsAnApprovalThatWasInFlight).
 //
-// It retries on a deadlock, for the same reason txrunner.InTx does, and this
-// is the side that needs it more. Each of these statements locks every
-// administrator row before touching the target; an assignment running at the
-// same time share-locks the assignee first and then writes an audit row whose
-// actor may be an administrator. When those two orders cross, Postgres kills
-// whichever transaction has waited longest — and that is this one, because it
-// starts by locking the whole administrator set and waits there. Without a
-// retry the assignment commits and the administrator gets "an internal error
-// occurred" for a disable that did nothing. A token spend on one of the
-// account's connections does not close a cycle with these (it takes the
-// connection's row and then its token or request rows, never the account's;
-// TestLifecycle_ConcurrentWithATokenSpend shows the end state, not a retry):
-// the retry is not what covers it.
-//
-// The attempts, the pause and which errors count (a deadlock or a
-// serialization failure) are dbretry's, shared with txrunner.InTx. One attempt
-// was not enough (#508): on a loaded CI runner the retry arrived before the
-// other transaction woke and was killed again, reproduced by delaying that
-// wake-up by under a second.
-//
-// One attempt is one transaction, and four steps in it:
-//
-//  1. first, the statement. It applied (a row came back) or it did not: "no
-//     row" is not an error, it is database/sql's ErrNoRows, and the
-//     transaction ends there having written nothing, so a refusal deleted
-//     nothing and wrote no entry.
-//  2. sweepKeys (nil when the statement holds no keys), a DELETE of the same
-//     keys with a snapshot of its own. The statement's CTE cannot see a key
-//     whose create was in flight when the statement began (see
-//     DisableUserUnlessLastAdmin); this one starts after the statement has the
-//     account's row, so after that create has committed.
-//  3. sweepConnections (always DeleteUserConnections), the same for the MCP
-//     connections: one approved while the statement waited for the row.
-//  4. the api_keys_revoked and connections_revoked audit entries, when the
-//     steps deleted anything, inserted here and not afterwards: an entry
-//     committed apart from the change it describes is not an audit trail. If
-//     one cannot be written the whole change is undone and the caller is told it
-//     failed, with the account, its keys and its connections as they were.
-//
-// reason is what both entries say. Safe to repeat: a transaction Postgres killed
-// for a deadlock changed nothing, and the retry starts it afresh. Without a
-// database handle (the integration harness, which runs everything in one
-// rolled-back transaction) the steps run on the Queries as they are, in the
-// caller's transaction.
-//
-// It returns whether the statement applied and how many keys it deleted.
+// Keep the retry (dbretry, as txrunner.InTx, more than one attempt: #508). These
+// statements lock every administrator row first and can deadlock with an
+// assignment writing its audit row; without it a disable fails with a 500 and
+// does nothing (TestLifecycleWrite_Attempts). Without a database handle (server
+// unlock, and the tests) the steps run on the Queries given, in the caller's
+// transaction.
 func (s *Store) lifecycleWrite(ctx context.Context, id uuid.UUID, actorID *uuid.UUID, reason string,
 	first func(q *dbgen.Queries) (keys, connections int64, err error),
 	sweepKeys, sweepConnections func(q *dbgen.Queries) (int64, error)) (bool, int64, error) {
@@ -842,14 +789,13 @@ func (s *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, hash string, 
 	return 0, user.ErrSessionStale
 }
 
-// passwordChangeMayWrite is the check an own password change makes under the
-// account's row lock, before its statement writes. The hash and epoch the caller
-// proved are compared first, with the answers the statement's own refusal gives
-// (user.ErrCurrentPasswordChanged, then user.ErrSessionStale). Then the session
-// the change is made from must still be a live row of the account, as a passkey
-// add checks (CallerMayAddPasskey): the first factor moves no epoch, so a session
-// the owner ended by id while the request was in flight would otherwise still
-// pass. A deleted account answers sql.ErrNoRows, as the statement does.
+// passwordChangeMayWrite is an own password change's check under the account's
+// row lock: the proved hash and epoch first (user.ErrCurrentPasswordChanged,
+// then user.ErrSessionStale), then that the caller's session is still a live
+// row. The session check is needed because the first factor moves no epoch, so a
+// session ended by id mid-request would pass
+// (TestChangePassword_FromSessionEndedInFlightWritesNothing). A deleted account
+// answers sql.ErrNoRows.
 func passwordChangeMayWrite(ctx context.Context, q *dbgen.Queries, id uuid.UUID, from user.PasswordProof) error {
 	if err := q.LockUserForConnectionEnd(ctx, id); err != nil {
 		return fmt.Errorf("locking the account: %w", err)
@@ -920,15 +866,11 @@ func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayN
 }
 
 // AdoptOIDCSubject binds an OIDC subject to an existing account that still holds
-// email (ignoring case). An empty displayName leaves the stored name alone: an
-// identity provider that stops releasing the attribute must not blank it.
-//
-// A deleted account that holds the subject is retired first, in the same
-// transaction, and its id comes back for the audit (the rule the create path,
-// CreateReleasingDeleted, follows): the subject is unique across every row,
-// deleted ones included, so without it a returning person whose address now
-// belongs to a live local account would be refused for ever. When the account
-// is not adopted after all, the retirement is rolled back with it.
+// email (ignoring case); an empty displayName keeps the stored name. A deleted
+// account holding the subject is retired first, in the same transaction, and its id
+// returned for the audit (the subject is unique across deleted rows too). If the
+// account is not adopted, the retirement rolls back
+// (TestOIDCSignIn_AdoptingRetiresADeletedHoldersSubject).
 func (s *Store) AdoptOIDCSubject(ctx context.Context, id uuid.UUID, email, provider, subject, displayName string) (bool, []uuid.UUID, error) {
 	name := sql.NullString{String: displayName, Valid: displayName != ""}
 	var released []uuid.UUID
