@@ -261,22 +261,20 @@ var smtpCallers = []smtpCaller{
 		},
 	},
 	{
-		// The template test answers for a configured environment even with the
-		// switch off: it needs Configured(), not On(). Here the refused dial is
-		// the callAnswer, which is not a 503 or a 500.
+		// The template test sends through the configuration, with or without the
+		// switch (it needs Configured(), not On()). The dial to a closed port is
+		// refused: the relay's failure is 502 send_failed, for every state that
+		// has a configuration. A failed read is 500.
 		name: "POST email-templates/{name}/test (O8)",
 		answers: map[string]callAnswer{
-			"environment on":              {code: "allowed"},
-			"environment set, switch off": {code: "allowed"},
-			"settings on":                 {code: "allowed"},
-			"read failing":                {status: http.StatusInternalServerError},
+			"environment on":              {status: http.StatusBadGateway, code: "send_failed"},
+			"environment set, switch off": {status: http.StatusBadGateway, code: "send_failed"},
+			"settings on":                 {status: http.StatusBadGateway, code: "send_failed"},
+			"read failing":                {status: http.StatusInternalServerError, code: "internal_error"},
 		},
 		run: func(t *testing.T, h *harness, _ string) (int, string) {
 			res := h.doAsAdminSession(t, http.MethodPost, "/api/v1/admin/email-templates/ticket_created/test", map[string]any{})
-			if res.StatusCode == http.StatusServiceUnavailable || res.StatusCode == http.StatusInternalServerError {
-				return res.StatusCode, smtpBodyCode(smtpReadBody(t, res))
-			}
-			return 0, "allowed"
+			return res.StatusCode, smtpBodyCode(smtpReadBody(t, res))
 		},
 	},
 	{
@@ -374,6 +372,8 @@ func TestSecurityWarnings_EmailSourceAndSwitch(t *testing.T) {
 			want: email{Source: "none", Missing: []string{"SMTP_HOST", "SMTP_FROM"}}},
 		{name: "half set: host only", mutate: func(c *config.Config) { c.SMTPHost, c.SMTPPort = "127.0.0.1", 1 },
 			want: email{Source: "environment", Missing: []string{"SMTP_FROM"}}},
+		{name: "half set: from only", mutate: func(c *config.Config) { c.SMTPFrom = "help@example.test" },
+			want: email{Source: "environment", Missing: []string{"SMTP_HOST"}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -571,4 +571,62 @@ func TestUpdateSettings_EmailReadOnlyForTurningOn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAddCC_SenderRefusedWithDisplayNameAndSwitchOff: the sender is the address
+// in the configuration, whatever its display name, and whatever the switch says
+// (the copy check reads the configuration, not the switch).
+func TestAddCC_SenderRefusedWithDisplayNameAndSwitchOff(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		from string
+		off  bool
+	}{
+		{"a display name in the sender is still refused", "Help Desk <help@example.test>", false},
+		{"switch off, the own address is still refused", "help@example.test", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, cleanup := newHarnessCfg(t, 0, "", func(*config.Config) {})
+			defer cleanup()
+			seedSavedSMTP(t, h)
+			require.NoError(t, h.adminSvc.SetString(ctx, admin.KeySMTPFrom, c.from))
+			if c.off {
+				seedSMTPSwitchOff(t, h)
+			}
+			require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyTicketCCEnabled, true))
+			tk := ticketFor(t, h, "Sender check", h.userID)
+			res := ccRead(t, h.doAsAdminSession(t, http.MethodPost, ccsPathOf(tk.ID),
+				map[string]any{"emails": []string{"help@example.test"}}))
+			require.Equal(t, http.StatusBadRequest, res.status, string(res.raw))
+			require.Contains(t, string(res.raw), "not an address that can be copied")
+		})
+	}
+}
+
+// TestDoor_FailedSecondReadStillWarnsNoLinkSent: the on-behalf check reads the
+// mail state first and it succeeds; the door's own read (the warning) then
+// fails. The ticket is still filed, and it is warned no_link_sent, never an error.
+func TestDoor_FailedSecondReadStillWarnsNoLinkSent(t *testing.T) {
+	h, cleanup := newHarnessCfg(t, 0, "", smtpDev)
+	defer cleanup()
+	enableGuests(t, h)
+	calls := 0
+	h.srv.SetAdminServiceForTest(admin.NewService(countingSMTP{Store: h.adminStore, calls: &calls, failFrom: 2}))
+	ctx := context.Background()
+	v, err := h.srv.ViewerOf(ctx, actorOf(user.RoleStaff, h.staffID))
+	require.NoError(t, err)
+	guest := "guest@example.test"
+	out, err := h.srv.CreateTicket(ctx, v, ticket.CreateRequest{
+		Subject: "Guest question", Description: "x", DescriptionFormat: ticket.TextFormatPlain,
+		CategoryID: h.catID, ReporterEmail: &guest, GuestName: "Gus",
+	})
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, calls, 2, "the door did not make its own read")
+	warned := false
+	for _, w := range out.Warnings {
+		warned = warned || w.Reason == "no_link_sent"
+	}
+	require.True(t, warned, "a failed read must warn no_link_sent")
 }
