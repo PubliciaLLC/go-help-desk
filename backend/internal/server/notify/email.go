@@ -615,6 +615,8 @@ func emailTemplateFor(event notification.Event) (string, bool) {
 		return staff("staff_sla_breached")
 	case notification.EventStaffSLAAtRisk:
 		return staff("staff_sla_at_risk")
+	case notification.EventTicketRequesterChanged:
+		return "ticket_requester_changed.tmpl", true
 	case notification.EventGuestLinkResent:
 		return "guest_link.tmpl", true
 	case notification.EventTicketCCAdded:
