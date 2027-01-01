@@ -126,18 +126,18 @@ The table lists every envelope code: the status or statuses it is written under,
 | `display_name_required` | `400` | (composed at run time) | (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) |
 | `domain_not_allowed` | `403`, `422` | your email domain is not permitted | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) (src: backend/internal/server/handler_signup.go#Server.handleSignup) |
 | `email_not_configured` | `503` | email is not configured: set SMTP_HOST and SMTP_FROM | (src: backend/internal/server/handler_admin_email_templates.go#Server.handleTestEmailTemplate) (src: backend/internal/server/handler_password_reset.go#Server.handleForgotPassword) (src: backend/internal/server/handler_password_reset.go#Server.handleResetPassword) |
-| `email_not_configured` | `409` | the outgoing-mail test has no server to test: set one up, or use the environment's (#872) | (src: backend/internal/server/handler_admin_email_smtp.go#Server.handleTestSMTP) |
-| `smtp_managed_by_environment` | `409` | the outgoing-mail server is set in the environment (SMTP_HOST or SMTP_FROM), so it cannot be saved here or tested as a draft: change it in docker/.env and restart (#872) | (src: backend/internal/server/handler_admin_email_smtp.go#Server.handlePutSMTP) (src: backend/internal/server/handler_admin_email_smtp.go#Server.handleTestSMTP) |
-| `invalid_smtp_host` | `400` | the outgoing-mail host is not a server name or an IP address (#872) | (src: backend/internal/domain/admin/smtp.go#ValidateSMTP) |
-| `invalid_smtp_port` | `400` | the outgoing-mail port is not between 1 and 65535 (#872) | (src: backend/internal/domain/admin/smtp.go#ValidateSMTP) |
-| `invalid_smtp_from` | `400` | the outgoing-mail sender is not an address (#872) | (src: backend/internal/domain/admin/smtp.go#CanonicalSMTPFrom) |
-| `invalid_smtp_user` | `400` | the outgoing-mail user name is too long or has a control character (#872) | (src: backend/internal/domain/admin/smtp.go#ValidateSMTP) |
-| `invalid_smtp_security` | `400` | the outgoing-mail security is not auto, starttls, tls or none (#872) | (src: backend/internal/domain/admin/smtp.go#ValidateSMTP) |
-| `invalid_smtp_password` | `400` | the outgoing-mail password has a line break, a NUL or only spaces (#872) | (src: backend/internal/domain/admin/smtp.go#ValidateSMTPPassword) |
-| `smtp_address_refused` | `400` | the outgoing-mail host is a link-local or cloud metadata address, never used for email (#872) | (src: backend/internal/domain/admin/smtp.go#checkSMTPHost) |
-| `smtp_none_needs_private` | `400` | security none needs a private address, because it is not encrypted (#872) | (src: backend/internal/domain/admin/smtp.go#ValidateSMTP) |
-| `smtp_credentials_need_tls` | `400` | a user name or password is never sent unencrypted (#872) | (src: backend/internal/domain/admin/smtp.go#ValidateSMTP) |
-| `smtp_password_required` | `400` | the saved password is only sent to the server it was entered for: enter it again for a new host or port (#872) | (src: backend/internal/domain/admin/smtp.go#ResolveSMTPPassword) |
+| `email_not_configured` | `409` | the outgoing-mail test has no server to test: set one up, or use the environment's (#872) |
+| `smtp_managed_by_environment` | `409` | the outgoing-mail server is set in the environment (SMTP_HOST or SMTP_FROM), so it cannot be saved here or tested as a draft: change it in docker/.env and restart (#872) |
+| `invalid_smtp_host` | `400` | the outgoing-mail host is not a server name or an IP address (#872) |
+| `invalid_smtp_port` | `400` | the outgoing-mail port is not between 1 and 65535 (#872) |
+| `invalid_smtp_from` | `400` | the outgoing-mail sender is not an address (#872) |
+| `invalid_smtp_user` | `400` | the outgoing-mail user name is too long or has a control character (#872) |
+| `invalid_smtp_security` | `400` | the outgoing-mail security is not auto, starttls, tls or none (#872) |
+| `invalid_smtp_password` | `400` | the outgoing-mail password has a line break, a NUL or only spaces (#872) |
+| `smtp_address_refused` | `400` | the outgoing-mail host is a link-local or cloud metadata address, never used for email (#872) |
+| `smtp_none_needs_private` | `400` | security none needs a private address, because it is not encrypted (#872) |
+| `smtp_credentials_need_tls` | `400` | a user name or password is never sent unencrypted (#872) |
+| `smtp_password_required` | `400` | the saved password is only sent to the server it was entered for: enter it again for a new host or port (#872) |
 | `email_required` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_settings.go#Server.handleUpdateSettings) |
 | `email_taken` | `409` | an account with that email address already exists | (src: backend/internal/server/handler_admin_users.go#Server.handleCreateUser) (src: backend/internal/server/respond.go#handleError) |
 | `empty_inverted_filter` | `400` | invert needs at least one condition: an inverted empty filter matches no ticket | (src: backend/internal/server/handler_admin_credentials.go#Server.checkFilter) |

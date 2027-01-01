@@ -273,7 +273,7 @@ How `ClientAddress` picks the address every address-keyed limit reads.
 | POST | `/api/v1/tickets/{id}/replies` | (src: docs/api/openapi.yaml#addReply) | `cc-reply` (a signed-in copy) |
 | POST | `/api/v1/tickets/{id}/follow-up` | (src: docs/api/openapi.yaml#createFollowUp) | `on-behalf` (staff, guest-address ticket) |
 | POST | `/api/v1/admin/email-templates/{name}/test` | (src: docs/api/openapi.yaml#testEmailTemplate) | `template-test` |
-| POST | `/api/v1/admin/email/smtp/test` | (src: docs/api/openapi.yaml#testSMTP) | `smtp-test` |
+| POST | `/api/v1/admin/email/smtp/test` | the 1.3.0 outgoing-mail routes | `smtp-test` |
 | POST | `/api/v1/connect/request` | (src: docs/api/openapi.yaml#connectRequest) | `connect-page` |
 | POST | `/api/v1/connect/deny` | (src: docs/api/openapi.yaml#connectDeny) | `connect-page` |
 | POST | `/oauth/register` | (src: docs/api/openapi.yaml#oauthRegister) | `oauth-register`, `oauth-register-addr` |
