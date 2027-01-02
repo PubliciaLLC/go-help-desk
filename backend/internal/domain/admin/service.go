@@ -37,7 +37,7 @@ func (s *Service) GetBool(ctx context.Context, key string) (bool, error) {
 		return false, fmt.Errorf("getting setting %q: %w", key, err)
 	}
 	var v bool
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err := json.Unmarshal(switchFromText(key, raw), &v); err != nil {
 		return false, fmt.Errorf("parsing setting %q as bool: %w", key, err)
 	}
 	return v, nil
@@ -172,40 +172,6 @@ func (s *Service) SetSAMLSignedRequired(ctx context.Context, actor uuid.UUID, ro
 		After:     map[string]any{"identity_provider": route},
 		CreatedAt: time.Now(),
 	})
-}
-
-// readFlag and readList read a setting that a sign-in decides on. No row is
-// the default (off, none). A stored value that does not parse reads as it
-// always has (off, none). A read that FAILS is an error, never "off": an
-// unreadable restriction must not become no restriction.
-func (s *Service) readFlag(ctx context.Context, key string) (bool, error) {
-	raw, err := s.get(ctx, key)
-	if errors.Is(err, ErrSettingNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reading %s: %w", key, err)
-	}
-	var v bool
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return false, nil
-	}
-	return v, nil
-}
-
-func (s *Service) readList(ctx context.Context, key string) ([]string, error) {
-	raw, err := s.get(ctx, key)
-	if errors.Is(err, ErrSettingNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", key, err)
-	}
-	var list []string
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, nil
-	}
-	return list, nil
 }
 
 // SetSAMLEnabled persists whether SAML authentication is enabled — read by
@@ -782,15 +748,12 @@ func (n Snapshot) TicketScopeEnforced(ctx context.Context) bool {
 }
 
 // scopeEnforcedFrom reads a stored ticket_scope_enforced. Off lifts the
-// boundary that keeps staff to their groups, so a value that is not a boolean
-// (damaged, hand-edited, null) reads as ON: failing closed costs staff some
-// tickets until somebody fixes the row, failing open shows them all.
+// boundary that keeps staff to their groups, so a value that cannot be decoded
+// reads as ON: failing closed costs staff some tickets until somebody fixes the
+// row, failing open shows them all.
 func scopeEnforcedFrom(raw []byte) bool {
-	var v *bool
-	if json.Unmarshal(raw, &v) != nil || v == nil {
-		return true
-	}
-	return *v
+	value, _ := InForce(KeyTicketScopeEnforced, raw)
+	return string(value) != `false`
 }
 
 // TicketScopeEnforced reports whether staff ticket visibility is limited to
@@ -802,9 +765,8 @@ func scopeEnforcedFrom(raw []byte) bool {
 // hide tickets out from under people mid-conversation; an admin switches it on
 // once groups are configured.
 //
-// No row, or a row that cannot be read, is off. A row that is there and is not a
-// boolean is on (scopeEnforcedFrom): the one setting where a damaged value fails
-// closed.
+// No row, or a read that fails, is off. A row that is there and cannot be
+// decoded is on (scopeEnforcedFrom).
 func (s *Service) TicketScopeEnforced(ctx context.Context) bool {
 	raw, err := s.get(ctx, KeyTicketScopeEnforced)
 	if err != nil {
@@ -912,20 +874,15 @@ func (s *Service) APIKeyMaxLifetimeYears(ctx context.Context) int {
 
 // ReadAPIKeyMaxLifetimeYears is the longest a new API key may live, in years (1
 // to 5), or APIKeyNoLimit (#450), for the decision made when a key is created.
-// No row, a value that does not parse and one out of range read as the default
-// of 2, so a damaged row does not quietly lift the cap. A read that FAILS is an
-// error, never the default: that can be longer than the limit an administrator
-// set.
+// No row and a number out of range read as the default of 2; a value that is not
+// a number reads as the strictest, 1. A read that FAILS is an error, never the
+// default: that can be longer than the limit an administrator set.
 func (s *Service) ReadAPIKeyMaxLifetimeYears(ctx context.Context) (int, error) {
-	raw, err := s.get(ctx, KeyAPIKeyMaxLifetimeYears)
-	if errors.Is(err, ErrSettingNotFound) {
-		return APIKeyMaxLifetimeDefault, nil
-	}
+	v, err := readSecurity(ctx, s, KeyAPIKeyMaxLifetimeYears, APIKeyMaxLifetimeDefault)
 	if err != nil {
-		return 0, fmt.Errorf("reading %s: %w", KeyAPIKeyMaxLifetimeYears, err)
+		return 0, err
 	}
-	var v int
-	if json.Unmarshal(raw, &v) != nil || !ValidAPIKeyMaxLifetime(v) {
+	if !ValidAPIKeyMaxLifetime(v) {
 		return APIKeyMaxLifetimeDefault, nil
 	}
 	return v, nil
@@ -969,10 +926,10 @@ func (s *Service) AuditRetentionDays(ctx context.Context) int {
 }
 
 // PasswordRehashGraceDays returns N, the days an account may stay on a password
-// hash below the current cost. Unset, unreadable or out of range is the
-// default: an unreadable row must neither refuse everyone now nor never.
+// hash below the current cost. Unset, a failed read or out of range is the
+// default; a value that is not a number is the shortest.
 func (s *Service) PasswordRehashGraceDays(ctx context.Context) int {
-	v, err := s.GetInt(ctx, KeyPasswordRehashGraceDays)
+	v, err := readSecurity(ctx, s, KeyPasswordRehashGraceDays, PasswordRehashGraceDefault)
 	if err != nil || v < PasswordRehashGraceMin || v > PasswordRehashGraceMax {
 		return PasswordRehashGraceDefault
 	}
@@ -981,11 +938,11 @@ func (s *Service) PasswordRehashGraceDays(ctx context.Context) int {
 
 // PasswordRehashDeadline is when sign-in starts refusing hashes below the
 // current cost: the recorded first run of 1.3.0 plus N days. It reports false
-// when no start is recorded or it cannot be read, in which case nothing is
-// refused. Failing open is deliberate: the alternative is locking everyone out
-// over a damaged row. Implements user.PasswordExpiry.
+// when no start is recorded or the read fails, in which case nothing is
+// refused: a database fault must not lock everyone out. A recorded start that
+// cannot be decoded counts as long past. Implements user.PasswordExpiry.
 func (s *Service) PasswordRehashDeadline(ctx context.Context) (time.Time, bool) {
-	raw, err := s.GetString(ctx, KeyPasswordRehashStartedAt)
+	raw, err := readSecurity(ctx, s, KeyPasswordRehashStartedAt, "")
 	if err != nil {
 		return time.Time{}, false
 	}
@@ -1020,7 +977,7 @@ func (s *Service) SLAAlertsEnabled(ctx context.Context) (bool, error) {
 
 // MFAEnabled returns whether MFA is available.
 func (s *Service) MFAEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeyMFAEnabled)
+	v, _ := s.readFlag(ctx, KeyMFAEnabled)
 	return v
 }
 
@@ -1031,17 +988,10 @@ func (s *Service) ReadMFAEnforcedRoles(ctx context.Context) ([]string, error) {
 }
 
 // PasskeyRequiredRoles returns the roles (as lowercase strings) whose members
-// must finish every sign-in with a passkey (#616c). A missing or damaged row
-// reads as no roles.
+// must finish every sign-in with a passkey (#616c). A missing row, or a read
+// that fails, is no roles.
 func (s *Service) PasskeyRequiredRoles(ctx context.Context) []string {
-	raw, err := s.get(ctx, KeyPasskeyRequiredRoles)
-	if err != nil {
-		return nil
-	}
-	var roles []string
-	if err := json.Unmarshal(raw, &roles); err != nil {
-		return nil
-	}
+	roles, _ := s.readList(ctx, KeyPasskeyRequiredRoles)
 	return roles
 }
 
@@ -1143,6 +1093,10 @@ const DefaultSiteName = "Go Help Desk"
 // setting is unset, which is not a fault. Any other error from Get is.
 var ErrSettingNotFound = errors.New("setting not set")
 
+// ErrSettingUnreadable is a stored value that does not decode. Saving the
+// setting again repairs it.
+var ErrSettingUnreadable = errors.New("stored setting cannot be read")
+
 // ErrSecretUnreadable is what a Store's Get wraps when a secret setting is
 // stored but does not open: the value was damaged, moved, or sealed under
 // another SESSION_SECRET. It is not unset. Callers read it as unset, and the
@@ -1242,16 +1196,9 @@ func (s *Service) SiteLogoURL(ctx context.Context) string {
 	return v
 }
 
-// AllowedEmailDomains returns the list of permitted email domains, for display
-// (signup status). Empty means unrestricted. A decision reads
-// ReadAllowedEmailDomains, which answers an error for a read that fails.
-func (s *Service) AllowedEmailDomains(ctx context.Context) []string {
-	domains, _ := s.ReadAllowedEmailDomains(ctx)
-	return domains
-}
-
-// ReadAllowedEmailDomains is AllowedEmailDomains for a decision: a read that
-// fails is an error, never "unrestricted".
+// ReadAllowedEmailDomains returns the permitted email domains; empty means
+// unrestricted. A read that fails, or a stored value that does not decode, is
+// an error, never "unrestricted".
 func (s *Service) ReadAllowedEmailDomains(ctx context.Context) ([]string, error) {
 	return s.readList(ctx, KeyAllowedEmailDomains)
 }
@@ -1263,7 +1210,7 @@ func (s *Service) ReadTrustedNetworks(ctx context.Context) ([]string, error) {
 
 // SelfSignupEnabled returns whether the self-service signup page is enabled.
 func (s *Service) SelfSignupEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeySelfSignupEnabled)
+	v, _ := s.readFlag(ctx, KeySelfSignupEnabled)
 	return v
 }
 
@@ -1281,7 +1228,7 @@ func (s *Service) ReadOpenRegistrationEnabled(ctx context.Context) (bool, error)
 
 // OpenRegistrationEnabled returns whether signup is allowed without a domain restriction.
 func (s *Service) OpenRegistrationEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeyOpenRegistrationEnabled)
+	v, _ := s.readFlag(ctx, KeyOpenRegistrationEnabled)
 	return v
 }
 
@@ -1438,23 +1385,14 @@ func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool)
 // ReadAttachmentScanPolicy is AttachmentScanPolicy for the decision made when
 // an upload is scanned. A read that FAILS is an error, never the derived
 // default: with no scanner address that default is "off", and a saved
-// "required" would then store the file unscanned.
+// "required" would then store the file unscanned. A stored value that is not a
+// policy is "required".
 func (s *Service) ReadAttachmentScanPolicy(ctx context.Context, addrConfigured bool) (attachment.ScanPolicy, error) {
-	raw, err := s.get(ctx, KeyAttachmentScanPolicy)
-	if err != nil && !errors.Is(err, ErrSettingNotFound) {
-		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanPolicy, err)
-	}
-	var v string
-	if err == nil {
-		_ = json.Unmarshal(raw, &v)
-	}
-	if attachment.ValidScanPolicy(v) {
-		return attachment.ScanPolicy(v), nil
-	}
+	def := attachment.ScanPolicyOff
 	if addrConfigured {
-		return attachment.ScanPolicyRequired, nil
+		def = attachment.ScanPolicyRequired
 	}
-	return attachment.ScanPolicyOff, nil
+	return readSecurity(ctx, s, KeyAttachmentScanPolicy, def)
 }
 
 // AttachmentScanPolicyExplicit reports whether an administrator has saved a
@@ -1476,22 +1414,12 @@ func (s *Service) AttachmentScanAddress(ctx context.Context) string {
 }
 
 // ReadAttachmentScanAddress is AttachmentScanAddress for the decision made when
-// an upload is scanned. No row, and a value that is not a string, read as no
-// address (the environment's stands). A read that FAILS is an error: with no
-// address the default policy is off, so a fault must not store a file unscanned.
+// an upload is scanned. No row reads as no address (the environment's stands).
+// A read that FAILS, or a value that is not text, is an error: with no address
+// the default policy is off, so a fault must not store a file unscanned.
 func (s *Service) ReadAttachmentScanAddress(ctx context.Context) (string, error) {
-	raw, err := s.get(ctx, KeyAttachmentScanAddress)
-	if errors.Is(err, ErrSettingNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanAddress, err)
-	}
-	var v string
-	if json.Unmarshal(raw, &v) != nil {
-		return "", nil
-	}
-	return strings.TrimSpace(v), nil
+	v, err := readSecurity(ctx, s, KeyAttachmentScanAddress, "")
+	return strings.TrimSpace(v), err
 }
 
 // DefaultAllowedTypes is what an instance accepts as an attachment when the
@@ -1516,16 +1444,14 @@ func DefaultAllowedTypes() []string {
 // triaging a suspicious .exe has a real reason to attach one, and a deployment
 // that wants PDF and nothing else has an equally real reason to say so.
 //
-// An absent, null or unparseable value means unset and falls back to the
-// default. An empty array does not: it is an operator saying this instance
-// takes no attachments at all, which is a legitimate choice.
+// No row, or a failed read, falls back to the default. A stored value that is
+// not a list of text allows nothing. So does an empty array: it is an operator
+// saying this instance takes no attachments at all, which is a legitimate
+// choice.
 func (s *Service) AllowedTypes(ctx context.Context) map[string]bool {
-	list := DefaultAllowedTypes()
-	if raw, err := s.get(ctx, KeyAttachmentAllowedTypes); err == nil {
-		var stored []string
-		if err := json.Unmarshal(raw, &stored); err == nil && stored != nil {
-			list = stored
-		}
+	list, err := readSecurity(ctx, s, KeyAttachmentAllowedTypes, DefaultAllowedTypes())
+	if err != nil {
+		list = DefaultAllowedTypes()
 	}
 
 	set := make(map[string]bool, len(list)+1)

@@ -198,7 +198,9 @@ func TestAdminSettings_RefusedAllowedDomainNamesTheXNForm(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, status, body)
 	require.Contains(t, body, "invalid_allowed_email_domains")
 	require.Contains(t, body, "xn--bcher-kva.de")
-	require.Empty(t, h.adminSvc.AllowedEmailDomains(context.Background()), "nothing was saved")
+	domains, err := h.adminSvc.ReadAllowedEmailDomains(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, domains, "nothing was saved")
 
 	// Not convertible: refused as before, with no form to suggest.
 	status, body = patchSettings(t, h, map[string]any{admin.KeyAllowedEmailDomains: []string{"-bücher.de"}})

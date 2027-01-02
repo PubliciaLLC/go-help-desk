@@ -230,7 +230,7 @@ func (q *Queries) DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBat
 }
 
 const listAuditByEntity = `-- name: ListAuditByEntity :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, roles_filled FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, role_stamped FROM audit_log
 WHERE entity_type = $1 AND entity_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3 OFFSET $4
@@ -271,7 +271,7 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 			&i.CredentialID,
 			&i.ActorRole,
 			&i.NamedRoles,
-			&i.RolesFilled,
+			&i.RoleStamped,
 		); err != nil {
 			return nil, err
 		}
@@ -287,7 +287,7 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 }
 
 const searchAuditLog = `-- name: SearchAuditLog :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, roles_filled FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, role_stamped FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
@@ -395,7 +395,7 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 			&i.CredentialID,
 			&i.ActorRole,
 			&i.NamedRoles,
-			&i.RolesFilled,
+			&i.RoleStamped,
 		); err != nil {
 			return nil, err
 		}
@@ -411,7 +411,7 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 }
 
 const searchAuditLogText = `-- name: SearchAuditLogText :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, roles_filled FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, role_stamped FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
@@ -529,7 +529,7 @@ func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogText
 			&i.CredentialID,
 			&i.ActorRole,
 			&i.NamedRoles,
-			&i.RolesFilled,
+			&i.RoleStamped,
 		); err != nil {
 			return nil, err
 		}

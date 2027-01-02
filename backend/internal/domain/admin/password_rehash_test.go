@@ -49,11 +49,12 @@ func TestAdminService_PasswordRehashDeadline(t *testing.T) {
 		require.False(t, ok)
 	})
 
-	t.Run("an unreadable start means no deadline", func(t *testing.T) {
+	t.Run("an unreadable start counts as long past", func(t *testing.T) {
 		svc := admin.NewService(newFakeAdminStore())
 		require.NoError(t, svc.SetString(ctx, admin.KeyPasswordRehashStartedAt, "last tuesday"))
-		_, ok := svc.PasswordRehashDeadline(ctx)
-		require.False(t, ok)
+		got, ok := svc.PasswordRehashDeadline(ctx)
+		require.True(t, ok)
+		require.True(t, got.Before(started))
 	})
 
 	t.Run("deadline is the start plus N days", func(t *testing.T) {
