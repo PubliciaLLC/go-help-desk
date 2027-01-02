@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/stretchr/testify/require"
@@ -153,7 +152,15 @@ func (f *fakeUserStore) LinkSAMLSubject(context.Context, uuid.UUID, string, stri
 	return user.User{}, false, nil
 }
 
-func (f *fakeUserStore) CreateReleasingDeleted(ctx context.Context, u user.User, _ user.ReleaseScope, _ ...notification.NewRow) ([]uuid.UUID, error) {
+func (f *fakeUserStore) HoldersByEmail(context.Context, []string) (map[string]user.Holder, error) {
+	return nil, errors.New("the import is not what these tests are about")
+}
+
+func (f *fakeUserStore) ImportUsers(context.Context, []user.User, user.ImportFinish) ([]user.Imported, error) {
+	return nil, errors.New("the import is not what these tests are about")
+}
+
+func (f *fakeUserStore) CreateReleasingDeleted(ctx context.Context, u user.User, _ user.ReleaseScope) ([]uuid.UUID, error) {
 	return nil, f.Create(ctx, u)
 }
 

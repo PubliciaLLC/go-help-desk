@@ -36,7 +36,7 @@ func TestFirstPasswordAllowed_EveryCredentialAndLinkWriteClearsIt(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSAMLEnv(t)
 			actor := e.localUser(t, uniqueAddr("import-admin")).ID
-			u, _ := e.importRow(t, actor, user.ImportInput{Email: uniqueAddr("pending"), DisplayName: "P", Role: user.RoleUser, Mode: user.PasswordGenerated})
+			u, _ := e.importRow(t, actor, importInput{Email: uniqueAddr("pending"), DisplayName: "P", Role: user.RoleUser, Mode: user.PasswordChoose})
 			require.True(t, e.row(t, u.ID).FirstPasswordAllowed, "precondition: created and read back as pending")
 
 			require.NoError(t, tc.write(e, u))
@@ -55,6 +55,6 @@ func TestFirstPasswordAllowed_NotForOtherAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, e.row(t, u.ID).FirstPasswordAllowed)
 	actor := e.localUser(t, uniqueAddr("import-admin")).ID
-	none, _ := e.importRow(t, actor, user.ImportInput{Email: uniqueAddr("sso"), DisplayName: "S", Role: user.RoleUser, Mode: user.PasswordNone})
+	none, _ := e.importRow(t, actor, importInput{Email: uniqueAddr("sso"), DisplayName: "S", Role: user.RoleUser, Mode: user.PasswordNone})
 	require.False(t, e.row(t, none.ID).FirstPasswordAllowed)
 }

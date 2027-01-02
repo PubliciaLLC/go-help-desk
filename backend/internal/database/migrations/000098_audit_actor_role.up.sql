@@ -82,11 +82,16 @@ $$;
 
 -- The current role of each person audit_named_user_ids names, NULL when it names
 -- nobody who has an account. Deleted accounts keep their role.
+-- Start from the named ids, never from users. This runs for every audit row.
+-- Written as "users WHERE id = ANY(audit_named_user_ids(b, a))", a plan that
+-- scans users calls the function once for each account, even to name nobody
+-- (#876). OFFSET 0 keeps the lookup driven by the ids: none, and users is not
+-- read.
 CREATE OR REPLACE FUNCTION audit_named_roles(b jsonb, a jsonb) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
-    SELECT jsonb_object_agg(u.id::text, u.role)
-    FROM users u
-    WHERE u.id = ANY(audit_named_user_ids(b, a))
+    SELECT jsonb_object_agg(n.id::text, r.role)
+    FROM unnest(audit_named_user_ids(b, a)) AS n(id)
+    CROSS JOIN LATERAL (SELECT u.role FROM users u WHERE u.id = n.id OFFSET 0) r
 $$;
 
 CREATE OR REPLACE FUNCTION audit_log_stamp_roles() RETURNS trigger

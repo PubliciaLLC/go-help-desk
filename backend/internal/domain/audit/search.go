@@ -34,7 +34,7 @@ var searchSpellings = []string{
 	"email_changed", "tickets_unassigned",
 	"changed_settings",
 	"import_rows", "import_created", "import_exists", "import_errors", "import_released",
-	"import_role_user", "import_role_staff", "import_user_ids", "credential_mode", "import_id", "auth", "notify",
+	"import_role_user", "import_role_staff", "credential_mode", "import_id", "auth", "notify",
 	"smtp_security", "smtp_stage",
 }
 

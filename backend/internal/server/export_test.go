@@ -19,7 +19,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/group"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/userimport"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/viewer"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
@@ -413,18 +412,3 @@ func (s *Server) HoldListTurns(id uuid.UUID) {
 
 // SetDiskSpaceForTest replaces what the upload path reads as free disk space.
 func (s *Server) SetDiskSpaceForTest(f func(dir string) (free, total uint64)) { s.diskSpace = f }
-
-// SetImportClockForTest gives the CSV import's time budget a clock of the
-// test's.
-func (s *Server) SetImportClockForTest(now func() time.Time) {
-	d := s.importDeps()
-	d.Now = now
-	s.imports = userimport.NewService(d)
-}
-
-// HoldImportTurnForTest takes the one turn a generate chunk needs, and makes a
-// caller that waits for it give up after wait.
-func (s *Server) HoldImportTurnForTest(wait time.Duration) (release func(), err error) {
-	s.importHashTurns = newTurns(1, importHashWaiting, wait)
-	return s.importHashTurns.take(context.Background(), uuid.Nil)
-}

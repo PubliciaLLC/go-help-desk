@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,51 +13,30 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// MaxChunkRows is the most rows one confirm call creates. It, the time budget
-// below and the server's one-generate-chunk-at-a-time turn were sized for a
-// bcrypt hash per row, which no row makes any more (#876); they are kept as the
-// API's contract until the import's confirm call is reworked.
-const MaxChunkRows = 25
-
-// DefaultBudget is the time a chunk may spend before it stops between rows
-// (Deps.Budget when that is zero).
-const DefaultBudget = 15 * time.Second
-
-// DefaultOpTimeout bounds one create, one summary write and one settings read
-// (Deps.OpTimeout when that is zero). Creates and the summary are detached from
-// the request, so without it one waiting on a lock would never end, and neither
-// would the caller's turn to run a chunk.
-const DefaultOpTimeout = 5 * time.Second
-
 // ResultExists is a row whose address a live account already holds. Only the
-// store can say so, so Parse never sets it; Chunk does.
+// store can say so, so Parse never sets it; Preview and Confirm do.
 const ResultExists Result = "exists"
 
-// ReasonFailed is a row the store could not create. The reason is deliberately
-// vague: the cause is logged by its SQLSTATE and line number only.
-const ReasonFailed ReasonCode = "failed"
+// ReasonRejected is a row the database refused on its own. The reason is
+// deliberately vague: the cause is logged by its SQLSTATE, constraint and line
+// number only.
+const ReasonRejected ReasonCode = "rejected"
 
 var (
-	// ErrChunkSize is a confirm call with no rows or more than MaxChunkRows.
-	ErrChunkSize = fmt.Errorf("a chunk holds 1 to %d rows", MaxChunkRows)
-	// ErrMissingID is a chunk without its administrator or its import id. Both
-	// are written into every entry, so a zero id would be a silent gap.
-	ErrMissingID = errors.New("an import needs its administrator and its import id")
+	// ErrMissingActor is a confirm without its administrator, which is written
+	// into every entry, so a zero id would be a silent gap.
+	ErrMissingActor = errors.New("an import needs its administrator")
 	// ErrModeUnavailable is a password mode the instance cannot use. Its message
 	// says why, and nothing is written.
 	ErrModeUnavailable = errors.New("password mode unavailable")
 	// ErrEmailDisabled is notify requested while email is off. Nothing is written.
 	ErrEmailDisabled = errors.New("email is off")
-	// ErrTimeBudget is a chunk that stopped because its time budget was spent.
-	// It is not a failure of the chunk: the rows that ran are in the result and
-	// the rest were not attempted.
-	ErrTimeBudget = errors.New("the time budget for this chunk is spent; send the rest again")
 )
 
-// GenerateAvailable says whether the Generate password mode can be offered,
-// and why not. Required SAML leaves a password for nobody who can be imported
-// (an import never creates an administrator), so it is refused.
-func GenerateAvailable(samlRequired bool) (bool, string) {
+// ChooseAvailable says whether the Choose password mode can be offered, and why
+// not. Required SAML leaves a password for nobody who can be imported (an import
+// never creates an administrator), so it is refused.
+func ChooseAvailable(samlRequired bool) (bool, string) {
 	if samlRequired {
 		return false, "Single sign-on is required for staff and users, so a password would never be used"
 	}
@@ -74,20 +52,19 @@ func NoneAvailable(ssoAvailable bool) (bool, string) {
 	return true, ""
 }
 
-// Accounts looks an address up and creates one account for an import row.
+// Accounts looks the file's addresses up and creates its accounts.
 // *user.Service satisfies it.
 type Accounts interface {
-	ImportClassify(ctx context.Context, email string) (user.Holder, error)
-	CreateImported(ctx context.Context, in user.ImportInput, actorID, importID uuid.UUID) (user.User, user.ImportOutcome, error)
+	ImportHolders(ctx context.Context, emails []string) (map[string]user.Holder, error)
+	Import(ctx context.Context, b user.ImportBatch) ([]user.Imported, error)
 }
 
 var _ Accounts = (*user.Service)(nil)
 
 // Deps is what a Service needs. The three funcs read the instance's settings
-// at the moment a chunk runs.
+// at the moment a call runs.
 type Deps struct {
 	Accounts Accounts
-	Audit    audit.Store
 	Log      *slog.Logger
 	// EmailOn reports whether email is on (notify needs it).
 	EmailOn func(ctx context.Context) (bool, error)
@@ -95,70 +72,38 @@ type Deps struct {
 	SAMLRequired func(ctx context.Context) (bool, error)
 	// SSOAvailable reports whether a single sign-on provider is reachable now.
 	SSOAvailable func(ctx context.Context) (bool, error)
-	// Budget is how long a chunk may run before it stops between rows; zero is
-	// DefaultBudget.
-	Budget time.Duration
-	// OpTimeout is DefaultOpTimeout when zero.
-	OpTimeout time.Duration
-	// Now is the clock the budget reads; nil is time.Now. Tests inject one.
-	Now func() time.Time
 }
 
-// Service runs a chunk of an import.
+// Service previews and runs an import.
 type Service struct{ d Deps }
 
-// NewService returns a Service over d, with the defaults filled in.
-func NewService(d Deps) *Service {
-	if d.Budget == 0 {
-		d.Budget = DefaultBudget
-	}
-	if d.OpTimeout == 0 {
-		d.OpTimeout = DefaultOpTimeout
-	}
-	if d.Now == nil {
-		d.Now = time.Now
-	}
-	return &Service{d: d}
+// NewService returns a Service over d.
+func NewService(d Deps) *Service { return &Service{d: d} }
+
+// Input is one confirm call.
+type Input struct {
+	ActorID uuid.UUID
+	Mode    user.PasswordMode
+	Notify  bool
+	// File is the parsed file, with the default role and the allowed domains
+	// already applied.
+	File Parsed
 }
 
-// Submitted is one row as the browser sends it back. Role is "user", "staff",
-// or empty for the default; the rules are applied again here, so the answer is
-// the same as the preview's.
-type Submitted struct {
-	Line        int
-	Email       string
-	DisplayName string
-	Role        string
-}
-
-// ChunkInput is one confirm call.
-type ChunkInput struct {
-	ImportID       uuid.UUID
-	ActorID        uuid.UUID
-	Mode           user.PasswordMode
-	Notify         bool
-	DefaultRole    user.Role
-	AllowedDomains []string
-	Rows           []Submitted
-}
-
-// ChunkRow is what happened to one row.
-type ChunkRow struct {
-	Line        int
-	Email       string
-	DisplayName string
-	Role        user.Role
-	Result      Result // ResultCreated, ResultExists or ResultError
-	Reason      ReasonCode
-	Message     string
-	UserID      uuid.UUID // set when the row created an account
+// RowResult is what happened to one row of the file.
+type RowResult struct {
+	Line    int
+	Result  Result // ResultCreated, ResultExists or ResultError
+	Reason  ReasonCode
+	Message string
+	UserID  uuid.UUID // set when the row created an account
 	// Released is set on a created row whose account took over a deleted
 	// account's address. The row is still Created: released is a flag, not an
 	// outcome of its own.
 	Released bool
 }
 
-// Counts sums a chunk. ByRole counts the created rows; Released counts the
+// Counts sums a file. ByRole counts the created rows; Released counts the
 // created rows that were released (they are also in Created).
 type Counts struct {
 	Created  int
@@ -168,60 +113,96 @@ type Counts struct {
 	ByRole   map[user.Role]int
 }
 
-// ChunkResult is the outcome of a chunk, one ChunkRow per input row that ran.
-type ChunkResult struct {
-	Rows   []ChunkRow
+// Outcome of a confirm: one row for each row of the file, in file order.
+type Outcome struct {
+	Rows   []RowResult
 	Counts Counts
 }
 
-// Chunk validates and creates one chunk of an import. Each row is its own
-// transaction in the accounts store. A row that is refused, exists or fails
-// does not stop the chunk.
+// Confirm creates the accounts of a file in one transaction. Rows the parser
+// refused are reported as they are, a row whose address a live account holds is
+// exists, and a row the database refuses is rejected; none of those stops the
+// others. Anything else that fails (the database, the mail queue, the audit
+// trail, the caller hanging up) creates nothing and is returned.
 //
-// A chunk stops early in two cases, and in both the result holds the rows that
-// ran, one ChunkRow each, and the rows after them were not attempted (match
-// them by Line):
-//   - a cancelled context, which the caller returns as its own error;
-//   - the time budget, which returns ErrTimeBudget. This is not a failure: the
-//     HTTP layer must answer 200 with the partial rows, and the browser sends
-//     the rest again. The accounts already created come back as exists.
-//
-// One summary entry is written per chunk, best effort, whatever the outcome.
-func (s *Service) Chunk(ctx context.Context, in ChunkInput) (ChunkResult, error) {
-	res := ChunkResult{Counts: Counts{ByRole: map[user.Role]int{}}}
-	if n := len(in.Rows); n < 1 || n > MaxChunkRows {
-		return res, ErrChunkSize
-	}
-	if in.ActorID == uuid.Nil || in.ImportID == uuid.Nil {
-		return res, ErrMissingID
-	}
-	if in.DefaultRole != user.RoleUser && in.DefaultRole != user.RoleStaff {
-		return res, ErrBadDefaultRole
+// The error names a SQLSTATE and never quotes the store's text, so it is safe to
+// log.
+func (s *Service) Confirm(ctx context.Context, in Input) (Outcome, error) {
+	if in.ActorID == uuid.Nil {
+		return Outcome{}, ErrMissingActor
 	}
 	if err := s.check(ctx, in); err != nil {
-		return res, err
+		return Outcome{}, err
 	}
-	start := s.d.Now()
-	var stop error
-	for _, sub := range in.Rows {
-		if err := ctx.Err(); err != nil {
-			stop = fmt.Errorf("stopped after %d rows: %w", len(res.Rows), err)
-			break
+	batch := user.ImportBatch{ActorID: in.ActorID, ImportID: uuid.New(), Mode: in.Mode, Notify: in.Notify}
+	for _, r := range in.File.Rows {
+		if r.Result == ResultCreated {
+			batch.Rows = append(batch.Rows, user.ImportRow{Email: r.Email, DisplayName: r.DisplayName, Role: r.Role})
 		}
-		if s.d.Now().Sub(start) > s.d.Budget {
-			stop = fmt.Errorf("%w (after %d rows)", ErrTimeBudget, len(res.Rows))
-			break
-		}
-		res.Rows = append(res.Rows, s.row(ctx, in, sub, &res.Counts))
 	}
-	s.summary(ctx, in, res)
-	return res, stop
+	// The summary is written by the import's own transaction, from what that
+	// transaction did.
+	batch.Summary = func(done []user.Imported) audit.Entry {
+		return summaryEntry(in, batch.ImportID, outcome(in.File, done))
+	}
+	done, err := s.d.Accounts.Import(ctx, batch)
+	if err != nil {
+		return Outcome{}, storeError("importing the file", err)
+	}
+	out := outcome(in.File, done)
+	// done is parallel to batch.Rows, which is the good rows in file order.
+	next := 0
+	for _, r := range in.File.Rows {
+		if r.Result != ResultCreated {
+			continue
+		}
+		if d := done[next]; d.Outcome == user.ImportRejected {
+			s.d.Log.ErrorContext(ctx, "the database refused an imported row",
+				"import_id", batch.ImportID, "line", r.Line, "sqlstate", d.SQLState, "constraint", d.Constraint)
+		}
+		next++
+	}
+	return out, nil
 }
 
-// check asks the instance's settings whether the chunk may run at all.
-func (s *Service) check(ctx context.Context, in ChunkInput) error {
-	ctx, cancel := context.WithTimeout(ctx, s.d.OpTimeout)
-	defer cancel()
+// outcome matches the store's answers, one for each good row, to the file.
+func outcome(file Parsed, done []user.Imported) Outcome {
+	out := Outcome{Rows: make([]RowResult, len(file.Rows)), Counts: Counts{ByRole: map[user.Role]int{}}}
+	c := &out.Counts
+	next := 0
+	for i, row := range file.Rows {
+		r := RowResult{Line: row.Line, Result: row.Result, Reason: row.Code, Message: row.Reason}
+		if row.Result == ResultCreated {
+			d := done[next]
+			next++
+			switch d.Outcome {
+			case user.ImportCreated, user.ImportReleased:
+				r.UserID, r.Released = d.UserID, d.Outcome == user.ImportReleased
+			case user.ImportExists:
+				r.Result = ResultExists
+			default:
+				r.Result, r.Reason, r.Message = ResultError, ReasonRejected, "the database refused this row"
+			}
+		}
+		switch r.Result {
+		case ResultCreated:
+			c.Created++
+			c.ByRole[row.Role]++
+			if r.Released {
+				c.Released++
+			}
+		case ResultExists:
+			c.Exists++
+		default:
+			c.Errors++
+		}
+		out.Rows[i] = r
+	}
+	return out
+}
+
+// check asks the instance's settings whether the import may run at all.
+func (s *Service) check(ctx context.Context, in Input) error {
 	if err := s.checkMode(ctx, in.Mode); err != nil {
 		return err
 	}
@@ -238,20 +219,14 @@ func (s *Service) check(ctx context.Context, in ChunkInput) error {
 	return nil
 }
 
-// detached is a write's context: the caller hanging up does not stop it, and
-// OpTimeout does.
-func (s *Service) detached(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), s.d.OpTimeout)
-}
-
 func (s *Service) checkMode(ctx context.Context, mode user.PasswordMode) error {
 	switch mode {
-	case user.PasswordGenerated:
+	case user.PasswordChoose:
 		saml, err := s.d.SAMLRequired(ctx)
 		if err != nil {
 			return fmt.Errorf("reading the SAML setting: %w", err)
 		}
-		if ok, why := GenerateAvailable(saml); !ok {
+		if ok, why := ChooseAvailable(saml); !ok {
 			return fmt.Errorf("%w: %s", ErrModeUnavailable, why)
 		}
 	case user.PasswordNone:
@@ -268,49 +243,10 @@ func (s *Service) checkMode(ctx context.Context, mode user.PasswordMode) error {
 	return nil
 }
 
-// row validates one submitted row and creates it. The row's values go into the
-// result and nowhere else. A failure is logged with its line number and the
-// SQLSTATE of the store error, never its text: a driver's message can quote the
-// row it failed on.
-func (s *Service) row(ctx context.Context, in ChunkInput, sub Submitted, c *Counts) ChunkRow {
-	v := ValidateRow(sub.Email, sub.DisplayName, sub.Role, in.DefaultRole, in.AllowedDomains)
-	r := ChunkRow{Line: sub.Line, Email: v.Email, DisplayName: v.DisplayName, Role: v.Role}
-	if v.Result != ResultCreated {
-		r.Result, r.Reason, r.Message = ResultError, v.Code, v.Reason
-		c.Errors++
-		return r
-	}
-	createCtx, cancel := s.detached(ctx)
-	defer cancel()
-	u, outcome, err := s.d.Accounts.CreateImported(createCtx, user.ImportInput{
-		Email: v.Email, DisplayName: v.DisplayName, Role: v.Role, Mode: in.Mode, Notify: in.Notify,
-	}, in.ActorID, in.ImportID)
-	if err != nil {
-		s.d.Log.ErrorContext(ctx, "creating an imported account failed",
-			"import_id", in.ImportID, "line", sub.Line, "sqlstate", sqlState(err))
-		r.Result, r.Reason, r.Message = ResultError, ReasonFailed, "could not be created; try again"
-		c.Errors++
-		return r
-	}
-	if outcome == user.ImportExists {
-		r.Result = ResultExists
-		c.Exists++
-		return r
-	}
-	r.Result, r.UserID, r.Released = ResultCreated, u.ID, outcome == user.ImportReleased
-	c.Created++
-	c.ByRole[v.Role]++
-	if r.Released {
-		c.Released++
-	}
-	return r
-}
-
 // sqlStater is what a store error from a driver offers: its SQLSTATE class.
 type sqlStater interface{ SQLState() string }
 
-// sqlState is the SQLSTATE of err, or "" when it has none. It is the only part
-// of a store error that is logged.
+// sqlState is the SQLSTATE of err, or "" when it has none.
 func sqlState(err error) string {
 	var s sqlStater
 	if errors.As(err, &s) {
@@ -319,50 +255,39 @@ func sqlState(err error) string {
 	return ""
 }
 
-// credentialMode names a password mode for the audit view: "generated" or
-// "none". The mode's own name, generate, is hidden by the view as a password.
-func credentialMode(mode user.PasswordMode) string {
-	if mode == user.PasswordGenerated {
-		return "generated"
+// storeError is a store failure as it may be logged: a driver's message can
+// quote the row it failed on, so one with a SQLSTATE is reduced to that. One
+// without (a cancelled context, a lost connection) is wrapped.
+func storeError(doing string, err error) error {
+	if state := sqlState(err); state != "" {
+		return fmt.Errorf("%s: SQLSTATE %s", doing, state)
 	}
-	return string(mode)
+	return fmt.Errorf("%s: %w", doing, err)
 }
 
-// summary writes the users_imported entry for a chunk. Its values are counts,
-// flags, a mode name and the ids of the accounts created: no address, name or
-// password. notify says whether mail was queued for them.
-func (s *Service) summary(ctx context.Context, in ChunkInput, res ChunkResult) {
-	ids := []string{}
-	for _, r := range res.Rows {
-		if r.Result == ResultCreated {
-			ids = append(ids, r.UserID.String())
-		}
-	}
+// summaryEntry is the users_imported entry for a file. Its values are counts, a flag
+// and a mode name: no address, name or password. The accounts themselves are
+// found by import_id, which each user_created entry carries. notify says whether
+// mail was queued for them.
+func summaryEntry(in Input, importID uuid.UUID, out Outcome) audit.Entry {
 	actor := in.ActorID
-	c := res.Counts
-	writeCtx, cancel := s.detached(ctx)
-	defer cancel()
-	err := s.d.Audit.Create(writeCtx, audit.Entry{
-		ID: uuid.New(), ActorID: &actor, EntityType: "user_import", EntityID: in.ImportID,
-		Action: "users_imported", CreatedAt: s.d.Now(),
+	c := out.Counts
+	return audit.Entry{
+		ID: uuid.New(), ActorID: &actor, EntityType: "user_import", EntityID: importID,
+		Action: "users_imported", CreatedAt: time.Now(),
 		After: map[string]any{
-			"import_rows":       len(res.Rows),
+			"import_rows":       len(out.Rows),
 			"import_created":    c.Created,
 			"import_exists":     c.Exists,
 			"import_errors":     c.Errors,
 			"import_released":   c.Released,
 			"import_role_user":  c.ByRole[user.RoleUser],
 			"import_role_staff": c.ByRole[user.RoleStaff],
-			"import_user_ids":   strings.Join(ids, ","),
-			"credential_mode":   credentialMode(in.Mode),
+			"credential_mode":   string(in.Mode),
 			"notify":            in.Notify,
 			// Also the entry's own id; written here so that a search for the
 			// import finds the summary beside its user_created entries.
-			"import_id": in.ImportID.String(),
+			"import_id": importID.String(),
 		},
-	})
-	if err != nil {
-		s.d.Log.ErrorContext(ctx, "writing import summary failed",
-			"import_id", in.ImportID, "sqlstate", sqlState(err))
 	}
 }
