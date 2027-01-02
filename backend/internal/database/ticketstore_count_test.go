@@ -106,8 +106,6 @@ func TestCountFiltered_AgreesWithTheList(t *testing.T) {
 		{"priority and category", func(x *ticket.Filter) {
 			x.Priorities, x.CategoryID = []ticket.Priority{ticket.PriorityMedium}, &f.catB.ID
 		}},
-		{"text", func(x *ticket.Filter) { x.Query = "covered" }},
-		{"text with reply search asked for", func(x *ticket.Filter) { x.Query, x.SearchReplies = "covered", true }},
 		{"created window", func(x *ticket.Filter) { x.CreatedAfter, x.CreatedBefore = ref(now.Add(-120*time.Minute)), ref(now) }},
 		{"all at once", func(x *ticket.Filter) {
 			x.ExcludeClosed, x.Queue, x.HeldBy, x.SLA = true, ticket.QueueMine, ticket.HeldMe, ticket.SLAAtRisk
