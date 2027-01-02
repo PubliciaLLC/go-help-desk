@@ -6,79 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
-
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
-
-// loggingSLA reports SLA bookkeeping failures.
-//
-// The ticket service treats these as non-fatal and discards them: a failure to
-// record an SLA timestamp must not fail the resolution it describes. Discarded
-// silently, though, a transient database error leaves sla_records.resolved_at
-// NULL for good, and the breach evaluator later reports a breach the ticket
-// never committed — with nothing anywhere explaining why.
-//
-// It lives here rather than in the domain because CLAUDE.md puts logging at
-// the boundary: domain code returns errors and does not log them. This is the
-// boundary, so the wrapper reports what the domain deliberately drops.
-type loggingSLA struct {
-	inner ticket.SLAService
-	log   *slog.Logger
-}
-
-func newLoggingSLA(inner ticket.SLAService, log *slog.Logger) ticket.SLAService {
-	return &loggingSLA{inner: inner, log: log}
-}
-
-func (l *loggingSLA) AttachPolicy(ctx context.Context, t ticket.Ticket) error {
-	if err := l.inner.AttachPolicy(ctx, t); err != nil {
-		l.log.WarnContext(ctx, "attaching SLA policy failed; it is retried in the background",
-			"ticket_id", t.ID, "error", err)
-		return err
-	}
-	return nil
-}
-
-func (l *loggingSLA) RecordFirstResponse(ctx context.Context, t ticket.Ticket, at time.Time) error {
-	if err := l.inner.RecordFirstResponse(ctx, t, at); err != nil {
-		l.log.WarnContext(ctx, "recording SLA first response failed; the ticket may report a false breach",
-			"ticket_id", t.ID, "error", err)
-		return err
-	}
-	return nil
-}
-
-func (l *loggingSLA) RecordResolved(ctx context.Context, t ticket.Ticket, at time.Time) error {
-	if err := l.inner.RecordResolved(ctx, t, at); err != nil {
-		l.log.WarnContext(ctx, "recording SLA resolution failed; the ticket may report a false breach",
-			"ticket_id", t.ID, "error", err)
-		return err
-	}
-	return nil
-}
-
-// slaRetry sends the outbox's "sla" channel: every new ticket queues a row, so
-// an SLA record that could not be written is written later (#1054).
-type slaRetry struct {
-	admin  slaEnabler
-	ensure func(context.Context, uuid.UUID) error
-}
-
-// Dispatch does nothing with SLA tracking off. A switch that cannot be read is
-// an error, so the worker tries again.
-func (r slaRetry) Dispatch(ctx context.Context, ev notification.Event) error {
-	enabled, err := r.admin.SLAEnabled(ctx)
-	if err != nil {
-		return fmt.Errorf("reading the SLA switch: %w", err)
-	}
-	if !enabled {
-		return nil
-	}
-	return r.ensure(ctx, ev.TicketID)
-}
 
 // slaEnabler is the one method gatedSLA needs from admin.Service. Declared
 // narrowly here, rather than importing admin.Service's whole surface into
@@ -110,32 +40,23 @@ type slaEnabler interface {
 type gatedSLA struct {
 	inner ticket.SLAService
 	admin slaEnabler
-	log   *slog.Logger
 }
 
-func newGatedSLA(inner ticket.SLAService, admin slaEnabler, log *slog.Logger) ticket.SLAService {
-	if log == nil {
-		log = slog.Default()
-	}
-	return &gatedSLA{inner: inner, admin: admin, log: log}
+func newGatedSLA(inner ticket.SLAService, admin slaEnabler) ticket.SLAService {
+	return &gatedSLA{inner: inner, admin: admin}
 }
 
-func (g *gatedSLA) AttachPolicy(ctx context.Context, t ticket.Ticket) error {
+func (g *gatedSLA) AttachPolicy(ctx context.Context, tx ticket.SLATx, t ticket.Ticket) error {
 	enabled, err := g.admin.SLAEnabled(ctx)
 	if err != nil {
-		// Fail safe rather than silently: a transient read failure must not
-		// attach a policy nobody confirmed is wanted, but it also must not
-		// vanish the way `v, _ := ...` did before #216 — logged here, at the
-		// boundary, since CLAUDE.md keeps domain code (admin.Service) from
-		// logging it itself.
-		g.log.WarnContext(ctx, "reading SLA enabled setting failed; treating SLA as disabled for this ticket",
-			"ticket_id", t.ID, "error", err)
-		return nil
+		// Not "off": that would commit a ticket that never gets its record
+		// (#1163). The ticket is refused and can be filed again.
+		return fmt.Errorf("reading the SLA switch: %w", err)
 	}
 	if !enabled {
 		return nil
 	}
-	return g.inner.AttachPolicy(ctx, t)
+	return g.inner.AttachPolicy(ctx, tx, t)
 }
 
 // RecordFirstResponse and RecordResolved are NOT gated on the toggle (#216).
@@ -162,12 +83,12 @@ func (g *gatedSLA) AttachPolicy(ctx context.Context, t ticket.Ticket) error {
 // a query re-checking records for a feature nobody can currently see the
 // result of — not because a breach must never be stamped while the toggle is
 // off, which is no longer true (and, per these two methods, never fully was).
-func (g *gatedSLA) RecordFirstResponse(ctx context.Context, t ticket.Ticket, at time.Time) error {
-	return g.inner.RecordFirstResponse(ctx, t, at)
+func (g *gatedSLA) RecordFirstResponse(ctx context.Context, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+	return g.inner.RecordFirstResponse(ctx, tx, t, at)
 }
 
-func (g *gatedSLA) RecordResolved(ctx context.Context, t ticket.Ticket, at time.Time) error {
-	return g.inner.RecordResolved(ctx, t, at)
+func (g *gatedSLA) RecordResolved(ctx context.Context, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+	return g.inner.RecordResolved(ctx, tx, t, at)
 }
 
 // sweepSLA is one tick's sweep: it reads sla_alerts_enabled now, never cached,
@@ -201,8 +122,8 @@ func logSLASweep(ctx context.Context, log *slog.Logger, res sla.SweepResult) {
 
 // slaToggle returns the reader ticket.Service.SetSLAEnabled takes: the same
 // live admin-settings read gatedSLA does, for the SLA re-match a priority
-// change makes (#443b). A failed read counts as off, as in
-// gatedSLA.AttachPolicy, and is logged here because domain code does not log.
+// change makes (#443b). A failed read counts as off, and is logged here
+// because domain code does not log.
 func slaToggle(admin slaEnabler, log *slog.Logger) func(context.Context) bool {
 	if log == nil {
 		log = slog.Default()

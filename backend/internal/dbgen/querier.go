@@ -611,10 +611,6 @@ type Querier interface {
 	// first 255 characters of the value, not the whole of a long one); the exact
 	// test after it is the answer.
 	FirstHeldCustomFieldValue(ctx context.Context, arg FirstHeldCustomFieldValueParams) (string, error)
-	// The first public reply by staff at or after since: what a late SLA record
-	// missed (#1054). Staff is what the reply path counted when it was written: not
-	// a copy, and not the user role (a guest's reply has no author to join).
-	FirstStaffReplyAt(ctx context.Context, arg FirstStaffReplyAtParams) (time.Time, error)
 	GetAPIKeyByHash(ctx context.Context, hashedToken string) (ApiKey, error)
 	// The path of a node as the audit log records it: "Hardware", "Hardware › Laptop",
 	// "Hardware › Laptop › Dell". A snapshot, so an entry still reads correctly after
@@ -1662,15 +1658,10 @@ type Querier interface {
 	// nothing is mailed.
 	SetPendingRegistrationTokenHash(ctx context.Context, arg SetPendingRegistrationTokenHashParams) (int64, error)
 	// Addressed by the RECORD's id, not the ticket's (#623). The caller read that
-	// record, computed its elapsed time from its clock and its targets from its
-	// policy, and the reading means nothing on any other record. A re-match
-	// (priority change, reopen restart) that committed in between has superseded
-	// it, so zero rows are affected, and the caller reads the current record and
-	// starts over. Keyed on the ticket, the write used to land on the NEW record
-	// with the OLD record's reading (or, when the re-match was still holding the
-	// old record's lock, to wait and then update nothing at all). A write that
-	// finds its record current but already filled still affects one row: it
-	// changes nothing, and is not mistaken for a lost race.
+	// record under lock in this transaction, and its elapsed time and targets come
+	// from that record's clock and policy. A write that finds its record already
+	// filled still affects one row: it changes nothing. Zero rows means the record
+	// is not the current one.
 	//
 	// Marks the first response, freezes elapsed-toward-target as of that same
 	// moment, AND stamps a response breach if it is already late — all in ONE
@@ -1678,7 +1669,7 @@ type Querier interface {
 	// response_elapsed_at_met_seconds / response_breached_at, and only while each
 	// is still NULL, so it cannot clobber a breach stamp written meanwhile the
 	// way a full-row read-then-write could. Idempotent for the
-	// same reason: a retried call finds every column already set and changes
+	// same reason: a second call finds every column already set and changes
 	// nothing.
 	//
 	// #228: this used to be the fact write alone, with the caller separately
@@ -1726,7 +1717,7 @@ type Querier interface {
 	// first_response_at (a real staff reply before the resolution) keeps it —
 	// and its own already-decided response_breached_at — completely untouched;
 	// only the resolution pair is written for it. This is exactly
-	// RecordResolved's existing "SetFirstResponse's own COALESCE guard already
+	// RecordResolved's existing "SetSLAFirstResponse's own COALESCE guard already
 	// makes this the correct no-op" reasoning, now inside one statement instead
 	// of two.
 	SetSLAResolvedAndFirstResponse(ctx context.Context, arg SetSLAResolvedAndFirstResponseParams) (int64, error)

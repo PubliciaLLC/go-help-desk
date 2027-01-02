@@ -60,19 +60,15 @@ func split(ctx context.Context, q *dbgen.Queries, parent uuid.UUID, rows []notif
 		return nil
 	}
 	for _, r := range rows {
-		if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: r.ID, Channel: r.Channel, Event: r.Event, DelaySeconds: delaySeconds(r.Channel)}); err != nil {
+		if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: r.ID, Channel: r.Channel, Event: r.Event}); err != nil {
 			return fmt.Errorf("queueing split row: %w", err)
 		}
 	}
 	return nil
 }
 
-func delaySeconds(channel string) int32 {
-	return int32(notification.QueueDelay(channel) / time.Second)
-}
-
 func (s *Store) Enqueue(ctx context.Context, id uuid.UUID, channel string, event []byte) error {
-	if err := s.q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: id, Channel: channel, Event: event, DelaySeconds: delaySeconds(channel)}); err != nil {
+	if err := s.q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: id, Channel: channel, Event: event}); err != nil {
 		return fmt.Errorf("enqueueing notification: %w", err)
 	}
 	return nil

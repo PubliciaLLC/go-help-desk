@@ -1,9 +1,6 @@
 package notification
 
-import (
-	"slices"
-	"time"
-)
+import "slices"
 
 // WebhookEvents is the list of event types that can be subscribed to via
 // webhooks. guest.link_resent is excluded because webhooks are defined as HTTP
@@ -84,28 +81,12 @@ const ChannelVerification = "verification"
 // mail does.
 const ChannelWelcome = "welcome"
 
-// ChannelSLA is not a message to anyone. Its row is queued with a new ticket,
-// in the ticket's transaction, so the ticket's SLA record can be retried if the
-// write that follows the commit fails (#1054).
-const ChannelSLA = "sla"
-
-// QueueDelay is how long after it is queued a channel's row becomes due. The
-// SLA row waits a minute, so it does not race the write it backs up.
-func QueueDelay(channel string) time.Duration {
-	if channel == ChannelSLA {
-		return time.Minute
-	}
-	return 0
-}
-
 // Carries reports whether a channel can deliver an event at all. A row for an
 // event its channel would discard is a write, a claim and a delete for
 // nothing — and guest resend, which queues on every unauthenticated request,
 // wrote one webhook row per request that way (#164 round 1).
 func Carries(channel string, ev Event) bool {
 	switch channel {
-	case ChannelSLA:
-		return slices.Contains(ev.AllKinds(), EventTicketCreated)
 	case "webhook":
 		// Any one kind is enough: the hook that subscribes to it gets the change.
 		return slices.ContainsFunc(ev.AllKinds(), func(k EventType) bool { return IsWebhookEvent(string(k)) })

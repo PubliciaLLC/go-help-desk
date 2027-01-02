@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,23 +16,11 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/sla"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// RecordFirstResponse and RecordResolved racing a re-match, against real
-// Postgres (#623). Both read the ticket's current SLA record, compute from it,
-// and write. A re-match (priority change, reopen restart) can commit between
-// the read and the write, in two orders, and the tests make each happen on
-// purpose rather than hoping a stress loop finds it:
-//
-//   - the re-match has locked the record but not yet committed: the write
-//     queues behind its lock, then finds the record superseded (held open with
-//     a real row lock, released only once the write is seen waiting on it);
-//   - the re-match commits before the write is issued: the write now meets the
-//     NEW record, with a reading computed from the old one (a hook between the
-//     service's read and its write commits the re-match).
-//
-// Neither uses a sleep to produce the order.
+// The SLA record is written in the ticket's own transaction, against real
+// Postgres (#1163): a write waits for a re-match that holds the ticket, and a
+// write that fails takes the ticket change with it.
 
 // recordIDOf is the id of the ticket's current record. The SLA store's record
 // writes are addressed by it, not by ticket (#623).
@@ -102,19 +89,6 @@ func (f *changePriorityFx) waitBlockedOn(t *testing.T, tx *sql.Tx) {
 	t.Fatal("no write ever queued behind the re-match's lock")
 }
 
-// interposeStore runs hook once, after the SLA service has read the record and
-// its policy and before it writes: the service calls GetPolicy between the two.
-type interposeStore struct {
-	sla.Store
-	once sync.Once
-	hook func()
-}
-
-func (s *interposeStore) GetPolicy(ctx context.Context, id uuid.UUID) (sla.Policy, error) {
-	s.once.Do(s.hook)
-	return s.Store.GetPolicy(ctx, id)
-}
-
 // racePolicies returns two policies for the fixture's category: one whose
 // response target the ticket (3 hours old) has comfortably not reached, one
 // whose target it has long passed. Which one a write is judged against decides
@@ -136,238 +110,108 @@ func (f *changePriorityFx) currentOf(t *testing.T, id uuid.UUID) dbgen.SlaRecord
 	return current[0]
 }
 
-// slaWrite is one of the two writes under test.
-type slaWrite struct {
-	name string
-	run  func(*sla.Service, ticket.Ticket, time.Time) error
-	// at reports the fact this write sets on a record.
-	at func(dbgen.SlaRecord) sql.NullTime
-	// breach reports the breach stamp that fact decides.
-	breach func(dbgen.SlaRecord) sql.NullTime
+// failsAfterWriting is the real SLA service with every write failing after it
+// has been made, so a row that survives was not in the ticket's transaction.
+type failsAfterWriting struct {
+	ticket.SLAService
+	err error
 }
 
-var slaWrites = []slaWrite{
-	{
-		name: "first response",
-		run: func(s *sla.Service, tk ticket.Ticket, at time.Time) error {
-			return s.RecordFirstResponse(context.Background(), tk, at)
-		},
-		at:     func(r dbgen.SlaRecord) sql.NullTime { return r.FirstResponseAt },
-		breach: func(r dbgen.SlaRecord) sql.NullTime { return r.ResponseBreachedAt },
-	},
-	{
-		name: "resolved",
-		run: func(s *sla.Service, tk ticket.Ticket, at time.Time) error {
-			return s.RecordResolved(context.Background(), tk, at)
-		},
-		at:     func(r dbgen.SlaRecord) sql.NullTime { return r.ResolvedAt },
-		breach: func(r dbgen.SlaRecord) sql.NullTime { return r.ResolutionBreachedAt },
-	},
+func (f failsAfterWriting) AttachPolicy(ctx context.Context, tx ticket.SLATx, t ticket.Ticket) error {
+	return errors.Join(f.SLAService.AttachPolicy(ctx, tx, t), f.err)
 }
 
-// The write is issued, queues behind a staff re-match that has locked and
-// superseded the record, and finds it superseded when the lock is released.
-// Before #623 it updated nothing, and the response vanished: the new record had
-// been copied from the old one before the response was on it.
-func TestSLARecordRace_WriteQueuedBehindAStaffReMatchIsNotLost(t *testing.T) {
-	for _, w := range slaWrites {
-		t.Run(w.name, func(t *testing.T) {
-			f := newChangePriorityFx(t)
-			lenient, strict := f.racePolicies(t)
-			tk := f.tk
-			require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: lenient.ID}))
-			old := f.currentOf(t, tk.ID)
-			svc := sla.NewService(f.ss, nil)
-
-			tx, newID := f.reMatch(t, tk.ID, strict.ID, nil)
-			at := time.Now().UTC().Truncate(time.Millisecond)
-			done := make(chan error, 1)
-			go func() { done <- w.run(svc, tk, at) }()
-			f.waitBlockedOn(t, tx)
-			require.NoError(t, tx.Commit())
-			require.NoError(t, <-done)
-
-			cur := f.currentOf(t, tk.ID)
-			require.Equal(t, newID, cur.ID)
-			require.NotEqual(t, old.ID, cur.ID)
-			require.True(t, w.at(cur).Valid, "the fact is on the current record")
-			require.True(t, w.at(cur).Time.Equal(at))
-			require.True(t, w.breach(cur).Valid,
-				"and it was judged against the policy the ticket is under now, whose target it has passed")
-		})
-	}
+func (f failsAfterWriting) RecordFirstResponse(ctx context.Context, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+	return errors.Join(f.SLAService.RecordFirstResponse(ctx, tx, t, at), f.err)
 }
 
-// The re-match is a reopen, which starts the clock over: the write queued
-// behind it carries an instant from before the restart, and a response from
-// before a reopen never counts on the new clock (D17).
-func TestSLARecordRace_WriteQueuedBehindARestartIsDropped(t *testing.T) {
-	for _, w := range slaWrites {
-		t.Run(w.name, func(t *testing.T) {
-			f := newChangePriorityFx(t)
-			lenient, strict := f.racePolicies(t)
-			tk := f.tk
-			require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: lenient.ID}))
-			svc := sla.NewService(f.ss, nil)
-
-			at := time.Now().UTC().Truncate(time.Millisecond)
-			restart := at.Add(time.Second)
-			tx, newID := f.reMatch(t, tk.ID, strict.ID, &restart)
-			done := make(chan error, 1)
-			go func() { done <- w.run(svc, tk, at) }()
-			f.waitBlockedOn(t, tx)
-			require.NoError(t, tx.Commit())
-			require.NoError(t, <-done)
-
-			cur := f.currentOf(t, tk.ID)
-			require.Equal(t, newID, cur.ID)
-			require.False(t, w.at(cur).Valid, "the new clock has no fact from before it started")
-			require.False(t, w.breach(cur).Valid)
-		})
-	}
+func (f failsAfterWriting) RecordResolved(ctx context.Context, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+	return errors.Join(f.SLAService.RecordResolved(ctx, tx, t, at), f.err)
 }
 
-// The re-match commits between the service's read and its write. The write used
-// to be keyed on the ticket, so it landed on the new record, with the reading
-// and the breach decision from the old record's clock and policy.
-func TestSLARecordRace_ReMatchCommittingBetweenReadAndWrite(t *testing.T) {
-	for _, w := range slaWrites {
-		t.Run(w.name+"/staff re-match", func(t *testing.T) {
-			f := newChangePriorityFx(t)
-			lenient, strict := f.racePolicies(t)
-			tk := f.tk
-			require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: lenient.ID}))
-			var newID uuid.UUID
-			store := &interposeStore{Store: f.ss, hook: func() { newID = f.reMatchNow(t, tk.ID, strict.ID, nil) }}
-
-			at := time.Now().UTC().Truncate(time.Millisecond)
-			require.NoError(t, w.run(sla.NewService(store, nil), tk, at))
-
-			cur := f.currentOf(t, tk.ID)
-			require.Equal(t, newID, cur.ID, "the hook ran: the record changed under the service")
-			require.True(t, w.at(cur).Valid && w.at(cur).Time.Equal(at), "the fact lands on the record that is current")
-			require.True(t, w.breach(cur).Valid,
-				"judged against the new policy (target passed), not the one the service first read (target not reached)")
-		})
-
-		t.Run(w.name+"/reopen restart", func(t *testing.T) {
-			f := newChangePriorityFx(t)
-			lenient, strict := f.racePolicies(t)
-			tk := f.tk
-			require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: lenient.ID}))
-			at := time.Now().UTC().Truncate(time.Millisecond)
-			var newID uuid.UUID
-			store := &interposeStore{Store: f.ss, hook: func() {
-				restart := at.Add(time.Second)
-				newID = f.reMatchNow(t, tk.ID, strict.ID, &restart)
-			}}
-
-			require.NoError(t, w.run(sla.NewService(store, nil), tk, at))
-
-			cur := f.currentOf(t, tk.ID)
-			require.Equal(t, newID, cur.ID, "the hook ran: the record changed under the service")
-			require.False(t, w.at(cur).Valid, "a response from before the reopen is not on the new clock")
-			require.False(t, w.breach(cur).Valid)
-		})
-	}
+func (f *changePriorityFx) slaTicketService(t *testing.T, s ticket.SLAService) *ticket.Service {
+	t.Helper()
+	svc := ticket.NewService(f.ts, f.ts, notification.Noop{}, f.au, txrunner.New(f.db.SQL, nil, nil), s)
+	require.NoError(t, svc.LoadSystemStatuses(f.ctx))
+	svc.SetSLAEnabled(func(context.Context) bool { return true })
+	return svc
 }
 
-// Every door that records a response or a resolution, with a reopen restart
-// committing between the SLA service's read and its write. The doors are the
-// call sites in ticket.Service; each must leave the new record untouched.
-func TestSLARecordRace_EveryDoorLeavesARestartedRecordAlone(t *testing.T) {
-	doors := []struct {
-		name string
-		run  func(t *testing.T, f *changePriorityFx, svc *ticket.Service)
-	}{
-		{"AddReply", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
-			_, err := svc.AddReply(f.ctx, ticket.ReplyInput{
-				TicketID: f.tk.ID,
-				Body:     "on it",
-				Format:   ticket.TextFormatPlain,
-				Actor:    f.staff,
-			})
-			require.NoError(t, err)
-		}},
-		{"UpdateStatus to Resolved", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
-			st, err := f.ts.GetStatusByName(f.ctx, ticket.StatusNameResolved)
-			require.NoError(t, err)
-			_, err = svc.UpdateStatus(f.ctx, f.tk.ID, st.ID, f.staff)
-			require.NoError(t, err)
-		}},
-		{"Update to Resolved", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
-			st, err := f.ts.GetStatusByName(f.ctx, ticket.StatusNameResolved)
-			require.NoError(t, err)
-			_, err = svc.Update(f.ctx, f.tk.ID, ticket.Patch{StatusID: &st.ID}, f.staff)
-			require.NoError(t, err)
-		}},
-		{"Resolve", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
-			_, err := svc.Resolve(f.ctx, f.tk.ID, "done", f.staff)
-			require.NoError(t, err)
-		}},
-		{"ResolveAsDuplicate", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
-			other := f.raceTicket(t)
-			_, err := resolveAsDuplicateAs(svc, f.ctx, f.tk.ID, other.ID, "same", f.staff)
-			require.NoError(t, err)
-		}},
-		{"Close", func(t *testing.T, f *changePriorityFx, svc *ticket.Service) {
-			require.NoError(t, svc.Close(f.ctx, f.tk.ID, ticket.Actor{UserID: f.staff.UserID, Role: user.RoleAdmin}))
-		}},
-	}
-	for _, d := range doors {
-		t.Run(d.name, func(t *testing.T) {
-			f := newChangePriorityFx(t)
-			require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: f.tk.ID, PolicyID: f.pol[ticket.PriorityMedium].ID}))
-			var newID uuid.UUID
-			store := &interposeStore{Store: f.ss, hook: func() {
-				restart := time.Now().UTC().Add(time.Second) // after every instant the door can have taken
-				newID = f.reMatchNow(t, f.tk.ID, f.pol[ticket.PriorityHigh].ID, &restart)
-			}}
-			svc := ticket.NewService(f.ts, f.ts, notification.Noop{}, f.au, txrunner.New(f.db.SQL, nil, nil), sla.NewService(store, nil))
-			require.NoError(t, svc.LoadSystemStatuses(f.ctx))
-			svc.SetSLAEnabled(func(context.Context) bool { return true })
-
-			d.run(t, f, svc)
-
-			cur := f.currentOf(t, f.tk.ID)
-			require.Equal(t, newID, cur.ID, "the restart happened between the SLA read and write")
-			require.False(t, cur.FirstResponseAt.Valid, "no response from before the restart on the new clock")
-			require.False(t, cur.ResolvedAt.Valid, "no resolution from before the restart on the new clock")
-			require.False(t, cur.ResponseBreachedAt.Valid)
-			require.False(t, cur.ResolutionBreachedAt.Valid)
-		})
-	}
-}
-
-// A re-match that keeps happening is not retried forever: the failure comes
-// back as an error, which cmd/server's loggingSLA reports at the boundary.
-func TestSLARecordRace_GivesUpAfterRepeatedReMatches(t *testing.T) {
+// A staff reply made while a re-match holds the ticket waits for it, and is
+// recorded on the record the re-match started, judged by that record's policy.
+func TestSLAInTx_AReplyBehindAReMatchLandsOnTheNewRecord(t *testing.T) {
 	f := newChangePriorityFx(t)
 	lenient, strict := f.racePolicies(t)
-	tk := f.tk
-	require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: tk.ID, PolicyID: lenient.ID}))
-	flip := []uuid.UUID{strict.ID, lenient.ID}
-	var swaps int
-	store := &everyReadReMatchedStore{Store: f.ss, onPolicyRead: func() {
-		f.reMatchNow(t, tk.ID, flip[swaps%2], nil)
-		swaps++
-	}}
+	require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: f.tk.ID, PolicyID: lenient.ID}))
+	svc := f.slaTicketService(t, sla.NewService(f.ss, nil))
 
-	err := sla.NewService(store, nil).RecordFirstResponse(f.ctx, tk, time.Now().UTC())
+	tx, newID := f.reMatch(t, f.tk.ID, strict.ID, nil)
+	_, err := dbgen.New(tx).GetTicketByIDForUpdate(f.ctx, f.tk.ID)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.AddReply(f.ctx, ticket.ReplyInput{
+			TicketID: f.tk.ID, Body: "on it", Format: ticket.TextFormatPlain, Actor: f.staff})
+		done <- err
+	}()
+	f.waitBlockedOn(t, tx)
+	require.NoError(t, tx.Commit())
+	require.NoError(t, <-done)
 
-	require.Error(t, err)
-	require.True(t, errors.Is(err, sla.ErrRecordSuperseded), "the error says why: %v", err)
-	require.Equal(t, 3, swaps, "three attempts, each beaten by a re-match")
+	cur := f.currentOf(t, f.tk.ID)
+	require.Equal(t, newID, cur.ID)
+	require.True(t, cur.FirstResponseAt.Valid)
+	require.True(t, cur.ResponseBreachedAt.Valid, "judged against the policy the ticket is under now")
 }
 
-// everyReadReMatchedStore runs onPolicyRead on every GetPolicy, so every
-// attempt the service makes is beaten by a re-match.
-type everyReadReMatchedStore struct {
-	sla.Store
-	onPolicyRead func()
-}
+func TestSLAInTx_AFailedWriteRollsTheTicketChangeBack(t *testing.T) {
+	boom := errors.New("the SLA write failed")
 
-func (s *everyReadReMatchedStore) GetPolicy(ctx context.Context, id uuid.UUID) (sla.Policy, error) {
-	s.onPolicyRead()
-	return s.Store.GetPolicy(ctx, id)
+	for name, change := range map[string]func(f *changePriorityFx, svc *ticket.Service) error{
+		"staff reply": func(f *changePriorityFx, svc *ticket.Service) error {
+			_, err := svc.AddReply(f.ctx, ticket.ReplyInput{
+				TicketID: f.tk.ID, Body: "on it", Format: ticket.TextFormatPlain, Actor: f.staff})
+			return err
+		},
+		"resolve": func(f *changePriorityFx, svc *ticket.Service) error {
+			_, err := svc.Resolve(f.ctx, f.tk.ID, "done", f.staff)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChangePriorityFx(t)
+			require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: f.tk.ID, PolicyID: f.pol[ticket.PriorityMedium].ID}))
+			svc := f.slaTicketService(t, failsAfterWriting{sla.NewService(f.ss, nil), boom})
+			before, err := f.ts.GetByID(f.ctx, f.tk.ID)
+			require.NoError(t, err)
+
+			require.ErrorIs(t, change(f, svc), boom)
+
+			after, err := f.ts.GetByID(f.ctx, f.tk.ID)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+			replies, err := f.ts.ListReplies(f.ctx, f.tk.ID)
+			require.NoError(t, err)
+			require.Empty(t, replies)
+			cur := f.currentOf(t, f.tk.ID)
+			require.False(t, cur.FirstResponseAt.Valid)
+			require.False(t, cur.ResolvedAt.Valid)
+		})
+	}
+
+	t.Run("create", func(t *testing.T) {
+		f := newChangePriorityFx(t)
+		svc := f.slaTicketService(t, failsAfterWriting{sla.NewService(f.ss, nil), boom})
+		subject := "rolled back " + uuid.NewString()
+
+		_, err := svc.Create(f.ctx, ticket.CreateInput{
+			Subject: subject, Description: "x", DescriptionFormat: ticket.TextFormatPlain,
+			SourceChannel: ticket.ChannelWeb, CategoryID: f.tk.CategoryID, ReporterUserID: f.tk.ReporterUserID,
+		})
+
+		require.ErrorIs(t, err, boom)
+		var n int
+		require.NoError(t, f.db.SQL.QueryRow(`SELECT count(*) FROM tickets WHERE subject = $1`, subject).Scan(&n))
+		require.Zero(t, n)
+	})
 }
