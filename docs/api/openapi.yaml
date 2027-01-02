@@ -6220,7 +6220,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Search text (tracking number prefix, subject, description). Trimmed; blank means no search. Must be valid UTF-8 with no NUL character (400 bad_request otherwise).
+          description: Search text (tracking number prefix, subject, description). Trimmed; blank means no search. Must be valid UTF-8 with no NUL character (400 bad_request otherwise). A single letter on its own, punctuation and spaces aside, is not searched (400 bad_request, "q must be more than a single letter").
           schema:
             type: string
         - name: scope
