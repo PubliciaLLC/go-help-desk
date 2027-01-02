@@ -18,6 +18,7 @@ import (
 const countAuditLog = `-- name: CountAuditLog :one
 SELECT COUNT(*) FROM (
   SELECT 1 FROM audit_log
+  LEFT JOIN audit_role_snapshot AS snap ON snap.id = audit_log.actor_id
   WHERE ($1::text IS NULL OR entity_type = $1::text)
     AND ($2::text IS NULL OR action = $2::text)
     AND ($3::uuid IS NULL OR actor_id = $3::uuid)
@@ -33,12 +34,15 @@ SELECT COUNT(*) FROM (
       -- once and probed by actor_id, not once per row. A deleted account is not
       -- named by the view, so it is not matched either; a requester is left out
       -- while the mask is on, so the search is not a way round it.
-      OR actor_id IN (
-        SELECT u.id FROM users u
-        WHERE u.deleted_at IS NULL
-          AND (u.display_name ILIKE '%' || $8::text || '%'
-               OR u.email ILIKE '%' || $8::text || '%')
-          AND NOT ($9::bool AND u.role = 'user')
+      OR (
+        actor_id IN (
+          SELECT u.id FROM users u
+          WHERE u.deleted_at IS NULL
+            AND (u.display_name ILIKE '%' || $8::text || '%'
+                 OR u.email ILIKE '%' || $8::text || '%')
+        )
+        AND (NOT $9::bool
+             OR coalesce(audit_log.actor_role, snap.role, '') IN ('admin', 'staff'))
       )
       -- The change details, only inside a date range: see SearchAuditLog.
       OR (
@@ -235,10 +239,17 @@ func (q *Queries) DeleteAuditLogBatch(ctx context.Context, arg DeleteAuditLogBat
 }
 
 const listAuditByEntity = `-- name: ListAuditByEntity :many
+SELECT page.id, page.actor_id, page.entity_type, page.entity_id, page.action, page.before, page.after, page.created_at, page.via, page.credential_kind, page.credential_id, page.actor_role, page.named_roles, page.role_stamped,
+       coalesce(audit_role_read(page.actor_role, page.actor_id), ''::text)::text AS actor_role_at_write,
+       coalesce((SELECT jsonb_object_agg(n.id::text, audit_role_read(page.named_roles ->> n.id::text, n.id))
+          FROM unnest(audit_named_user_ids(page.before, page.after)) AS n(id))::text, ''::text)::text AS named_roles_at_write
+FROM (
 SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, role_stamped FROM audit_log
 WHERE entity_type = $1 AND entity_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3 OFFSET $4
+) AS page
+ORDER BY page.created_at DESC, page.id DESC
 `
 
 type ListAuditByEntityParams struct {
@@ -248,7 +259,26 @@ type ListAuditByEntityParams struct {
 	Offset     int32     `json:"offset"`
 }
 
-func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityParams) ([]AuditLog, error) {
+type ListAuditByEntityRow struct {
+	ID                uuid.UUID             `json:"id"`
+	ActorID           uuid.NullUUID         `json:"actor_id"`
+	EntityType        string                `json:"entity_type"`
+	EntityID          uuid.UUID             `json:"entity_id"`
+	Action            string                `json:"action"`
+	Before            pqtype.NullRawMessage `json:"before"`
+	After             pqtype.NullRawMessage `json:"after"`
+	CreatedAt         time.Time             `json:"created_at"`
+	Via               sql.NullString        `json:"via"`
+	CredentialKind    sql.NullString        `json:"credential_kind"`
+	CredentialID      uuid.NullUUID         `json:"credential_id"`
+	ActorRole         sql.NullString        `json:"actor_role"`
+	NamedRoles        pqtype.NullRawMessage `json:"named_roles"`
+	RoleStamped       bool                  `json:"role_stamped"`
+	ActorRoleAtWrite  string                `json:"actor_role_at_write"`
+	NamedRolesAtWrite string                `json:"named_roles_at_write"`
+}
+
+func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityParams) ([]ListAuditByEntityRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAuditByEntity,
 		arg.EntityType,
 		arg.EntityID,
@@ -259,9 +289,9 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AuditLog
+	var items []ListAuditByEntityRow
 	for rows.Next() {
-		var i AuditLog
+		var i ListAuditByEntityRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ActorID,
@@ -277,6 +307,8 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 			&i.ActorRole,
 			&i.NamedRoles,
 			&i.RoleStamped,
+			&i.ActorRoleAtWrite,
+			&i.NamedRolesAtWrite,
 		); err != nil {
 			return nil, err
 		}
@@ -292,7 +324,13 @@ func (q *Queries) ListAuditByEntity(ctx context.Context, arg ListAuditByEntityPa
 }
 
 const searchAuditLog = `-- name: SearchAuditLog :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, role_stamped FROM audit_log
+SELECT page.id, page.actor_id, page.entity_type, page.entity_id, page.action, page.before, page.after, page.created_at, page.via, page.credential_kind, page.credential_id, page.actor_role, page.named_roles, page.role_stamped,
+       coalesce(audit_role_read(page.actor_role, page.actor_id), ''::text)::text AS actor_role_at_write,
+       coalesce((SELECT jsonb_object_agg(n.id::text, audit_role_read(page.named_roles ->> n.id::text, n.id))
+          FROM unnest(audit_named_user_ids(page.before, page.after)) AS n(id))::text, ''::text)::text AS named_roles_at_write
+FROM (
+SELECT audit_log.id, audit_log.actor_id, audit_log.entity_type, audit_log.entity_id, audit_log.action, audit_log.before, audit_log.after, audit_log.created_at, audit_log.via, audit_log.credential_kind, audit_log.credential_id, audit_log.actor_role, audit_log.named_roles, audit_log.role_stamped FROM audit_log
+LEFT JOIN audit_role_snapshot AS snap ON snap.id = audit_log.actor_id
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
@@ -308,12 +346,15 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     -- once and probed by actor_id, not once per row. A deleted account is not
     -- named by the view, so it is not matched either; a requester is left out
     -- while the mask is on, so the search is not a way round it.
-    OR actor_id IN (
-      SELECT u.id FROM users u
-      WHERE u.deleted_at IS NULL
-        AND (u.display_name ILIKE '%' || $8::text || '%'
-             OR u.email ILIKE '%' || $8::text || '%')
-        AND NOT ($9::bool AND u.role = 'user')
+    OR (
+      actor_id IN (
+        SELECT u.id FROM users u
+        WHERE u.deleted_at IS NULL
+          AND (u.display_name ILIKE '%' || $8::text || '%'
+               OR u.email ILIKE '%' || $8::text || '%')
+      )
+      AND (NOT $9::bool
+           OR coalesce(audit_log.actor_role, snap.role, '') IN ('admin', 'staff'))
     )
     -- The change details (#629, D33), at the keys audit.Redact shows and nowhere
     -- else. diff_path is built by auditstore.diffPath: a strict jsonpath that
@@ -335,8 +376,10 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     )
   )
   AND ($12::text[] IS NULL OR NOT (action = ANY ($12::text[])))
-ORDER BY created_at DESC, id DESC
+ORDER BY audit_log.created_at DESC, audit_log.id DESC
 LIMIT $14 OFFSET $13
+) AS page
+ORDER BY page.created_at DESC, page.id DESC
 `
 
 type SearchAuditLogParams struct {
@@ -356,13 +399,32 @@ type SearchAuditLogParams struct {
 	PageLimit      int32          `json:"page_limit"`
 }
 
+type SearchAuditLogRow struct {
+	ID                uuid.UUID             `json:"id"`
+	ActorID           uuid.NullUUID         `json:"actor_id"`
+	EntityType        string                `json:"entity_type"`
+	EntityID          uuid.UUID             `json:"entity_id"`
+	Action            string                `json:"action"`
+	Before            pqtype.NullRawMessage `json:"before"`
+	After             pqtype.NullRawMessage `json:"after"`
+	CreatedAt         time.Time             `json:"created_at"`
+	Via               sql.NullString        `json:"via"`
+	CredentialKind    sql.NullString        `json:"credential_kind"`
+	CredentialID      uuid.NullUUID         `json:"credential_id"`
+	ActorRole         sql.NullString        `json:"actor_role"`
+	NamedRoles        pqtype.NullRawMessage `json:"named_roles"`
+	RoleStamped       bool                  `json:"role_stamped"`
+	ActorRoleAtWrite  string                `json:"actor_role_at_write"`
+	NamedRolesAtWrite string                `json:"named_roles_at_write"`
+}
+
 // The admin-wide audit view (#129), administrators only. Every filter is
 // optional; see audit.Filter.
 // id breaks the tie, because created_at alone does not order entries written
 // in the same microsecond — which happens inside a single request. Without a
 // total order, two pages of one listing can disagree about which tied row
 // comes first and the same entry appears twice, or not at all.
-func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) ([]AuditLog, error) {
+func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) ([]SearchAuditLogRow, error) {
 	rows, err := q.db.QueryContext(ctx, searchAuditLog,
 		arg.EntityType,
 		arg.Action,
@@ -383,9 +445,9 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AuditLog
+	var items []SearchAuditLogRow
 	for rows.Next() {
-		var i AuditLog
+		var i SearchAuditLogRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ActorID,
@@ -401,6 +463,8 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 			&i.ActorRole,
 			&i.NamedRoles,
 			&i.RoleStamped,
+			&i.ActorRoleAtWrite,
+			&i.NamedRolesAtWrite,
 		); err != nil {
 			return nil, err
 		}
@@ -416,7 +480,13 @@ func (q *Queries) SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) 
 }
 
 const searchAuditLogText = `-- name: SearchAuditLogText :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, role_stamped FROM audit_log
+SELECT page.id, page.actor_id, page.entity_type, page.entity_id, page.action, page.before, page.after, page.created_at, page.via, page.credential_kind, page.credential_id, page.actor_role, page.named_roles, page.role_stamped,
+       coalesce(audit_role_read(page.actor_role, page.actor_id), ''::text)::text AS actor_role_at_write,
+       coalesce((SELECT jsonb_object_agg(n.id::text, audit_role_read(page.named_roles ->> n.id::text, n.id))
+          FROM unnest(audit_named_user_ids(page.before, page.after)) AS n(id))::text, ''::text)::text AS named_roles_at_write
+FROM (
+SELECT audit_log.id, audit_log.actor_id, audit_log.entity_type, audit_log.entity_id, audit_log.action, audit_log.before, audit_log.after, audit_log.created_at, audit_log.via, audit_log.credential_kind, audit_log.credential_id, audit_log.actor_role, audit_log.named_roles, audit_log.role_stamped FROM audit_log
+LEFT JOIN audit_role_snapshot AS snap ON snap.id = audit_log.actor_id
 WHERE ($1::text IS NULL OR entity_type = $1::text)
   AND ($2::text IS NULL OR action = $2::text)
   AND ($3::uuid IS NULL OR actor_id = $3::uuid)
@@ -432,12 +502,15 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     -- once and probed by actor_id, not once per row. A deleted account is not
     -- named by the view, so it is not matched either; a requester is left out
     -- while the mask is on, so the search is not a way round it.
-    OR actor_id IN (
-      SELECT u.id FROM users u
-      WHERE u.deleted_at IS NULL
-        AND (u.display_name ILIKE '%' || $8::text || '%'
-             OR u.email ILIKE '%' || $8::text || '%')
-        AND NOT ($9::bool AND u.role = 'user')
+    OR (
+      actor_id IN (
+        SELECT u.id FROM users u
+        WHERE u.deleted_at IS NULL
+          AND (u.display_name ILIKE '%' || $8::text || '%'
+               OR u.email ILIKE '%' || $8::text || '%')
+      )
+      AND (NOT $9::bool
+           OR coalesce(audit_log.actor_role, snap.role, '') IN ('admin', 'staff'))
     )
     -- The change details (#629, D33), at the keys audit.Redact shows and nowhere
     -- else. diff_path is built by auditstore.diffPath: a strict jsonpath that
@@ -459,8 +532,10 @@ WHERE ($1::text IS NULL OR entity_type = $1::text)
     )
   )
   AND ($12::text[] IS NULL OR NOT (action = ANY ($12::text[])))
-ORDER BY created_at + INTERVAL '0 seconds' DESC, id DESC
+ORDER BY audit_log.created_at + INTERVAL '0 seconds' DESC, audit_log.id DESC
 LIMIT $14 OFFSET $13
+) AS page
+ORDER BY page.created_at DESC, page.id DESC
 `
 
 type SearchAuditLogTextParams struct {
@@ -480,6 +555,25 @@ type SearchAuditLogTextParams struct {
 	PageLimit      int32          `json:"page_limit"`
 }
 
+type SearchAuditLogTextRow struct {
+	ID                uuid.UUID             `json:"id"`
+	ActorID           uuid.NullUUID         `json:"actor_id"`
+	EntityType        string                `json:"entity_type"`
+	EntityID          uuid.UUID             `json:"entity_id"`
+	Action            string                `json:"action"`
+	Before            pqtype.NullRawMessage `json:"before"`
+	After             pqtype.NullRawMessage `json:"after"`
+	CreatedAt         time.Time             `json:"created_at"`
+	Via               sql.NullString        `json:"via"`
+	CredentialKind    sql.NullString        `json:"credential_kind"`
+	CredentialID      uuid.NullUUID         `json:"credential_id"`
+	ActorRole         sql.NullString        `json:"actor_role"`
+	NamedRoles        pqtype.NullRawMessage `json:"named_roles"`
+	RoleStamped       bool                  `json:"role_stamped"`
+	ActorRoleAtWrite  string                `json:"actor_role_at_write"`
+	NamedRolesAtWrite string                `json:"named_roles_at_write"`
+}
+
 // SearchAuditLog for a search with text (q). The WHERE is the same, kept in step
 // by hand; only the ORDER BY differs. With q the planner cannot tell how few rows
 // match, expects plenty, and walks created_at backwards fetching every row from the
@@ -496,7 +590,7 @@ type SearchAuditLogTextParams struct {
 // in the same microsecond — which happens inside a single request. Without a
 // total order, two pages of one listing can disagree about which tied row
 // comes first and the same entry appears twice, or not at all.
-func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogTextParams) ([]AuditLog, error) {
+func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogTextParams) ([]SearchAuditLogTextRow, error) {
 	rows, err := q.db.QueryContext(ctx, searchAuditLogText,
 		arg.EntityType,
 		arg.Action,
@@ -517,9 +611,9 @@ func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogText
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AuditLog
+	var items []SearchAuditLogTextRow
 	for rows.Next() {
-		var i AuditLog
+		var i SearchAuditLogTextRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ActorID,
@@ -535,6 +629,8 @@ func (q *Queries) SearchAuditLogText(ctx context.Context, arg SearchAuditLogText
 			&i.ActorRole,
 			&i.NamedRoles,
 			&i.RoleStamped,
+			&i.ActorRoleAtWrite,
+			&i.NamedRolesAtWrite,
 		); err != nil {
 			return nil, err
 		}

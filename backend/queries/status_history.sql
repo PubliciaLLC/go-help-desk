@@ -13,7 +13,7 @@ SELECT
     s_to.name                  AS to_status_name,
     s_to.color                 AS to_status_color,
     h.changed_by_user_id,
-    h.changed_by_role,
+    coalesce(audit_role_read(h.changed_by_role, h.changed_by_user_id), ''::text)::text AS changed_by_role_at_write,
     COALESCE(u.display_name, '') AS changed_by_name,
     h.created_at
 FROM ticket_status_history h

@@ -77,7 +77,6 @@ var sweepAllowed = map[sweepFinding]string{
 	{"assignmentInURL", sweepSentinel, "ErrNotFound"}: "an assignment named in the URL that is not on this scope is a 404, as an unknown one is; not a role rule",
 	// A display mask over what the caller is shown, not a refusal: it hides
 	// who did something, and goes to the view helpers when they take the viewer.
-	{"maskStatusHistory", sweepWho, "user.RoleUser"}:      "a display mask on a status history entry's actor, not an answer to a request",
 	{"handleListTicketAudit", sweepWho, "user.RoleUser"}:  "hides the assignment entries from a requester's view of the audit trail: a display mask, not a refusal",
 	{"handleListTicketAudit", sweepWho, "user.RoleAdmin"}: "picks whether the diff is shown: a display mask, the admin settings still decide",
 	{"handleListTicketAudit", sweepWho, "user.RoleStaff"}: "picks whether the diff is shown: a display mask, the admin settings still decide",

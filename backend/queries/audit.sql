@@ -10,15 +10,28 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
         sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid, sqlc.narg(actor_role)::text);
 
 -- name: ListAuditByEntity :many
+SELECT page.*,
+       coalesce(audit_role_read(page.actor_role, page.actor_id), ''::text)::text AS actor_role_at_write,
+       coalesce((SELECT jsonb_object_agg(n.id::text, audit_role_read(page.named_roles ->> n.id::text, n.id))
+          FROM unnest(audit_named_user_ids(page.before, page.after)) AS n(id))::text, ''::text)::text AS named_roles_at_write
+FROM (
 SELECT * FROM audit_log
 WHERE entity_type = $1 AND entity_id = $2
 ORDER BY created_at DESC, id DESC
-LIMIT $3 OFFSET $4;
+LIMIT $3 OFFSET $4
+) AS page
+ORDER BY page.created_at DESC, page.id DESC;
 
 -- name: SearchAuditLog :many
 -- The admin-wide audit view (#129), administrators only. Every filter is
 -- optional; see audit.Filter.
-SELECT * FROM audit_log
+SELECT page.*,
+       coalesce(audit_role_read(page.actor_role, page.actor_id), ''::text)::text AS actor_role_at_write,
+       coalesce((SELECT jsonb_object_agg(n.id::text, audit_role_read(page.named_roles ->> n.id::text, n.id))
+          FROM unnest(audit_named_user_ids(page.before, page.after)) AS n(id))::text, ''::text)::text AS named_roles_at_write
+FROM (
+SELECT audit_log.* FROM audit_log
+LEFT JOIN audit_role_snapshot AS snap ON snap.id = audit_log.actor_id
 WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_type)::text)
   AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action)::text)
   AND (sqlc.narg(actor_id)::uuid IS NULL OR actor_id = sqlc.narg(actor_id)::uuid)
@@ -34,12 +47,15 @@ WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_ty
     -- once and probed by actor_id, not once per row. A deleted account is not
     -- named by the view, so it is not matched either; a requester is left out
     -- while the mask is on, so the search is not a way round it.
-    OR actor_id IN (
-      SELECT u.id FROM users u
-      WHERE u.deleted_at IS NULL
-        AND (u.display_name ILIKE '%' || sqlc.narg(q_pattern)::text || '%'
-             OR u.email ILIKE '%' || sqlc.narg(q_pattern)::text || '%')
-        AND NOT (sqlc.arg(mask_requesters)::bool AND u.role = 'user')
+    OR (
+      actor_id IN (
+        SELECT u.id FROM users u
+        WHERE u.deleted_at IS NULL
+          AND (u.display_name ILIKE '%' || sqlc.narg(q_pattern)::text || '%'
+               OR u.email ILIKE '%' || sqlc.narg(q_pattern)::text || '%')
+      )
+      AND (NOT sqlc.arg(mask_requesters)::bool
+           OR coalesce(audit_log.actor_role, snap.role, '') IN ('admin', 'staff'))
     )
     -- The change details (#629, D33), at the keys audit.Redact shows and nowhere
     -- else. diff_path is built by auditstore.diffPath: a strict jsonpath that
@@ -65,8 +81,10 @@ WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_ty
 -- in the same microsecond — which happens inside a single request. Without a
 -- total order, two pages of one listing can disagree about which tied row
 -- comes first and the same entry appears twice, or not at all.
-ORDER BY created_at DESC, id DESC
-LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+ORDER BY audit_log.created_at DESC, audit_log.id DESC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset)
+) AS page
+ORDER BY page.created_at DESC, page.id DESC;
 
 -- name: SearchAuditLogText :many
 -- SearchAuditLog for a search with text (q). The WHERE is the same, kept in step
@@ -81,7 +99,13 @@ LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 -- matches plenty (a first page the index would have found at once): 0.6 to 3.5
 -- seconds here against a few milliseconds. The listing with no q keeps the
 -- index, where stopping after a page is the point.
-SELECT * FROM audit_log
+SELECT page.*,
+       coalesce(audit_role_read(page.actor_role, page.actor_id), ''::text)::text AS actor_role_at_write,
+       coalesce((SELECT jsonb_object_agg(n.id::text, audit_role_read(page.named_roles ->> n.id::text, n.id))
+          FROM unnest(audit_named_user_ids(page.before, page.after)) AS n(id))::text, ''::text)::text AS named_roles_at_write
+FROM (
+SELECT audit_log.* FROM audit_log
+LEFT JOIN audit_role_snapshot AS snap ON snap.id = audit_log.actor_id
 WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_type)::text)
   AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action)::text)
   AND (sqlc.narg(actor_id)::uuid IS NULL OR actor_id = sqlc.narg(actor_id)::uuid)
@@ -97,12 +121,15 @@ WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_ty
     -- once and probed by actor_id, not once per row. A deleted account is not
     -- named by the view, so it is not matched either; a requester is left out
     -- while the mask is on, so the search is not a way round it.
-    OR actor_id IN (
-      SELECT u.id FROM users u
-      WHERE u.deleted_at IS NULL
-        AND (u.display_name ILIKE '%' || sqlc.narg(q_pattern)::text || '%'
-             OR u.email ILIKE '%' || sqlc.narg(q_pattern)::text || '%')
-        AND NOT (sqlc.arg(mask_requesters)::bool AND u.role = 'user')
+    OR (
+      actor_id IN (
+        SELECT u.id FROM users u
+        WHERE u.deleted_at IS NULL
+          AND (u.display_name ILIKE '%' || sqlc.narg(q_pattern)::text || '%'
+               OR u.email ILIKE '%' || sqlc.narg(q_pattern)::text || '%')
+      )
+      AND (NOT sqlc.arg(mask_requesters)::bool
+           OR coalesce(audit_log.actor_role, snap.role, '') IN ('admin', 'staff'))
     )
     -- The change details (#629, D33), at the keys audit.Redact shows and nowhere
     -- else. diff_path is built by auditstore.diffPath: a strict jsonpath that
@@ -128,8 +155,10 @@ WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_ty
 -- in the same microsecond — which happens inside a single request. Without a
 -- total order, two pages of one listing can disagree about which tied row
 -- comes first and the same entry appears twice, or not at all.
-ORDER BY created_at + INTERVAL '0 seconds' DESC, id DESC
-LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+ORDER BY audit_log.created_at + INTERVAL '0 seconds' DESC, audit_log.id DESC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset)
+) AS page
+ORDER BY page.created_at DESC, page.id DESC;
 
 -- name: CountAuditLog :one
 -- Same filters as SearchAuditLog, but BOUNDED: it counts at most count_cap
@@ -139,6 +168,7 @@ LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 -- is exact.
 SELECT COUNT(*) FROM (
   SELECT 1 FROM audit_log
+  LEFT JOIN audit_role_snapshot AS snap ON snap.id = audit_log.actor_id
   WHERE (sqlc.narg(entity_type)::text IS NULL OR entity_type = sqlc.narg(entity_type)::text)
     AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action)::text)
     AND (sqlc.narg(actor_id)::uuid IS NULL OR actor_id = sqlc.narg(actor_id)::uuid)
@@ -154,12 +184,15 @@ SELECT COUNT(*) FROM (
       -- once and probed by actor_id, not once per row. A deleted account is not
       -- named by the view, so it is not matched either; a requester is left out
       -- while the mask is on, so the search is not a way round it.
-      OR actor_id IN (
-        SELECT u.id FROM users u
-        WHERE u.deleted_at IS NULL
-          AND (u.display_name ILIKE '%' || sqlc.narg(q_pattern)::text || '%'
-               OR u.email ILIKE '%' || sqlc.narg(q_pattern)::text || '%')
-          AND NOT (sqlc.arg(mask_requesters)::bool AND u.role = 'user')
+      OR (
+        actor_id IN (
+          SELECT u.id FROM users u
+          WHERE u.deleted_at IS NULL
+            AND (u.display_name ILIKE '%' || sqlc.narg(q_pattern)::text || '%'
+                 OR u.email ILIKE '%' || sqlc.narg(q_pattern)::text || '%')
+        )
+        AND (NOT sqlc.arg(mask_requesters)::bool
+             OR coalesce(audit_log.actor_role, snap.role, '') IN ('admin', 'staff'))
       )
       -- The change details, only inside a date range: see SearchAuditLog.
       OR (

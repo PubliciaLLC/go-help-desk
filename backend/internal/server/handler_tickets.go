@@ -922,26 +922,25 @@ func (s *Server) maskStatusHistory(ctx context.Context, history []ticket.StatusH
 	// whose role is a requester's is masked, where the setting masks. When the
 	// lookup itself fails nothing is known, so every name is withheld as the
 	// requester mask, whatever the setting.
-	roles := map[uuid.UUID]user.Role{}
+	found := map[uuid.UUID]bool{}
 	users, err := s.users.GetByIDs(ctx, ids)
 	if err != nil {
-		slog.ErrorContext(ctx, "resolving status history roles failed", "error", err)
+		slog.ErrorContext(ctx, "resolving status history names failed", "error", err)
 	}
 	for _, u := range users {
-		roles[u.ID] = u.Role
+		found[u.ID] = true
 	}
 	for i := range out {
 		id := out[i].ChangedByUserID
 		if id == nil {
 			continue
 		}
-		role, found := roles[*id]
 		switch {
 		case err != nil:
 			out[i].ChangedByName, out[i].ChangedByMasked = "Requester", true
-		case !found:
+		case !found[*id]:
 			out[i].ChangedByName = deletedAccountName
-		case maskRequesters && role == user.RoleUser:
+		case maskRequesters && requesterAtWrite(out[i].ChangedByRole):
 			out[i].ChangedByName, out[i].ChangedByMasked = "Requester", true
 		}
 	}
@@ -1023,12 +1022,8 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	views := make([]ticketAuditEntryView, len(entries))
-	// Cached per request: the same actor (an assignee working a long
-	// thread, say) can appear on many entries, and a lookup miss (the
-	// account was later deleted) is cached too, so it costs one failed
-	// GetByID rather than one per entry.
 	maskRequesters := s.masksRequestersIn(r.Context(), admin.MaskRequesterNamesTicketLog)
-	names := make(map[uuid.UUID]auditActor)
+	users, usersOK := s.pageActors(r.Context(), entries)
 	diffs := make([]map[string]any, 0, 2*len(entries))
 	for i, e := range entries {
 		v := ticketAuditEntryView{
@@ -1053,22 +1048,7 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if e.ActorID != nil {
-			a, cached := names[*e.ActorID]
-			if !cached {
-				u, err := s.users.GetByID(r.Context(), *e.ActorID)
-				switch {
-				case err == nil:
-					a = auditActorName(u, maskRequesters)
-				case errors.Is(err, user.ErrNotFound):
-					// Account since deleted; actor_id stays (it is a fact
-					// about what happened). The view says "Deleted account",
-					// of any role, and never the name (owner, 2026-11-11).
-					a = auditActor{name: deletedAccountName}
-				default:
-					slog.ErrorContext(r.Context(), "resolving audit actor name failed", "actor_id", *e.ActorID, "error", err)
-				}
-				names[*e.ActorID] = a
-			}
+			a := auditActorOf(e, users, usersOK, maskRequesters)
 			v.ActorName = a.name
 			v.ActorMasked = a.masked
 		}
@@ -1078,7 +1058,7 @@ func (s *Server) handleListTicketAudit(w http.ResponseWriter, r *http.Request) {
 	if len(diffs) > 0 {
 		resolved := s.resolveAuditNames(r.Context(), maskRequesters, mayReadGroups(authmw.GetActor(r)), diffs...)
 		for i := range views {
-			views[i].Names = resolved.forEntry(views[i].Before, views[i].After)
+			views[i].Names = resolved.forEntry(views[i].Before, views[i].After, entries[i].NamedRoles)
 		}
 	}
 	JSON(w, http.StatusOK, views)

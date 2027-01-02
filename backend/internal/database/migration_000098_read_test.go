@@ -230,3 +230,17 @@ func TestReadRule_AccountSoftDeletedBeforeTheUpgradeIsInTheSnapshot(t *testing.T
 	require.Equal(t, "staff", role, "the snapshot takes deleted accounts too")
 	require.Equal(t, "staff", r98Read(t, db, old).String)
 }
+
+// The reading functions run inside the page queries, which are planned for a
+// parallel scan. A function in the output list that is not marked PARALLEL SAFE
+// turns the whole query serial: the text search ran 2.7 times slower on a
+// million rows (#888, measured). Both must stay parallel safe.
+func TestReadRule_FunctionsAreParallelSafe(t *testing.T) {
+	db, dsn := r98Fresh(t)
+	r98Upgrade(t, dsn)
+	for _, fn := range []string{"audit_role_read", "audit_named_user_ids"} {
+		var safety string
+		require.NoError(t, db.QueryRow(`SELECT proparallel::text FROM pg_proc WHERE proname = $1`, fn).Scan(&safety))
+		require.Equal(t, "s", safety, "%s must be PARALLEL SAFE", fn)
+	}
+}

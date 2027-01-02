@@ -7,18 +7,28 @@ package dbgen
 
 import (
 	"context"
+	"database/sql"
+	"time"
 
 	uuid "github.com/google/uuid"
 	"github.com/lib/pq"
+	"github.com/sqlc-dev/pqtype"
 )
 
 const listAuditByEntityActions = `-- name: ListAuditByEntityActions :many
+SELECT page.id, page.actor_id, page.entity_type, page.entity_id, page.action, page.before, page.after, page.created_at, page.via, page.credential_kind, page.credential_id, page.actor_role, page.named_roles, page.role_stamped,
+       coalesce(audit_role_read(page.actor_role, page.actor_id), ''::text)::text AS actor_role_at_write,
+       coalesce((SELECT jsonb_object_agg(n.id::text, audit_role_read(page.named_roles ->> n.id::text, n.id))
+          FROM unnest(audit_named_user_ids(page.before, page.after)) AS n(id))::text, ''::text)::text AS named_roles_at_write
+FROM (
 SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, role_stamped FROM audit_log
 WHERE entity_type = $1 AND entity_id = $2
   AND ($3::text[] IS NULL OR action = ANY ($3::text[]))
   AND ($4::text[] IS NULL OR NOT (action = ANY ($4::text[])))
 ORDER BY created_at DESC, id DESC
 LIMIT $6 OFFSET $5
+) AS page
+ORDER BY page.created_at DESC, page.id DESC
 `
 
 type ListAuditByEntityActionsParams struct {
@@ -30,11 +40,30 @@ type ListAuditByEntityActionsParams struct {
 	PageLimit      int32     `json:"page_limit"`
 }
 
+type ListAuditByEntityActionsRow struct {
+	ID                uuid.UUID             `json:"id"`
+	ActorID           uuid.NullUUID         `json:"actor_id"`
+	EntityType        string                `json:"entity_type"`
+	EntityID          uuid.UUID             `json:"entity_id"`
+	Action            string                `json:"action"`
+	Before            pqtype.NullRawMessage `json:"before"`
+	After             pqtype.NullRawMessage `json:"after"`
+	CreatedAt         time.Time             `json:"created_at"`
+	Via               sql.NullString        `json:"via"`
+	CredentialKind    sql.NullString        `json:"credential_kind"`
+	CredentialID      uuid.NullUUID         `json:"credential_id"`
+	ActorRole         sql.NullString        `json:"actor_role"`
+	NamedRoles        pqtype.NullRawMessage `json:"named_roles"`
+	RoleStamped       bool                  `json:"role_stamped"`
+	ActorRoleAtWrite  string                `json:"actor_role_at_write"`
+	NamedRolesAtWrite string                `json:"named_roles_at_write"`
+}
+
 // ListAuditByEntity narrowed by action: only_actions keeps just those actions,
 // exclude_actions drops them. Either may be NULL for "no narrowing". It is how
 // a ticket's feed keeps follow and unfollow entries (#441) from counting
 // toward its cap, so a flood of them cannot push real history off the feed.
-func (q *Queries) ListAuditByEntityActions(ctx context.Context, arg ListAuditByEntityActionsParams) ([]AuditLog, error) {
+func (q *Queries) ListAuditByEntityActions(ctx context.Context, arg ListAuditByEntityActionsParams) ([]ListAuditByEntityActionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAuditByEntityActions,
 		arg.EntityType,
 		arg.EntityID,
@@ -47,9 +76,9 @@ func (q *Queries) ListAuditByEntityActions(ctx context.Context, arg ListAuditByE
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AuditLog
+	var items []ListAuditByEntityActionsRow
 	for rows.Next() {
-		var i AuditLog
+		var i ListAuditByEntityActionsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ActorID,
@@ -65,6 +94,8 @@ func (q *Queries) ListAuditByEntityActions(ctx context.Context, arg ListAuditByE
 			&i.ActorRole,
 			&i.NamedRoles,
 			&i.RoleStamped,
+			&i.ActorRoleAtWrite,
+			&i.NamedRolesAtWrite,
 		); err != nil {
 			return nil, err
 		}

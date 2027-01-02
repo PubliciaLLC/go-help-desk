@@ -69,8 +69,10 @@ $$;
 
 -- The diff keys that name a person. Must match audit.UserIDKeys (Go); a test
 -- pins the two together.
+-- PARALLEL SAFE: the page queries call it in their output list, and an unsafe
+-- function there makes the whole query serial (measured: 2.7x on a text search).
 CREATE OR REPLACE FUNCTION audit_named_user_ids(b jsonb, a jsonb) RETURNS uuid[]
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT coalesce(array_agg(DISTINCT s.v::uuid), ARRAY[]::uuid[])
     FROM (
         SELECT x.j ->> k AS v

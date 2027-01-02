@@ -7280,7 +7280,8 @@ paths:
           on. Everyone else gets neither.
         - names, sent with the diff, gives the current name of each id in it
           that AuditNames resolves (status, user, catalogue entry, group). Where requester-name masking
-          applies, a requester is the label Requester there too.
+          applies, a requester is the label Requester there too. A person is a
+          requester by the role they held when the entry was written.
         - Where requester-name masking applies, actor_name is the label
           Requester and actor_masked is true.
         - followed and unfollowed entries (someone started or stopped following
@@ -8062,6 +8063,8 @@ paths:
         colours are read from the statuses table when the request is served. A
         requester's name is masked (changed_by_name Requester, changed_by_masked
         true) under the audit_mask_requester_names setting, as in the audit feed.
+        Whether the changer is a requester is the role they held when the change
+        was written.
         An account that has been deleted, of any role, is Deleted account.
         The id is a UUID or a tracking number.
         A ticket the caller may not see answers 404 not_found, the same answer as a

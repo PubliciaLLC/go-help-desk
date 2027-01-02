@@ -124,7 +124,7 @@ func (s *Server) handleListAdminAudit(w http.ResponseWriter, r *http.Request) {
 	entries := page.Entries
 
 	views := make([]adminAuditEntryView, len(entries))
-	names := make(map[uuid.UUID]auditActor)
+	users, usersOK := s.pageActors(ctx, entries)
 	diffs := make([]map[string]any, 0, 2*len(entries))
 	for i, e := range entries {
 		v := adminAuditEntryView{
@@ -135,21 +135,7 @@ func (s *Server) handleListAdminAudit(w http.ResponseWriter, r *http.Request) {
 		v.Before, v.After = audit.Redact(e.Before, e.After)
 		diffs = append(diffs, v.Before, v.After)
 		if e.ActorID != nil {
-			a, cached := names[*e.ActorID]
-			if !cached {
-				u, err := s.users.GetByID(ctx, *e.ActorID)
-				switch {
-				case err == nil:
-					a = auditActorName(u, maskRequesters)
-				case errors.Is(err, user.ErrNotFound):
-					// Account since deleted; actor_id stays. Its name is not sent, and
-					// the view says so, of any role (owner, 2026-11-11).
-					a = auditActor{name: deletedAccountName}
-				default:
-					slog.ErrorContext(ctx, "resolving admin audit actor name failed", "actor_id", *e.ActorID, "error", err)
-				}
-				names[*e.ActorID] = a
-			}
+			a := auditActorOf(e, users, usersOK, maskRequesters)
 			v.ActorName = a.name
 			v.ActorMasked = a.masked
 		}
@@ -161,7 +147,7 @@ func (s *Server) handleListAdminAudit(w http.ResponseWriter, r *http.Request) {
 	if len(diffs) > 0 {
 		resolved := s.resolveAuditNames(ctx, maskRequesters, mayReadGroups(authmw.GetActor(r)), diffs...)
 		for i := range views {
-			views[i].Names = resolved.forEntry(views[i].Before, views[i].After)
+			views[i].Names = resolved.forEntry(views[i].Before, views[i].After, entries[i].NamedRoles)
 		}
 	}
 
@@ -292,6 +278,48 @@ type auditActor struct {
 	masked bool
 }
 
+// pageActors looks up the actors of one page in one query, whatever the number
+// of distinct actors on it (1.3.0 N+1, #1163). An actor absent from the result
+// has no live account. ok is false when the lookup failed: the error is logged,
+// and the page's actors have no name, as a failed lookup has always meant.
+func (s *Server) pageActors(ctx context.Context, entries []audit.Entry) (users map[uuid.UUID]user.User, ok bool) {
+	var ids []uuid.UUID
+	seen := map[uuid.UUID]bool{}
+	for _, e := range entries {
+		if e.ActorID != nil && !seen[*e.ActorID] {
+			seen[*e.ActorID] = true
+			ids = append(ids, *e.ActorID)
+		}
+	}
+	users = make(map[uuid.UUID]user.User, len(ids))
+	if len(ids) == 0 {
+		return users, true
+	}
+	us, err := s.users.GetByIDs(ctx, ids)
+	if err != nil {
+		slog.ErrorContext(ctx, "resolving audit actor names failed", "error", err)
+		return nil, false
+	}
+	for _, u := range us {
+		users[u.ID] = u
+	}
+	return users, true
+}
+
+// auditActorOf is the name an audit view shows for an entry's actor, from the
+// page's lookup (pageActors). An actor the lookup did not return is a deleted
+// account, and its name is not sent, of any role (owner, 2026-11-11).
+func auditActorOf(e audit.Entry, users map[uuid.UUID]user.User, lookupOK, maskRequesters bool) auditActor {
+	if !lookupOK {
+		return auditActor{}
+	}
+	u, found := users[*e.ActorID]
+	if !found {
+		return auditActor{name: deletedAccountName}
+	}
+	return auditActorName(u, e.ActorRole, maskRequesters)
+}
+
 // auditActorName is the name an audit view shows for an actor (#362, Erik).
 // Staff and administrators are named: the audit trail exists to say which
 // employee did what. A requester (a student, a patient, a customer) is
@@ -300,15 +328,23 @@ type auditActor struct {
 // display name happens to be "Requester" (#366). The entry keeps its
 // actor_id, so it stays attributable for an investigation.
 //
-// The role is the actor's role now, not when the entry was written (#366):
-// a staff member later made a user is masked on their old entries, and a
-// requester promoted to staff is named on theirs. Display-only: anyone
-// who can see the entry can still follow actor_id or entity_id to the name.
-func auditActorName(u user.User, maskRequesters bool) auditActor {
-	if maskRequesters && u.Role == user.RoleUser {
+// The role is the one the actor held when the entry was written (#888), read
+// by the query that returned the entry: a requester later made staff stays
+// masked on what they did as a requester, and a staff member later made a
+// requester stays named on what they did as staff. Display-only: anyone who
+// can see the entry can still follow actor_id or entity_id to the name.
+func auditActorName(u user.User, roleAtWrite string, maskRequesters bool) auditActor {
+	if maskRequesters && requesterAtWrite(roleAtWrite) {
 		return auditActor{name: "Requester", masked: true}
 	}
 	return auditActor{name: u.DisplayName}
+}
+
+// requesterAtWrite is whether a person was a requester when the entry was
+// written. An entry with no role recorded (no stamp and no snapshot row) counts
+// as a requester: the mask fails closed (#888).
+func requesterAtWrite(roleAtWrite string) bool {
+	return roleAtWrite == "" || roleAtWrite == string(user.RoleUser)
 }
 
 // auditMaskChange records a change to the requester-name mask (D35), when the
