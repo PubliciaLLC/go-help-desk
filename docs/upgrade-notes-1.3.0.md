@@ -384,6 +384,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000097 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
 - **000099 `first_password_allowed`**: adds `users.first_password_allowed` (`boolean`, default `false`) with a CHECK that only an account with no password, no single sign-on link and not a service account can hold it. No existing account gets it. The CSV user import sets it on the accounts it creates in **choose** mode: they are stored with no password, and the person chooses a first one through **Forgot password** (which needs email). The down drops the column; see *Rolling Back to 1.2.0*.
 - **000100 `secret_key_unsealed`**: adds the unseal marker to the CHECK constraints on `secret_key_check`: a row with no key id and no canary (both empty), which `unseal-secrets` writes in place of deleting the row. A row that names a key still needs a canary under it. Nothing is rewritten. The down deletes the marker row and restores the old constraints, so run it only after the marker is gone (see *Secrets at rest* and *Rolling Back to 1.2.0*). Migration 000099 is not this one: that number is `first_password_allowed`.
+- **000101 `drop_sla_outbox_rows`** (beta installs only): deletes the queued `sla` rows in `notification_outbox`. An earlier 1.3.0 beta retried a new ticket's SLA record from that queue; the record is now written in the ticket's own transaction. A ticket whose record write had failed and was still being retried at the upgrade gets no SLA record. The down does nothing.
 - **000102 `temporary_password`**: adds `users.temporary_password_expires_at` (NULL on every existing account) with a CHECK that it is only set beside a password that must be changed. A CSV import in **generate** mode sets it when it emails a temporary password, which stops working 14 days later. The down drops the column; a temporary password not yet changed then never expires, and still has to be changed at sign-in.
 
 **The newest migration in 1.3.0 is 000102** (the startup log says `database migrated from 21 to 102`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
@@ -1142,7 +1143,7 @@ What to check: an API key that files tickets does not need `users:read` to use `
 
 - A key belongs to the account the request acts as and to the route or tool, so a browser session, an API key and an OAuth client of one account share it, and REST and MCP do not.
 - Requests without the header are unchanged. The guest form and the guest link take no key.
-- **After `outcome_unknown`, check the ticket.** What the key protects is the ticket or the reply. A ticket's custom field values and its SLA clock are written just after the ticket is saved, so if the first request was saved but never got that far (the commit's outcome was unknown, or the connection or the server was lost in between), the retry returns that ticket with `201` and does not add them (the SLA record is made a minute or so later, see *A new ticket's SLA record is retried*): not even a required custom field value. The answer does not say so (it carries no custom field members), so open the ticket and enter what is missing. A create that was answered `500` naming its tracking number because its custom field values failed to save is the same case.
+- **After `outcome_unknown`, check the ticket.** What the key protects is the ticket or the reply. A ticket's custom field values are written just after the ticket is saved, so if the first request was saved but never got that far (the commit's outcome was unknown, or the connection or the server was lost in between), the retry returns that ticket with `201` and does not add them: not even a required custom field value. The answer does not say so (it carries no custom field members), so open the ticket and enter what is missing. A create that was answered `500` naming its tracking number because its custom field values failed to save is the same case.
 - **Copies on a create (REST).** A create that carries copy recipients (`cc`) is refused while copy recipients are off before its key is read, as any such request is. A retry sent after the switch was turned off therefore gets that refusal and not the ticket; the ticket exists. MCP does not read the switch ahead of the key and replays.
 - **Replaying a reply.** The retry of a reply the caller may no longer read (an internal note, for someone who is no longer staff) or that has gone is `404 not_found`, as a create replay is for a ticket the caller can no longer open.
 - A replay counts against the account's write budget like any write, and spends no on-behalf or copy unit. The web app sends a key on the new-ticket form and the reply box, so a double click or a retry after "We could not confirm this was saved" does not file twice; the guest form and the guest link page send none.
@@ -1879,10 +1880,6 @@ A change to a ticket is now **one event**, written to the notification queue in 
 - **A slow split can no longer send the same mail twice.** If working out who to mail took longer than the 5-minute claim, a second worker could split the same change again after the first one's mail had gone out. The second now finds the change already taken and queues nothing.
 - A guest may get a different template: the first of created, reopened, resolved, replied, status changed that the change carries. A `PATCH` to Resolved now says "We have resolved", and a status change that reopens says "We have reopened".
 
-### A new ticket's SLA record is retried
-
-If a new ticket's SLA record cannot be written, the ticket is still filed and the record is retried in the background, up to 10 attempts over about three hours. Before, it was lost. Nothing to set; no migration.
-
 ### Webhooks: failed deliveries are retried (#448)
 
 
@@ -2343,6 +2340,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000101 `drop_sla_outbox_rows`** has a down that does nothing: the rows it deleted stay deleted.
 
 **Migration 000099 `first_password_allowed`** drops the CHECK and the column. An imported account that had not yet chosen a password keeps an empty one and reads as a single sign-on account, so Forgot password mails it nothing: an administrator sets a password for it.
 

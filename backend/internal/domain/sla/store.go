@@ -59,54 +59,8 @@ type Store interface {
 	DeletePolicy(ctx context.Context, id uuid.UUID) error
 	ListPolicies(ctx context.Context) ([]Policy, error)
 
-	// FindPolicy returns the most specific policy matching a ticket's priority
-	// and category, in the order DESIGN.md documents: priority+category, then
-	// priority only, then category only, then the catch-all. A policy field
-	// left nil matches any value. nil, nil means no policy applies.
-	FindPolicy(ctx context.Context, priority ticket.Priority, categoryID uuid.UUID) (*Policy, error)
-
 	// Records
-	CreateRecord(ctx context.Context, r Record) error
 	GetRecord(ctx context.Context, ticketID uuid.UUID) (Record, error)
-
-	// The three Set* writes below are addressed by RECORD id (the id the caller
-	// read from GetRecord), not by ticket (#623). The reading each carries --
-	// elapsed time from the record's clock, targets from its policy -- is only
-	// true of that record. If a re-match has superseded it since, the write
-	// changes nothing and returns ErrRecordSuperseded, and the caller reads the
-	// current record and computes again. A record that is still current but
-	// already holds the fact is not an error: the write is a no-op.
-
-	// SetFirstResponse marks recordID's first response, freezes its
-	// elapsed-toward-target reading as of that same moment, AND stamps a
-	// response breach if it is already late — all in one statement that only
-	// ever writes first_response_at / response_elapsed_at_met_seconds /
-	// response_breached_at, and only while each is still NULL (first writer
-	// wins). Folding the breach decision into the same write as the fact
-	// (#228) means it is made from THIS call's own elapsed reading landing
-	// atomically with the fact, never from a separately-read, possibly-stale
-	// record — a losing call (one that finds first_response_at already set)
-	// touches nothing, including the breach column, so it can never stamp a
-	// breach the winning call did not itself decide.
-	SetFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, responseTargetSeconds int64) error
-
-	// SetResolvedAndFirstResponse is what Service.RecordResolved actually
-	// calls: the resolution write and SetFirstResponse's own (the #219 "a
-	// resolution is a response too" backfill), folded into ONE statement.
-	//
-	// #233: RecordResolved used to write them as two separate statements. A failure between them left resolved_at set
-	// and first_response_at permanently NULL — RecordResolved's own fast
-	// no-op guard (resolved_at already set) means nothing ever retries the
-	// second write, and the sweep's response branch (first_response_at IS
-	// NULL) keeps selecting the ticket and eventually stamps a PERMANENT
-	// false response breach. One statement removes the gap entirely: both
-	// facts, and both of their own independently-decided breach stamps,
-	// commit together or not at all. Each pair's breach CASE reads only its
-	// own pre-image column, so a ticket that already has a genuine EARLIER
-	// first_response_at is left with that fact — and whatever breach
-	// decision was already made for it — completely untouched; only the
-	// resolution pair is written.
-	SetResolvedAndFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds, responseTargetSeconds int64) error
 
 	// ListRecordsByTicketIDs returns the SLA records for whichever of the
 	// given ticket ids have one. A ticket with no record is simply absent

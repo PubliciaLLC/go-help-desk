@@ -8288,14 +8288,14 @@ whether it was saved. A key makes the retry safe.
   and the missing values show on the ticket page (the `201` body carries no custom
   field members, so the answer itself does not show them).
 - **After `outcome_unknown` a replayed ticket can be incomplete.** What the key
-  makes is the ticket or the reply. A ticket's custom field values and SLA clock
-  are written after the commit, so a first request that committed but never got to
-  them (the commit's outcome was unknown, or the connection or the process was lost
-  in between) leaves a ticket without them, and its retry replays `201` for that
-  ticket, required values included. This is the same case as the failed values
-  above and is accepted on the same ground: a replay answers with the ticket as
-  it is now (owner ruling), it does not repair or re-check it, and the key's
-  purpose is that nothing is made twice. The answer says nothing of it; the
+  makes is the ticket or the reply, SLA record included. A ticket's custom field
+  values are written after the commit, so a first request that committed but never
+  got to them (the commit's outcome was unknown, or the connection or the process
+  was lost in between) leaves a ticket without them, and its retry replays `201`
+  for that ticket, required values included. This is the same case as the failed
+  values above and is accepted on the same ground: a replay answers with the
+  ticket as it is now (owner ruling), it does not repair or re-check it, and the
+  key's purpose is that nothing is made twice. The answer says nothing of it; the
   `outcome_unknown` wording already tells the person to check. The documents of
   the route (OpenAPI, the upgrade notes) say so.
 - **For how long.** At least 24 hours from first use; the hourly housekeeping
@@ -11931,8 +11931,7 @@ on the existing webhook feature instead of as plugins.
   ([#164](https://github.com/PubliciaLLC/go-help-desk/issues/164)). A request
   that triggers a notification writes it to `notification_outbox`, one row per
   channel that can carry the event (`email`, `webhook`, `verification`, `welcome`
-  for signup and password-reset mail, below, and `sla`, the retry of a new
-  ticket's SLA record, SLA Tracking), and returns. For a change to a ticket the rows are
+  for signup and password-reset mail, below), and returns. For a change to a ticket the rows are
   written in the change's own transaction (Ticket Events: One Change, One
   Event). A worker in every server process
   claims due rows (`FOR UPDATE SKIP LOCKED`, so replicas never share one, with
@@ -11942,7 +11941,7 @@ on the existing webhook feature instead of as plugins.
   waiting their turn), sends, and deletes
   on success. A failed send is retried after 30 seconds, doubling to at most an
   hour: 31 attempts for the `email` and `welcome` channels (about 24 hours, so ticket mail
-  and the account-created mail of a CSV import outlast a relay that is down overnight), ten for `sla`, eight for webhooks (which have
+  and the account-created mail of a CSV import outlast a relay that is down overnight), eight for webhooks (which have
   Redeliver) and for signup and password-reset mail (which somebody is waiting
   for and can ask for again); then the row is marked failed, logged, and
   deleted after thirty days. One row per channel means a failing channel is
@@ -12193,11 +12192,10 @@ What happens to a change, step by step:
 2. **The transaction writes the rows.** For each merged event, one row per
    channel that can carry it: `email` (when there is a requester recipient,
    a guest link, a staff user, or the change may mean staff mail), `webhook`
-   (when any of its kinds is a webhook event name), `verification` (signup
-   verification mail and password-reset mail, never any other event) and `sla`
-   (a new ticket only, due a minute later: the retry of its SLA record)
+   (when any of its kinds is a webhook event name) and `verification` (signup
+   verification mail and password-reset mail, never any other event)
    (`notification.Carries`, `channels.go`). The channel list is
-   `email`, `webhook`, `verification`, `welcome`, `sla` (`cmd/server/outbox_wiring.go`).
+   `email`, `webhook`, `verification`, `welcome` (`cmd/server/outbox_wiring.go`).
    When Postgres aborts the transaction for a deadlock (`40P01`) or a
    serialization failure (`40001`), `InTx` runs the function again with a new
    collector, so the rolled-back attempt's events are discarded with its
@@ -12219,9 +12217,7 @@ What happens to a change, step by step:
 4. **The senders.** The `email` channel is `ChangeSplitter`, wrapped around
    `StaffMailDispatcher`, wrapped around `GuestLinkDispatcher`, wrapped around
    `EmailDispatcher` (`cmd/server/main.go`). `webhook` is `WebhookDispatcher`.
-   `verification` is `VerificationDispatcher`. `sla` sends nothing to anyone:
-   it makes a new ticket's SLA record when the write after the ticket failed
-   (SLA Tracking).
+   `verification` is `VerificationDispatcher`.
    - `ChangeSplitter` (`notify/split.go`) works out who is mailed and turns the
      change's one email row into one row for the requester's mail and one row
      for each staff member (see Staff email). Rows that carry no `Kinds` are
@@ -12235,7 +12231,7 @@ What happens to a change, step by step:
      at send time.
 5. **Settling.** A successful send deletes the row. A failure is retried after
    30 seconds, doubling to at most an hour: 31 attempts for `email` (about 24
-   hours), ten for `sla`, eight for `webhook` and `verification`. A permanent
+   hours), eight for `webhook` and `verification`. A permanent
    error (a template that will not render, or a mailbox the relay says does not
    exist), or the last failure, marks the row failed. Failed rows are kept for
    30 days.
@@ -13646,9 +13642,8 @@ When the SLA toggle is enabled, a **SLA Policies** management blade appears dire
 ([#219](https://github.com/PubliciaLLC/go-help-desk/issues/219)). If a
 ticket reaches Resolved, or Closed without passing through Resolved,
 before any staff reply, its first response is recorded at the resolution
-instant, in a single statement on the ticket's SLA record (separate from,
-and after, the ticket's own resolution write; a failure there is repaired
-on the next resolve/close). The response target is judged against that
+instant, in a single statement on the ticket's SLA record, in the same
+transaction as the move. The response target is judged against that
 instant, so a ticket resolved without a reply is never left reporting a
 response it can no longer receive. A ticket that already had an earlier
 staff reply keeps that reply as its first response.
@@ -13788,22 +13783,15 @@ both onto the record that replaces it.
 
 **Atomic.** The priority, the SLA rows and the audit entries are written in one
 transaction, like the ticket service's other composite writes: an audit entry
-committed apart from the change it describes is not an audit trail. (A new
-ticket's SLA record, by contrast, is attached after the ticket commits and is
-retried if that fails, below.) A second change made at the same moment waits for
-the first, and the schema allows one current record per ticket.
+committed apart from the change it describes is not an audit trail. A second
+change made at the same moment waits for the first, and the schema allows one
+current record per ticket.
 
-**A new ticket's record is retried (decided 2026-12-31).** A failure to write
-the record never refuses the ticket. The ticket's own transaction also queues a
-row on the outbox's `sla` channel, due one minute later. Handling it does
-nothing while SLA tracking is off (a switch that cannot be read is retried).
-Otherwise it creates the record if the ticket has none, with its clock starting
-when the ticket was created (or at its last reopen), and records a first public
-staff reply at or after that start, and a resolution, that happened meanwhile. A
-record that is there is not replaced. A failure is retried up to 10 attempts in
-all, 30 seconds doubling to at most an hour (about three hours), then logged and
-kept 30 days. Only the record is covered: a first reply or a resolution that
-fails to write on an existing record is not retried.
+**Every SLA write is in the ticket's transaction** (#1163). A new ticket's
+record, a first staff reply and a resolution commit with the ticket change they
+describe, or not at all: if the SLA write fails, the create, reply or status
+change fails and nothing of it is saved. So does a create whose read of the SLA
+switch fails. Nothing is retried in the background and there is no later repair.
 
 **Gated on the toggle.** A re-match creates records, so, like attaching a policy
 to a new ticket, it happens only while SLA tracking is on. Recording a first
@@ -13812,17 +13800,13 @@ response or a resolution onto an existing record is not gated.
 **Event.** A priority change that moves the priority raises `ticket.priority_changed` (written in the same transaction; no event when the priority is unchanged). It sends no email. See [Ticket Events: One Change, One Event](#ticket-events-one-change-one-event).
 
 **Recording against a re-match.** Recording a first response or a resolution
-(`RecordFirstResponse`, `RecordResolved`) runs after the reply's own commit and
-outside the ticket's row lock, so a re-match can commit between its read of the
-record and its write. Every SLA write is therefore tied to the record it was
-computed from: it is addressed by that record's id, not the ticket's, and if the
-record has been superseded in the meantime the write changes nothing and reports
-it. The recording code then reads the current record again, recomputes from its
-clock and policy, and retries, up to 3 attempts in all; if every attempt is
-beaten by a re-match it returns an error, which the server logs. A response or
-resolution from before the record's clock started is dropped: after a reopen's
-restart, one that came before the reopen never counts on the new clock. For a
-staff re-match, which keeps the clock, the response lands on the new record.
+(`RecordFirstResponse`, `RecordResolved`) runs in the transaction of the reply or
+the status change. It locks the ticket row first and then the current record, as
+a re-match does, so the two run one after the other and the write lands on the
+record that is current. A response or resolution from before the record's clock
+started is dropped: after a reopen's restart, one that came before the reopen
+never counts on the new clock. For a staff re-match, which keeps the clock, the
+response lands on the new record.
 The breach sweep is bound the same way: it stamps a breach only on the record it
 evaluated, and skips one that was superseded, leaving the next pass to evaluate
 the record that replaced it.

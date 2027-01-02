@@ -217,7 +217,7 @@ func TestSLAService_AttachPolicy_NoPolicy(t *testing.T) {
 		Priority:   ticket.PriorityMedium,
 	}
 
-	require.NoError(t, svc.AttachPolicy(context.Background(), tk))
+	require.NoError(t, svc.AttachPolicy(context.Background(), txOf(store), tk))
 	require.Empty(t, store.records, "no record should be created when no policy matches")
 }
 
@@ -240,7 +240,7 @@ func TestSLAService_AttachPolicy_WithPolicy(t *testing.T) {
 		Priority:   ticket.PriorityMedium,
 	}
 
-	require.NoError(t, svc.AttachPolicy(context.Background(), tk))
+	require.NoError(t, svc.AttachPolicy(context.Background(), txOf(store), tk))
 	rec, ok := store.records[tk.ID]
 	require.True(t, ok, "record should be created")
 	require.Equal(t, policy.ID, rec.PolicyID)
@@ -264,7 +264,7 @@ func TestSLAService_RecordFirstResponse_Idempotent(t *testing.T) {
 	svc := sla.NewService(store, nil)
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: firstTime.Add(-time.Hour)}
 	later := time.Now()
-	require.NoError(t, svc.RecordFirstResponse(context.Background(), tk, later))
+	require.NoError(t, svc.RecordFirstResponse(context.Background(), txOf(store), tk, later))
 
 	// The stored timestamp and frozen elapsed reading must not have changed.
 	rec := store.records[ticketID]
@@ -289,7 +289,7 @@ func TestSLAService_RecordFirstResponse_FreezesElapsed(t *testing.T) {
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: createdAt}
 
 	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.RecordFirstResponse(context.Background(), tk, respondedAt))
+	require.NoError(t, svc.RecordFirstResponse(context.Background(), txOf(store), tk, respondedAt))
 
 	rec := store.records[ticketID]
 	require.NotNil(t, rec.FirstResponseAt)
@@ -321,7 +321,7 @@ func TestFrozenResponseElapsed_SurvivesLaterPendingCycles(t *testing.T) {
 	respondedAt := createdAt.Add(60 * time.Minute)
 
 	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.RecordFirstResponse(context.Background(), tk, respondedAt))
+	require.NoError(t, svc.RecordFirstResponse(context.Background(), txOf(store), tk, respondedAt))
 	rec := store.records[ticketID]
 
 	before := sla.StatusFor(rec, policy, tk, respondedAt)
@@ -549,7 +549,7 @@ func TestRecordFirstResponse_PropagatesStoreFailures(t *testing.T) {
 	f := &swallowProbeStore{hasRecord: true, setErr: boom}
 
 	tk := ticket.Ticket{ID: uuid.New(), CreatedAt: time.Now().Add(-time.Hour)}
-	err := sla.NewService(f, nil).RecordFirstResponse(context.Background(), tk, time.Now())
+	err := sla.NewService(f, nil).RecordFirstResponse(context.Background(), txOf(f), tk, time.Now())
 
 	require.ErrorIs(t, err, boom, "a store failure must not be reported as success")
 	require.Zero(t, f.updates)
@@ -559,7 +559,7 @@ func TestRecordFirstResponse_NoRecordIsNotAnError(t *testing.T) {
 	f := &swallowProbeStore{hasRecord: false}
 
 	tk := ticket.Ticket{ID: uuid.New(), CreatedAt: time.Now().Add(-time.Hour)}
-	require.NoError(t, sla.NewService(f, nil).RecordFirstResponse(context.Background(), tk, time.Now()))
+	require.NoError(t, sla.NewService(f, nil).RecordFirstResponse(context.Background(), txOf(f), tk, time.Now()))
 	require.Zero(t, f.updates, "nothing to update when the ticket is not under an SLA")
 }
 
@@ -590,7 +590,7 @@ func TestRecordResolved(t *testing.T) {
 	}
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: now.Add(-3 * time.Hour)}
 
-	require.NoError(t, sla.NewService(f, nil).RecordResolved(context.Background(), tk, now))
+	require.NoError(t, sla.NewService(f, nil).RecordResolved(context.Background(), txOf(f), tk, now))
 	require.Equal(t, 1, f.updates, "#233: the resolution fact and the #219 response backfill are ONE store write")
 	require.NotNil(t, f.record.ResolvedAt)
 	require.True(t, f.record.ResolvedAt.Equal(now))
@@ -602,7 +602,7 @@ func TestRecordResolved(t *testing.T) {
 	// Re-resolving must not touch the store at all: the record is already
 	// resolved, so RecordResolved is a full no-op (#220).
 	later := now.Add(2 * time.Hour)
-	require.NoError(t, sla.NewService(f, nil).RecordResolved(context.Background(), tk, later))
+	require.NoError(t, sla.NewService(f, nil).RecordResolved(context.Background(), txOf(f), tk, later))
 	require.Equal(t, 1, f.updates, "already resolved: no further store writes")
 	require.True(t, f.record.ResolvedAt.Equal(now), "already recorded")
 	require.Equal(t, int64(3*time.Hour/time.Second), *f.record.ResolutionElapsedAtMetSeconds)
@@ -622,7 +622,7 @@ func TestRecordResolved_FoldsIntoOneStoreCall(t *testing.T) {
 	store.records[ticketID] = sla.Record{TicketID: ticketID, PolicyID: policyID}
 
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: time.Now().Add(-time.Hour)}
-	require.NoError(t, sla.NewService(store, nil).RecordResolved(context.Background(), tk, time.Now()))
+	require.NoError(t, sla.NewService(store, nil).RecordResolved(context.Background(), txOf(store), tk, time.Now()))
 
 	require.Equal(t, 1, store.setResolvedAndFirstResponseCalls,
 		"RecordResolved must fold both facts into the one combined store call")
@@ -647,7 +647,7 @@ func TestRecordFirstResponse_LateResponseIsStampedByTheFactWrite(t *testing.T) {
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: createdAt}
 
 	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.RecordFirstResponse(context.Background(), tk, respondedAt))
+	require.NoError(t, svc.RecordFirstResponse(context.Background(), txOf(store), tk, respondedAt))
 
 	rec := store.records[ticketID]
 	require.NotNil(t, rec.ResponseBreachedAt, "the late response must still be stamped, folded into SetFirstResponse's own write")
@@ -674,7 +674,7 @@ func TestRecordResolved_LateResolutionEntirelyBetweenSweepTicksStillStamped(t *t
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: createdAt}
 
 	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.RecordResolved(context.Background(), tk, resolvedAt))
+	require.NoError(t, svc.RecordResolved(context.Background(), txOf(store), tk, resolvedAt))
 
 	rec := store.records[ticketID]
 	require.NotNil(t, rec.ResolutionBreachedAt, "a late resolution must be stamped at record time, not left for a sweep that never ran")
@@ -701,7 +701,7 @@ func TestRecordResolved_NoPriorReplyDoesNotShowFalseResponseBreach(t *testing.T)
 	tk := ticket.Ticket{ID: ticketID, CreatedAt: createdAt}
 
 	svc := sla.NewService(store, nil)
-	require.NoError(t, svc.RecordResolved(context.Background(), tk, resolvedAt))
+	require.NoError(t, svc.RecordResolved(context.Background(), txOf(store), tk, resolvedAt))
 
 	rec := store.records[ticketID]
 	require.NotNil(t, rec.FirstResponseAt, "the resolution must satisfy the response target")
@@ -739,7 +739,7 @@ func TestRecordResolved_ClosedWithoutResolvingFreezesStatusInsteadOfGrowingLive(
 	svc := sla.NewService(store, nil)
 	// This is exactly what ticket.Service.close()/UpdateStatus now do: call
 	// RecordResolved with closed_at as the resolution instant.
-	require.NoError(t, svc.RecordResolved(context.Background(), tk, closedAt))
+	require.NoError(t, svc.RecordResolved(context.Background(), txOf(store), tk, closedAt))
 
 	rec := store.records[ticketID]
 	require.NotNil(t, rec.ResolvedAt, "close() must leave the record with a resolution recorded")
@@ -1015,7 +1015,7 @@ func TestRecord_RestartedRecordFreezesFromItsOwnStart(t *testing.T) {
 
 	t.Run("first response", func(t *testing.T) {
 		store, svc := setup()
-		require.NoError(t, svc.RecordFirstResponse(context.Background(), tk, now))
+		require.NoError(t, svc.RecordFirstResponse(context.Background(), txOf(store), tk, now))
 		rec := store.records[tk.ID]
 		require.Equal(t, int64(60), *rec.ResponseElapsedAtMetSeconds)
 		require.Nil(t, rec.ResponseBreachedAt, "one minute into a five-minute target is not late")
@@ -1023,7 +1023,7 @@ func TestRecord_RestartedRecordFreezesFromItsOwnStart(t *testing.T) {
 
 	t.Run("resolved", func(t *testing.T) {
 		store, svc := setup()
-		require.NoError(t, svc.RecordResolved(context.Background(), tk, now))
+		require.NoError(t, svc.RecordResolved(context.Background(), txOf(store), tk, now))
 		rec := store.records[tk.ID]
 		require.Equal(t, int64(60), *rec.ResolutionElapsedAtMetSeconds)
 		require.Equal(t, int64(60), *rec.ResponseElapsedAtMetSeconds)
@@ -1075,11 +1075,11 @@ func TestRecordFirstResponseAndResolved_ExactlyAtTargetStamps(t *testing.T) {
 	store.records[resID] = sla.Record{TicketID: resID, PolicyID: policyID}
 	svc := sla.NewService(store, nil)
 
-	require.NoError(t, svc.RecordFirstResponse(context.Background(),
+	require.NoError(t, svc.RecordFirstResponse(context.Background(), txOf(store),
 		ticket.Ticket{ID: respID, CreatedAt: created}, created.Add(30*time.Minute)))
 	require.NotNil(t, store.records[respID].ResponseBreachedAt, "response met exactly at target")
 
-	require.NoError(t, svc.RecordResolved(context.Background(),
+	require.NoError(t, svc.RecordResolved(context.Background(), txOf(store),
 		ticket.Ticket{ID: resID, CreatedAt: created}, created.Add(60*time.Minute)))
 	require.NotNil(t, store.records[resID].ResolutionBreachedAt, "resolution met exactly at target")
 }

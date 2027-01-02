@@ -72,15 +72,10 @@ SELECT * FROM sla_records WHERE ticket_id = $1 AND superseded_at IS NULL;
 
 -- name: SetSLAFirstResponse :execrows
 -- Addressed by the RECORD's id, not the ticket's (#623). The caller read that
--- record, computed its elapsed time from its clock and its targets from its
--- policy, and the reading means nothing on any other record. A re-match
--- (priority change, reopen restart) that committed in between has superseded
--- it, so zero rows are affected, and the caller reads the current record and
--- starts over. Keyed on the ticket, the write used to land on the NEW record
--- with the OLD record's reading (or, when the re-match was still holding the
--- old record's lock, to wait and then update nothing at all). A write that
--- finds its record current but already filled still affects one row: it
--- changes nothing, and is not mistaken for a lost race.
+-- record under lock in this transaction, and its elapsed time and targets come
+-- from that record's clock and policy. A write that finds its record already
+-- filled still affects one row: it changes nothing. Zero rows means the record
+-- is not the current one.
 --
 -- Marks the first response, freezes elapsed-toward-target as of that same
 -- moment, AND stamps a response breach if it is already late — all in ONE
@@ -88,7 +83,7 @@ SELECT * FROM sla_records WHERE ticket_id = $1 AND superseded_at IS NULL;
 -- response_elapsed_at_met_seconds / response_breached_at, and only while each
 -- is still NULL, so it cannot clobber a breach stamp written meanwhile the
 -- way a full-row read-then-write could. Idempotent for the
--- same reason: a retried call finds every column already set and changes
+-- same reason: a second call finds every column already set and changes
 -- nothing.
 --
 -- #228: this used to be the fact write alone, with the caller separately
@@ -147,7 +142,7 @@ WHERE id = $1 AND superseded_at IS NULL;
 -- first_response_at (a real staff reply before the resolution) keeps it —
 -- and its own already-decided response_breached_at — completely untouched;
 -- only the resolution pair is written for it. This is exactly
--- RecordResolved's existing "SetFirstResponse's own COALESCE guard already
+-- RecordResolved's existing "SetSLAFirstResponse's own COALESCE guard already
 -- makes this the correct no-op" reasoning, now inside one statement instead
 -- of two.
 UPDATE sla_records
@@ -339,18 +334,3 @@ VALUES (
     sqlc.narg(response_breached_at)::timestamptz, sqlc.narg(resolution_breached_at)::timestamptz,
     sqlc.narg(response_elapsed_at_met_seconds)::bigint, sqlc.narg(resolution_elapsed_at_met_seconds)::bigint,
     sqlc.narg(response_at_risk_at)::timestamptz, sqlc.narg(resolution_at_risk_at)::timestamptz);
-
--- name: FirstStaffReplyAt :one
--- The first public reply by staff at or after since: what a late SLA record
--- missed (#1054). Staff is what the reply path counted when it was written: not
--- a copy, and not the user role (a guest's reply has no author to join).
-SELECT r.created_at
-FROM ticket_replies r
-JOIN users u ON u.id = r.author_id
-WHERE r.ticket_id = sqlc.arg(ticket_id)
-  AND NOT r.internal
-  AND NOT r.by_cc
-  AND u.role <> 'user'
-  AND r.created_at >= sqlc.arg(since)
-ORDER BY r.created_at
-LIMIT 1;

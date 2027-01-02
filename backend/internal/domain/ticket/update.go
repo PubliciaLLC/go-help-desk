@@ -121,14 +121,10 @@ func (s *Service) Update(ctx context.Context, ticketID uuid.UUID, p Patch, actor
 		}
 	}
 
-	var (
-		statusTicket Ticket
-		statusAt     time.Time
-	)
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		var err error
 		if p.StatusID != nil {
-			if statusTicket, statusAt, err = s.updateStatusInTx(ctx, st, au, ch, ticketID, newStatus, actor); err != nil {
+			if _, err = s.updateStatusInTx(ctx, st, au, ch, ticketID, newStatus, actor); err != nil {
 				return err
 			}
 		}
@@ -152,9 +148,6 @@ func (s *Service) Update(ctx context.Context, ticketID uuid.UUID, p Patch, actor
 		return Ticket{}, err
 	}
 
-	if p.StatusID != nil {
-		s.recordResolvedAfterStatus(ctx, statusTicket, statusAt)
-	}
 	return s.store.GetByID(ctx, ticketID)
 }
 

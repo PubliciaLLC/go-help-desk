@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -150,8 +149,7 @@ func enqueueAll(ctx context.Context, q *dbgen.Queries, rows []notification.NewRo
 	for _, r := range rows {
 		p := byChannel[r.Channel]
 		if p == nil {
-			p = &dbgen.EnqueueNotificationsParams{Channel: r.Channel,
-				DelaySeconds: int32(notification.QueueDelay(r.Channel) / time.Second)}
+			p = &dbgen.EnqueueNotificationsParams{Channel: r.Channel}
 			byChannel[r.Channel] = p
 		}
 		p.Ids = append(p.Ids, r.ID)

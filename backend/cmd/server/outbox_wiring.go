@@ -53,21 +53,20 @@ func welcomeChannel(created func(context.Context, notification.Event) error) not
 // "welcome" carries the account-created mail (#876), apart so that an import's
 // backlog delays neither.
 func outboxChannels() []string {
-	return []string{"email", "webhook", "verification", notification.ChannelWelcome, notification.ChannelSLA}
+	return []string{"email", "webhook", "verification", notification.ChannelWelcome}
 }
 
 // outboxSenderMap gives each outbox channel the dispatcher that sends it.
 // The keys must be exactly outboxChannels (TestOutboxSenderMap). The
 // arguments share one type, so swapping two at the call site compiles and no
 // unit test sees it; only a nil is refused, at startup, by checkOutboxWiring.
-func outboxSenderMap(guestLink, webhook, verification, welcome, slaRetry notification.Dispatcher) map[string]notification.Dispatcher {
+func outboxSenderMap(guestLink, webhook, verification, welcome notification.Dispatcher) map[string]notification.Dispatcher {
 	return map[string]notification.Dispatcher{
 		"email":        guestLink,
 		"webhook":      webhook,
 		"verification": verification,
 		// On its own loop, so a large import delays no reset or signup mail.
 		notification.ChannelWelcome: welcome,
-		notification.ChannelSLA:     slaRetry,
 	}
 }
 

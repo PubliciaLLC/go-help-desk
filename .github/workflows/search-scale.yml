@@ -1,0 +1,93 @@
+name: Search scale
+
+# Times ticket search against 1,000,000 tickets and 5,000,000 replies (#1163)
+# and uploads the p95 table, every case and every plan. It measures; it does not
+# pass or fail on the figures. A run takes about an hour, so it starts only when
+# the search code or the benchmark changes, not on every migration. To measure
+# anything else, run it by hand (GitHub offers that once this file is on the
+# default branch).
+#
+# Same rule as ci.yml: pull_request, never pull_request_target, and no secrets,
+# because it runs the pull request's code.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/search-scale.yml
+      - backend/queries/tickets.sql
+      - backend/queries/ticket_reply_search.sql
+      - backend/internal/database/ticketstore/ticketstore.go
+      - backend/internal/database/replyindex/**
+      - backend/internal/database/search_*_test.go
+
+concurrency:
+  group: search-scale-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  search-scale:
+    name: Search at 1M tickets
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      # On disk, not tmpfs as the test database is: reads that miss the cache
+      # must cost what they cost. Server settings are the image's defaults, as
+      # docker/docker-compose.yml ships them; max_wal_size and shm-size are
+      # raised for the seed and for parallel queries.
+      - name: Start Postgres 17
+        run: |
+          docker run -d --name ghd-scale -p 127.0.0.1:5433:5432 --shm-size=1g \
+            -v ghd-scale-data:/var/lib/postgresql/data \
+            -e POSTGRES_DB=helpdesk_test -e POSTGRES_USER=helpdesk -e POSTGRES_PASSWORD=helpdesk \
+            postgres:17-alpine -c max_wal_size=8GB
+          ok=0
+          for i in $(seq 1 90); do
+            if docker exec ghd-scale psql -h 127.0.0.1 -U helpdesk -d helpdesk_test -c 'SELECT 1' >/dev/null 2>&1; then
+              ok=$((ok + 1))
+              [ "$ok" -ge 3 ] && exit 0
+            else
+              ok=0
+            fi
+            sleep 1
+          done
+          docker logs ghd-scale
+          exit 1
+
+      - name: Seed and measure
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
+          BENCH_SEARCH_OUT: ${{ runner.temp }}/search-scale
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_SEARCH_OUT"
+          { nproc; free -h; df -h /; } | tee "$BENCH_SEARCH_OUT/runner.txt"
+          go test ./internal/database -run '^TestSearch(Scale|_RecordPlans)$' -v -count=1 -timeout 340m 2>&1 \
+            | tee "$BENCH_SEARCH_OUT/run.log"
+
+      - name: Job summary
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/search-scale/summary.md"
+          if [ -f "$f" ]; then head -c 900000 "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+          df -h /
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: search-scale
+          path: ${{ runner.temp }}/search-scale
+          retention-days: 30

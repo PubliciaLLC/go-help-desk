@@ -939,23 +939,3 @@ func TestOutbox_WebhookFilterSeesAttrsAfterTheQueue(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(want), string(body))
 }
-
-// #1054: the SLA record retry gets ten attempts, and the other limits stay.
-func TestWorker_GivesUpOnTheSLARetryAtTheTenthAttempt(t *testing.T) {
-	store := newFakeOutbox()
-	failing := &recorder{fail: errors.New("database is down")}
-	require.NoError(t, NewOutboxDispatcher(store, []string{"sla"}, nil).Dispatch(context.Background(),
-		notification.Event{Type: notification.EventTicketCreated, TicketID: uuid.New()}))
-	w := NewWorker(store, map[string]notification.Dispatcher{"sla": failing}, quietLog())
-
-	for attempt := 1; attempt <= 10; attempt++ {
-		require.Empty(t, store.failed, "given up before attempt %d", attempt)
-		store.makeDue()
-		n, err := w.RunOnce(context.Background())
-		require.NoError(t, err)
-		require.Equal(t, 1, n, "attempt %d", attempt)
-	}
-	require.Len(t, store.failed, 1)
-	require.Equal(t, 8, w.maxAttempts("webhook"))
-	require.Equal(t, 31, w.maxAttempts("email"))
-}
