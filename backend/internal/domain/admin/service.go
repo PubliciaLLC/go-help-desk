@@ -37,7 +37,7 @@ func (s *Service) GetBool(ctx context.Context, key string) (bool, error) {
 		return false, fmt.Errorf("getting setting %q: %w", key, err)
 	}
 	var v bool
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err := json.Unmarshal(switchFromText(key, raw), &v); err != nil {
 		return false, fmt.Errorf("parsing setting %q as bool: %w", key, err)
 	}
 	return v, nil
@@ -748,15 +748,12 @@ func (n Snapshot) TicketScopeEnforced(ctx context.Context) bool {
 }
 
 // scopeEnforcedFrom reads a stored ticket_scope_enforced. Off lifts the
-// boundary that keeps staff to their groups, so a value that is not a boolean
-// (damaged, hand-edited, null) reads as ON: failing closed costs staff some
-// tickets until somebody fixes the row, failing open shows them all.
+// boundary that keeps staff to their groups, so a value that cannot be decoded
+// reads as ON: failing closed costs staff some tickets until somebody fixes the
+// row, failing open shows them all.
 func scopeEnforcedFrom(raw []byte) bool {
-	var v *bool
-	if json.Unmarshal(raw, &v) != nil || v == nil {
-		return true
-	}
-	return *v
+	value, _ := InForce(KeyTicketScopeEnforced, raw)
+	return string(value) != `false`
 }
 
 // TicketScopeEnforced reports whether staff ticket visibility is limited to
@@ -768,9 +765,8 @@ func scopeEnforcedFrom(raw []byte) bool {
 // hide tickets out from under people mid-conversation; an admin switches it on
 // once groups are configured.
 //
-// No row, or a row that cannot be read, is off. A row that is there and is not a
-// boolean is on (scopeEnforcedFrom): the one setting where a damaged value fails
-// closed.
+// No row, or a read that fails, is off. A row that is there and cannot be
+// decoded is on (scopeEnforcedFrom).
 func (s *Service) TicketScopeEnforced(ctx context.Context) bool {
 	raw, err := s.get(ctx, KeyTicketScopeEnforced)
 	if err != nil {

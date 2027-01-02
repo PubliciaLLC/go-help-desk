@@ -27,6 +27,7 @@ var securitySettings = map[string]struct {
 	KeySAMLSignRequests:        {isBool, `true`},
 	KeySelfSignupEnabled:       {isBool, `false`},
 	KeyOpenRegistrationEnabled: {isBool, `false`},
+	KeyTicketScopeEnforced:     {isBool, `true`},
 	KeyMFAEnforcedRoles:        {isStringList, `["admin","staff","user"]`},
 	KeyPasskeyRequiredRoles:    {isStringList, `["admin","staff","user"]`},
 	KeyAllowedEmailDomains:     {isStringList, ""},
@@ -70,10 +71,27 @@ func isTime(raw []byte) bool {
 	return err == nil
 }
 
+// switchFromText is the boolean a security switch stored as the text "true" or
+// "false" says, and raw for anything else. Releases before 1.3.0 saved whatever
+// JSON the settings API was sent, so these are old values, not damaged ones.
+func switchFromText(key string, raw []byte) []byte {
+	// Every switch in the table, and only those, has a boolean strict value.
+	if strict := securitySettings[key].strict; strict == `true` || strict == `false` {
+		switch string(raw) {
+		case `"true"`:
+			return []byte(`true`)
+		case `"false"`:
+			return []byte(`false`)
+		}
+	}
+	return raw
+}
+
 // InForce is what the stored value of key means. A security setting that cannot
 // be decoded answers its strict value with unreadable true, and nil where no
 // value stands for "refuse". Any other key answers raw.
 func InForce(key string, raw []byte) (value []byte, unreadable bool) {
+	raw = switchFromText(key, raw)
 	s, ok := securitySettings[key]
 	if !ok || s.readable(raw) {
 		return raw, false

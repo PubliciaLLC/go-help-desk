@@ -1718,11 +1718,13 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ### A Security Setting That Cannot Be Read Is Enforced Strictly
 
-A stored security setting that cannot be read is never treated as off or empty. This includes values of the wrong type that 1.2 accepted, such as `"false"` as text or `null`.
+A stored security setting that cannot be read is never treated as off or empty. This includes values of the wrong type that 1.2 accepted, such as `null`.
+
+One exception: 1.2 accepted a switch sent to the API as the text `"true"` or `"false"`, and read both as off. 1.3 reads the text as what it says, **so a switch stored as `"true"` is on after the upgrade**. The settings pages always sent real booleans, so only a script or another API client can have stored text.
 
 | Setting | While it cannot be read |
 |---|---|
-| Multi-factor authentication, Require SAML, signed SAML requests | On |
+| Multi-factor authentication, Require SAML, signed SAML requests, staff ticket scope | On |
 | Self-service sign-up, open registration | Off |
 | Roles that need multi-factor authentication or a passkey | Every role, administrators included |
 | Allowed email domains | Sign-up and single sign-on are refused |
@@ -1735,7 +1737,7 @@ A stored security setting that cannot be read is never treated as off or empty. 
 
 The security warnings name each such setting. Save it again to repair it.
 
-**If an administrator cannot sign in**, run `docker compose exec app /app/server unlock <email>` on the server. Sign in with the printed password, enrol the second factor you are asked for (a passkey if passkeys are required, which needs a device that can hold one), then save the settings again.
+**If an administrator cannot sign in**, run `docker compose exec app /app/server unlock <email>` on the server. Sign in with the printed password, enrol an authenticator app if asked, then save the settings again. If the list of roles that need a passkey cannot be read, unlocking an administrator also replaces it with staff and users only, says so, and records it in the audit log, so no passkey device is needed. A list that can be read is your policy and is not changed: where it names administrators, they still enrol a passkey after an unlock.
 
 ### Status Colors and the Site Name Are Checked
 

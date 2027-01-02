@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"os"
 	osuser "os/user"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +43,9 @@ const unlockAlphabet = "23456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXY
 // the account back in a state the owner can sign in from, using nothing but
 // shell access to the server, so it adds no remote attack surface (#497; see
 // docs/DESIGN.md → Authentication → Passkeys, "The way back in").
+//
+// For an administrator it also replaces a passkey_required_roles that cannot be
+// read (repairPasskeyRoles), which would otherwise ask them for a device.
 //
 // Everything below the lookup happens in ONE transaction, the audit entry
 // included, and the password is printed only after it commits. A password the
@@ -136,10 +142,17 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 		return err
 	}
 
+	var repaired, previous string
+	if u.Role == user.RoleAdmin {
+		if repaired, previous, err = repairPasskeyRoles(ctx, adminstore.New(q)); err != nil {
+			return err
+		}
+	}
+
 	// ActorID nil and "actor" spelled out: nobody signed in, and the console is
 	// a fact where an invented user id would be a claim. The OS user and host
 	// say who is at it. Neither the password nor its hash is recorded.
-	if err := auditstore.New(q).Create(ctx, audit.Entry{
+	entry := audit.Entry{
 		ID:         uuid.New(),
 		ActorID:    nil,
 		EntityType: "user",
@@ -159,7 +172,13 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 			"must_change_password": true,
 		},
 		CreatedAt: time.Now(),
-	}); err != nil {
+	}
+	if repaired != "" {
+		entry.After["settings_repaired"] = map[string]any{
+			admin.KeyPasskeyRequiredRoles: map[string]any{"from": previous, "to": repaired},
+		}
+	}
+	if err := auditstore.New(q).Create(ctx, entry); err != nil {
 		return fmt.Errorf("writing the audit entry: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -177,12 +196,50 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 			"This is shown once and is not stored anywhere in readable form. They must\n"+
 			"change it when they sign in; until they do, it is all the account can do.\n",
 		u.Email, u.DisplayName, removed, password)
+	if repaired != "" {
+		fmt.Fprintf(out,
+			"\nChanged a setting: %s could not be read, which required a passkey of\n"+
+				"everyone. It is now %s: staff and users still need one, administrators\n"+
+				"do not. Review it under Admin, Settings after signing in.\n",
+			admin.KeyPasskeyRequiredRoles, repaired)
+	}
 	if !localAllowed {
 		fmt.Fprintf(out,
 			"\nNote: SAML sign-in is required on this instance, so this account cannot sign in\n"+
 				"with a password; only administrators can. The password above will not get them in.\n")
 	}
 	return nil
+}
+
+// repairPasskeyRoles rewrites an unreadable passkey_required_roles, which the
+// server reads as every role, without "admin": an administrator with no device
+// could not finish signing in. Every other role stays as strictly held as
+// before. A list that can be read is the instance's policy and is left alone.
+// It answers the value written, "" when nothing was, and the one replaced.
+func repairPasskeyRoles(ctx context.Context, settings *adminstore.Store) (written, previous string, err error) {
+	raw, err := settings.Get(ctx, admin.KeyPasskeyRequiredRoles)
+	if errors.Is(err, admin.ErrSettingNotFound) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	strict, unreadable := admin.InForce(admin.KeyPasskeyRequiredRoles, raw)
+	if !unreadable {
+		return "", "", nil
+	}
+	var roles []string
+	if err := json.Unmarshal(strict, &roles); err != nil {
+		return "", "", fmt.Errorf("reading the strict passkey roles: %w", err)
+	}
+	value, err := json.Marshal(slices.DeleteFunc(roles, func(r string) bool { return r == string(user.RoleAdmin) }))
+	if err != nil {
+		return "", "", fmt.Errorf("encoding the passkey roles: %w", err)
+	}
+	if err := settings.Set(ctx, admin.KeyPasskeyRequiredRoles, value); err != nil {
+		return "", "", fmt.Errorf("replacing %s: %w", admin.KeyPasskeyRequiredRoles, err)
+	}
+	return string(value), string(raw), nil
 }
 
 // generatePassword draws unlockPasswordLength characters from unlockAlphabet

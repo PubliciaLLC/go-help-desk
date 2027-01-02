@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,7 +16,7 @@ var unreadableLists = []string{
 	`["example.com",5]`, `["example.com",null]`, `["example.com"`, `[["example.com"]]`,
 }
 
-var unreadableSwitches = []string{"not json", `null`, `"false"`, `0`, `[]`, `{}`}
+var unreadableSwitches = []string{"not json", `null`, `"False"`, `" true"`, `""`, `0`, `[]`, `{}`}
 
 func TestUnreadableDomainListIsRefused(t *testing.T) {
 	ctx := context.Background()
@@ -40,7 +41,9 @@ func TestUnreadableSwitchesReadStrict(t *testing.T) {
 			svc := admin.NewService(seeded(map[string]string{
 				admin.KeyMFAEnabled: raw, admin.KeySAMLEnabled: raw, admin.KeySAMLSignRequests: raw,
 				admin.KeySelfSignupEnabled: raw, admin.KeyOpenRegistrationEnabled: raw,
+				admin.KeyTicketScopeEnforced: raw,
 			}))
+			require.True(t, svc.TicketScopeEnforced(ctx))
 			require.True(t, svc.MFAEnabled(ctx))
 			require.True(t, svc.SAMLEnabled(ctx))
 			for name, read := range map[string]func(context.Context) (bool, error){
@@ -52,6 +55,41 @@ func TestUnreadableSwitchesReadStrict(t *testing.T) {
 			}
 			require.False(t, svc.SelfSignupEnabled(ctx))
 			require.False(t, svc.OpenRegistrationEnabled(ctx))
+		})
+	}
+}
+
+// Releases before 1.3.0 saved whatever JSON they were sent, so a switch stored
+// as the text "true" or "false" says what it says; it is not damaged.
+func TestSwitchesStoredAsTextReadAsTheySay(t *testing.T) {
+	ctx := context.Background()
+	for raw, want := range map[string]bool{`"true"`: true, `"false"`: false} {
+		t.Run(raw, func(t *testing.T) {
+			keys := []string{
+				admin.KeyMFAEnabled, admin.KeySAMLEnabled, admin.KeySAMLSignRequests, admin.KeySelfSignupEnabled,
+				admin.KeyOpenRegistrationEnabled, admin.KeyTicketScopeEnforced,
+			}
+			stored := map[string]string{}
+			for _, k := range keys {
+				stored[k] = raw
+				value, unreadable := admin.InForce(k, []byte(raw))
+				require.False(t, unreadable, k)
+				require.Equal(t, strings.Trim(raw, `"`), string(value), k)
+			}
+			svc := admin.NewService(seeded(stored))
+			require.Equal(t, want, svc.MFAEnabled(ctx))
+			require.Equal(t, want, svc.SAMLEnabled(ctx))
+			signing, err := svc.ReadSAMLSignRequests(ctx)
+			require.NoError(t, err)
+			require.Equal(t, want, signing)
+			require.Equal(t, want, svc.SelfSignupEnabled(ctx))
+			require.Equal(t, want, svc.OpenRegistrationEnabled(ctx))
+			require.Equal(t, want, svc.TicketScopeEnforced(ctx))
+			for _, k := range []string{admin.KeySelfSignupEnabled, admin.KeyOpenRegistrationEnabled} {
+				got, err := svc.GetBool(ctx, k)
+				require.NoError(t, err, k)
+				require.Equal(t, want, got, k)
+			}
 		})
 	}
 }

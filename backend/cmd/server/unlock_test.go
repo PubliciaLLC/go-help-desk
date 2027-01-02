@@ -347,7 +347,8 @@ func TestConsoleCommands_FindTheAccountInAnyCapitals(t *testing.T) {
 }
 
 // No damaged security setting stops unlock, or makes the account it unlocks one
-// that may not sign in with the password.
+// that may not sign in with the password. The passkey list is the one that
+// would still need a device, so unlock replaces it and says so.
 func TestUnlock_WorksWithEverySecuritySettingUnreadable(t *testing.T) {
 	f := newUnlockFixture(t)
 	ctx := context.Background()
@@ -365,6 +366,17 @@ func TestUnlock_WorksWithEverySecuritySettingUnreadable(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, unlock(ctx, u.Email, &out))
 	require.NotContains(t, out.String(), "SAML sign-in is required")
+	require.Contains(t, out.String(), admin.KeyPasskeyRequiredRoles)
+	require.Contains(t, out.String(), `["staff","user"]`)
+
+	// Staff and users keep what the running server was enforcing.
+	svc := admin.NewService(adminstore.New(f.q))
+	require.Equal(t, []string{"staff", "user"}, svc.PasskeyRequiredRoles(ctx))
+	require.Equal(t, `{}`, f.setting(t, admin.KeyMFAEnforcedRoles), "only the passkey list is rewritten")
+	var audited string
+	require.NoError(t, f.sqlDB.QueryRowContext(ctx,
+		`SELECT after::text FROM audit_log WHERE action = 'account_unlock' AND entity_id = $1`, u.ID).Scan(&audited))
+	require.Contains(t, audited, admin.KeyPasskeyRequiredRoles)
 
 	after, err := f.users.GetByIDAdmin(ctx, u.ID)
 	require.NoError(t, err)
@@ -374,4 +386,38 @@ func TestUnlock_WorksWithEverySecuritySettingUnreadable(t *testing.T) {
 	cost, err := bcrypt.Cost([]byte(after.PasswordHash))
 	require.NoError(t, err)
 	require.Equal(t, user.ProductionBcryptCost, cost)
+}
+
+// A list that can be read is the instance's policy, and one that cannot is left
+// alone when it is not an administrator being unlocked.
+func TestUnlock_LeavesThePasskeyListAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored string
+		role         user.Role
+	}{
+		{"readable", `["admin"]`, user.RoleAdmin},
+		{"not an administrator", `{}`, user.RoleStaff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUnlockFixture(t)
+			u, _ := f.lockedOutAdmin(t)
+			_, err := f.sqlDB.Exec(`UPDATE users SET role = $2 WHERE id = $1`, u.ID, string(tc.role))
+			require.NoError(t, err)
+			_, err = f.sqlDB.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)
+				ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, admin.KeyPasskeyRequiredRoles, tc.stored)
+			require.NoError(t, err)
+
+			var out bytes.Buffer
+			require.NoError(t, unlock(context.Background(), u.Email, &out))
+			require.NotContains(t, out.String(), admin.KeyPasskeyRequiredRoles)
+			require.Equal(t, tc.stored, f.setting(t, admin.KeyPasskeyRequiredRoles))
+		})
+	}
+}
+
+func (f *unlockFixture) setting(t *testing.T, key string) string {
+	t.Helper()
+	var v string
+	require.NoError(t, f.sqlDB.QueryRow(`SELECT value::text FROM settings WHERE key = $1`, key).Scan(&v))
+	return v
 }

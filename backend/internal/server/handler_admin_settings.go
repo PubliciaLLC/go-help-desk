@@ -211,9 +211,8 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		case admin.DumpShown:
 			// An unreadable security setting is reported as what is enforced.
 			// Where nothing stands for "refuse" the stored value is shown.
-			if val, bad := admin.InForce(k, v); bad && val != nil {
-				out[k] = val
-				continue
+			if val, _ := admin.InForce(k, v); val != nil {
+				v = val
 			}
 			if c, ok := choiceSettings[k]; ok {
 				if eff, ok := c.inForce(v); ok {
