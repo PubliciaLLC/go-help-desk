@@ -1,11 +1,12 @@
 package connection
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -15,9 +16,6 @@ import (
 // Bans are the administrator's block-list of apps (DESIGN, #886). A ban is a
 // place an app returns to; an app is blocked when any address it registered is
 // inside any ban. This file is pure: no clock, no database, no HTTP.
-
-// MaxBans caps the block-list (#886 Q6).
-const MaxBans = 200
 
 // MatchKind says which addresses a ban covers.
 type MatchKind string
@@ -39,9 +37,6 @@ type Ban struct {
 	Kind  MatchKind
 	Value string
 }
-
-// BanList is every ban in force. It is read whole.
-type BanList []Ban
 
 // The page code and sentences that show a refusal. The text never says which
 // ban matched or repeats the address presented.
@@ -109,7 +104,7 @@ type address struct {
 	loopback bool
 	host     string   // canonical host, no brackets; "localhost" for loopback
 	plain    bool     // the raw path is plain (see plainPath); web only
-	segs     []string // the segments of a plain path; offered path bans come from these
+	segs     []string // the segments of a plain path; the path keys come from these
 	uri      string   // canonical exact address
 }
 
@@ -387,17 +382,6 @@ func NewBan(kind MatchKind, value string) (Ban, error) {
 	return b, nil
 }
 
-// storedBanOK is nil when a ban already in force has the form NewBan gives it.
-// Blocked checks every ban with it before matching. Only the form is checked:
-// the public suffix list and the shared-hosting list may change, and a change
-// must not make a stored ban refuse every app.
-func storedBanOK(b Ban) error {
-	if c, err := canonBan(b.Kind, b.Value); err != nil || c != b {
-		return fmt.Errorf("%w: a stored ban is not canonical", ErrInvalidBan)
-	}
-	return nil
-}
-
 // canonBan is the form of a ban: a known kind, a canonical host that is not a
 // loopback name or address (except for uri), a plain path with at least one
 // segment, and a uri that is canonical within maxBanBytes. It applies no policy.
@@ -453,128 +437,186 @@ func hostValue(v string) (string, error) {
 	return h, nil
 }
 
-// BanValues are the bans the redirect addresses of one app offer, one for each
-// matcher the address allows, grouped by matcher (domain, host, path, uri) and
-// in the order of the addresses, without repeats. A loopback address offers the
-// uri matcher only; an address with no registrable domain (an IP, a single
-// label, a public suffix) offers no domain; the root path offers no path.
-func BanValues(redirectURIs ...string) ([]Ban, error) {
+// BanKey identifies one candidate ban: SHA-256 of its kind, a zero byte and its
+// canonical value. oauth_app_bans.match_key is the same rule in SQL (PR 2), so
+// the form is pinned by TestBanKey_Golden. A check compares keys, so its cost
+// does not grow with the number of bans in force (#886 amendment).
+type BanKey [32]byte
+
+// Key is the key of a ban. The value must be canonical, as NewBan gives it.
+func (b Ban) Key() BanKey {
+	return BanKey(sha256.Sum256([]byte(string(b.Kind) + "\x00" + b.Value)))
+}
+
+// BanLookup is everything that could ban a set of addresses: the keys of their
+// candidate bans, and the hosts presented with a path that is not plain. A path
+// that is not plain is banned by any path ban on its host (fail closed).
+type BanLookup struct {
+	Keys  []BanKey
+	Hosts []string
+}
+
+// LookupBans vets every address first, so an invalid one is an error and nothing
+// is matched. It gives the keys that could ban them.
+func LookupBans(redirectURIs ...string) (BanLookup, error) {
 	addrs := make([]address, 0, len(redirectURIs))
+	for _, raw := range redirectURIs {
+		a, err := parseAddress(raw)
+		if err != nil {
+			return BanLookup{}, err
+		}
+		addrs = append(addrs, a)
+	}
+	var l BanLookup
+	for _, a := range addrs {
+		a.lookup(&l)
+	}
+	return l, nil
+}
+
+// lookup appends the keys of one address: its uri; a loopback address stops
+// there. Otherwise its host, then the domain of the host and of each parent
+// (a.b.c, b.c, c), then one path key per depth of a plain path. The path keys
+// come from one running hash fed with the host and then "/" and each segment,
+// and Sum at each depth, so no prefix string is built. A path that is not plain
+// has no path key; its host goes in Hosts.
+func (a address) lookup(l *BanLookup) {
+	l.Keys = append(l.Keys, Ban{MatchURI, a.uri}.Key())
+	if a.loopback {
+		return
+	}
+	l.Keys = append(l.Keys, Ban{MatchHost, a.host}.Key())
+	for h := a.host; ; {
+		l.Keys = append(l.Keys, Ban{MatchDomain, h}.Key())
+		i := strings.IndexByte(h, '.')
+		if i < 0 {
+			break
+		}
+		h = h[i+1:]
+	}
+	if !a.plain {
+		l.Hosts = append(l.Hosts, a.host)
+		return
+	}
+	run := sha256.New()
+	run.Write([]byte("path\x00" + a.host))
+	for _, seg := range a.segs {
+		run.Write([]byte("/" + seg))
+		l.Keys = append(l.Keys, sumKey(run))
+	}
+}
+
+// sumKey is the hash so far, without changing its state.
+func sumKey(h hash.Hash) BanKey {
+	var k BanKey
+	copy(k[:], h.Sum(nil))
+	return k
+}
+
+// BanSet is the bans in force, in memory: their keys, and the hosts that carry a
+// path ban.
+type BanSet struct {
+	keys      map[BanKey]bool
+	pathHosts map[string]bool
+}
+
+// NewBanSet indexes the bans. It does not vet them: a stored ban that is not in
+// canonical form has a key no address gives, so it matches nothing.
+func NewBanSet(bans ...Ban) BanSet {
+	s := BanSet{keys: map[BanKey]bool{}, pathHosts: map[string]bool{}}
+	for _, b := range bans {
+		s.keys[b.Key()] = true
+		if b.Kind == MatchPath {
+			h, _, _ := strings.Cut(b.Value, "/")
+			s.pathHosts[h] = true
+		}
+	}
+	return s
+}
+
+// Blocks reports whether one of the addresses' keys is in force, or one of its
+// non-plain paths is on a host with a path ban.
+func (s BanSet) Blocks(l BanLookup) bool {
+	for _, k := range l.Keys {
+		if s.keys[k] {
+			return true
+		}
+	}
+	for _, h := range l.Hosts {
+		if s.pathHosts[h] {
+			return true
+		}
+	}
+	return false
+}
+
+// Offer is what one registered address offers an administrator: the domain, host,
+// path segments and exact uri that NewBan accepts for it. A field is empty (or nil
+// for Path) when the address offers no ban of that kind.
+type Offer struct {
+	RedirectURI string
+	Domain      string
+	Host        string
+	Path        []string
+	URI         string
+}
+
+// Offers gives one offer per address, in order. An address that does not parse
+// is an error.
+func Offers(redirectURIs ...string) ([]Offer, error) {
+	out := make([]Offer, 0, len(redirectURIs))
 	for _, raw := range redirectURIs {
 		a, err := parseAddress(raw)
 		if err != nil {
 			return nil, err
 		}
-		addrs = append(addrs, a)
-	}
-	var out []Ban
-	seen := map[Ban]bool{}
-	for _, kind := range []MatchKind{MatchDomain, MatchHost, MatchPath, MatchURI} {
-		for _, a := range addrs {
-			for _, cand := range a.bans(kind) {
-				b, err := NewBan(cand.Kind, cand.Value)
-				if err != nil {
-					continue // a candidate NewBan refuses is not offered
-				}
-				if !seen[b] {
-					seen[b] = true
-					out = append(out, b)
-				}
+		o := Offer{RedirectURI: raw}
+		if _, err := NewBan(MatchDomain, RegistrableDomain(a.host)); err == nil {
+			o.Domain = RegistrableDomain(a.host)
+		}
+		if _, err := NewBan(MatchHost, a.host); err == nil {
+			o.Host = a.host
+		}
+		if a.plain && len(a.segs) > 0 {
+			if _, err := NewBan(MatchPath, a.host+"/"+strings.Join(a.segs, "/")); err == nil {
+				o.Path = a.segs
 			}
 		}
+		if _, err := NewBan(MatchURI, a.uri); err == nil {
+			o.URI = a.uri
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }
 
-// bans are the candidate values of one matcher for this address. NewBan vets
-// each, and the ones it refuses are not offered. A path offers its first eight
-// depths and its full path, and none when it is not plain.
-func (a address) bans(kind MatchKind) []Ban {
-	if kind == MatchURI {
-		return []Ban{{Kind: kind, Value: a.uri}}
+// ChooseBan is the ban an administrator picks from one address's offer. For a path
+// the depth is 1 to the number of segments; for the other kinds it must be 0. The
+// browser sends a position, never a value, so every value is derived here. It
+// calls NewBan once.
+func ChooseBan(redirectURI string, kind MatchKind, depth int) (Ban, error) {
+	a, err := parseAddress(redirectURI)
+	if err != nil {
+		return Ban{}, err
 	}
-	if a.loopback {
-		return nil
+	if kind != MatchPath && depth != 0 {
+		return Ban{}, fmt.Errorf("%w: a depth is for a path ban only", ErrInvalidBan)
+	}
+	if a.loopback && kind != MatchURI {
+		return Ban{}, ErrLoopbackMatcher
 	}
 	switch kind {
-	case MatchDomain:
-		return []Ban{{Kind: kind, Value: RegistrableDomain(a.host)}}
-	case MatchHost:
-		return []Ban{{Kind: kind, Value: a.host}}
-	case MatchPath:
-		if !a.plain {
-			return nil
-		}
-		var out []Ban
-		n := len(a.segs)
-		for d := 1; d <= n; d++ {
-			if d > maxPathDepths && d < n {
-				continue
-			}
-			out = append(out, Ban{Kind: kind, Value: a.host + "/" + strings.Join(a.segs[:d], "/")})
-		}
-		return out
-	}
-	return nil
-}
-
-// maxPathDepths is how many depths of one path are offered, and the full path
-// on top of them, so one registration gives a handful of path bans, not one per
-// segment.
-const maxPathDepths = 8
-
-// Blocked reports whether an app with these redirect URIs is blocked: true when
-// ANY of them is inside ANY ban. An address that is not a valid redirect is an
-// error, never a quiet false, and every address is vetted before any is matched.
-func Blocked(list BanList, redirectURIs ...string) (bool, error) {
-	if len(list) == 0 {
-		return false, nil // nothing is in force, so nothing is read
-	}
-	for _, b := range list {
-		if err := storedBanOK(b); err != nil {
-			return false, err
-		}
-	}
-	addrs := make([]address, 0, len(redirectURIs))
-	for _, raw := range redirectURIs {
-		a, err := parseAddress(raw)
-		if err != nil {
-			return false, err
-		}
-		addrs = append(addrs, a)
-	}
-	for _, a := range addrs {
-		for _, b := range list {
-			if matches(b, a) {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
-// matches is one ban against one address.
-func matches(b Ban, a address) bool {
-	if a.loopback {
-		return b.Kind == MatchURI && b.Value == a.uri
-	}
-	switch b.Kind {
-	case MatchDomain:
-		return a.host == b.Value || strings.HasSuffix(a.host, "."+b.Value)
-	case MatchHost:
-		return a.host == b.Value
-	case MatchPath:
-		h, p, _ := strings.Cut(b.Value, "/")
-		if a.host != h {
-			return false
-		}
-		if !a.plain {
-			return true // fail closed: a path that is not plain is banned
-		}
-		want := strings.Split(p, "/")
-		return len(a.segs) >= len(want) && slices.Equal(want, a.segs[:len(want)])
 	case MatchURI:
-		return a.uri == b.Value
+		return NewBan(kind, a.uri)
+	case MatchDomain:
+		return NewBan(kind, RegistrableDomain(a.host))
+	case MatchHost:
+		return NewBan(kind, a.host)
+	case MatchPath:
+		if !a.plain || depth < 1 || depth > len(a.segs) {
+			return Ban{}, fmt.Errorf("%w: path depth", ErrInvalidBan)
+		}
+		return NewBan(kind, a.host+"/"+strings.Join(a.segs[:depth], "/"))
 	}
-	return false
+	return Ban{}, fmt.Errorf("%w: unknown matcher", ErrInvalidBan)
 }
