@@ -565,7 +565,14 @@ export function UserDetailPage() {
                   <p className="text-sm font-medium text-fg-soft">
                     {user.has_password ? 'Reset password' : 'Set a password'}
                   </p>
-                  {!user.has_password && (
+                  {user.first_password_pending && (
+                    <p className="text-sm text-fg-muted">
+                      This person has not chosen a password yet. They can with Forgot password, or
+                      you can set one here. While SAML is required for staff and users, only
+                      administrators can sign in with a password.
+                    </p>
+                  )}
+                  {!user.has_password && !user.first_password_pending && (
                     <p className="text-sm text-fg-muted">
                       This account has no password. One you set here is a second way to sign in,
                       beside single sign-on if the account uses it. While SAML is required for

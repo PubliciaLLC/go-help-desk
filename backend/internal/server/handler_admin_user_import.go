@@ -24,10 +24,11 @@ import (
 // the browser sends back. The file, the rows and what a store says about a row
 // are never logged or echoed in an error.
 
-// A generate chunk is up to 25 bcrypt hashes, so one runs at a time per
-// process, and each administrator has one place, running or waiting: parallel
-// requests of one person leave the queue to the others. The wait, the chunk's
-// 15 s budget and its last row (5 s at most) fit the 30 s write timeout.
+// One generate chunk runs at a time per process, and each administrator has one
+// place, running or waiting: parallel requests of one person leave the queue to
+// the others. The turn was made for the bcrypt hash each row then cost; no row
+// hashes now (#876). The wait, the chunk's 15 s budget and its last row (5 s at
+// most) fit the 30 s write timeout.
 const (
 	importHashWaiting = 4
 	importHashWait    = 10 * time.Second

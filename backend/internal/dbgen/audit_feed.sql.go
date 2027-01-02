@@ -13,7 +13,7 @@ import (
 )
 
 const listAuditByEntityActions = `-- name: ListAuditByEntityActions :many
-SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles FROM audit_log
+SELECT id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role, named_roles, roles_filled FROM audit_log
 WHERE entity_type = $1 AND entity_id = $2
   AND ($3::text[] IS NULL OR action = ANY ($3::text[]))
   AND ($4::text[] IS NULL OR NOT (action = ANY ($4::text[])))
@@ -64,6 +64,7 @@ func (q *Queries) ListAuditByEntityActions(ctx context.Context, arg ListAuditByE
 			&i.CredentialID,
 			&i.ActorRole,
 			&i.NamedRoles,
+			&i.RolesFilled,
 		); err != nil {
 			return nil, err
 		}

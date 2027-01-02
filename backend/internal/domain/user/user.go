@@ -55,6 +55,14 @@ type User struct {
 	SAMLProvider string `json:"-"`
 	OIDCProvider string `json:"-"`
 	Disabled     bool   `json:"disabled"`
+	// FirstPasswordAllowed: the account has no password and may set its first
+	// one through Forgot password. Only the CSV import sets it (#876); without
+	// it an empty PasswordHash is never mailed a link, because such an account
+	// signs in through single sign-on. The database allows it only on an account
+	// with no password, no SSO link and no service account
+	// (users_first_password_allowed_check), so every write of a password or a
+	// link clears it.
+	FirstPasswordAllowed bool `json:"-"`
 	// ServiceAccount marks the identity an OAuth client acts as. It can never
 	// sign in: the database refuses a password, a second factor, an SSO
 	// identity or the admin role on such a row.

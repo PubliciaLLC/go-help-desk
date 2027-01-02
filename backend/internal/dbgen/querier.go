@@ -36,7 +36,8 @@ type Querier interface {
 	// (user.linkRefusal) is asked again at the write: same address, live, enabled, not
 	// admin or service account, no subject yet. Keep it in step with
 	// LinkLocalUserToSAMLSubject (TestLinkWritesAskTheSameRules). Writes only the
-	// subject and name; an empty name keeps the stored one.
+	// subject and name, and ends any right to choose a first password; an empty
+	// name keeps the stored one.
 	AdoptUserByOIDCSubject(ctx context.Context, arg AdoptUserByOIDCSubjectParams) (uuid.UUID, error)
 	AnyAttachmentExists(ctx context.Context) (bool, error)
 	AnyCategoryExists(ctx context.Context) (bool, error)
@@ -357,7 +358,10 @@ type Querier interface {
 	// what a requester's one-follow-up cap counts.
 	CreateTicketLink(ctx context.Context, arg CreateTicketLinkParams) error
 	CreateType(ctx context.Context, arg CreateTypeParams) error
-	CreateUser(ctx context.Context, arg CreateUserParams) error
+	// No row means a unique index already holds the address (or an SSO subject).
+	// ON CONFLICT, so that a taken address is an answer and not an error, which
+	// would abort the transaction the create runs in.
+	CreateUser(ctx context.Context, arg CreateUserParams) (int64, error)
 	// Records a credential after its registration ceremony has been verified.
 	//
 	// Nothing calls this until the attestation has been checked: the design's rule
@@ -972,8 +976,8 @@ type Querier interface {
 	KeepSAMLLinks(ctx context.Context, arg KeepSAMLLinksParams) (int64, error)
 	// Links a SAML subject to a live local account at first SAML sign-in (DESIGN: SAML,
 	// step 5). Rules re-asked at the write: same address, enabled, not admin or service
-	// account, no SAML or OIDC subject. Writes subject and name only: password, MFA,
-	// passkeys, role and epoch are untouched
+	// account, no SAML or OIDC subject. Writes subject and name, and ends any right to
+	// choose a first password: password, MFA, passkeys, role and epoch are untouched
 	// (TestLinkWritesAskTheSameRules, TestSAMLSignIn_LinkReasksTheRulesAtTheWrite).
 	LinkLocalUserToSAMLSubject(ctx context.Context, arg LinkLocalUserToSAMLSubjectParams) (User, error)
 	// Converts an email-only row to an account. Returns 0 when the row is no longer
@@ -1421,10 +1425,13 @@ type Querier interface {
 	// reason: unknown, used, replaced, expired, or an account that cannot have its
 	// password set. The caller does not tell those apart.
 	//
-	// An account with an empty password_hash has no password to replace and is not
-	// given one: it signs in through an identity provider, or was created without a
-	// password. A link made before it lost its password, or for one that never had
-	// it, spends itself and changes nothing.
+	// An account with an empty password_hash is given a password only when it is
+	// allowed to choose a first one (first_password_allowed, set by the CSV import).
+	// Otherwise it signs in through an identity provider, or was created without a
+	// password: a link made before it lost its password, or for one that never had
+	// it, spends itself and changes nothing. Both conditions are judged at the
+	// write, so an SSO link made after the mail went out, which clears the flag,
+	// wins.
 	//
 	// The same goes for a link made before the account's security epoch last moved
 	// (a password set or changed, sign out everywhere): a mailed link must not
