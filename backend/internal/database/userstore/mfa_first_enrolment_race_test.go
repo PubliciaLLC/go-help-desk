@@ -32,6 +32,7 @@ import (
 // own, so the committed row needs no cleanup.
 func TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
@@ -93,6 +94,7 @@ func TestConfirmFirstMFAEnrollment_OnlyOneConcurrentConfirmWins(t *testing.T) {
 // refuse that.
 func TestConfirmMFAEnrollment_RotationStillReplacesTheSecret(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
@@ -126,6 +128,7 @@ func TestConfirmMFAEnrollment_RotationStillReplacesTheSecret(t *testing.T) {
 // the account already has a TOTP is refused, and the existing secret stays.
 func TestConfirmFirstMFAEnrollment_RefusedOnceAnAccountHasATOTP(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())

@@ -35,6 +35,7 @@ import (
 // demotion.
 func TestNarrowWrites_TouchOnlyWhatTheyName(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 	requireOwnDatabase(t, db)
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())

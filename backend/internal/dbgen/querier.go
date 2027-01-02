@@ -494,7 +494,6 @@ type Querier interface {
 	DeleteOAuthClient(ctx context.Context, id uuid.UUID) (int64, error)
 	DeletePendingRegistration(ctx context.Context, id uuid.UUID) error
 	DeleteSLAPolicy(ctx context.Context, id uuid.UUID) (int64, error)
-	DeleteSecretKeyCheck(ctx context.Context) error
 	// Reports how many rows went: a re-mint that finds its own row already gone
 	// (ended while the request was in flight) must refuse rather than mint. An
 	// expired row counts as gone, as it does for GetSession; the sweep removes it.
@@ -717,6 +716,9 @@ type Querier interface {
 	// to find an attachment of the same field above or below a new one.
 	GetScopeChain(ctx context.Context, arg GetScopeChainParams) (GetScopeChainRow, error)
 	GetSecretKeyCheck(ctx context.Context) (GetSecretKeyCheckRow, error)
+	// The check row, locked until the transaction ends. Open, rotation, adoption and
+	// unseal take it before any stored secret, so a save in flight finishes first.
+	GetSecretKeyCheckForUpdate(ctx context.Context) (GetSecretKeyCheckForUpdateRow, error)
 	// The start-time seal (atreststore) reads the stored secret settings under a
 	// row lock, so no write lands between the read and the sealed value.
 	GetSecretSettingsForUpdate(ctx context.Context, keys []string) ([]Setting, error)
@@ -1331,6 +1333,11 @@ type Querier interface {
 	// writes over. A transaction-scoped advisory lock, because the rows may not exist
 	// yet (a first save has none to lock).
 	LockSMTPSettings(ctx context.Context) error
+	// The key id the check row names, share-locked until the transaction ends, so
+	// the key cannot change between a sealed write's check and its commit. A
+	// rotation or unseal (FOR UPDATE) waits for it. FOR SHARE, not FOR KEY SHARE: a
+	// key change updates key_id, which KEY SHARE does not wait for.
+	LockSecretKeyCheck(ctx context.Context) (string, error)
 	LockSiteIcon(ctx context.Context) (LockSiteIconRow, error)
 	// A person editing a ticket's custom field values reads what it holds in order
 	// to say what changed (the audit entry's "before"). Two editors reading it at
@@ -1388,6 +1395,9 @@ type Querier interface {
 	// in the organisation, so a use within the hour of the last one changes nothing.
 	// "Never used" (NULL) still becomes used at once.
 	MarkClientUsed(ctx context.Context, id uuid.UUID) error
+	// The unseal marker: no key, no canary. It replaces the row, so a start sees
+	// that the values were unsealed on purpose and waits instead of sealing them.
+	MarkSecretsUnsealed(ctx context.Context) error
 	// A queued retry was dropped: its entry stops saying "retrying" (#499). Only a
 	// retrying entry changes, so a finished result stays a fact and a drop with no
 	// earlier entry marks nothing. attempts is left alone: a drop is not an attempt.

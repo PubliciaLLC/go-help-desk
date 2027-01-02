@@ -73,6 +73,7 @@ func sessionCount(t *testing.T, db *testutil.DB, userID uuid.UUID) int {
 // the TOTP columns, leaving a passkey-only account as locked out as before.
 func TestClearFactors(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 	q := dbgen.New(db.SQL)
 	store := userstore.New(q).WithKey(testAtRestKey())

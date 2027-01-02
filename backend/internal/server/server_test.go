@@ -325,6 +325,15 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		require.NoError(t, err)
 	}
 
+	// The secrets check row names the harness key, as a start writes it, so the
+	// stores below may seal under it (database.SealSecret). Rolled back with the
+	// rest when the harness is a transaction.
+	if committed {
+		testutil.UseSecretsKey(t, db.SQL, harnessAtRestKey(t))
+	} else {
+		testutil.UseSecretsKey(t, tx, harnessAtRestKey(t))
+	}
+
 	// Stores
 	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	if committed {
@@ -2110,6 +2119,7 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	db, closeDB := testutil.NewIsolatedDB(t)
 	var (
 		q        *dbgen.Queries
+		tx       *sql.Tx
 		rollback = func() {}
 		// setupDB is what the setup store opens its transaction on: nil in the
 		// rolled-back harness, where the one transaction is the transaction.
@@ -2118,10 +2128,17 @@ func newBareHarnessMode(t *testing.T, committed bool, mutate func(*config.Config
 	if committed {
 		q, setupDB = db.Queries, db.SQL
 	} else {
-		q, rollback = testutil.TxQueries(t, db)
+		q, tx, rollback = testutil.TxQueriesTx(t, db)
 	}
 
 	ctx := context.Background()
+
+	// The check row the harness keys name, as a start writes it (see newHarnessMode).
+	if committed {
+		testutil.UseSecretsKey(t, db.SQL, harnessAtRestKey(t))
+	} else {
+		testutil.UseSecretsKey(t, tx, harnessAtRestKey(t))
+	}
 
 	uStore := userstore.New(q).WithKey(harnessAtRestKey(t))
 	tStore := ticketstore.New(q)

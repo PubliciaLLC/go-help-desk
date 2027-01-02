@@ -30,6 +30,7 @@ type endRig struct {
 func newEndRig(t *testing.T, factor bool) *endRig {
 	t.Helper()
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	t.Cleanup(closeDB)
 	r := &endRig{t: t, db: db, store: userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(testAtRestKey())}
 	r.userID = seedUserForClaim(t, r.store)

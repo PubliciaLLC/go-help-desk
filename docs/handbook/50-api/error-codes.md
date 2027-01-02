@@ -279,6 +279,7 @@ The table lists every envelope code: the status or statuses it is written under,
 | `saml_relink_wrong_account` | `403` | you signed in as a different account from the one your identity provider named | (src: backend/internal/server/handler_saml_relink.go#Server.handleSAMLRelink) |
 | `scanner_unavailable` | `503` | attachments cannot be accepted right now because the virus scanner is unavailable; please try again shortly | (src: backend/internal/server/handler_attachments.go#Server.scanUpload) |
 | `scopes_required` | `400` | scopes is required: a credential with no scopes is refused on every route. See GET /api/v1/admin/scopes for the available scopes. | (src: backend/internal/server/handler_admin_credentials.go#checkKeyScopes) |
+| `secret_key_changed` | `503` | This server is running with an out-of-date SESSION_SECRET, so it cannot save secrets. An administrator must restart it with the current one. | (src: backend/internal/server/respond.go#handleError) |
 | `secret_too_short` | `400` | (composed at run time) | (src: backend/internal/server/handler_admin_credentials.go#checkWebhookSecret) |
 | `send_failed` | `502` | (composed at run time) | (src: backend/internal/server/handler_admin_email_templates.go#Server.handleTestEmailTemplate) |
 | `service_account` | `409` | (composed at run time) | (src: backend/internal/server/handler_admin_users.go#Server.handleUpdateUser) (src: backend/internal/server/handler_admin_users.go#Server.handleDeleteUser) (src: backend/internal/server/respond.go#handleError) |

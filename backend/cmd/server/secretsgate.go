@@ -148,7 +148,8 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 			return &secretsGate{pool: pool, rep: rep, front: fr}, nil
 		}
 		pool.Close()
-		if !errors.Is(oerr, atreststore.ErrKeyMismatch) && !errors.Is(oerr, atreststore.ErrCanaryDamaged) {
+		if !errors.Is(oerr, atreststore.ErrKeyMismatch) && !errors.Is(oerr, atreststore.ErrCanaryDamaged) &&
+			!errors.Is(oerr, atreststore.ErrUnsealed) {
 			return nil, fmt.Errorf("checking secrets at rest: %w", oerr)
 		}
 		// The secrets changed between the verdict and the open. Read the verdict
@@ -285,6 +286,11 @@ func (w keyWait) explain(v atreststore.Verdict, d atreststore.Detail) {
 			"fix", "If SESSION_SECRET was changed by mistake, set it back and restart. "+
 				"There is no check row, so the rotation command cannot run here: run `server adopt-secrets-key` only if the old key is lost, "+
 				"and never from a node whose SESSION_SECRET is out of date.")
+	case v == atreststore.WaitUnsealed:
+		w.log.Error("secrets at rest: the stored secrets were unsealed for a rollback and are not sealed under any key; this process waits in maintenance mode",
+			"verdict", v.String(), "key_id", d.CurrentKeyID,
+			"fix", "to run this release with its secrets sealed, run `server adopt-secrets-key` with this SESSION_SECRET: it seals the stored values under it and discards nothing. "+
+				"Until then this process seals nothing, and a start never clears the marker.")
 	case v == atreststore.WaitDamaged:
 		w.log.Error("secrets at rest: the check row does not open under this SESSION_SECRET; this process waits in maintenance mode",
 			"verdict", v.String(), "key_id", d.CurrentKeyID,

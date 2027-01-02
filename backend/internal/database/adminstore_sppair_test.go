@@ -35,6 +35,7 @@ func newSPPairFx(t *testing.T) *spPairFx {
 	t.Cleanup(cleanup)
 	key, err := atrest.DeriveKey("0123456789abcdef0123456789abcdef-sppair-test")
 	require.NoError(t, err)
+	testutil.UseSecretsKey(t, db.SQL, key)
 	store := adminstore.NewWithDB(db.Queries, db.SQL).WithKey(key)
 	return &spPairFx{ctx: context.Background(), store: store, svc: admin.NewService(store), au: auditstore.New(db.Queries)}
 }

@@ -25,6 +25,7 @@ func TestTOTPFingerprint_ColumnMatchesGo(t *testing.T) {
 	ctx := context.Background()
 	key, err := atrest.DeriveKey("fedcba9876543210fedcba9876543210-fingerprint-column")
 	require.NoError(t, err)
+	testutil.UseSecretsKey(t, db.SQL, key)
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(key)
 
 	secrets := []string{

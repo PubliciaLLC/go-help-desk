@@ -24,7 +24,8 @@ import (
 func TestWebhook_PausedWhenOwnerDisabled(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	ctx := context.Background()
 	as, us := authstore.New(q).WithKey(testAtRestKey()), userstore.New(q)

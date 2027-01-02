@@ -16,7 +16,8 @@ import (
 func TestEmailPreferences_DefaultToOn(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 
@@ -33,7 +34,8 @@ func TestEmailPreferences_DefaultToOn(t *testing.T) {
 func TestEmailPreferences_PatchTouchesOnlyWhatItNames(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
@@ -75,7 +77,8 @@ func TestEmailPreferences_PatchTouchesOnlyWhatItNames(t *testing.T) {
 func TestEmailPreferences_SLADefaultsToOnAndPatchesAlone(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()

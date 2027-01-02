@@ -162,6 +162,7 @@ func TestImport_DeletedHolderIsReleasedAndCreated(t *testing.T) {
 // exactly one account is created, the other is exists, and neither is an error.
 func TestImport_ConcurrentCreatesOfOneAddressGiveOneAccount(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	t.Cleanup(closeDB)
 	q := dbgen.New(db.SQL)
 	store := userstore.NewWithDB(q, db.SQL).WithKey(testAtRestKey())

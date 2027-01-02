@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 	"testing"
 
 	"github.com/google/uuid"
@@ -40,6 +41,7 @@ func TestResetFactors_AFailureEndingSessionsLeavesTheFactorsInPlace(t *testing.T
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
+	testutil.UseSecretsKey(t, sqlDB, testAtRestKey())
 	users := userstore.New(q).WithKey(testAtRestKey())
 	passkeys := webauthnstore.New(q)
 

@@ -11,15 +11,6 @@ import (
 	"time"
 )
 
-const deleteSecretKeyCheck = `-- name: DeleteSecretKeyCheck :exec
-DELETE FROM secret_key_check WHERE id = true
-`
-
-func (q *Queries) DeleteSecretKeyCheck(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteSecretKeyCheck)
-	return err
-}
-
 const getSecretKeyCheck = `-- name: GetSecretKeyCheck :one
 SELECT key_id, canary, created_at, rotated_at
 FROM secret_key_check
@@ -45,6 +36,34 @@ func (q *Queries) GetSecretKeyCheck(ctx context.Context) (GetSecretKeyCheckRow, 
 	return i, err
 }
 
+const getSecretKeyCheckForUpdate = `-- name: GetSecretKeyCheckForUpdate :one
+SELECT key_id, canary, created_at, rotated_at
+FROM secret_key_check
+WHERE id = true
+FOR UPDATE
+`
+
+type GetSecretKeyCheckForUpdateRow struct {
+	KeyID     string       `json:"key_id"`
+	Canary    string       `json:"canary"`
+	CreatedAt time.Time    `json:"created_at"`
+	RotatedAt sql.NullTime `json:"rotated_at"`
+}
+
+// The check row, locked until the transaction ends. Open, rotation, adoption and
+// unseal take it before any stored secret, so a save in flight finishes first.
+func (q *Queries) GetSecretKeyCheckForUpdate(ctx context.Context) (GetSecretKeyCheckForUpdateRow, error) {
+	row := q.db.QueryRowContext(ctx, getSecretKeyCheckForUpdate)
+	var i GetSecretKeyCheckForUpdateRow
+	err := row.Scan(
+		&i.KeyID,
+		&i.Canary,
+		&i.CreatedAt,
+		&i.RotatedAt,
+	)
+	return i, err
+}
+
 const insertSecretKeyCheck = `-- name: InsertSecretKeyCheck :exec
 INSERT INTO secret_key_check (key_id, canary)
 VALUES ($1, $2)
@@ -57,6 +76,37 @@ type InsertSecretKeyCheckParams struct {
 
 func (q *Queries) InsertSecretKeyCheck(ctx context.Context, arg InsertSecretKeyCheckParams) error {
 	_, err := q.db.ExecContext(ctx, insertSecretKeyCheck, arg.KeyID, arg.Canary)
+	return err
+}
+
+const lockSecretKeyCheck = `-- name: LockSecretKeyCheck :one
+SELECT key_id
+FROM secret_key_check
+WHERE id = true
+FOR SHARE
+`
+
+// The key id the check row names, share-locked until the transaction ends, so
+// the key cannot change between a sealed write's check and its commit. A
+// rotation or unseal (FOR UPDATE) waits for it. FOR SHARE, not FOR KEY SHARE: a
+// key change updates key_id, which KEY SHARE does not wait for.
+func (q *Queries) LockSecretKeyCheck(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, lockSecretKeyCheck)
+	var key_id string
+	err := row.Scan(&key_id)
+	return key_id, err
+}
+
+const markSecretsUnsealed = `-- name: MarkSecretsUnsealed :exec
+INSERT INTO secret_key_check (id, key_id, canary)
+VALUES (true, '', '')
+ON CONFLICT (id) DO UPDATE SET key_id = '', canary = ''
+`
+
+// The unseal marker: no key, no canary. It replaces the row, so a start sees
+// that the values were unsealed on purpose and waits instead of sealing them.
+func (q *Queries) MarkSecretsUnsealed(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, markSecretsUnsealed)
 	return err
 }
 
