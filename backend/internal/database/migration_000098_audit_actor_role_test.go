@@ -3,6 +3,8 @@ package database_test
 import (
 	"context"
 	"database/sql"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -63,8 +65,8 @@ func shape098(t *testing.T, tx *sql.Tx) (columns, triggers, constraints int) {
 	ctx := context.Background()
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns
 		WHERE table_schema = (SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema())
-		AND ((table_name = 'audit_log' AND column_name IN ('actor_role', 'named_roles', 'roles_filled'))
-		  OR (table_name = 'ticket_status_history' AND column_name IN ('changed_by_role', 'roles_filled')))`).Scan(&columns))
+		AND ((table_name = 'audit_log' AND column_name IN ('actor_role', 'named_roles', 'role_stamped'))
+		  OR (table_name = 'ticket_status_history' AND column_name IN ('changed_by_role', 'role_stamped')))`).Scan(&columns))
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger
 		WHERE tgrelid IN ('pg_temp.audit_log'::regclass, 'pg_temp.ticket_status_history'::regclass)
 		AND NOT tgisinternal`).Scan(&triggers))
@@ -105,7 +107,7 @@ func TestMigration098_AddsOnlyAndStampsNothing(t *testing.T) {
 	// before the stamp, which is what lets the CHECKs leave it legal.
 	var role sql.NullString
 	var filled bool
-	require.NoError(t, tx.QueryRowContext(ctx, `SELECT actor_role, roles_filled FROM audit_log WHERE id = $1`, old).Scan(&role, &filled))
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT actor_role, role_stamped FROM audit_log WHERE id = $1`, old).Scan(&role, &filled))
 	require.False(t, role.Valid, "an existing row is not stamped by the migration")
 	require.False(t, filled, "and is marked as written before the stamp")
 
@@ -113,7 +115,7 @@ func TestMigration098_AddsOnlyAndStampsNothing(t *testing.T) {
 	fresh := uuid.New()
 	exec098(t, tx, `INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action) VALUES ($1, $2, 'ticket', $3, 'x')`,
 		fresh, staff, uuid.New())
-	require.NoError(t, tx.QueryRowContext(ctx, `SELECT actor_role, roles_filled FROM audit_log WHERE id = $1`, fresh).Scan(&role, &filled))
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT actor_role, role_stamped FROM audit_log WHERE id = $1`, fresh).Scan(&role, &filled))
 	require.Equal(t, "staff", role.String)
 	require.True(t, filled)
 
@@ -161,4 +163,27 @@ func TestMigration098_PresenceCheckCatchesAMissingStamp(t *testing.T) {
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (id, entity_type, entity_id, action)
 		VALUES ($1, 'ticket', $2, 'x')`, uuid.New(), uuid.New())
 	require.NoError(t, err, "no actor needs no stamp")
+}
+
+// TestMigration098_LocksBothTablesFirstInTheApplicationsOrder: the first statement
+// of up takes ACCESS EXCLUSIVE on ticket_status_history and then audit_log, in the
+// order the ticket code writes them, and both locks are held by the migration's
+// transaction once it has run.
+func TestMigration098_LocksBothTablesFirstInTheApplicationsOrder(t *testing.T) {
+	sqlBytes, err := os.ReadFile(migration098Up)
+	require.NoError(t, err)
+	text := string(sqlBytes)
+	lock := strings.Index(text, "LOCK TABLE ticket_status_history, audit_log IN ACCESS EXCLUSIVE MODE;")
+	require.GreaterOrEqual(t, lock, 0, "the lock statement, in this order")
+	require.Less(t, lock, strings.Index(text, "ALTER TABLE"), "before any change")
+
+	tx, done := stand098(t)
+	defer done()
+	ctx := context.Background()
+	execMigrationFile(t, ctx, tx, migration098Up, nil)
+	var held int
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks
+		WHERE pid = pg_backend_pid() AND locktype = 'relation' AND mode = 'AccessExclusiveLock'
+		AND relation IN ('pg_temp.audit_log'::regclass, 'pg_temp.ticket_status_history'::regclass)`).Scan(&held))
+	require.Equal(t, 2, held, "both tables are locked by the migration's transaction")
 }

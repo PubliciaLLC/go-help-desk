@@ -7,8 +7,8 @@
 -- account's role. It changes no existing row, and it is instant at any size.
 --
 --   * A new row is stamped by the database at insert (BEFORE INSERT triggers),
---     inside the writer's transaction, and roles_filled is true from the start.
---   * roles_filled is false only on a row written before this migration. It is
+--     inside the writer's transaction, and role_stamped is true from the start.
+--   * role_stamped is false only on a row written before this migration. It is
 --     the one marker that tells an unstamped old row from a new one. The presence
 --     CHECKs need it, so that old rows stay legal and a new row without a stamp
 --     is refused.
@@ -20,25 +20,32 @@
 --   * audit_role_read is the one reading rule: the stamp when there is one, else
 --     the snapshot.
 --
--- It takes ACCESS EXCLUSIVE locks on audit_log and ticket_status_history for
--- about a second, and waits for any transaction that holds them (a backup, a
--- long report). No other migration sets a lock timeout, so this one does not.
+-- The first statement takes ACCESS EXCLUSIVE locks on both tables, in the order
+-- the application takes its own: ticket_status_history, then audit_log. In one
+-- transaction, internal/domain/ticket/status.go and create.go write the history
+-- row before the audit entry. Taking them in one statement in that order is what
+-- keeps this migration from deadlocking with a ticket change; a deadlock here
+-- would leave the database dirty. The lock waits for any transaction that holds
+-- either table (a backup, a long report). No other migration sets a lock timeout,
+-- so this one does not. Apart from that lock, the migration is instant.
+
+LOCK TABLE ticket_status_history, audit_log IN ACCESS EXCLUSIVE MODE;
 
 -- named_roles holds the role of each person the diff names under
 -- audit.UserIDKeys (assignee, follower, reporter), keyed by user id.
 ALTER TABLE audit_log
     ADD COLUMN IF NOT EXISTS actor_role  TEXT NULL,
     ADD COLUMN IF NOT EXISTS named_roles JSONB NULL,
-    ADD COLUMN IF NOT EXISTS roles_filled BOOLEAN NOT NULL DEFAULT false;
+    ADD COLUMN IF NOT EXISTS role_stamped BOOLEAN NOT NULL DEFAULT false;
 -- The default is false only for the rows that exist now (PostgreSQL stores it as
 -- a missing value for them). A new row is filled from the start, so a writer that
 -- skips the trigger still meets the CHECK below.
-ALTER TABLE audit_log ALTER COLUMN roles_filled SET DEFAULT true;
+ALTER TABLE audit_log ALTER COLUMN role_stamped SET DEFAULT true;
 
 ALTER TABLE ticket_status_history
     ADD COLUMN IF NOT EXISTS changed_by_role TEXT NULL,
-    ADD COLUMN IF NOT EXISTS roles_filled BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE ticket_status_history ALTER COLUMN roles_filled SET DEFAULT true;
+    ADD COLUMN IF NOT EXISTS role_stamped BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE ticket_status_history ALTER COLUMN role_stamped SET DEFAULT true;
 
 -- Each account's role when this migration ran. Rerunning keeps the rows it has.
 -- No foreign key: a deleted account keeps its row here.
@@ -52,9 +59,11 @@ ON CONFLICT DO NOTHING;
 -- The reading rule. stamp is the role stored on the row (actor_role, named_roles
 -- entry, or changed_by_role); user_id is the person it belongs to. NULL when the
 -- row has no stamp and the person is not in the snapshot (no actor, or an account
--- that did not exist at the upgrade).
+-- that did not exist at the upgrade). A reader treats NULL as requester.
+-- For a WHERE over many rows, the same rule as a join is
+-- LEFT JOIN audit_role_snapshot s ON s.id = user_id, with coalesce(stamp, s.role).
 CREATE OR REPLACE FUNCTION audit_role_read(stamp TEXT, user_id UUID) RETURNS TEXT
-LANGUAGE sql STABLE AS $$
+LANGUAGE sql STABLE PARALLEL SAFE AS $$
     SELECT coalesce(stamp, (SELECT s.role FROM audit_role_snapshot s WHERE s.id = user_id))
 $$;
 
@@ -87,7 +96,7 @@ BEGIN
         NEW.actor_role := (SELECT u.role FROM users u WHERE u.id = NEW.actor_id);
     END IF;
     NEW.named_roles := audit_named_roles(NEW.before, NEW.after);
-    NEW.roles_filled := true;
+    NEW.role_stamped := true;
     RETURN NEW;
 END $$;
 
@@ -97,7 +106,7 @@ BEGIN
     IF NEW.changed_by_role IS NULL AND NEW.changed_by_user_id IS NOT NULL THEN
         NEW.changed_by_role := (SELECT u.role FROM users u WHERE u.id = NEW.changed_by_user_id);
     END IF;
-    NEW.roles_filled := true;
+    NEW.role_stamped := true;
     RETURN NEW;
 END $$;
 
@@ -114,15 +123,15 @@ CREATE TRIGGER ticket_status_history_stamp_role_trg
 -- Dropped first so a rerun is a no-op rather than an error (the test runs up twice).
 -- NOT VALID: the CHECKs are not scanned against the existing rows, which keeps
 -- this migration instant. They apply to every new row and every changed row. An
--- old row passes both anyway: its actor_role is NULL, and roles_filled is false,
+-- old row passes both anyway: its actor_role is NULL, and role_stamped is false,
 -- so the presence test is not needed for it.
 ALTER TABLE audit_log
     DROP CONSTRAINT IF EXISTS audit_log_actor_role_check,
     DROP CONSTRAINT IF EXISTS audit_log_actor_role_present,
     ADD CONSTRAINT audit_log_actor_role_check CHECK (actor_role IS NULL OR actor_role IN ('admin', 'staff', 'user')) NOT VALID,
-    ADD CONSTRAINT audit_log_actor_role_present CHECK (actor_id IS NULL OR actor_role IS NOT NULL OR NOT roles_filled) NOT VALID;
+    ADD CONSTRAINT audit_log_actor_role_present CHECK (actor_id IS NULL OR actor_role IS NOT NULL OR NOT role_stamped) NOT VALID;
 ALTER TABLE ticket_status_history
     DROP CONSTRAINT IF EXISTS ticket_status_history_changed_by_role_check,
     DROP CONSTRAINT IF EXISTS ticket_status_history_changed_by_role_present,
     ADD CONSTRAINT ticket_status_history_changed_by_role_check CHECK (changed_by_role IS NULL OR changed_by_role IN ('admin', 'staff', 'user')) NOT VALID,
-    ADD CONSTRAINT ticket_status_history_changed_by_role_present CHECK (changed_by_user_id IS NULL OR changed_by_role IS NOT NULL OR NOT roles_filled) NOT VALID;
+    ADD CONSTRAINT ticket_status_history_changed_by_role_present CHECK (changed_by_user_id IS NULL OR changed_by_role IS NOT NULL OR NOT role_stamped) NOT VALID;

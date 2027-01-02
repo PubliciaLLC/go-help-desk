@@ -27,7 +27,7 @@ import (
 func r98Fresh(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	base := dbenv.URL(t)
-	name := "hio888b_m98_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	name := "ghd_m98_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	admin, err := sql.Open("pgx", base)
 	require.NoError(t, err)
 	_, err = admin.Exec("CREATE DATABASE " + name)
@@ -211,4 +211,22 @@ func TestReadRule_NamedPeople(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "admin", r98ReadNamed(t, db, fresh, assignee).String, "the stamp wins over the snapshot")
 	require.Equal(t, "user", r98ReadNamed(t, db, old, assignee).String, "the unstamped row reads the snapshot")
+}
+
+// TestReadRule_AccountSoftDeletedBeforeTheUpgradeIsInTheSnapshot: an account that
+// was already soft-deleted when the upgrade ran is still in the snapshot, with the
+// role it held, so its older entries read that role.
+func TestReadRule_AccountSoftDeletedBeforeTheUpgradeIsInTheSnapshot(t *testing.T) {
+	db, dsn := r98Fresh(t)
+	staff := r98Person(t, db, "staff")
+	old := r98Entry(t, db, &staff, "")
+	_, err := db.Exec(`UPDATE users SET deleted_at = now() WHERE id = $1`, staff)
+	require.NoError(t, err)
+
+	r98Upgrade(t, dsn)
+
+	var role string
+	require.NoError(t, db.QueryRow(`SELECT role FROM audit_role_snapshot WHERE id = $1`, staff).Scan(&role))
+	require.Equal(t, "staff", role, "the snapshot takes deleted accounts too")
+	require.Equal(t, "staff", r98Read(t, db, old).String)
 }
