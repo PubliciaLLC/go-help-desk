@@ -2,13 +2,16 @@ name: Search scale
 
 # Times ticket search against 1,000,000 tickets and 5,000,000 replies (#1163)
 # and uploads the p95 table, every case and every plan. It measures; it does not
-# pass or fail on the figures. It runs only when search, its schema or the
-# benchmark itself changes, because it takes hours.
+# pass or fail on the figures. A run takes about an hour, so it starts only when
+# the search code or the benchmark changes, not on every migration. To measure
+# anything else, run it by hand (GitHub offers that once this file is on the
+# default branch).
 #
 # Same rule as ci.yml: pull_request, never pull_request_target, and no secrets,
 # because it runs the pull request's code.
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - .github/workflows/search-scale.yml
@@ -16,7 +19,6 @@ on:
       - backend/queries/ticket_reply_search.sql
       - backend/internal/database/ticketstore/ticketstore.go
       - backend/internal/database/replyindex/**
-      - backend/internal/database/migrations/**
       - backend/internal/database/search_*_test.go
 
 concurrency:
