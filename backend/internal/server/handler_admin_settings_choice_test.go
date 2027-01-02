@@ -24,7 +24,11 @@ var choiceKeys = []struct {
 		func(h *harness, ctx context.Context) string { return h.adminSvc.ClosedReopenPolicy(ctx) }},
 	{admin.KeyAuditMaskRequesterNames, []string{"admin_log", "ticket_log", "everywhere"},
 		func(h *harness, ctx context.Context) string { return h.adminSvc.AuditMaskRequesterNames(ctx) }},
-	{admin.KeyAttachmentScanPolicy, []string{"off", "required", "permissive"}, nil},
+	{admin.KeyAttachmentScanPolicy, []string{"off", "required", "permissive"},
+		func(h *harness, ctx context.Context) string {
+			p, _ := h.adminSvc.ReadAttachmentScanPolicy(ctx, false)
+			return string(p)
+		}},
 	{admin.KeyAttachmentInfectedHandling, []string{"refuse", "quarantine"},
 		func(h *harness, ctx context.Context) string { return h.adminSvc.InfectedHandling(ctx) }},
 	{admin.KeyAttachmentMismatchHandling, []string{"refuse", "wrap"},
@@ -188,10 +192,9 @@ func TestSettings_DumpReportsEveryChoiceSettingInForce(t *testing.T) {
 	}
 }
 
-// The scan policy's in-force value depends on whether a scanner address is
-// configured, so a damaged one is reported as unset rather than as today's
-// answer, which the page would then save.
-func TestSettings_DamagedScanPolicyIsReportedUnsetWhateverTheAddress(t *testing.T) {
+// A damaged scan policy is enforced as required whether or not a scanner
+// address is configured, and reported so.
+func TestSettings_DamagedScanPolicyIsReportedRequiredWhateverTheAddress(t *testing.T) {
 	for _, addr := range []string{"", "tcp://127.0.0.1:1"} {
 		t.Run("address "+addr, func(t *testing.T) {
 			h, cleanup := newHarnessWith(t, 0, addr)
@@ -199,7 +202,7 @@ func TestSettings_DamagedScanPolicyIsReportedUnsetWhateverTheAddress(t *testing.
 			ctx := context.Background()
 			sess := adminSession(t, h)
 			require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyAttachmentScanPolicy, []byte(`"bogus"`)))
-			require.NotContains(t, settingsDump(t, sess), admin.KeyAttachmentScanPolicy)
+			require.JSONEq(t, `"required"`, string(settingsDump(t, sess)[admin.KeyAttachmentScanPolicy]))
 		})
 	}
 }

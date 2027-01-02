@@ -29,10 +29,10 @@ import (
 // docs/DESIGN.md "Secrets at rest": maintenance mode.
 
 const (
-	// keyPollEvery is how often a waiting start asks whether the secrets open.
+	// keyPollEvery is how often a waiting start asks whether the secrets open. It
+	// is also the wait between tries of a failing database read or open: a fixed
+	// interval, so a restored database is seen within it.
 	keyPollEvery = 5 * time.Second
-	// keyBackoffMax caps the wait between polls while the database is failing.
-	keyBackoffMax = 60 * time.Second
 	// keyCheckTimeout bounds one read of the key check, so a stalled database
 	// cannot hold the start.
 	keyCheckTimeout = 10 * time.Second
@@ -118,8 +118,6 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 	if err != nil {
 		return nil, fmt.Errorf("checking secrets at rest: %w", err)
 	}
-	// One backoff serves the retries of the pool open and of the re-read.
-	bo := backoff{base: o.poll, max: keyBackoffMax}
 	for {
 		if v != atreststore.Ready {
 			if fr == nil {
@@ -138,10 +136,9 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 
 		pool, perr := database.New(ctx, cfg.DatabaseURL, atreststore.ServerAppName)
 		if perr != nil {
-			delay := bo.fail()
 			w.log.Warn("secrets at rest: the database is not reachable; retrying",
-				"error_class", errClass(perr), "retry_in", delay.String())
-			if err = w.pause(ctx, errcOf(fr), delay); err != nil {
+				"error_class", errClass(perr), "retry_in", o.poll.String())
+			if err = w.pause(ctx, errcOf(fr), o.poll); err != nil {
 				return nil, err
 			}
 			continue
@@ -159,13 +156,11 @@ func openSecrets(ctx context.Context, cfg *config.Config, key *atrest.Key, o gat
 		for {
 			v, det, err = w.read(ctx)
 			if err == nil {
-				bo.reset()
 				break
 			}
-			delay := bo.fail()
 			w.log.Warn("secrets at rest: the key check could not be read; still waiting",
-				"error_class", errClass(err), "retry_in", delay.String())
-			if err = w.pause(ctx, errcOf(fr), delay); err != nil {
+				"error_class", errClass(err), "retry_in", o.poll.String())
+			if err = w.pause(ctx, errcOf(fr), o.poll); err != nil {
 				return nil, err
 			}
 		}
@@ -220,14 +215,11 @@ func (w keyWait) read(ctx context.Context) (atreststore.Verdict, atreststore.Det
 // untilReady says why the start waits, then polls until the verdict is Ready. It
 // returns nil when the secrets open, errStoppedWaiting when the context ends, and
 // the server's error when the port stops serving. A failing database is logged
-// with its error class only, and retried with a delay that doubles to
-// keyBackoffMax and resets after a successful read.
+// with its error class only, and retried every poll interval.
 func (w keyWait) untilReady(ctx context.Context, v atreststore.Verdict, d atreststore.Detail, serveErr <-chan error) error {
 	w.explain(v, d)
 	remind := time.NewTicker(w.remind)
 	defer remind.Stop()
-	bo := backoff{base: w.poll, max: keyBackoffMax}
-	delay := w.poll
 	for {
 		select {
 		case <-ctx.Done():
@@ -236,19 +228,16 @@ func (w keyWait) untilReady(ctx context.Context, v atreststore.Verdict, d atrest
 			return fmt.Errorf("http server: %w", err)
 		case <-remind.C:
 			w.explain(v, d)
-		case <-w.wait(delay):
+		case <-w.wait(w.poll):
 			nv, nd, err := w.read(ctx)
 			if err != nil {
 				if ctx.Err() != nil {
 					return w.stopped()
 				}
-				delay = bo.fail()
 				w.log.Warn("secrets at rest: the key check could not be read; still waiting",
-					"error_class", errClass(err), "retry_in", delay.String())
+					"error_class", errClass(err), "retry_in", w.poll.String())
 				continue
 			}
-			bo.reset()
-			delay = w.poll
 			if nv == atreststore.Ready {
 				w.log.Info("secrets at rest: stored secrets open under this SESSION_SECRET; leaving maintenance mode",
 					"key_id", w.key.ID())
@@ -302,28 +291,6 @@ func (w keyWait) explain(v atreststore.Verdict, d atreststore.Detail) {
 			"fix", "restore the database from a backup, or run `server adopt-secrets-key` only if the old key is lost")
 	}
 }
-
-// backoff is the delay between tries of a failing step: base after the first
-// failure, doubling to max, and back to base after a success (reset).
-type backoff struct {
-	base, max, cur time.Duration
-}
-
-// fail records a failure and returns the delay before the next try.
-func (b *backoff) fail() time.Duration {
-	if b.cur == 0 {
-		b.cur = b.base
-	} else {
-		b.cur *= 2
-		if b.cur > b.max {
-			b.cur = b.max
-		}
-	}
-	return b.cur
-}
-
-// reset records a success.
-func (b *backoff) reset() { b.cur = 0 }
 
 // errClass names the kind of a failure for a log line, without its text: the
 // text of a driver error carries the host, port, user and database name.

@@ -1,4 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
+import { readFileSync } from 'fs'
+import { fileURLToPath } from 'url'
 import { test, expect, type Page } from '@playwright/test'
 import { mockApi, ME_STAFF, TICKETS } from './mock'
 
@@ -88,7 +90,89 @@ test.describe('an open tab during maintenance', () => {
     await expect(page.getByRole('heading', { name: 'Maintenance in progress' })).toBeVisible()
 
     await page.clock.runFor(15_000)
-    await expect(page.getByRole('status')).toHaveText('Still in maintenance. Checking again in 30 seconds.')
+    await expect(page.getByRole('status')).toHaveText('Still in maintenance. Checking again in 15 seconds.')
     expect(new URL(page.url()).pathname).toBe('/tickets')
+  })
+})
+
+// The server's own page (backend/internal/maintenance/maintenance.html), served
+// for any request while the secrets wait. It polls /health every 15 seconds with
+// a 5-second abort, like the app's screen, so one hung request cannot stop it.
+test.describe('the server maintenance page', () => {
+  test.setTimeout(60_000)
+
+  test('gives up a hung health check after 5 seconds and polls again', async ({ page }) => {
+    const html = readFileSync(
+      fileURLToPath(new URL('../../backend/internal/maintenance/maintenance.html', import.meta.url)),
+      'utf8',
+    )
+    await page.route('**/', (route) =>
+      route.fulfill({ status: 503, contentType: 'text/html', body: html }),
+    )
+    let hits = 0
+    // The first check never answers. Only the page's own abort ends it.
+    await page.route('**/health', () => {
+      hits++
+    })
+    await page.clock.install()
+    await page.goto('/')
+
+    await page.clock.runFor(15_000)
+    await expect.poll(() => hits).toBe(1)
+    // The page's abort is due 5 seconds after the check began.
+    await page.clock.runFor(5_000)
+    // Once the abort has been handled the next check is due 15 seconds later;
+    // advancing the clock again until it fires avoids racing the page's schedule.
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(15_000)
+        return hits
+      })
+      .toBe(2)
+  })
+
+  test('keeps polling past an hour and reloads once /health says ok', async ({ page }) => {
+    const html = readFileSync(
+      fileURLToPath(new URL('../../backend/internal/maintenance/maintenance.html', import.meta.url)),
+      'utf8',
+    )
+    let documents = 0
+    await page.route('**/', (route) => {
+      documents++
+      return route.fulfill({ status: 503, contentType: 'text/html', body: html })
+    })
+    let healthy = false
+    let hits = 0
+    await page.route('**/health', (route) => {
+      hits++
+      return healthy
+        ? route.fulfill({ json: { status: 'ok' } })
+        : route.fulfill({ status: 503, json: { status: 'maintenance' } })
+    })
+    await page.clock.install()
+    await page.goto('/')
+    expect(documents).toBe(1)
+
+    // Each poll of the loop advances the clock 15 seconds, so the page's next
+    // check fires once its timer is registered, whatever the order of events.
+    const tick = async (until: () => boolean) => {
+      await expect
+        .poll(async () => {
+          await page.clock.runFor(15_000)
+          return until()
+        }, { timeout: 20_000 })
+        .toBe(true)
+    }
+    const before = hits
+    await tick(() => hits > before)
+
+    // The server stays in maintenance for more than an hour of the tab's time.
+    // A page that stopped polling after an hour would never see the ok below.
+    await page.clock.fastForward(60 * 60 * 1000 + 60_000)
+    await tick(() => hits > before + 1)
+
+    healthy = true
+    await tick(() => documents > 1)
+    expect(hits).toBeGreaterThan(before + 1)
   })
 })

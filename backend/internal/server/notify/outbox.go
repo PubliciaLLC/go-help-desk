@@ -118,11 +118,8 @@ type Worker struct {
 	Poll        time.Duration // how often to look when nobody wakes it
 	Batch       int           // rows per claim
 	Lease       time.Duration // how long a claimed row is this worker's
-	SendTimeout time.Duration // per delivery, for work that honours a context
-	// ChannelOverrun is how long a channel can run past SendTimeout because it
-	// keeps its own time limits instead of honouring the context.
-	ChannelOverrun time.Duration
-	MaxAttempts    int // then the row is failed
+	SendTimeout time.Duration // per delivery: the send's context carries it
+	MaxAttempts int           // then the row is failed
 	// EmailAttempts is MaxAttempts for the email channel, whose relay can be
 	// down overnight. A webhook has Redeliver, and the links in verification
 	// mail are asked for by somebody who is waiting for them.
@@ -151,19 +148,17 @@ func NewWorker(store notification.Outbox, channels map[string]notification.Dispa
 		// 1: a batch of 20 against a 20-second SMTP timeout was 400 seconds
 		// under the 300-second lease it had then; it is 10 minutes now). A send is SendTimeout for the work that
 		// honours a context (the guest-link step's database work) plus
-		// ChannelOverrun for what does not (the email channel's own SMTP
-		// bounds: 20 s to dial, 20 s on the connection). 4 × (1 m + 40 s)
-		// fits in 10 minutes with room.
-		Batch:          4,
-		Lease:          10 * time.Minute,
-		SendTimeout:    time.Minute,
-		ChannelOverrun: 40 * time.Second,
-		MaxAttempts:    8,
-		EmailAttempts:  31, // about 24 hours: see defaultBackoff
-		SLAAttempts:    10,
-		Backoff:        defaultBackoff,
-		KeepFailed:     30 * 24 * time.Hour,
-		wakeCh:         wakeCh,
+		// 4 × 1 m fits in 10 minutes with room. Every channel honours its
+		// context, the email channel included (its SMTP budget is inside it).
+		Batch:         4,
+		Lease:         10 * time.Minute,
+		SendTimeout:   time.Minute,
+		MaxAttempts:   8,
+		EmailAttempts: 31, // about 24 hours: see defaultBackoff
+		SLAAttempts:   10,
+		Backoff:       defaultBackoff,
+		KeepFailed:    30 * 24 * time.Hour,
+		wakeCh:        wakeCh,
 	}
 }
 
@@ -195,11 +190,10 @@ func (w *Worker) Wake() {
 // inside the lease, so a claimed row is never handed to another worker while
 // this one still means to send it.
 func (w *Worker) safeBatch() int {
-	perSend := w.SendTimeout + w.ChannelOverrun
-	if perSend <= 0 {
+	if w.SendTimeout <= 0 {
 		return w.Batch
 	}
-	most := int(w.Lease/perSend) - 1
+	most := int(w.Lease/w.SendTimeout) - 1
 	return max(1, min(w.Batch, most))
 }
 
@@ -209,7 +203,7 @@ func (w *Worker) Run(ctx context.Context) {
 	if b := w.safeBatch(); b != w.Batch {
 		w.log.WarnContext(ctx, "notification outbox: batch reduced to fit the lease",
 			"configured", w.Batch, "used", b, "lease", w.Lease,
-			"send_timeout", w.SendTimeout, "channel_overrun", w.ChannelOverrun)
+			"send_timeout", w.SendTimeout)
 		w.Batch = b
 	}
 	var wg sync.WaitGroup

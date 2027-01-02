@@ -26,7 +26,8 @@ func requirePasskeysFor(t *testing.T, h *harness, roles ...string) {
 	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, h.adminSvc.SetBool(ctx, admin.KeyMFAEnabled, true))
-	raw, err := json.Marshal(roles)
+	// [] for no roles, never null: a stored null cannot be read and means every role.
+	raw, err := json.Marshal(append([]string{}, roles...))
 	require.NoError(t, err)
 	require.NoError(t, h.adminSvc.SetRaw(ctx, admin.KeyPasskeyRequiredRoles, raw))
 }
