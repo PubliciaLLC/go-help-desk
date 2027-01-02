@@ -460,6 +460,11 @@ func (f *fakeUserStore) SetSessionMFA(_ context.Context, id uuid.UUID, secret st
 // hash along with the name.
 func (f *fakeUserStore) SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error {
 	f.updates++
+	if u, ok := f.byID[id]; ok && u.TemporaryPasswordExpiresAt != nil && u.Email != email {
+		u.PasswordHash, u.TemporaryPasswordExpiresAt, u.MustChangePassword = "", nil, false
+		u.SessionEpoch++
+		f.byID[id] = u
+	}
 	return f.UpdateProfile(ctx, id, email, displayName)
 }
 

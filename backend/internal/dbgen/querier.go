@@ -1602,6 +1602,13 @@ type Querier interface {
 	RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIKeysOutsideScopesParams) (int64, error)
 	// A converted row's own links die: the account reads the ticket by its session.
 	RevokeCCGuestTokens(ctx context.Context, ccID uuid.NullUUID) error
+	// A new address takes away an emailed temporary password not yet changed
+	// (#876), with the account's sessions: it went to the old address. An account
+	// with no single sign-on link goes back to waiting for its first password. Run
+	// before the address is written, in the same transaction, after
+	// LockUserForConnectionEnd: without the lock a password being stored at that
+	// moment would not be seen. Returns no row when there was nothing to revoke.
+	RevokeTemporaryPassword(ctx context.Context, arg RevokeTemporaryPasswordParams) (bool, error)
 	// Replaces a row's event. The webhook dispatcher clears the content of a row
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).

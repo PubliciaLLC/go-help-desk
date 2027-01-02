@@ -208,3 +208,53 @@ func TestTemporaryPassword_PreviewOffersGenerate(t *testing.T) {
 	require.False(t, got.PasswordModes[string(user.PasswordGenerate)].Available)
 	require.NotEmpty(t, got.PasswordModes[string(user.PasswordGenerate)].Why)
 }
+
+// Changing the address issues a new temporary password to the new one: the old
+// one stops signing in and its session ends.
+func TestTemporaryPassword_ChangingTheAddressIssuesANewOne(t *testing.T) {
+	h, cleanup := harnessWithEmail(t)
+	defer cleanup()
+	const email, moved = "before@test.local", "after@test.local"
+	admin := adminSession(t, h)
+	id, mail := importGenerated(t, h, admin, email)
+
+	holder := &session{h: h}
+	res, body := holder.send(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{"email": email, "password": mail.password})
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+	res, body = holder.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+
+	res, body = admin.send(t, http.MethodPatch, "/api/v1/admin/users/"+id.String(), map[string]any{"email": moved})
+	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+
+	res, body = holder.send(t, http.MethodGet, "/api/v1/me", nil)
+	require.Equal(t, http.StatusUnauthorized, res.StatusCode, "%s", body)
+	for _, address := range []string{email, moved} {
+		res, text := passwordSignIn(t, h, address, mail.password)
+		require.Equal(t, http.StatusUnauthorized, res.StatusCode, text)
+	}
+	require.Nil(t, expiryOf(t, h, id))
+
+	sent := sendWelcomeRows(t, h)
+	require.Len(t, sent, 1)
+	require.Equal(t, moved, sent[0].to)
+	require.NotEqual(t, mail.password, sent[0].password)
+	res, text := passwordSignIn(t, h, moved, sent[0].password)
+	require.Equal(t, http.StatusOK, res.StatusCode, text)
+}
+
+// A mail still queued goes to the address the account has when it is sent.
+func TestTemporaryPassword_AQueuedMailGoesToTheCurrentAddress(t *testing.T) {
+	h, cleanup := harnessWithEmail(t)
+	defer cleanup()
+	admin := adminSession(t, h)
+	status, body := postImport(t, admin, importURL+"?password_mode=generate", "text/csv", importCSV("queued@test.local"))
+	require.Equal(t, http.StatusOK, status, "%s", body)
+	u, err := h.userSvc.GetByEmail(context.Background(), "queued@test.local")
+	require.NoError(t, err)
+	require.NoError(t, h.userSvc.UpdateProfile(context.Background(), u.ID, "current@test.local", u.DisplayName))
+
+	sent := sendWelcomeRows(t, h)
+	require.Len(t, sent, 1)
+	require.Equal(t, "current@test.local", sent[0].to)
+}

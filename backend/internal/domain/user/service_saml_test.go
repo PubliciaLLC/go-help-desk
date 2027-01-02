@@ -3,6 +3,7 @@ package user_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/stretchr/testify/require"
@@ -222,4 +223,25 @@ func TestUpsertSAMLUser_ExistingUserSyncStoresTheBareAddress(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, got.Email, "IdP sent %q", in)
 	}
+}
+
+// A new address revokes an unchanged temporary password (#876), which moves the
+// account's epoch: the sign-in that brought the address must return the account
+// as it now is, or the session it starts is already dead.
+func TestUpsertSAMLUser_ANewAddressReturnsTheAccountAsItNowIs(t *testing.T) {
+	existing := seedUser("old@example.com", "Person", user.RoleUser)
+	existing.SAMLProvider, existing.SAMLSubject = testIDP, "saml-moved"
+	expires := time.Now().Add(time.Hour)
+	existing.PasswordHash, existing.MustChangePassword, existing.TemporaryPasswordExpiresAt = "hash", true, &expires
+
+	store := newFakeUserStore()
+	store.seed(existing)
+	svc := user.NewService(store, testCeiling)
+
+	got, err := svc.UpsertSAMLUser(context.Background(), testIDP, "saml-moved", "new@example.com", "Person", nil)
+	require.NoError(t, err)
+	require.Equal(t, store.byID[existing.ID].SessionEpoch, got.SessionEpoch)
+	require.NotEqual(t, existing.SessionEpoch, got.SessionEpoch)
+	require.Empty(t, got.PasswordHash)
+	require.False(t, got.MustChangePassword)
 }

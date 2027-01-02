@@ -184,11 +184,26 @@ func (s *Service) Import(ctx context.Context, b ImportBatch) ([]Imported, error)
 	return inRowOrder(done), nil
 }
 
+// AddressChangedRow is the account mail queued when a new address revoked a
+// temporary password (#876). sso is for an account that has a single sign-on
+// link, which gets no new password.
+func AddressChangedRow(id uuid.UUID, sso bool) (notification.NewRow, error) {
+	mode := PasswordGenerate
+	if sso {
+		mode = PasswordNone
+	}
+	return accountMailRow(id, mode, map[string]any{"address_changed": true})
+}
+
 // accountCreatedRow is the outbox row for a new account's mail. It names the
 // account by id and says which mail is sent: never a password, which is made
 // when the mail goes.
 func accountCreatedRow(id uuid.UUID, mode PasswordMode) (notification.NewRow, error) {
-	payload := map[string]any{"user_id": id.String(), "sso": mode == PasswordNone}
+	return accountMailRow(id, mode, map[string]any{})
+}
+
+func accountMailRow(id uuid.UUID, mode PasswordMode, payload map[string]any) (notification.NewRow, error) {
+	payload["user_id"], payload["sso"] = id.String(), mode == PasswordNone
 	if mode == PasswordGenerate {
 		payload["temporary_password"] = true
 	}

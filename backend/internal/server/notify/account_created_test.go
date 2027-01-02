@@ -196,6 +196,17 @@ func TestAccountCreatedStep_TemporaryPassword(t *testing.T) {
 	}
 }
 
+// The mail queued by an address change is kept when the account is disabled, so
+// that it can be sent again once it is enabled.
+func TestAccountCreatedStep_AddressChangedWhileDisabledIsKept(t *testing.T) {
+	id := uuid.New()
+	disabled := user.User{ID: id, Email: "ada@example.com", Disabled: true, FirstPasswordAllowed: true}
+	ev := temporaryEvent(id)
+	ev.Payload["address_changed"] = true
+	step := AccountCreatedStep(liveUsers{users: []user.User{disabled}}, nil, TemporaryPasswords{})
+	require.ErrorIs(t, step(context.Background(), ev), ErrPermanent)
+}
+
 func TestAccountCreatedStep_TemporaryPasswordFailuresAreRetried(t *testing.T) {
 	boom := errors.New("boom")
 	id := uuid.New()

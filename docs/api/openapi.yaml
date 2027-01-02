@@ -12792,7 +12792,10 @@ paths:
         still separate steps, so a request that loses a race with another
         administrator, or a failure of the database partway through, can leave the
         earlier ones applied. The last
-        active administrator cannot be disabled or demoted. The
+        active administrator cannot be disabled or demoted. Changing the address
+        of an account that still holds an emailed temporary password (CSV import)
+        issues a new temporary password to the new address: the old one stops
+        working and the account's sessions end. The
         response is the same detail view GET returns, passkey_count included.
       tags: ['Admin: Users']
       x-ghd-handler: handleUpdateUser

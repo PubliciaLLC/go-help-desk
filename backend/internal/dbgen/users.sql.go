@@ -2325,6 +2325,38 @@ func (q *Queries) RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIK
 	return result.RowsAffected()
 }
 
+const revokeTemporaryPassword = `-- name: RevokeTemporaryPassword :one
+WITH revoked AS (
+    UPDATE users SET password_hash = '', temporary_password_expires_at = NULL, must_change_password = false,
+        first_password_allowed = (saml_subject = '' AND oidc_subject = '' AND NOT service_account),
+        session_epoch = session_epoch + 1
+    WHERE users.id = $1 AND users.deleted_at IS NULL
+      AND users.temporary_password_expires_at IS NOT NULL AND users.email <> lower($2)
+    RETURNING users.id, users.first_password_allowed
+), ended AS (
+    DELETE FROM sessions s USING revoked WHERE s.user_id = revoked.id RETURNING s.id
+)
+SELECT revoked.first_password_allowed FROM revoked
+`
+
+type RevokeTemporaryPasswordParams struct {
+	ID       uuid.UUID `json:"id"`
+	NewEmail string    `json:"new_email"`
+}
+
+// A new address takes away an emailed temporary password not yet changed
+// (#876), with the account's sessions: it went to the old address. An account
+// with no single sign-on link goes back to waiting for its first password. Run
+// before the address is written, in the same transaction, after
+// LockUserForConnectionEnd: without the lock a password being stored at that
+// moment would not be seen. Returns no row when there was nothing to revoke.
+func (q *Queries) RevokeTemporaryPassword(ctx context.Context, arg RevokeTemporaryPasswordParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, revokeTemporaryPassword, arg.ID, arg.NewEmail)
+	var first_password_allowed bool
+	err := row.Scan(&first_password_allowed)
+	return first_password_allowed, err
+}
+
 const rollbackImportGroup = `-- name: RollbackImportGroup :exec
 ROLLBACK TO SAVEPOINT import_group
 `

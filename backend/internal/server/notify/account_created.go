@@ -48,6 +48,9 @@ func AccountCreatedStep(users StaffUsers, send func(ctx context.Context, to stri
 		if err != nil {
 			return fmt.Errorf("reading the new account: %w", err)
 		}
+		if changed, _ := ev.Payload["address_changed"].(bool); changed && len(found) == 1 && found[0].Disabled {
+			return errDisabledKept
+		}
 		if len(found) == 0 || !found[0].IsActive() || found[0].ServiceAccount {
 			return nil
 		}
@@ -70,6 +73,10 @@ func AccountCreatedStep(users StaffUsers, send func(ctx context.Context, to stri
 		})
 	}
 }
+
+// errDisabledKept keeps the mail an address change queued for a disabled
+// account, for Send again.
+var errDisabledKept = fmt.Errorf("the account is disabled: %w", ErrPermanent)
 
 // errEmailOff fails an account mail at once when email is off. Settling it as
 // sent would lose it: a generate import's person would have no way in and

@@ -68,3 +68,43 @@ func TestUserStore_SetTemporaryPassword(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.TemporaryPasswordExpiresAt, "a rehash is the same password")
 }
+
+// Both writers of an address revoke an unchanged temporary password; a write
+// that leaves the address alone, and a password the person chose, are left.
+func TestUserStore_ChangingTheAddressRevokesATemporaryPassword(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, rollback := testutil.TxQueries(t, db)
+	defer rollback()
+	s := userstore.New(q)
+	ctx := context.Background()
+
+	writers := map[string]func(context.Context, uuid.UUID, string, string) error{
+		"profile": s.UpdateProfile, "federated": s.SyncFederated,
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			u := user.User{ID: uuid.New(), Email: uuid.NewString() + "@example.com", DisplayName: "P", Role: user.RoleUser,
+				FirstPasswordAllowed: true, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+			require.NoError(t, s.Create(ctx, u))
+			stored, err := s.SetTemporaryPassword(ctx, u.ID, u.Email, "hash-one", time.Now().Add(time.Hour), audit.Entry{
+				ID: uuid.New(), EntityType: "user", EntityID: u.ID, Action: "temporary_password_issued", CreatedAt: time.Now()})
+			require.NoError(t, err)
+			require.True(t, stored)
+
+			require.NoError(t, write(ctx, u.ID, u.Email, "Renamed"))
+			got, err := s.GetByID(ctx, u.ID)
+			require.NoError(t, err)
+			require.Equal(t, "hash-one", got.PasswordHash, "the address did not change")
+
+			require.NoError(t, write(ctx, u.ID, uuid.NewString()+"@example.com", "Renamed"))
+			got, err = s.GetByID(ctx, u.ID)
+			require.NoError(t, err)
+			require.Empty(t, got.PasswordHash)
+			require.Nil(t, got.TemporaryPasswordExpiresAt)
+			require.False(t, got.MustChangePassword)
+			require.True(t, got.FirstPasswordAllowed)
+			require.Equal(t, u.SessionEpoch+1, got.SessionEpoch)
+		})
+	}
+}
