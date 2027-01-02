@@ -196,11 +196,11 @@ describe('the requester-name masking setting', () => {
     })
   })
 
-  it('says the mask is display-only and that the role is read now', async () => {
+  it('says the mask is display-only and that the role is read when the entry was written', async () => {
     await renderSettings({})
     const help = screen.getByText(/hides names from the list only/i)
     expect(help.textContent).toMatch(/not an access control/i)
     expect(help.textContent).toMatch(/can still identify the requester/i)
-    expect(help.textContent).toMatch(/role now/i)
+    expect(help.textContent).toMatch(/when the entry was written/i)
   })
 })

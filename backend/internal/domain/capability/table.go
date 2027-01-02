@@ -174,7 +174,7 @@ func buildTable() map[Cap][6]Rule {
 			no, no, no, no, set(staffHistory), y),
 		TicketAuditFollow: row("", "the followed and unfollowed entries follow staff_can_view_follow_audit; a body difference, the feed answers 200 either way; no MCP tool is declared for it",
 			no, no, no, no, set(staffFollowLog), y),
-		AuditRequesterNames: row("", "a requester's name in an audit view follows audit_mask_requester_names (everywhere by default: the label Requester; admin_log and ticket_log unmask the other view); the gate reads open where the mask lets a name through in some view, and which view is SettingValue's to say; a body difference, the feeds answer 200 either way; no MCP tool is declared for it",
+		AuditRequesterNames: row("", "a requester's name in an audit view follows audit_mask_requester_names, judged by the role the person held when the entry was written (everywhere by default: the label Requester; admin_log and ticket_log unmask the other view); the gate reads open where the mask lets a name through in some view, and which view is SettingValue's to say; a body difference, the feeds answer 200 either way; no MCP tool is declared for it",
 			no, no, no, no, set(auditMask), set(auditMask)),
 		TicketFollowersRead: row("", staffOnlyScreen, no, no, no, no, scope, y),
 		TicketFollow:        row("", sessionAction, no, no, no, no, sess, sess),

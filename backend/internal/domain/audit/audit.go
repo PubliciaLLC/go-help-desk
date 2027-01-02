@@ -149,8 +149,10 @@ type Filter struct {
 	Via          string
 	CredentialID *uuid.UUID
 
-	// MaskRequesterActors leaves an actor whose role is requester out of Q's
-	// name and email match. Set it where the view masks requester names
+	// MaskRequesterActors leaves an actor who was a requester when the entry was
+	// written (its role as the query reads it, audit_role_read; no role recorded
+	// counts as a requester) out of Q's name and email match. Set it where the
+	// view masks requester names
 	// (audit_mask_requester_names): otherwise the search is a way round the
 	// mask, because "does a hit appear when I type this name?" identifies the
 	// requester without the name ever being rendered.
