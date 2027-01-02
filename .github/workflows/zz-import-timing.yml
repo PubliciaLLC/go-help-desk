@@ -1,0 +1,42 @@
+name: TEMP import timing
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Stock postgres, durability on, as docker-compose.yml runs it.
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: helpdesk_test
+          POSTGRES_USER: helpdesk
+          POSTGRES_PASSWORD: helpdesk
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U helpdesk" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Placeholder for the embedded frontend
+        run: mkdir -p backend/internal/ui/dist && test -f backend/internal/ui/dist/index.html || echo ok > backend/internal/ui/dist/index.html
+      - name: Time preview and confirm
+        working-directory: backend
+        env:
+          GHD_IMPORT_TIMING: "1"
+          TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
+        run: |
+          nproc
+          go test -run '^TestImportTiming$' -count=1 -v -timeout 25m ./internal/server
