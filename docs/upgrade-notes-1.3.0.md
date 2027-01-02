@@ -344,7 +344,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000100)
+#### Migrations in this release (000072 to 000101)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -384,8 +384,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000097 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
 - **000099 `first_password_allowed`**: adds `users.first_password_allowed` (`boolean`, default `false`) with a CHECK that only an account with no password, no single sign-on link and not a service account can hold it. No existing account gets it. The CSV user import sets it on the accounts it creates in **generate** mode: they are stored with no password, and the person chooses a first one through **Forgot password** (which needs email). The down drops the column; see *Rolling Back to 1.2.0*.
 - **000100 `secret_key_unsealed`**: adds the unseal marker to the CHECK constraints on `secret_key_check`: a row with no key id and no canary (both empty), which `unseal-secrets` writes in place of deleting the row. A row that names a key still needs a canary under it. Nothing is rewritten. The down deletes the marker row and restores the old constraints, so run it only after the marker is gone (see *Secrets at rest* and *Rolling Back to 1.2.0*). Migration 000099 is not this one: that number is `first_password_allowed`.
+- **000101 `drop_sla_outbox_rows`** (beta installs only): deletes the queued `sla` rows in `notification_outbox`. An earlier 1.3.0 beta retried a new ticket's SLA record from that queue; the record is now written in the ticket's own transaction. A ticket whose record write had failed and was still being retried at the upgrade gets no SLA record. The down does nothing.
 
-**The newest migration in 1.3.0 is 000100** (the startup log says `database migrated from 21 to 100`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000101** (the startup log says `database migrated from 21 to 101`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -2334,6 +2335,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000101 `drop_sla_outbox_rows`** has a down that does nothing: the rows it deleted stay deleted.
 
 **Migration 000099 `first_password_allowed`** drops the CHECK and the column. An imported account that had not yet chosen a password keeps an empty one and reads as a single sign-on account, so Forgot password mails it nothing: an administrator sets a password for it.
 
