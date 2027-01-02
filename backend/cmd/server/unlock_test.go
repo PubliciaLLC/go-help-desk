@@ -345,3 +345,33 @@ func TestConsoleCommands_FindTheAccountInAnyCapitals(t *testing.T) {
 	require.NoError(t, unlock(ctx, "  "+typed+" ", &out))
 	require.Contains(t, out.String(), u.Email)
 }
+
+// No damaged security setting stops unlock, or makes the account it unlocks one
+// that may not sign in with the password.
+func TestUnlock_WorksWithEverySecuritySettingUnreadable(t *testing.T) {
+	f := newUnlockFixture(t)
+	ctx := context.Background()
+	u, _ := f.lockedOutAdmin(t)
+	for _, k := range []string{
+		admin.KeyMFAEnabled, admin.KeySAMLEnabled, admin.KeySAMLSignRequests,
+		admin.KeyMFAEnforcedRoles, admin.KeyPasskeyRequiredRoles, admin.KeyAllowedEmailDomains,
+		admin.KeyTrustedNetworks, admin.KeyPasswordRehashGraceDays, admin.KeyPasswordRehashStartedAt,
+	} {
+		_, err := f.sqlDB.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ($1, '{}')
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, k)
+		require.NoError(t, err)
+	}
+
+	var out bytes.Buffer
+	require.NoError(t, unlock(ctx, u.Email, &out))
+	require.NotContains(t, out.String(), "SAML sign-in is required")
+
+	after, err := f.users.GetByIDAdmin(ctx, u.ID)
+	require.NoError(t, err)
+	require.False(t, after.Disabled)
+	require.True(t, user.IsLocalAuthAllowed(after, admin.NewService(adminstore.New(f.q)).SAMLEnabled(ctx)))
+	// Current cost, so the grace deadline (long past here) does not apply.
+	cost, err := bcrypt.Cost([]byte(after.PasswordHash))
+	require.NoError(t, err)
+	require.Equal(t, user.ProductionBcryptCost, cost)
+}

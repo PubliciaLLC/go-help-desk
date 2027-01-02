@@ -139,6 +139,17 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
   const connectionsNeedHTTPS = data?.mcp_connections_need_https === true
   const proxiesUnset = data?.trusted_proxies_unset === true
 
+  const unreadableSettings = data?.unreadable_settings ?? []
+  // Saving what is enforced makes it the stored value. A setting that refuses
+  // has no such value, and is set on its own page.
+  const keep = Object.fromEntries(
+    unreadableSettings.filter((s) => s.value !== null).map((s) => [s.key, s.value]),
+  )
+  const saveEnforced = useMutation({
+    mutationFn: () => updateSettings(keep),
+    onSuccess: () => refetch(),
+  })
+
   // Secrets at rest (1.3.0): stored secrets this start could not open (they read
   // as unset, and a webhook is paused), and secrets found in clear and sealed at
   // start. Both come from the start's report, so they hold until a restart.
@@ -175,6 +186,29 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
         </p>
       ),
     })
+  }
+  if (unreadableSettings.length > 0) {
+    const keys = unreadableSettings.map((s) => s.key)
+    const title = 'Stored settings cannot be read'
+    explain({
+      id: 'unreadable-settings',
+      severity: 'failure',
+      signature: keys.join(','),
+      title,
+    }, (
+      <>
+        <p className="mt-1">
+          {keys.join(', ')}. The strict value is enforced until each is saved again, on its settings
+          page{Object.keys(keep).length > 0 ? ' or with the button below' : ''}.
+        </p>
+        {Object.keys(keep).length > 0 && (
+          <button type="button" className="mt-1 font-medium underline" disabled={saveEnforced.isPending} onClick={() => saveEnforced.mutate()}>
+            Save the values now enforced
+          </button>
+        )}
+        {saveEnforced.isError && <p className="mt-1">{extractError(saveEnforced.error)}</p>}
+      </>
+    ))
   }
   if (insecure.length > 0) {
     // #891: SESSION_SECRET also seals the stored secrets, so changing it needs

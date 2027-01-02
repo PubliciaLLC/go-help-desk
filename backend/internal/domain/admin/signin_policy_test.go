@@ -52,32 +52,14 @@ func seed(t *testing.T, f *fakeAdminStore, kv map[string]any) {
 
 // The sign-in policy readers that decide a sign-in answer an error when a read
 // fails, and never "off" or "no roles": an unreadable restriction must not
-// become no restriction. No row is the default, and a damaged switch reads as it
-// always has (off). Damaged role lists are in unreadable_list_test.go.
+// become no restriction. No row is the default. Damaged rows are in
+// security_test.go.
 func TestSignInPolicyReaders_AFailedReadIsAnError(t *testing.T) {
 	ctx := context.Background()
 	fault := errors.New("connection refused")
 
 	t.Run("no row is the default", func(t *testing.T) {
 		svc := admin.NewService(newFakeAdminStore())
-		got, err := svc.MFARequiredFor(ctx, "staff")
-		require.NoError(t, err)
-		require.False(t, got)
-		got, err = svc.PasskeyRequiredFor(ctx, "staff")
-		require.NoError(t, err)
-		require.False(t, got)
-		saml, err := svc.ReadSAMLEnabled(ctx)
-		require.NoError(t, err)
-		require.False(t, saml)
-	})
-
-	t.Run("a damaged switch reads as before", func(t *testing.T) {
-		f := newFakeAdminStore()
-		seed(t, f, map[string]any{
-			admin.KeyMFAEnabled: "not json", admin.KeyMFAEnforcedRoles: "not json",
-			admin.KeyPasskeyRequiredRoles: "not json", admin.KeySAMLEnabled: "not json",
-		})
-		svc := admin.NewService(f)
 		got, err := svc.MFARequiredFor(ctx, "staff")
 		require.NoError(t, err)
 		require.False(t, got)

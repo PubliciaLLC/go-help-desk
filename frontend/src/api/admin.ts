@@ -883,6 +883,11 @@ export async function deleteSLAPolicy(id: string): Promise<void> {
 // ── Security warnings ────────────────────────────────────────────────────────
 
 export interface SecurityWarnings {
+  /** Security settings whose stored value cannot be decoded, each with what is
+   *  enforced until it is saved again (null where the setting refuses).
+   *  Optional so that older fixtures read as healthy. */
+  unreadable_settings?: { key: string; value: unknown }[]
+
   /** Names of env vars still set to a shipped example value. Names only. */
   insecure_secrets: string[]
 

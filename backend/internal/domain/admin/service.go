@@ -174,41 +174,6 @@ func (s *Service) SetSAMLSignedRequired(ctx context.Context, actor uuid.UUID, ro
 	})
 }
 
-// readFlag and readList read a setting that a sign-in decides on. No row is
-// the default (off, none). A read that FAILS is an error, never "off": an
-// unreadable restriction must not become no restriction. A stored switch that
-// does not parse reads as off; a stored list that does not parse is
-// ErrSettingUnreadable, not an empty list.
-func (s *Service) readFlag(ctx context.Context, key string) (bool, error) {
-	raw, err := s.get(ctx, key)
-	if errors.Is(err, ErrSettingNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reading %s: %w", key, err)
-	}
-	var v bool
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return false, nil
-	}
-	return v, nil
-}
-
-func (s *Service) readList(ctx context.Context, key string) ([]string, error) {
-	raw, err := s.get(ctx, key)
-	if errors.Is(err, ErrSettingNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", key, err)
-	}
-	var list []string
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, fmt.Errorf("reading %s: %w: %w", key, ErrSettingUnreadable, err)
-	}
-	return list, nil
-}
-
 // SetSAMLEnabled persists whether SAML authentication is enabled — read by
 // user.MaySignInWithoutSAML (through IsLocalAuthAllowed for passwords, and
 // directly on the OIDC callback) to decide whether non-admins keep password
@@ -913,20 +878,15 @@ func (s *Service) APIKeyMaxLifetimeYears(ctx context.Context) int {
 
 // ReadAPIKeyMaxLifetimeYears is the longest a new API key may live, in years (1
 // to 5), or APIKeyNoLimit (#450), for the decision made when a key is created.
-// No row, a value that does not parse and one out of range read as the default
-// of 2, so a damaged row does not quietly lift the cap. A read that FAILS is an
-// error, never the default: that can be longer than the limit an administrator
-// set.
+// No row and a number out of range read as the default of 2; a value that is not
+// a number reads as the strictest, 1. A read that FAILS is an error, never the
+// default: that can be longer than the limit an administrator set.
 func (s *Service) ReadAPIKeyMaxLifetimeYears(ctx context.Context) (int, error) {
-	raw, err := s.get(ctx, KeyAPIKeyMaxLifetimeYears)
-	if errors.Is(err, ErrSettingNotFound) {
-		return APIKeyMaxLifetimeDefault, nil
-	}
+	v, err := readSecurity(ctx, s, KeyAPIKeyMaxLifetimeYears, APIKeyMaxLifetimeDefault)
 	if err != nil {
-		return 0, fmt.Errorf("reading %s: %w", KeyAPIKeyMaxLifetimeYears, err)
+		return 0, err
 	}
-	var v int
-	if json.Unmarshal(raw, &v) != nil || !ValidAPIKeyMaxLifetime(v) {
+	if !ValidAPIKeyMaxLifetime(v) {
 		return APIKeyMaxLifetimeDefault, nil
 	}
 	return v, nil
@@ -970,10 +930,10 @@ func (s *Service) AuditRetentionDays(ctx context.Context) int {
 }
 
 // PasswordRehashGraceDays returns N, the days an account may stay on a password
-// hash below the current cost. Unset, unreadable or out of range is the
-// default: an unreadable row must neither refuse everyone now nor never.
+// hash below the current cost. Unset, a failed read or out of range is the
+// default; a value that is not a number is the shortest.
 func (s *Service) PasswordRehashGraceDays(ctx context.Context) int {
-	v, err := s.GetInt(ctx, KeyPasswordRehashGraceDays)
+	v, err := readSecurity(ctx, s, KeyPasswordRehashGraceDays, PasswordRehashGraceDefault)
 	if err != nil || v < PasswordRehashGraceMin || v > PasswordRehashGraceMax {
 		return PasswordRehashGraceDefault
 	}
@@ -982,11 +942,11 @@ func (s *Service) PasswordRehashGraceDays(ctx context.Context) int {
 
 // PasswordRehashDeadline is when sign-in starts refusing hashes below the
 // current cost: the recorded first run of 1.3.0 plus N days. It reports false
-// when no start is recorded or it cannot be read, in which case nothing is
-// refused. Failing open is deliberate: the alternative is locking everyone out
-// over a damaged row. Implements user.PasswordExpiry.
+// when no start is recorded or the read fails, in which case nothing is
+// refused: a database fault must not lock everyone out. A recorded start that
+// cannot be decoded counts as long past. Implements user.PasswordExpiry.
 func (s *Service) PasswordRehashDeadline(ctx context.Context) (time.Time, bool) {
-	raw, err := s.GetString(ctx, KeyPasswordRehashStartedAt)
+	raw, err := readSecurity(ctx, s, KeyPasswordRehashStartedAt, "")
 	if err != nil {
 		return time.Time{}, false
 	}
@@ -1021,7 +981,7 @@ func (s *Service) SLAAlertsEnabled(ctx context.Context) (bool, error) {
 
 // MFAEnabled returns whether MFA is available.
 func (s *Service) MFAEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeyMFAEnabled)
+	v, _ := s.readFlag(ctx, KeyMFAEnabled)
 	return v
 }
 
@@ -1032,35 +992,23 @@ func (s *Service) ReadMFAEnforcedRoles(ctx context.Context) ([]string, error) {
 }
 
 // PasskeyRequiredRoles returns the roles (as lowercase strings) whose members
-// must finish every sign-in with a passkey (#616c). A missing or damaged row
-// reads as no roles.
+// must finish every sign-in with a passkey (#616c). A missing row, or a read
+// that fails, is no roles.
 func (s *Service) PasskeyRequiredRoles(ctx context.Context) []string {
-	raw, err := s.get(ctx, KeyPasskeyRequiredRoles)
-	if err != nil {
-		return nil
-	}
-	var roles []string
-	if err := json.Unmarshal(raw, &roles); err != nil {
-		return nil
-	}
+	roles, _ := s.readList(ctx, KeyPasskeyRequiredRoles)
 	return roles
 }
 
 // PasskeyRequiredFor returns true when MFA is globally enabled AND the role is
 // in the passkey-required list. Like the enforced list it is inert while
 // mfa_enabled is off. It does not know whether passkeys can be used on this
-// server (#494); the caller combines the two. An unreadable list demands no
-// passkey of anyone, since that would strand everyone without one;
-// MFARequiredFor still demands a factor.
+// server (#494); the caller combines the two.
 func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) (bool, error) {
 	on, err := s.readFlag(ctx, KeyMFAEnabled)
 	if err != nil || !on {
 		return false, err
 	}
 	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
-	if errors.Is(err, ErrSettingUnreadable) {
-		return false, nil
-	}
 	if err != nil {
 		return false, err
 	}
@@ -1072,26 +1020,20 @@ func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) (bool, er
 // use a passkey is a role whose MFA is enforced, and that is decided here, when
 // the settings are read, rather than by writing one list on behalf of the
 // other.
-//
-// If either list is unreadable, every role is required. Refusing the sign-in
-// instead would lock out the administrators who have to save the list again.
 func (s *Service) MFARequiredFor(ctx context.Context, role string) (bool, error) {
 	on, err := s.readFlag(ctx, KeyMFAEnabled)
 	if err != nil || !on {
 		return false, err
 	}
-	required := false
-	for _, key := range []string{KeyMFAEnforcedRoles, KeyPasskeyRequiredRoles} {
-		roles, err := s.readList(ctx, key)
-		if errors.Is(err, ErrSettingUnreadable) {
-			return true, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		required = required || slices.Contains(roles, role)
+	enforced, err := s.readList(ctx, KeyMFAEnforcedRoles)
+	if err != nil {
+		return false, err
 	}
-	return required, nil
+	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(enforced, role) || slices.Contains(passkey, role), nil
 }
 
 // ReopenTargetStatusName returns the name of the status tickets are moved to
@@ -1272,7 +1214,7 @@ func (s *Service) ReadTrustedNetworks(ctx context.Context) ([]string, error) {
 
 // SelfSignupEnabled returns whether the self-service signup page is enabled.
 func (s *Service) SelfSignupEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeySelfSignupEnabled)
+	v, _ := s.readFlag(ctx, KeySelfSignupEnabled)
 	return v
 }
 
@@ -1290,7 +1232,7 @@ func (s *Service) ReadOpenRegistrationEnabled(ctx context.Context) (bool, error)
 
 // OpenRegistrationEnabled returns whether signup is allowed without a domain restriction.
 func (s *Service) OpenRegistrationEnabled(ctx context.Context) bool {
-	v, _ := s.GetBool(ctx, KeyOpenRegistrationEnabled)
+	v, _ := s.readFlag(ctx, KeyOpenRegistrationEnabled)
 	return v
 }
 
@@ -1447,23 +1389,14 @@ func (s *Service) AttachmentScanPolicy(ctx context.Context, addrConfigured bool)
 // ReadAttachmentScanPolicy is AttachmentScanPolicy for the decision made when
 // an upload is scanned. A read that FAILS is an error, never the derived
 // default: with no scanner address that default is "off", and a saved
-// "required" would then store the file unscanned.
+// "required" would then store the file unscanned. A stored value that is not a
+// policy is "required".
 func (s *Service) ReadAttachmentScanPolicy(ctx context.Context, addrConfigured bool) (attachment.ScanPolicy, error) {
-	raw, err := s.get(ctx, KeyAttachmentScanPolicy)
-	if err != nil && !errors.Is(err, ErrSettingNotFound) {
-		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanPolicy, err)
-	}
-	var v string
-	if err == nil {
-		_ = json.Unmarshal(raw, &v)
-	}
-	if attachment.ValidScanPolicy(v) {
-		return attachment.ScanPolicy(v), nil
-	}
+	def := attachment.ScanPolicyOff
 	if addrConfigured {
-		return attachment.ScanPolicyRequired, nil
+		def = attachment.ScanPolicyRequired
 	}
-	return attachment.ScanPolicyOff, nil
+	return readSecurity(ctx, s, KeyAttachmentScanPolicy, def)
 }
 
 // AttachmentScanPolicyExplicit reports whether an administrator has saved a
@@ -1485,22 +1418,12 @@ func (s *Service) AttachmentScanAddress(ctx context.Context) string {
 }
 
 // ReadAttachmentScanAddress is AttachmentScanAddress for the decision made when
-// an upload is scanned. No row, and a value that is not a string, read as no
-// address (the environment's stands). A read that FAILS is an error: with no
-// address the default policy is off, so a fault must not store a file unscanned.
+// an upload is scanned. No row reads as no address (the environment's stands).
+// A read that FAILS, or a value that is not text, is an error: with no address
+// the default policy is off, so a fault must not store a file unscanned.
 func (s *Service) ReadAttachmentScanAddress(ctx context.Context) (string, error) {
-	raw, err := s.get(ctx, KeyAttachmentScanAddress)
-	if errors.Is(err, ErrSettingNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("reading %s: %w", KeyAttachmentScanAddress, err)
-	}
-	var v string
-	if json.Unmarshal(raw, &v) != nil {
-		return "", nil
-	}
-	return strings.TrimSpace(v), nil
+	v, err := readSecurity(ctx, s, KeyAttachmentScanAddress, "")
+	return strings.TrimSpace(v), err
 }
 
 // DefaultAllowedTypes is what an instance accepts as an attachment when the
@@ -1525,16 +1448,14 @@ func DefaultAllowedTypes() []string {
 // triaging a suspicious .exe has a real reason to attach one, and a deployment
 // that wants PDF and nothing else has an equally real reason to say so.
 //
-// An absent, null or unparseable value means unset and falls back to the
-// default. An empty array does not: it is an operator saying this instance
-// takes no attachments at all, which is a legitimate choice.
+// No row, or a failed read, falls back to the default. A stored value that is
+// not a list of text allows nothing. So does an empty array: it is an operator
+// saying this instance takes no attachments at all, which is a legitimate
+// choice.
 func (s *Service) AllowedTypes(ctx context.Context) map[string]bool {
-	list := DefaultAllowedTypes()
-	if raw, err := s.get(ctx, KeyAttachmentAllowedTypes); err == nil {
-		var stored []string
-		if err := json.Unmarshal(raw, &stored); err == nil && stored != nil {
-			list = stored
-		}
+	list, err := readSecurity(ctx, s, KeyAttachmentAllowedTypes, DefaultAllowedTypes())
+	if err != nil {
+		list = DefaultAllowedTypes()
 	}
 
 	set := make(map[string]bool, len(list)+1)

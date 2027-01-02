@@ -8843,7 +8843,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset, secrets_at_rest, saml_requests_unsigned, saml_signed_unconfirmed]
+                required: [unreadable_settings, insecure_secrets, attachment_scanning, attachment_storage, oauth_clients_without_groups, passkeys, email, reopen_target, origin_refused, webhook_short_secret, mcp_connections_need_https, trusted_proxies_unset, secrets_at_rest, saml_requests_unsigned, saml_signed_unconfirmed]
                 properties:
                   saml_requests_unsigned:
                     type: boolean
@@ -9111,6 +9111,18 @@ paths:
                       properties:
                         id: {$ref: '#/components/schemas/Uuid'}
                         host: {type: string}
+                  unreadable_settings:
+                    type: array
+                    description: >-
+                      Security settings whose stored value cannot be decoded. Each is enforced
+                      strictly until it is saved again. Always an array.
+                    items:
+                      type: object
+                      required: [key, value]
+                      properties:
+                        key: {type: string}
+                        value:
+                          description: What is enforced, or null where the setting refuses.
                   insecure_secrets:
                     type: [array, 'null']
                     description: |

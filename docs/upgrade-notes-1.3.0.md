@@ -1716,9 +1716,26 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ## Changed behaviour
 
-### A Stored List That Cannot Be Read Refuses
+### A Security Setting That Cannot Be Read Is Enforced Strictly
 
-If the stored allowed email domain list cannot be read, sign-up and single sign-on are refused. Password sign-in is not affected. If a stored list of roles for multi-factor authentication or passkeys cannot be read while multi-factor authentication is on, every role is asked for a second factor. An administrator who signs in with a password can repair a list by saving it again.
+A stored security setting that cannot be read is never treated as off or empty. This includes values of the wrong type that 1.2 accepted, such as `"false"` as text or `null`.
+
+| Setting | While it cannot be read |
+|---|---|
+| Multi-factor authentication, Require SAML, signed SAML requests | On |
+| Self-service sign-up, open registration | Off |
+| Roles that need multi-factor authentication or a passkey | Every role, administrators included |
+| Allowed email domains | Sign-up and single sign-on are refused |
+| Trusted networks | Nobody is exempt |
+| Allowed attachment types | Nothing is allowed |
+| Scan policy | `required` |
+| Scanner address | Uploads are refused |
+| API key maximum lifetime | 1 year |
+| Password reset grace period | 1 day |
+
+The security warnings name each such setting. Save it again to repair it.
+
+**If an administrator cannot sign in**, run `docker compose exec app /app/server unlock <email>` on the server. Sign in with the printed password, enrol the second factor you are asked for (a passkey if passkeys are required, which needs a device that can hold one), then save the settings again.
 
 ### Status Colors and the Site Name Are Checked
 

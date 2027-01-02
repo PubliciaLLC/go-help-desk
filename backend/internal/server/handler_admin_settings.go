@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -90,8 +91,8 @@ var choiceSettings = map[string]choiceSetting{
 	admin.KeyAuditMaskRequesterNames: {admin.ValidMaskRequesterNames, admin.MaskRequesterNamesEverywhere,
 		"invalid_audit_mask_requester_names", "audit_mask_requester_names must be one of: admin_log, ticket_log, everywhere",
 		true, ""},
-	// No fallback, on purpose: an unrecognised value follows the scanner address (required with one, off without), so reporting today's answer would let a save pin it. Decoded bare for compatibility: null gets the invalid_scan_policy refusal, not a null error.
-	admin.KeyAttachmentScanPolicy: {antivirus.ValidPolicy, "",
+	// Anything else reads as required, the strict one. Decoded bare for compatibility: null gets the invalid_scan_policy refusal, not a null error.
+	admin.KeyAttachmentScanPolicy: {antivirus.ValidPolicy, string(antivirus.PolicyRequired),
 		"invalid_scan_policy", "scan policy must be one of: off, required, permissive",
 		false, "scan policy must be a string"},
 	// Anything else reads as refuse. Decoded bare for compatibility: null gets the invalid_* refusal, not a null error.
@@ -208,6 +209,12 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		case admin.DumpFlag:
 			out[k+"_set"] = json.RawMessage(strconv.FormatBool(hasSecretValue(v)))
 		case admin.DumpShown:
+			// An unreadable security setting is reported as what is enforced.
+			// Where nothing stands for "refuse" the stored value is shown.
+			if val, bad := admin.InForce(k, v); bad && val != nil {
+				out[k] = val
+				continue
+			}
 			if c, ok := choiceSettings[k]; ok {
 				if eff, ok := c.inForce(v); ok {
 					out[k] = eff
@@ -681,8 +688,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		// tick and cannot remove one it does not know, so refusing it would
 		// block every later MFA change.
 		stored, err := s.adminSvc.ReadMFAEnforcedRoles(r.Context())
-		// An unreadable stored list must not block the save that replaces it.
-		if err != nil && !errors.Is(err, admin.ErrSettingUnreadable) {
+		if err != nil {
 			handleError(w, err)
 			return
 		}
@@ -1332,9 +1338,35 @@ func unmarshalSetting[T any](raw json.RawMessage, name string, dst *T) error {
 	return nil
 }
 
+// unreadableSetting is one row of the unreadable_settings warning. Value is nil
+// where no value stands for what is enforced (the setting is refused).
+type unreadableSetting struct {
+	Key   string          `json:"key"`
+	Value json.RawMessage `json:"value"`
+}
+
+// unreadableSettings lists them in key order.
+func (s *Server) unreadableSettings(ctx context.Context) ([]unreadableSetting, error) {
+	all, err := s.adminSvc.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []unreadableSetting{}
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		if val, bad := admin.InForce(k, all[k]); bad {
+			out = append(out, unreadableSetting{k, val})
+		}
+	}
+	return out, nil
+}
+
 // securityWarnings is what an administrator needs to know about how this
 // instance is configured, as opposed to what it contains.
 type securityWarnings struct {
+	// UnreadableSettings are the security settings whose stored value cannot be
+	// decoded, each with what is enforced until it is saved again.
+	UnreadableSettings []unreadableSetting `json:"unreadable_settings"`
+
 	// InsecureSecrets names environment variables still set to a value this
 	// project ships as an example. Names only — never the values.
 	InsecureSecrets []string `json:"insecure_secrets"`
@@ -1697,6 +1729,11 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 	if n, ok := updatecheck.Notice(r.Context(), s.adminSvc, version.Version); ok {
 		update = &n
 	}
+	unreadable, err := s.unreadableSettings(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
 	JSON(w, http.StatusOK, securityWarnings{
 		Update:                    update,
 		SAMLIdPCertificate:        s.samlIdPCertificateWarning(),
@@ -1707,6 +1744,7 @@ func (s *Server) handleGetSecurityWarnings(w http.ResponseWriter, r *http.Reques
 		SAMLRequestsUnsigned:      s.samlReachableNow() && !s.samlRequestsSigned(),
 		SAMLSignedUnconfirmed:     s.samlRequestsSigned() && !s.samlMayProve(r.Context()),
 		ReopenTarget:              reopen,
+		UnreadableSettings:        unreadable,
 		InsecureSecrets:           s.cfg.InsecureSecrets(),
 		AttachmentScanning:        s.scanStatus(r.Context()),
 		AttachmentStorage:         storageStatus{Writable: problem == "", Problem: problem},

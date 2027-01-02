@@ -13,7 +13,7 @@ export function AllowedDomainsSection({ draft }: { draft: SettingsDraft }) {
   // The server refuses on a stored value that is not a list of text, and the box
   // alone cannot save over it: an unreadable value can look like the empty list.
   const stored = draft.stored?.allowed_email_domains
-  const unreadable = stored != null && !(Array.isArray(stored) && stored.every((d) => typeof d === 'string'))
+  const unreadable = stored !== undefined && !(Array.isArray(stored) && stored.every((d) => typeof d === 'string'))
 
   return (
     <Section title="Allowed email domains">

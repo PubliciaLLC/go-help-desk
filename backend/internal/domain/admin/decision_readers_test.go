@@ -20,7 +20,7 @@ func TestReadAPIKeyMaxLifetimeYears(t *testing.T) {
 		want int
 	}{
 		{"no row reads as the default", nil, 2},
-		{"a value that does not parse reads as the default", "not json", 2},
+		{"a value that does not parse is the strictest", "not json", 1},
 		{"zero is out of range and reads as the default", 0, 2},
 		{"six is out of range and reads as the default", 6, 2},
 		{"minus two is out of range and reads as the default", -2, 2},
@@ -60,8 +60,6 @@ func TestReadAttachmentScanAddress(t *testing.T) {
 		want string
 	}{
 		{"no row is no address", nil, ""},
-		{"a value that does not parse is no address", "not json", ""},
-		{"a value that is not a string is no address", 5, ""},
 		{"the address is trimmed", "  tcp://scan:3310 ", "tcp://scan:3310"},
 	}
 	for _, tc := range cases {
@@ -101,7 +99,7 @@ func TestReadAttachmentScanPolicy(t *testing.T) {
 		{"no row and no address is off", nil, false, "off"},
 		{"no row and an address is required", nil, true, "required"},
 		{"a saved policy is kept", "permissive", false, "permissive"},
-		{"an invalid value derives the default", "bogus", false, "off"},
+		{"an invalid value is required", "bogus", false, "required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
