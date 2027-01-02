@@ -2,6 +2,7 @@ package notify
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net"
 	"strconv"
@@ -41,7 +42,7 @@ func TestSendMail_IPv6LoopbackBothSpellings(t *testing.T) {
 			port := f.ln.Addr().(*net.TCPAddr).Port
 			o := smtpOptionsFor(admin.SMTPConfig{Host: host, Port: port, Security: admin.SecurityAuto})
 			o.Timeout, o.RootCAs = 5*time.Second, f.pool
-			require.NoError(t, sendMail(o, "from@example.com", "to@example.com", testMsg))
+			require.NoError(t, sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg))
 			delivered, _, _, _ := f.snapshot()
 			require.Equal(t, 1, delivered)
 		})
@@ -59,7 +60,7 @@ func TestSendMail_PasswordNeverLoggedAtAuth(t *testing.T) {
 
 	f := newFakeSMTP(t, func(f *fakeSMTP) { f.authAnswer = "535 5.7.8 AUTH-LOG-MARKER bad" })
 	c := admin.SMTPConfig{Port: 587, Security: admin.SecurityStartTLS, User: "u", Password: admin.NewSMTPSecret(pw)}
-	err := sendMail(modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
+	err := sendMail(context.Background(), modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
 	require.ErrorContains(t, err, "SMTP authentication")
 	assertNoLeak(t, err, pw, "AUTH-LOG-MARKER")
 	require.NotContains(t, logs.String(), pw)
@@ -81,7 +82,7 @@ func TestSendMail_MailAndDataReplyTextNeverInErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeSMTP(t, tc.setup)
-			err := sendMail(modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
 			require.ErrorContains(t, err, tc.stage)
 			assertNoLeak(t, err, "MAILFROM-MARKER", "DATA-MARKER", "QUEUED-MARKER")
 		})
@@ -100,7 +101,7 @@ func TestSendMail_UntrustedCertificateOnImplicitTLS(t *testing.T) {
 			f := newFakeSMTP(t, func(f *fakeSMTP) { f.implicitTLS = true })
 			o := modeOpts(t, f, c, "")
 			o.RootCAs = nil
-			err := sendMail(o, "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg)
 			require.EqualError(t, err, "SMTP TLS: the server's certificate is not trusted")
 			delivered, auth, _, _ := f.snapshot()
 			require.Zero(t, delivered)
@@ -114,7 +115,7 @@ func TestSendMail_UntrustedCertificateOnImplicitTLS(t *testing.T) {
 func TestSendMail_STARTTLSRefusedIsNamedByItsCode(t *testing.T) {
 	f := newFakeSMTP(t, func(f *fakeSMTP) { f.starttlsAnswer = "454 4.7.0 STARTTLS-MARKER try later" })
 	c := admin.SMTPConfig{Port: 587, Security: admin.SecurityStartTLS, User: "u", Password: admin.NewSMTPSecret("pw")}
-	err := sendMail(modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
+	err := sendMail(context.Background(), modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
 	require.EqualError(t, err, "SMTP STARTTLS: the server replied with code 454")
 	assertNoLeak(t, err, "STARTTLS-MARKER")
 }
@@ -126,7 +127,7 @@ func TestSendMail_DialTimeoutIsBounded(t *testing.T) {
 	o := smtpOptionsFor(c)
 	o.Timeout = 50 * time.Millisecond
 	start := time.Now()
-	err := sendMail(o, "from@example.com", "to@example.com", testMsg)
+	err := sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg)
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 5*time.Second)
 	require.Contains(t, []error{errSMTPConnect, errSMTPRefused}, err)
@@ -141,7 +142,7 @@ func TestSendMail_NameResolvingToLinkLocalThenLoopbackDialsLoopback(t *testing.T
 	o := smtpOptionsFor(admin.SMTPConfig{Host: "mail.example.test", Port: port, Security: admin.SecurityAuto})
 	o.Timeout = 5 * time.Second
 	o.lookup = func(string) ([]string, error) { return []string{"169.254.1.1", "127.0.0.1"}, nil }
-	require.NoError(t, sendMail(o, "from@example.com", "to@example.com", testMsg))
+	require.NoError(t, sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg))
 	delivered, _, _, _ := f.snapshot()
 	require.Equal(t, 1, delivered)
 }
@@ -163,7 +164,7 @@ func TestDialGuard_RefusesBeforeTheConnect(t *testing.T) {
 			o.Addr = net.JoinHostPort(tc.addr, strconv.Itoa(tc.c.Port))
 			o.Timeout = 5 * time.Second
 			start := time.Now()
-			err := sendMail(o, "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg)
 			require.ErrorIs(t, err, errSMTPRefused)
 			require.Less(t, time.Since(start), 2*time.Second, "it connected before refusing")
 		})
@@ -186,7 +187,7 @@ func TestSendMail_DNSFailureSaysTheNameDoesNotResolve(t *testing.T) {
 	o.lookup = func(string) ([]string, error) {
 		return nil, &net.DNSError{Err: "no such host", Name: "no-such-host.test", IsNotFound: true}
 	}
-	err := sendMail(o, "from@example.com", "to@example.com", testMsg)
+	err := sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg)
 	require.EqualError(t, err, "The name does not resolve.")
 }
 
@@ -210,7 +211,7 @@ func TestSendMail_PlainRefusalNamesItsCause(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
-			err := sendMail(modeOpts(t, f, tc.c, tc.peer), "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), modeOpts(t, f, tc.c, tc.peer), "from@example.com", "to@example.com", testMsg)
 			require.EqualError(t, err, tc.want)
 		})
 	}
@@ -221,7 +222,7 @@ func TestSendMail_PlainRefusalNamesItsCause(t *testing.T) {
 func TestSendMail_PasswordWithoutUserIsNotSentPlain(t *testing.T) {
 	f := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
 	c := admin.SMTPConfig{Port: 587, Security: admin.SecurityAuto, Password: admin.NewSMTPSecret("pw")}
-	err := sendMail(modeOpts(t, f, c, privateIP), "from@example.com", "to@example.com", testMsg)
+	err := sendMail(context.Background(), modeOpts(t, f, c, privateIP), "from@example.com", "to@example.com", testMsg)
 	require.ErrorContains(t, err, "not encrypted")
 	delivered, _, mail, plaintextAuth := f.snapshot()
 	require.False(t, plaintextAuth)

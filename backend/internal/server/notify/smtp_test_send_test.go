@@ -130,7 +130,7 @@ func TestSendSMTPTest_Stages(t *testing.T) {
 			if tc.noRootCAs {
 				o.RootCAs = nil
 			}
-			got := smtpTestSend(o, "help@example.test", "someone@example.test", "[Test] subject", "body")
+			got := smtpTestSend(context.Background(), o, "help@example.test", "someone@example.test", "[Test] subject", "body")
 
 			require.Equal(t, tc.wantStage, got.Stage)
 			require.Equal(t, tc.wantTLS, got.TLS)
@@ -157,7 +157,7 @@ func TestSendSMTPTest_RefusedBeforeAnyBytes(t *testing.T) {
 	f := newFakeSMTP(t, nil)
 	o := modeOpts(t, f, admin.SMTPConfig{Port: 587, Security: admin.SecurityAuto}, "")
 	o.dial = dialAs("169.254.169.254")
-	got := smtpTestSend(o, "help@example.test", "someone@example.test", "[Test] s", "b")
+	got := smtpTestSend(context.Background(), o, "help@example.test", "someone@example.test", "[Test] s", "b")
 	require.False(t, got.OK)
 	require.Equal(t, "connect", got.Stage)
 	require.Equal(t, 0, got.Code)
@@ -183,11 +183,11 @@ func TestSendSMTPTest_GuardedAddressIsRefusedFirst(t *testing.T) {
 // nothing is dialled.
 func TestSendSMTPTest_MalformedSenderIsAFixedSentence(t *testing.T) {
 	for _, from := range []string{"a@example.test, b@corp.test", "Help Desk help@example.test"} {
-		o := smtpOptions{Addr: "127.0.0.1:1", Timeout: time.Second, dial: func(string, string, time.Duration) (net.Conn, error) {
+		o := smtpOptions{Addr: "127.0.0.1:1", Timeout: time.Second, dial: func(context.Context, string, string) (net.Conn, error) {
 			t.Fatal("a refused sender must not dial")
 			return nil, nil
 		}}
-		got := smtpTestSend(o, from, "someone@example.test", "[Test] s", "b")
+		got := smtpTestSend(context.Background(), o, from, "someone@example.test", "[Test] s", "b")
 		require.False(t, got.OK)
 		require.Equal(t, "mail_from", got.Stage, from)
 		require.NotContains(t, got.Message, "invalid sender", from)

@@ -6,13 +6,14 @@ import { healthState } from '@/lib/maintenance'
 // waits for `server rotate-secrets`. The same words as the server's own page,
 // and no branding, no link to sign in and nothing from the database.
 //
-// It asks /health every 15 seconds, then 30, then 60 while it is still down,
-// and reloads the page once the server says ok. The reload is what brings the
+// It asks /health every 15 seconds for as long as the screen is up, and reloads
+// the page once the server says ok. The reload is what brings the
 // app back: the old cookie no longer opens under the new key, so the first API
 // call sends the person to sign in, once.
 
-const FIRST_WAIT_MS = 15_000
-const LONGEST_WAIT_MS = 60_000
+// One constant interval: a server that is still down is asked again at the same
+// pace, so a restored server is seen within 15 seconds.
+const CHECK_EVERY_MS = 15_000
 
 export function MaintenanceScreen() {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -24,7 +25,6 @@ export function MaintenanceScreen() {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    let delay = FIRST_WAIT_MS
     let stopped = false
 
     const check = async () => {
@@ -34,17 +34,15 @@ export function MaintenanceScreen() {
         window.location.reload()
         return
       }
-      // Still down: the next check is twice as far off, up to the longest wait.
       // Only a server that says maintenance is announced, and only the first time,
       // to spare screen readers; an unreachable server is not "still in maintenance".
-      delay = Math.min(delay * 2, LONGEST_WAIT_MS)
       if (state === 'maintenance') {
-        setNote((n) => n || `Still in maintenance. Checking again in ${delay / 1000} seconds.`)
+        setNote((n) => n || `Still in maintenance. Checking again in ${CHECK_EVERY_MS / 1000} seconds.`)
       }
-      timer = setTimeout(check, delay)
+      timer = setTimeout(check, CHECK_EVERY_MS)
     }
 
-    timer = setTimeout(check, FIRST_WAIT_MS)
+    timer = setTimeout(check, CHECK_EVERY_MS)
     return () => {
       stopped = true
       clearTimeout(timer)

@@ -25,25 +25,31 @@ a:focus-visible { outline: 3px solid #1f4fd1; outline-offset: 2px; }
 </main>
 <script>
 (function () {
+  // The same 5-second abort as the app's own check (frontend/src/lib/maintenance.ts),
+  // so one hung request cannot stop the polling. The check runs for as long as the
+  // page is open: it must still reload when the help desk is back, however long that takes.
+  var HEALTH_TIMEOUT_MS = 5000;
+  var CHECK_EVERY_MS = 15000;
   var live = document.getElementById('live');
-  var started = Date.now();
   var tries = 0;
   function check() {
     tries++;
-    fetch('/health', { cache: 'no-store', credentials: 'omit' })
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, HEALTH_TIMEOUT_MS);
+    fetch('/health', { cache: 'no-store', credentials: 'omit', signal: controller.signal })
       .then(function (r) { return r.status === 200 ? r.json() : null; })
       .then(function (body) {
+        clearTimeout(timer);
         if (body && body.status === 'ok') { location.reload(); return; }
         schedule();
       })
-      .catch(schedule);
+      .catch(function () { clearTimeout(timer); schedule(); });
   }
   function schedule() {
-    if (Date.now() - started > 3600000) return;
     if (tries === 1) live.textContent = 'Still in maintenance. Checking again in 15 seconds.';
-    setTimeout(check, 15000);
+    setTimeout(check, CHECK_EVERY_MS);
   }
-  setTimeout(check, 15000);
+  setTimeout(check, CHECK_EVERY_MS);
 })();
 </script>
 </body>
