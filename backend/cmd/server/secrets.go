@@ -613,7 +613,7 @@ func unsealSecrets(ctx context.Context, db *sql.DB, current string, confirm bool
 		fmt.Fprintf(out, "Would unseal %d stored secrets. Nothing was changed. Run again with --confirm to unseal.\n", rep.Unsealed)
 		return nil
 	}
-	fmt.Fprintf(out, "Unsealed %d stored secrets and removed the secret key check.\n", rep.Unsealed)
+	fmt.Fprintf(out, "Unsealed %d stored secrets. The secret key check now holds the unseal marker: no server seals anything until adopt-secrets-key runs.\n", rep.Unsealed)
 	return nil
 }
 
