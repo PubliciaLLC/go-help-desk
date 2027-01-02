@@ -12,12 +12,10 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
-// RecordFirstResponse and RecordResolved against a re-match that lands between
-// their read of the record and their write (#623). The real-Postgres versions,
-// which make the same interleavings happen with real locks, are in
-// internal/database/sla_record_race_test.go; these pin the service's own
-// decisions: retry on a superseded record, give up after three, and never put
-// a reading from before a restart on the new clock (D17).
+// RecordFirstResponse and RecordResolved never put a reading from before a
+// restart on the new clock (D17). They run in the ticket's transaction under its
+// row lock (#1163), so no re-match can land between their read and their write.
+// The sweep reads outside a transaction and still can lose that race.
 
 // reMatchingStore runs onPolicyRead on every GetPolicy, which the service calls
 // between reading the record and writing it, and counts the reads.
@@ -61,7 +59,7 @@ func replaceRecord(store *fakeSLAStore, ticketID, policyID uuid.UUID, restartAt 
 // breach stamp off a record.
 type raceWrite struct {
 	name   string
-	run    func(*sla.Service, ticket.Ticket, time.Time) error
+	run    func(*sla.Service, ticket.SLATx, ticket.Ticket, time.Time) error
 	fact   func(sla.Record) *time.Time
 	breach func(sla.Record) *time.Time
 	calls  func(*fakeSLAStore) int
@@ -70,8 +68,8 @@ type raceWrite struct {
 var raceWrites = []raceWrite{
 	{
 		name: "RecordFirstResponse",
-		run: func(s *sla.Service, t ticket.Ticket, at time.Time) error {
-			return s.RecordFirstResponse(context.Background(), t, at)
+		run: func(s *sla.Service, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+			return s.RecordFirstResponse(context.Background(), tx, t, at)
 		},
 		fact:   func(r sla.Record) *time.Time { return r.FirstResponseAt },
 		breach: func(r sla.Record) *time.Time { return r.ResponseBreachedAt },
@@ -79,8 +77,8 @@ var raceWrites = []raceWrite{
 	},
 	{
 		name: "RecordResolved",
-		run: func(s *sla.Service, t ticket.Ticket, at time.Time) error {
-			return s.RecordResolved(context.Background(), t, at)
+		run: func(s *sla.Service, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+			return s.RecordResolved(context.Background(), tx, t, at)
 		},
 		fact:   func(r sla.Record) *time.Time { return r.ResolvedAt },
 		breach: func(r sla.Record) *time.Time { return r.ResolutionBreachedAt },
@@ -102,60 +100,7 @@ func raceFixture(t *testing.T) (store *reMatchingStore, tk ticket.Ticket, lenien
 	return store, tk, lenient, strict, at
 }
 
-// The record was superseded by a staff re-match after it was read: the write is
-// retried on the record that replaced it, computed from that record's policy.
-func TestRecordWrite_RetriesOnTheRecordThatReplacedIt(t *testing.T) {
-	for _, w := range raceWrites {
-		t.Run(w.name, func(t *testing.T) {
-			store, tk, _, strict, at := raceFixture(t)
-			var next sla.Record
-			store.onPolicyRead = func(read int) {
-				if read == 1 {
-					next = replaceRecord(store.fakeSLAStore, tk.ID, strict.ID, nil)
-				}
-			}
-
-			require.NoError(t, w.run(sla.NewService(store, nil), tk, at))
-
-			cur := store.records[tk.ID]
-			require.Equal(t, next.ID, cur.ID)
-			require.NotNil(t, w.fact(cur), "the fact is on the record that is current")
-			require.True(t, w.fact(cur).Equal(at))
-			require.NotNil(t, w.breach(cur), "judged against the new policy, whose target three hours exceeds")
-			require.Equal(t, 2, w.calls(store.fakeSLAStore), "one write refused, one landed")
-			require.Equal(t, 2, store.recordReads)
-		})
-	}
-}
-
-// A restart replaced the record after it was read. The reading is from before
-// the restart, so it is dropped rather than recorded on the new clock (D17),
-// and that is not an error.
-func TestRecordWrite_ARestartDropsAReadingFromBeforeIt(t *testing.T) {
-	for _, w := range raceWrites {
-		t.Run(w.name, func(t *testing.T) {
-			store, tk, _, strict, at := raceFixture(t)
-			restart := at.Add(time.Second)
-			var next sla.Record
-			store.onPolicyRead = func(read int) {
-				if read == 1 {
-					next = replaceRecord(store.fakeSLAStore, tk.ID, strict.ID, &restart)
-				}
-			}
-
-			require.NoError(t, w.run(sla.NewService(store, nil), tk, at))
-
-			cur := store.records[tk.ID]
-			require.Equal(t, next.ID, cur.ID)
-			require.Nil(t, w.fact(cur), "the new clock has no fact from before it started")
-			require.Nil(t, w.breach(cur))
-			require.Equal(t, 1, w.calls(store.fakeSLAStore), "only the write that found the record superseded")
-		})
-	}
-}
-
-// The same rule when the restart is already in place on the first read: nothing
-// is written at all.
+// A restart that happened after the instant: nothing is written.
 func TestRecordWrite_AReadingFromBeforeTheRecordStartedIsNeverWritten(t *testing.T) {
 	for _, w := range raceWrites {
 		t.Run(w.name, func(t *testing.T) {
@@ -165,7 +110,7 @@ func TestRecordWrite_AReadingFromBeforeTheRecordStartedIsNeverWritten(t *testing
 			rec.StartedAt = &started
 			store.records[tk.ID] = rec
 
-			require.NoError(t, w.run(sla.NewService(store, nil), tk, at))
+			require.NoError(t, w.run(sla.NewService(store, nil), txOf(store), tk, at))
 
 			require.Zero(t, w.calls(store.fakeSLAStore))
 			require.Nil(t, w.fact(store.records[tk.ID]))
@@ -183,44 +128,9 @@ func TestRecordWrite_AReadingAtTheRecordStartCounts(t *testing.T) {
 			rec.StartedAt = &at
 			store.records[tk.ID] = rec
 
-			require.NoError(t, w.run(sla.NewService(store, nil), tk, at))
+			require.NoError(t, w.run(sla.NewService(store, nil), txOf(store), tk, at))
 
 			require.NotNil(t, w.fact(store.records[tk.ID]))
-		})
-	}
-}
-
-// A ticket that is re-matched every time it is read is not retried forever.
-// Three attempts, then an error that names the cause, for the boundary to log.
-func TestRecordWrite_GivesUpAfterThreeAttempts(t *testing.T) {
-	for _, w := range raceWrites {
-		t.Run(w.name, func(t *testing.T) {
-			store, tk, lenient, strict, at := raceFixture(t)
-			flip := []uuid.UUID{strict.ID, lenient.ID}
-			store.onPolicyRead = func(read int) {
-				replaceRecord(store.fakeSLAStore, tk.ID, flip[read%2], nil)
-			}
-
-			err := w.run(sla.NewService(store, nil), tk, at)
-
-			require.ErrorIs(t, err, sla.ErrRecordSuperseded)
-			require.Equal(t, 3, store.recordReads)
-			require.Equal(t, 3, w.calls(store.fakeSLAStore))
-			require.Nil(t, w.fact(store.records[tk.ID]))
-		})
-	}
-}
-
-// The ticket lost its record entirely between the read and the write (the
-// re-match removed it: the new priority has no policy): that is "not under an
-// SLA", not an error.
-func TestRecordWrite_ARecordRemovedMeanwhileIsNotAnError(t *testing.T) {
-	for _, w := range raceWrites {
-		t.Run(w.name, func(t *testing.T) {
-			store, tk, _, _, at := raceFixture(t)
-			store.onPolicyRead = func(read int) { delete(store.records, tk.ID) }
-
-			require.NoError(t, w.run(sla.NewService(store, nil), tk, at))
 		})
 	}
 }

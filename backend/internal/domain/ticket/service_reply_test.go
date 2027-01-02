@@ -142,47 +142,6 @@ func TestAddReply_ReopenPersistFailureIsNotAnnounced(t *testing.T) {
 		"the ticket must remain in its stored status")
 }
 
-// TestAddReply_SLAFailureDoesNotLoseTheReply is the other side of the same
-// coin. RecordFirstResponse is genuinely ancillary — a metric, not the user's
-// intent — so an SLA outage must not fail a reply that is already persisted.
-//
-// It pins the boundary the fix must respect: the previous test demands that a
-// failed write stop the operation, and this one demands that this particular
-// failure does not. Getting that distinction wrong in either direction is a bug.
-func TestAddReply_SLAFailureDoesNotLoseTheReply(t *testing.T) {
-	h := newHarness(t)
-	reporter := uuid.New()
-	agent := uuid.New()
-
-	seeded := ticket.Ticket{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-		ID:             uuid.New(),
-		TrackingNumber: "HD-000002",
-		Subject:        "Mouse not working",
-		ReporterUserID: &reporter,
-		StatusID:       h.newStatus.ID,
-		CreatedAt:      time.Now().Add(-time.Hour),
-		UpdatedAt:      time.Now().Add(-time.Hour),
-	}
-	h.store.seed(seeded)
-
-	h.sla.err = errStoreDown
-
-	reply, err := h.svc.AddReply(context.Background(), ticket.ReplyInput{
-		TicketID:             seeded.ID,
-		Body:                 "Have you tried a new battery?",
-		Format:               ticket.TextFormatPlain,
-		NotifyCustomer:       true,
-		ReporterEmail:        "reporter@example.com",
-		Actor:                ticket.Actor{UserID: &agent, Role: user.RoleStaff},
-		ReopenWindowDays:     30,
-		ReopenTargetStatusID: h.newStatus.ID,
-	})
-
-	require.NoError(t, err, "an SLA metric failure must not fail the reply")
-	require.NotEmpty(t, reply.ID)
-	require.Equal(t, 1, h.store.replyCreates, "the reply must still be persisted")
-}
-
 // TestAddReply_SucceedsAndReopens is the positive control: with every double
 // healthy, the reopen path persists the status, writes exactly one history
 // entry, and dispatches the reopen event. Without this, the test above could
