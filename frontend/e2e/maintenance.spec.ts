@@ -130,4 +130,49 @@ test.describe('the server maintenance page', () => {
       })
       .toBe(2)
   })
+
+  test('keeps polling past an hour and reloads once /health says ok', async ({ page }) => {
+    const html = readFileSync(
+      fileURLToPath(new URL('../../backend/internal/maintenance/maintenance.html', import.meta.url)),
+      'utf8',
+    )
+    let documents = 0
+    await page.route('**/', (route) => {
+      documents++
+      return route.fulfill({ status: 503, contentType: 'text/html', body: html })
+    })
+    let healthy = false
+    let hits = 0
+    await page.route('**/health', (route) => {
+      hits++
+      return healthy
+        ? route.fulfill({ json: { status: 'ok' } })
+        : route.fulfill({ status: 503, json: { status: 'maintenance' } })
+    })
+    await page.clock.install()
+    await page.goto('/')
+    expect(documents).toBe(1)
+
+    // Each poll of the loop advances the clock 15 seconds, so the page's next
+    // check fires once its timer is registered, whatever the order of events.
+    const tick = async (until: () => boolean) => {
+      await expect
+        .poll(async () => {
+          await page.clock.runFor(15_000)
+          return until()
+        }, { timeout: 20_000 })
+        .toBe(true)
+    }
+    const before = hits
+    await tick(() => hits > before)
+
+    // The server stays in maintenance for more than an hour of the tab's time.
+    // A page that stopped polling after an hour would never see the ok below.
+    await page.clock.fastForward(60 * 60 * 1000 + 60_000)
+    await tick(() => hits > before + 1)
+
+    healthy = true
+    await tick(() => documents > 1)
+    expect(hits).toBeGreaterThan(before + 1)
+  })
 })
