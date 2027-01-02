@@ -1024,12 +1024,12 @@ type Querier interface {
 	ListAssignmentsForFieldDef(ctx context.Context, fieldDefID uuid.UUID) ([]ListAssignmentsForFieldDefRow, error)
 	ListAssignmentsForScope(ctx context.Context, arg ListAssignmentsForScopeParams) ([]ListAssignmentsForScopeRow, error)
 	ListAttachments(ctx context.Context, ticketID uuid.UUID) ([]Attachment, error)
-	ListAuditByEntity(ctx context.Context, arg ListAuditByEntityParams) ([]AuditLog, error)
+	ListAuditByEntity(ctx context.Context, arg ListAuditByEntityParams) ([]ListAuditByEntityRow, error)
 	// ListAuditByEntity narrowed by action: only_actions keeps just those actions,
 	// exclude_actions drops them. Either may be NULL for "no narrowing". It is how
 	// a ticket's feed keeps follow and unfollow entries (#441) from counting
 	// toward its cap, so a flood of them cannot push real history off the feed.
-	ListAuditByEntityActions(ctx context.Context, arg ListAuditByEntityActionsParams) ([]AuditLog, error)
+	ListAuditByEntityActions(ctx context.Context, arg ListAuditByEntityActionsParams) ([]ListAuditByEntityActionsRow, error)
 	ListCannedResponses(ctx context.Context) ([]CannedResponse, error)
 	ListCategories(ctx context.Context, dollar_1 bool) ([]Category, error)
 	// The tickets a signed-in account is linked to as a copy recipient: the picker's
@@ -1619,7 +1619,7 @@ type Querier interface {
 	// in the same microsecond — which happens inside a single request. Without a
 	// total order, two pages of one listing can disagree about which tied row
 	// comes first and the same entry appears twice, or not at all.
-	SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) ([]AuditLog, error)
+	SearchAuditLog(ctx context.Context, arg SearchAuditLogParams) ([]SearchAuditLogRow, error)
 	// SearchAuditLog for a search with text (q). The WHERE is the same, kept in step
 	// by hand; only the ORDER BY differs. With q the planner cannot tell how few rows
 	// match, expects plenty, and walks created_at backwards fetching every row from the
@@ -1636,7 +1636,7 @@ type Querier interface {
 	// in the same microsecond — which happens inside a single request. Without a
 	// total order, two pages of one listing can disagree about which tied row
 	// comes first and the same entry appears twice, or not at all.
-	SearchAuditLogText(ctx context.Context, arg SearchAuditLogTextParams) ([]AuditLog, error)
+	SearchAuditLogText(ctx context.Context, arg SearchAuditLogTextParams) ([]SearchAuditLogTextRow, error)
 	// The paged admin list (#449). role = '' means any role; q is already
 	// LIKE-escaped by the caller (backslash is the escape character), and an empty
 	// q matches everyone. id breaks created_at ties so a page boundary never

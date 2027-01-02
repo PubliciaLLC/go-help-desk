@@ -27,7 +27,7 @@ func (s *Store) ListByEntityActions(ctx context.Context, entityType string, enti
 	}
 	out := make([]audit.Entry, len(rows))
 	for i, r := range rows {
-		out[i] = entryOf(dbgen.AuditLog(r))
+		out[i] = pageEntry(feedLog(r), r.ActorRoleAtWrite, r.NamedRolesAtWrite)
 	}
 	return out, nil
 }

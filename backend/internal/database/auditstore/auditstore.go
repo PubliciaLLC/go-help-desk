@@ -166,10 +166,10 @@ func (s *Store) Search(ctx context.Context, f audit.Filter, limit, offset int) (
 	if capped {
 		total = audit.TotalCap
 	}
-	return audit.Page{Entries: toEntries(rows), Total: total, TotalCapped: capped, HasMore: hasMore}, nil
+	return audit.Page{Entries: rows, Total: total, TotalCapped: capped, HasMore: hasMore}, nil
 }
 
-func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset int) ([]dbgen.AuditLog, int64, error) {
+func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset int) ([]audit.Entry, int64, error) {
 	params := dbgen.SearchAuditLogParams{
 		EntityType:   p.entityType,
 		Action:       p.action,
@@ -187,14 +187,22 @@ func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset i
 		DiffPath:       p.diffPath,
 		ExcludeActions: p.excludeActions,
 	}
-	var rows []dbgen.AuditLog
+	var rows []audit.Entry
 	var err error
 	if p.qPattern.Valid {
 		// The same statement with an ordering the planner cannot walk the
 		// created_at index for; see SearchAuditLogText.
-		rows, err = s.q.SearchAuditLogText(ctx, dbgen.SearchAuditLogTextParams(params))
+		var got []dbgen.SearchAuditLogTextRow
+		got, err = s.q.SearchAuditLogText(ctx, dbgen.SearchAuditLogTextParams(params))
+		for _, r := range got {
+			rows = append(rows, pageEntry(searchTextLog(r), r.ActorRoleAtWrite, r.NamedRolesAtWrite))
+		}
 	} else {
-		rows, err = s.q.SearchAuditLog(ctx, params)
+		var got []dbgen.SearchAuditLogRow
+		got, err = s.q.SearchAuditLog(ctx, params)
+		for _, r := range got {
+			rows = append(rows, pageEntry(searchLog(r), r.ActorRoleAtWrite, r.NamedRolesAtWrite))
+		}
 	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("searching audit entries: %w", err)
@@ -221,12 +229,14 @@ func (s *Store) search(ctx context.Context, p searchParamValues, limit, offset i
 	return rows, counted, nil
 }
 
-func toEntries(rows []dbgen.AuditLog) []audit.Entry {
-	out := make([]audit.Entry, len(rows))
-	for i, r := range rows {
-		out[i] = entryOf(r)
-	}
-	return out
+// pageEntry is a row of an audit read as the domain Entry. The query reads the
+// roles beside the row (audit_role_read, migration 000098): the actor's role
+// as it was written, and each named person's as JSON. "" and null when unknown.
+func pageEntry(r dbgen.AuditLog, actorRole, namedRoles string) audit.Entry {
+	e := entryOf(r)
+	e.ActorRole = actorRole
+	e.NamedRoles = namedRolesOf(pqtype.NullRawMessage{RawMessage: []byte(namedRoles), Valid: namedRoles != ""})
+	return e
 }
 
 // DeleteOlderThan deletes in batches rather than with one statement, so the
@@ -366,7 +376,7 @@ func (s *Store) ListByEntity(ctx context.Context, entityType string, entityID uu
 	}
 	out := make([]audit.Entry, len(rows))
 	for i, r := range rows {
-		out[i] = entryOf(r)
+		out[i] = pageEntry(entityLog(r), r.ActorRoleAtWrite, r.NamedRolesAtWrite)
 	}
 	return out, nil
 }

@@ -7,7 +7,6 @@ package dbgen
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	uuid "github.com/google/uuid"
@@ -50,7 +49,7 @@ SELECT
     s_to.name                  AS to_status_name,
     s_to.color                 AS to_status_color,
     h.changed_by_user_id,
-    h.changed_by_role,
+    coalesce(audit_role_read(h.changed_by_role, h.changed_by_user_id), ''::text)::text AS changed_by_role_at_write,
     COALESCE(u.display_name, '') AS changed_by_name,
     h.created_at
 FROM ticket_status_history h
@@ -62,18 +61,18 @@ ORDER BY h.created_at ASC
 `
 
 type ListTicketStatusHistoryRow struct {
-	ID              uuid.UUID      `json:"id"`
-	TicketID        uuid.UUID      `json:"ticket_id"`
-	FromStatusID    uuid.NullUUID  `json:"from_status_id"`
-	FromStatusName  string         `json:"from_status_name"`
-	FromStatusColor string         `json:"from_status_color"`
-	ToStatusID      uuid.UUID      `json:"to_status_id"`
-	ToStatusName    string         `json:"to_status_name"`
-	ToStatusColor   string         `json:"to_status_color"`
-	ChangedByUserID uuid.NullUUID  `json:"changed_by_user_id"`
-	ChangedByRole   sql.NullString `json:"changed_by_role"`
-	ChangedByName   string         `json:"changed_by_name"`
-	CreatedAt       time.Time      `json:"created_at"`
+	ID                   uuid.UUID     `json:"id"`
+	TicketID             uuid.UUID     `json:"ticket_id"`
+	FromStatusID         uuid.NullUUID `json:"from_status_id"`
+	FromStatusName       string        `json:"from_status_name"`
+	FromStatusColor      string        `json:"from_status_color"`
+	ToStatusID           uuid.UUID     `json:"to_status_id"`
+	ToStatusName         string        `json:"to_status_name"`
+	ToStatusColor        string        `json:"to_status_color"`
+	ChangedByUserID      uuid.NullUUID `json:"changed_by_user_id"`
+	ChangedByRoleAtWrite string        `json:"changed_by_role_at_write"`
+	ChangedByName        string        `json:"changed_by_name"`
+	CreatedAt            time.Time     `json:"created_at"`
 }
 
 func (q *Queries) ListTicketStatusHistory(ctx context.Context, ticketID uuid.UUID) ([]ListTicketStatusHistoryRow, error) {
@@ -95,7 +94,7 @@ func (q *Queries) ListTicketStatusHistory(ctx context.Context, ticketID uuid.UUI
 			&i.ToStatusName,
 			&i.ToStatusColor,
 			&i.ChangedByUserID,
-			&i.ChangedByRole,
+			&i.ChangedByRoleAtWrite,
 			&i.ChangedByName,
 			&i.CreatedAt,
 		); err != nil {

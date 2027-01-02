@@ -26,7 +26,7 @@ func TestSearchQueries_ShareOneFilter(t *testing.T) {
 		require.True(t, found, "no query named %s", name)
 		rest, _, _ = strings.Cut(rest, "-- name: ")
 		sql := strings.Join(strings.Fields(comment.ReplaceAllString(rest, "")), " ")
-		m := regexp.MustCompile(`FROM audit_log WHERE (.*?) (ORDER BY created_at|LIMIT sqlc\.arg\(count_cap\))`).FindStringSubmatch(sql)
+		m := regexp.MustCompile(`FROM audit_log (?:LEFT JOIN audit_role_snapshot AS snap ON snap\.id = audit_log\.actor_id )?WHERE (.*?) (ORDER BY (?:audit_log\.)?created_at|LIMIT sqlc\.arg\(count_cap\))`).FindStringSubmatch(sql)
 		require.NotNil(t, m, "no filter found in %s", name)
 		return m[1]
 	}
