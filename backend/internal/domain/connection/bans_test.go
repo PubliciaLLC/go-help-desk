@@ -409,7 +409,7 @@ func TestBanMatch(t *testing.T) {
 		// domain: the registrable domain and every host under it.
 		{"domain itself", mustBan(t, MatchDomain, "example.com"), "https://example.com/", true},
 		{"domain subdomain", mustBan(t, MatchDomain, "example.com"), "https://api.example.com/", true},
-		{"domain deep subdomain", mustBan(t, MatchDomain, "example.com"), "https://a.b.c.example.com/", true},
+		{"domain deep subdomain", mustBan(t, MatchDomain, "example.com"), "https://a.b.c.d.e.f.g.h.i.j.example.com/", true},
 		{"domain any port and path", mustBan(t, MatchDomain, "example.com"), "https://example.com:8443/a/b?c=1", true},
 		{"domain upper case presented", mustBan(t, MatchDomain, "example.com"), "https://API.EXAMPLE.COM/", true},
 		{"domain lookalike suffix", mustBan(t, MatchDomain, "example.com"), "https://evilexample.com/", false},
@@ -1207,7 +1207,7 @@ func TestLookupBans_Keys(t *testing.T) {
 // TestLookupBans_PathKeyEqualsBanKey: at every depth, the key the lookup builds
 // with its running hash is the key of the ban ChooseBan gives.
 func TestLookupBans_PathKeyEqualsBanKey(t *testing.T) {
-	uri := "https://app.example.com/a/b/c"
+	uri := "https://app.example.com/a/b/c" + strings.Repeat("/s", 297)
 	l, err := LookupBans(uri)
 	if err != nil {
 		t.Fatalf("LookupBans: %v", err)
@@ -1216,7 +1216,7 @@ func TestLookupBans_PathKeyEqualsBanKey(t *testing.T) {
 	for _, k := range l.Keys {
 		have[k] = true
 	}
-	for d := 1; d <= 3; d++ {
+	for d := 1; d <= 300; d++ {
 		b, err := ChooseBan(uri, MatchPath, d)
 		if err != nil {
 			t.Fatalf("ChooseBan depth %d: %v", d, err)
@@ -1227,7 +1227,7 @@ func TestLookupBans_PathKeyEqualsBanKey(t *testing.T) {
 	}
 }
 
-// TestLookupBans_LinearKeys: ten addresses of 2,000 bytes give at most one key
+// TestLookupBans_LinearKeys: ten addresses of 2,000 bytes give exactly one key
 // per segment, one per label, and two more (uri and host) each.
 func TestLookupBans_LinearKeys(t *testing.T) {
 	var uris []string
@@ -1244,8 +1244,8 @@ func TestLookupBans_LinearKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LookupBans: %v", err)
 	}
-	if len(l.Keys) > bound {
-		t.Errorf("%d keys, want at most %d", len(l.Keys), bound)
+	if len(l.Keys) != bound {
+		t.Errorf("%d keys, want %d", len(l.Keys), bound)
 	}
 }
 
