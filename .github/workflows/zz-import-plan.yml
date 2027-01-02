@@ -1,0 +1,51 @@
+name: TEMP import plan
+
+on:
+  push:
+    branches: [tmp-import-plan]
+
+permissions:
+  contents: read
+
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: helpdesk_test
+          POSTGRES_USER: helpdesk
+          POSTGRES_PASSWORD: helpdesk
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U helpdesk" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Placeholder for the embedded frontend
+        run: mkdir -p backend/internal/ui/dist && test -f backend/internal/ui/dist/index.html || echo ok > backend/internal/ui/dist/index.html
+      - name: Time preview and confirm
+        working-directory: backend
+        env:
+          GHD_IMPORT_TIMING: "1"
+          TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/helpdesk_test?sslmode=disable
+        run: go test -run '^TestImportTiming$' -count=1 -v -timeout 20m ./internal/server
+      - name: The regression test fails without the fix
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://helpdesk:helpdesk@127.0.0.1:5433/red?sslmode=disable
+        run: |
+          # HEAD is the temporary commit; HEAD~1 the fix; HEAD~2 is before it.
+          git fetch -q --depth=3 origin tmp-import-plan
+          git checkout -q HEAD~2 -- internal/database/migrations queries internal/dbgen
+          PGPASSWORD=helpdesk psql -h 127.0.0.1 -p 5433 -U helpdesk -d helpdesk_test -c 'CREATE DATABASE red'
+          if go test -run '^TestCreateBatch_DoesNotReadUsersOncePerEntry$' -count=1 ./internal/database/auditstore; then echo "passed without the fix"; exit 1; fi
