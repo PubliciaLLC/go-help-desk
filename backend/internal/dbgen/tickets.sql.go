@@ -127,45 +127,6 @@ func (q *Queries) CountGuestAttachments(ctx context.Context, ticketID uuid.UUID)
 }
 
 const countTicketsFiltered = `-- name: CountTicketsFiltered :one
-WITH reply_hits AS (
-  SELECT DISTINCT m.ticket_id FROM (
-    SELECT r.ticket_id
-    FROM ticket_replies r
-    JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE $36::bool
-      AND $35::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', $35::text)
-      AND ($37::bool OR NOT r.internal)
-      AND (
-        $4::bool
-        OR (
-          $5::bool
-          AND (
-            (NOT $6::bool AND rt.reporter_user_id = $7::uuid)
-            OR rt.id = ANY($8::uuid[])
-          )
-        )
-        OR (
-          NOT $4::bool
-          AND NOT $5::bool
-          AND (
-            rt.reporter_user_id = $7::uuid
-            OR rt.assignee_user_id = $7::uuid
-            -- The same arrays as the main query's scope below, for the same reason
-            -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY($9::uuid[])
-            OR rt.category_id = ANY($10::uuid[])
-            OR (rt.type_id = ANY($11::uuid[])
-                AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-          )
-        )
-      )
-    ORDER BY r.created_at DESC, r.id
-    LIMIT $38
-  ) m
-)
 SELECT count(*)
 FROM tickets t
 LEFT JOIN LATERAL (
@@ -320,21 +281,6 @@ WHERE
   AND ($2::text = ''
        OR ($2::text = 'breached' AND sb.bucket = 0)
        OR ($2::text = 'at_risk' AND sb.bucket = 1))
-  -- ` + "`" + `searching` + "`" + ` says whether the caller asked for a search at all, which is
-  -- NOT the same as search_query being empty. A term like "???" contains no
-  -- indexable tokens, so buildSearchTSQuery yields "" — and keying off that
-  -- alone made the whole clause vanish and returned every visible ticket as
-  -- though each one matched. A search that tokenises to nothing must match on
-  -- the tracking number or not at all.
-  AND (
-    NOT $33::bool
-    OR t.tracking_number ILIKE $34::text
-    OR (
-      $35::text <> ''
-      AND t.search_vector @@ to_tsquery('english', $35::text)
-    )
-    OR t.id IN (SELECT ticket_id FROM reply_hits)
-  )
 `
 
 type CountTicketsFilteredParams struct {
@@ -370,20 +316,15 @@ type CountTicketsFilteredParams struct {
 	UpdatedAfter         sql.NullTime   `json:"updated_after"`
 	UpdatedBefore        sql.NullTime   `json:"updated_before"`
 	SourceChannels       []string       `json:"source_channels"`
-	Searching            bool           `json:"searching"`
-	TrackingPattern      string         `json:"tracking_pattern"`
-	SearchQuery          string         `json:"search_query"`
-	SearchReplies        bool           `json:"search_replies"`
-	IncludeInternal      bool           `json:"include_internal"`
-	ReplyCap             int32          `json:"reply_cap"`
 }
 
 // How many tickets ListTicketsFiltered would return for the same parameters,
 // without paging: the dashboard's counts (#675). It is that query with the select
 // list replaced by count(*) and everything from ORDER BY to the end removed,
-// the same reply_hits CTE, SLA lateral and WHERE, so the store fills both from
+// the same SLA lateral and WHERE, so the store fills both from
 // one function. The two are held equal by TestSQL_DashboardQueriesShareTheListRule
 // (comments and whitespace aside): change one, copy the change to the other.
+//
 // Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
 // one prepared statement serves every combination. The store always passes a
 // non-nil array.
@@ -441,12 +382,6 @@ func (q *Queries) CountTicketsFiltered(ctx context.Context, arg CountTicketsFilt
 		arg.UpdatedAfter,
 		arg.UpdatedBefore,
 		pq.Array(arg.SourceChannels),
-		arg.Searching,
-		arg.TrackingPattern,
-		arg.SearchQuery,
-		arg.SearchReplies,
-		arg.IncludeInternal,
-		arg.ReplyCap,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -641,6 +576,17 @@ func (q *Queries) DeleteTicketLink(ctx context.Context, arg DeleteTicketLinkPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const forceCustomPlan = `-- name: ForceCustomPlan :exec
+SELECT set_config('plan_cache_mode', 'force_custom_plan', true)
+`
+
+// For the rest of the current transaction, plan each prepared statement for
+// the values it is run with.
+func (q *Queries) ForceCustomPlan(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, forceCustomPlan)
+	return err
 }
 
 const getAttachmentByID = `-- name: GetAttachmentByID :one
@@ -2080,45 +2026,6 @@ func (q *Queries) ListTicketLinks(ctx context.Context, sourceTicketID uuid.UUID)
 }
 
 const listTicketsFiltered = `-- name: ListTicketsFiltered :many
-WITH reply_hits AS (
-  SELECT DISTINCT m.ticket_id FROM (
-    SELECT r.ticket_id
-    FROM ticket_replies r
-    JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE $39::bool
-      AND $35::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', $35::text)
-      AND ($40::bool OR NOT r.internal)
-      AND (
-        $4::bool
-        OR (
-          $5::bool
-          AND (
-            (NOT $6::bool AND rt.reporter_user_id = $7::uuid)
-            OR rt.id = ANY($8::uuid[])
-          )
-        )
-        OR (
-          NOT $4::bool
-          AND NOT $5::bool
-          AND (
-            rt.reporter_user_id = $7::uuid
-            OR rt.assignee_user_id = $7::uuid
-            -- The same arrays as the main query's scope below, for the same reason
-            -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY($9::uuid[])
-            OR rt.category_id = ANY($10::uuid[])
-            OR (rt.type_id = ANY($11::uuid[])
-                AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-          )
-        )
-      )
-    ORDER BY r.created_at DESC, r.id
-    LIMIT $41
-  ) m
-)
 SELECT t.id, t.tracking_number, t.subject, t.description, t.category_id, t.type_id, t.item_id, t.priority, t.status_id, t.assignee_user_id, t.assignee_group_id, t.reporter_user_id, t.guest_email, t.resolution_notes, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.guest_name, t.guest_phone, t.pending_since, t.sla_paused_seconds, t.reopen_count, t.last_reopened_at, t.paused_seconds_at_last_reopen, t.description_format, t.source_channel
 FROM tickets t
 LEFT JOIN LATERAL (
@@ -2273,46 +2180,29 @@ WHERE
   AND ($2::text = ''
        OR ($2::text = 'breached' AND sb.bucket = 0)
        OR ($2::text = 'at_risk' AND sb.bucket = 1))
-  -- ` + "`" + `searching` + "`" + ` says whether the caller asked for a search at all, which is
-  -- NOT the same as search_query being empty. A term like "???" contains no
-  -- indexable tokens, so buildSearchTSQuery yields "" — and keying off that
-  -- alone made the whole clause vanish and returned every visible ticket as
-  -- though each one matched. A search that tokenises to nothing must match on
-  -- the tracking number or not at all.
-  AND (
-    NOT $33::bool
-    OR t.tracking_number ILIKE $34::text
-    OR (
-      $35::text <> ''
-      AND t.search_vector @@ to_tsquery('english', $35::text)
-    )
-    OR t.id IN (SELECT ticket_id FROM reply_hits)
-  )
 ORDER BY
-  CASE WHEN $3::text = 'relevance' AND $35::text <> ''
-       THEN ts_rank(t.search_vector, to_tsquery('english', $35::text)) END DESC,
-  CASE WHEN $3::text = 'number' AND $36::text = 'asc' THEN t.tracking_number END ASC,
-  CASE WHEN $3::text = 'number' AND $36::text = 'desc' THEN t.tracking_number END DESC,
-  CASE WHEN $3::text = 'subject' AND $36::text = 'asc' THEN lower(t.subject) END ASC,
-  CASE WHEN $3::text = 'subject' AND $36::text = 'desc' THEN lower(t.subject) END DESC,
+  CASE WHEN $3::text = 'number' AND $33::text = 'asc' THEN t.tracking_number END ASC,
+  CASE WHEN $3::text = 'number' AND $33::text = 'desc' THEN t.tracking_number END DESC,
+  CASE WHEN $3::text = 'subject' AND $33::text = 'asc' THEN lower(t.subject) END ASC,
+  CASE WHEN $3::text = 'subject' AND $33::text = 'desc' THEN lower(t.subject) END DESC,
   -- Status order is each status's place in (sort_order, name), looked up in an
   -- array built once per query. A join or a subquery per ticket cost 85 to
   -- 684 ms at 200k when sorting by status, and a join cost every other list too.
   CASE WHEN $3::text = 'status'
        THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
-            * CASE WHEN $36::text = 'asc' THEN 1 ELSE -1 END END ASC,
+            * CASE WHEN $33::text = 'asc' THEN 1 ELSE -1 END END ASC,
   CASE WHEN $3::text = 'priority'
        THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
-            * CASE WHEN $36::text = 'asc' THEN 1 ELSE -1 END END ASC,
+            * CASE WHEN $33::text = 'asc' THEN 1 ELSE -1 END END ASC,
   CASE WHEN $3::text = 'sla'
-       THEN COALESCE(sb.bucket, 2) * CASE WHEN $36::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN $3::text = 'created' AND $36::text = 'asc' THEN t.created_at END ASC,
-  CASE WHEN $3::text = 'created' AND $36::text = 'desc' THEN t.created_at END DESC,
-  CASE WHEN $3::text = 'updated' AND $36::text = 'asc' THEN t.updated_at END ASC,
-  CASE WHEN $3::text = 'updated' AND $36::text = 'desc' THEN t.updated_at END DESC,
+       THEN COALESCE(sb.bucket, 2) * CASE WHEN $33::text = 'asc' THEN 1 ELSE -1 END END ASC,
+  CASE WHEN $3::text = 'created' AND $33::text = 'asc' THEN t.created_at END ASC,
+  CASE WHEN $3::text = 'created' AND $33::text = 'desc' THEN t.created_at END DESC,
+  CASE WHEN $3::text = 'updated' AND $33::text = 'asc' THEN t.updated_at END ASC,
+  CASE WHEN $3::text = 'updated' AND $33::text = 'desc' THEN t.updated_at END DESC,
   t.created_at DESC,
   t.id
-LIMIT $38 OFFSET $37
+LIMIT $35 OFFSET $34
 `
 
 type ListTicketsFilteredParams struct {
@@ -2348,15 +2238,9 @@ type ListTicketsFilteredParams struct {
 	UpdatedAfter         sql.NullTime   `json:"updated_after"`
 	UpdatedBefore        sql.NullTime   `json:"updated_before"`
 	SourceChannels       []string       `json:"source_channels"`
-	Searching            bool           `json:"searching"`
-	TrackingPattern      string         `json:"tracking_pattern"`
-	SearchQuery          string         `json:"search_query"`
 	SortDir              string         `json:"sort_dir"`
 	ResultOffset         int32          `json:"result_offset"`
 	ResultLimit          int32          `json:"result_limit"`
-	SearchReplies        bool           `json:"search_replies"`
-	IncludeInternal      bool           `json:"include_internal"`
-	ReplyCap             int32          `json:"reply_cap"`
 }
 
 type ListTicketsFilteredRow struct {
@@ -2407,31 +2291,6 @@ type ListTicketsFilteredRow struct {
 // Every other criterion is a further AND, so a filter can only narrow what the
 // caller may already see. Nothing below widens it.
 //
-// reply_hits is reply-text search (advanced search, section 2.5). It is empty
-// unless search_replies is set and the search has words. A ticket matches when
-// ONE reply holds every word, so a public reply and an internal note cannot
-// combine. include_internal comes from the actor's role and nothing else
-// (the list door decides it, viewer.IsStaff); for a requester it is false, and an internal note
-// is then never read, so it cannot decide which tickets match. The snippet read
-// (ReplyMatchesForTickets) applies the same condition.
-//
-// It matches ticket_replies.body_tsv, a stored column the migration adds and a
-// trigger keeps current. The store sets search_replies false until the
-// background fill and the two indexes are done (ReplySearchReady), so this arm
-// never runs against a half-filled column.
-//
-// It looks at only the reply_cap NEWEST matching replies of the tickets the
-// viewer may see, so a word in a quarter of all replies is not matched, joined
-// and deduplicated a million times over. The recency index lets the planner
-// walk replies newest first and stop; the content index serves the rare words.
-// The cap is applied AFTER the viewer's visibility, with the same predicate as
-// the main query below (rt is that ticket): applied before it, a requester's
-// own matches would be crowded out by everyone else's, and a ticket the viewer
-// may see could be missed because newer matches elsewhere used up the cap. The
-// main query still applies visibility and every filter itself, so this can
-// only narrow what it returns. Keep the two predicates in step: a store test
-// searches as a scoped member of staff and a requester with a cap of one.
-//
 // exclude_reported and copied_ticket_ids are the picker's `relation` (design 2.8).
 // A requester's arm is their own reported tickets, unless exclude_reported is set
 // (relation=cc), and the tickets they are linked to as a copy recipient, read by
@@ -2439,6 +2298,7 @@ type ListTicketsFilteredRow struct {
 // them. Staff and administrators pass exclude_reported false and an empty array,
 // and their arms do not use either. The dashboard passes the same empty array:
 // it counts only the caller's own tickets.
+//
 // Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
 // one prepared statement serves every combination. The store always passes a
 // non-nil array.
@@ -2502,15 +2362,9 @@ func (q *Queries) ListTicketsFiltered(ctx context.Context, arg ListTicketsFilter
 		arg.UpdatedAfter,
 		arg.UpdatedBefore,
 		pq.Array(arg.SourceChannels),
-		arg.Searching,
-		arg.TrackingPattern,
-		arg.SearchQuery,
 		arg.SortDir,
 		arg.ResultOffset,
 		arg.ResultLimit,
-		arg.SearchReplies,
-		arg.IncludeInternal,
-		arg.ReplyCap,
 	)
 	if err != nil {
 		return nil, err
@@ -2591,6 +2445,415 @@ func (q *Queries) NextTicketSeq(ctx context.Context) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const searchTickets = `-- name: SearchTickets :many
+SELECT t.id, t.tracking_number, t.subject, t.description, t.category_id, t.type_id, t.item_id, t.priority, t.status_id, t.assignee_user_id, t.assignee_group_id, t.reporter_user_id, t.guest_email, t.resolution_notes, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.guest_name, t.guest_phone, t.pending_since, t.sla_paused_seconds, t.reopen_count, t.last_reopened_at, t.paused_seconds_at_last_reopen, t.description_format, t.source_channel
+FROM (
+  SELECT t.id,
+    CASE WHEN $1::text = 'relevance' AND $2::text <> ''
+       THEN ts_rank(t.search_vector, to_tsquery('english', $2::text)) END AS by_relevance,
+    CASE WHEN $1::text = 'number' AND $3::text = 'asc' THEN t.tracking_number END AS by_number_asc,
+    CASE WHEN $1::text = 'number' AND $3::text = 'desc' THEN t.tracking_number END AS by_number_desc,
+    CASE WHEN $1::text = 'subject' AND $3::text = 'asc' THEN lower(t.subject) END AS by_subject_asc,
+    CASE WHEN $1::text = 'subject' AND $3::text = 'desc' THEN lower(t.subject) END AS by_subject_desc,
+    CASE WHEN $1::text = 'status'
+       THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
+            * CASE WHEN $3::text = 'asc' THEN 1 ELSE -1 END END AS by_status,
+    CASE WHEN $1::text = 'priority'
+       THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
+            * CASE WHEN $3::text = 'asc' THEN 1 ELSE -1 END END AS by_priority,
+    CASE WHEN $1::text = 'sla'
+       THEN COALESCE(sb.bucket, 2) * CASE WHEN $3::text = 'asc' THEN 1 ELSE -1 END END AS by_sla,
+    CASE WHEN $1::text = 'created' AND $3::text = 'asc' THEN t.created_at END AS by_created_asc,
+    CASE WHEN $1::text = 'created' AND $3::text = 'desc' THEN t.created_at END AS by_created_desc,
+    CASE WHEN $1::text = 'updated' AND $3::text = 'asc' THEN t.updated_at END AS by_updated_asc,
+    CASE WHEN $1::text = 'updated' AND $3::text = 'desc' THEN t.updated_at END AS by_updated_desc,
+    t.created_at AS newest
+  FROM tickets t
+  LEFT JOIN LATERAL (
+    SELECT CASE
+             WHEN e.response   >= make_interval(mins => p.response_target_min)
+               OR e.resolution >= make_interval(mins => p.resolution_target_min) THEN 0
+             WHEN e.response   >= make_interval(secs => (p.response_target_min::bigint   * 48)::double precision)
+               OR e.resolution >= make_interval(secs => (p.resolution_target_min::bigint * 48)::double precision) THEN 1
+             ELSE 2
+           END AS bucket
+    FROM sla_records r
+    JOIN sla_policies p ON p.id = r.policy_id
+    CROSS JOIN LATERAL (
+      SELECT
+        CASE WHEN r.first_response_at IS NOT NULL AND r.response_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.response_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.first_response_at, $4::timestamptz)),
+                        COALESCE(r.first_response_at, $4::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS response,
+        CASE WHEN r.resolved_at IS NOT NULL AND r.resolution_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.resolution_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.resolved_at, $4::timestamptz)),
+                        COALESCE(r.resolved_at, $4::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS resolution
+    ) e
+    WHERE ($5::text <> '' OR $1::text = 'sla')
+      AND r.ticket_id = t.id
+      AND r.superseded_at IS NULL
+  ) sb ON TRUE
+  WHERE
+  -- search: begin
+  (
+    t.tracking_number ILIKE $6::text
+    OR ($2::text <> ''
+        AND t.search_vector @@ to_tsquery('english', $2::text))
+    OR ($7::bool
+        AND $2::text <> ''
+        AND t.reply_tsv_public @@ (regexp_replace(to_tsquery('english', $2::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', $2::text)::text ~ '[&<]'
+                   OR t.reply_tsv_public @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND NOT r.internal
+                                AND r.body_tsv @@ to_tsquery('english', $2::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+    OR ($8::bool
+        AND $7::bool
+        AND $2::text <> ''
+        AND t.reply_tsv_internal @@ (regexp_replace(to_tsquery('english', $2::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', $2::text)::text ~ '[&<]'
+                   OR t.reply_tsv_internal @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND r.internal
+                                AND r.body_tsv @@ to_tsquery('english', $2::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+  )
+  AND
+  -- search: end
+  -- visibility: begin
+  (
+    $9::bool
+    OR (
+      $10::bool
+      AND (
+        (NOT $11::bool AND t.reporter_user_id = $12::uuid)
+        OR t.id = ANY($13::uuid[])
+      )
+    )
+    OR (
+      NOT $9::bool
+      AND NOT $10::bool
+      AND (
+        t.reporter_user_id = $12::uuid
+        OR t.assignee_user_id = $12::uuid
+        -- The caller's groups and the categories and types those groups cover
+        -- arrive as plain arrays, read by the store just before this runs, for
+        -- the reason given at mine_group_ids below. As subqueries the planner
+        -- could not tell a staff member in no group from one in every group,
+        -- assumed most tickets match, and walked the whole of tickets_created_at_idx
+        -- discarding every row that did not: 1M tickets read 205k buffers and took
+        -- 0.9 s for a staff member with 10 assignments, and the cost grew with the
+        -- table. As arrays an empty set folds away and each arm that remains can
+        -- use an index (reporter, assignee, group, category).
+        -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
+        -- over every kind of scope.
+        OR t.assignee_group_id = ANY($14::uuid[])
+        OR t.category_id = ANY($15::uuid[])
+        -- One type of a category: the type conjunct is what lets an index
+        -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
+        -- The conjunct is implied by the pair, so it never changes the answer.
+        -- A ticket with no type never matches the row comparison, as it never
+        -- matched gs.type_id = t.type_id.
+        OR (t.type_id = ANY($16::uuid[])
+            AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
+                FROM unnest($17::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($16::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+      )
+    )
+  )
+  -- visibility: end
+  -- queue: 'any' | 'mine' | 'assigned_to_me' | 'my_groups' | 'unassigned'. Set by
+  -- the handler, never the caller. (#676: assigned_to_me and my_groups are the two
+  -- halves of mine; held_by below splits my_groups three ways.)
+  AND (
+    $18::text = 'any'
+    OR ($18::text = 'unassigned'
+        AND t.assignee_user_id IS NULL AND t.assignee_group_id IS NULL)
+    OR ($18::text = 'assigned_to_me'
+        AND t.assignee_user_id = $12::uuid)
+    OR ($18::text = 'my_groups'
+        AND t.assignee_group_id = ANY($19::uuid[]))
+    -- mine_group_ids is the caller's groups, read by the store just before this
+    -- runs and passed as a plain array. That is deliberate: the planner cannot
+    -- know how many groups a subquery will return, assumes a lot, and then walks
+    -- the whole created_at index looking for rows a user with few or no
+    -- assignments does not have (83-95 ms at 200k tickets for an administrator).
+    -- Given the array itself it sees an empty or two-element list, and drives the
+    -- queue from the two assignee indexes instead (0.8 ms).
+    OR ($18::text = 'mine' AND (
+        t.assignee_user_id = $12::uuid
+        OR t.assignee_group_id = ANY($19::uuid[])))
+  )
+  AND (cardinality($20::uuid[]) = 0 OR t.status_id = ANY($20::uuid[]))
+  -- IS DISTINCT FROM, not <>: if the Closed status were ever missing the
+  -- subquery is NULL, and <> would then exclude every ticket.
+  AND (NOT $21::bool
+       OR t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed' AND s.kind = 'system'))
+  AND (cardinality($22::text[]) = 0 OR t.priority = ANY($22::text[]))
+  AND ($23::uuid IS NULL OR t.category_id = $23::uuid)
+  AND ($24::uuid IS NULL OR t.type_id = $24::uuid)
+  AND ($25::uuid IS NULL OR t.item_id = $25::uuid)
+  AND ($26::uuid IS NULL OR t.assignee_user_id = $26::uuid)
+  AND ($27::uuid IS NULL OR t.assignee_group_id = $27::uuid)
+  -- held_by (#676): who personally holds the ticket, relative to the caller.
+  -- '' is no restriction. Only the assignee user is read, never the group.
+  AND ($28::text = ''
+       OR ($28::text = 'nobody' AND t.assignee_user_id IS NULL)
+       OR ($28::text = 'me' AND t.assignee_user_id = $12::uuid)
+       OR ($28::text = 'others' AND t.assignee_user_id IS NOT NULL
+           AND t.assignee_user_id <> $12::uuid))
+  -- awaiting_reply (#675): not Resolved or Closed, and the newest public reply
+  -- is not the help desk's (no reply, a guest reply with no author, or an
+  -- author who is a requester, all wait for staff). The author's role is read
+  -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
+  -- A copy recipient's reply (by_cc) is the requester's side whatever the
+  -- author's role. Internal notes are never read. Staff and administrators
+  -- only: the gate is Filter.AllowedFor, not this clause.
+  AND (NOT $29::bool OR (
+    t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
+    AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
+    AND NOT COALESCE((SELECT NOT r.by_cc AND u.role IN ('admin', 'staff')
+                      FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
+                      WHERE r.ticket_id = t.id AND NOT r.internal
+                      ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
+  -- reopened_after (#675): server-set, the dashboard's recently reopened
+  -- window. NULL is not filtered, and a never-reopened ticket has no instant.
+  AND ($30::timestamptz IS NULL OR t.last_reopened_at >= $30::timestamptz)
+  AND ($31::uuid IS NULL OR t.reporter_user_id = $31::uuid)
+  -- requester_pattern is '%' || LIKE-escaped text || '%', built in the store.
+  -- It matches the ticket's guest fields and the reporting account's name and
+  -- email. Deleted and disabled accounts are included on purpose: their tickets
+  -- still exist and the ticket page still names them.
+  AND ($32::text IS NULL
+       OR t.guest_name ILIKE $32::text
+       OR t.guest_email ILIKE $32::text
+       -- ARRAY(subquery), not IN (subquery), so all three arms can be indexes
+       -- feeding one BitmapOr (see the queue arm above for the same reason).
+       OR t.reporter_user_id = ANY(ARRAY(SELECT u.id FROM users u
+                                         WHERE u.display_name ILIKE $32::text
+                                            OR u.email ILIKE $32::text)))
+  AND ($33::timestamptz IS NULL OR t.created_at >= $33::timestamptz)
+  AND ($34::timestamptz IS NULL OR t.created_at < $34::timestamptz)
+  AND ($35::timestamptz IS NULL OR t.updated_at >= $35::timestamptz)
+  AND ($36::timestamptz IS NULL OR t.updated_at < $36::timestamptz)
+  AND (cardinality($37::text[]) = 0 OR t.source_channel = ANY($37::text[]))
+  AND ($5::text = ''
+       OR ($5::text = 'breached' AND sb.bucket = 0)
+       OR ($5::text = 'at_risk' AND sb.bucket = 1))
+  ORDER BY by_relevance DESC, by_number_asc ASC, by_number_desc DESC, by_subject_asc ASC, by_subject_desc DESC, by_status ASC, by_priority ASC, by_sla ASC, by_created_asc ASC, by_created_desc DESC, by_updated_asc ASC, by_updated_desc DESC, newest DESC, t.id
+  LIMIT $39 OFFSET $38
+) page
+JOIN tickets t ON t.id = page.id
+ORDER BY page.by_relevance DESC, page.by_number_asc ASC, page.by_number_desc DESC, page.by_subject_asc ASC, page.by_subject_desc DESC, page.by_status ASC, page.by_priority ASC, page.by_sla ASC, page.by_created_asc ASC, page.by_created_desc DESC, page.by_updated_asc ASC, page.by_updated_desc DESC, page.newest DESC, page.id
+`
+
+type SearchTicketsParams struct {
+	SortKey              string         `json:"sort_key"`
+	SearchQuery          string         `json:"search_query"`
+	SortDir              string         `json:"sort_dir"`
+	Now                  time.Time      `json:"now"`
+	Sla                  string         `json:"sla"`
+	TrackingPattern      string         `json:"tracking_pattern"`
+	SearchReplies        bool           `json:"search_replies"`
+	IncludeInternal      bool           `json:"include_internal"`
+	Unrestricted         bool           `json:"unrestricted"`
+	ReporterOnly         bool           `json:"reporter_only"`
+	ExcludeReported      bool           `json:"exclude_reported"`
+	ActorID              uuid.UUID      `json:"actor_id"`
+	CopiedTicketIds      []uuid.UUID    `json:"copied_ticket_ids"`
+	ScopeGroupIds        []uuid.UUID    `json:"scope_group_ids"`
+	ScopeCategoryIds     []uuid.UUID    `json:"scope_category_ids"`
+	ScopeTypeIds         []uuid.UUID    `json:"scope_type_ids"`
+	ScopeTypeCategoryIds []uuid.UUID    `json:"scope_type_category_ids"`
+	Queue                string         `json:"queue"`
+	MineGroupIds         []uuid.UUID    `json:"mine_group_ids"`
+	StatusIds            []uuid.UUID    `json:"status_ids"`
+	ExcludeClosed        bool           `json:"exclude_closed"`
+	Priorities           []string       `json:"priorities"`
+	CategoryID           uuid.NullUUID  `json:"category_id"`
+	TypeID               uuid.NullUUID  `json:"type_id"`
+	ItemID               uuid.NullUUID  `json:"item_id"`
+	AssigneeUserID       uuid.NullUUID  `json:"assignee_user_id"`
+	AssigneeGroupID      uuid.NullUUID  `json:"assignee_group_id"`
+	HeldBy               string         `json:"held_by"`
+	AwaitingReply        bool           `json:"awaiting_reply"`
+	ReopenedAfter        sql.NullTime   `json:"reopened_after"`
+	ReporterID           uuid.NullUUID  `json:"reporter_id"`
+	RequesterPattern     sql.NullString `json:"requester_pattern"`
+	CreatedAfter         sql.NullTime   `json:"created_after"`
+	CreatedBefore        sql.NullTime   `json:"created_before"`
+	UpdatedAfter         sql.NullTime   `json:"updated_after"`
+	UpdatedBefore        sql.NullTime   `json:"updated_before"`
+	SourceChannels       []string       `json:"source_channels"`
+	ResultOffset         int32          `json:"result_offset"`
+	ResultLimit          int32          `json:"result_limit"`
+}
+
+type SearchTicketsRow struct {
+	ID                        uuid.UUID      `json:"id"`
+	TrackingNumber            string         `json:"tracking_number"`
+	Subject                   string         `json:"subject"`
+	Description               string         `json:"description"`
+	CategoryID                uuid.UUID      `json:"category_id"`
+	TypeID                    uuid.NullUUID  `json:"type_id"`
+	ItemID                    uuid.NullUUID  `json:"item_id"`
+	Priority                  string         `json:"priority"`
+	StatusID                  uuid.UUID      `json:"status_id"`
+	AssigneeUserID            uuid.NullUUID  `json:"assignee_user_id"`
+	AssigneeGroupID           uuid.NullUUID  `json:"assignee_group_id"`
+	ReporterUserID            uuid.NullUUID  `json:"reporter_user_id"`
+	GuestEmail                sql.NullString `json:"guest_email"`
+	ResolutionNotes           sql.NullString `json:"resolution_notes"`
+	ResolvedAt                sql.NullTime   `json:"resolved_at"`
+	ClosedAt                  sql.NullTime   `json:"closed_at"`
+	CreatedAt                 time.Time      `json:"created_at"`
+	UpdatedAt                 time.Time      `json:"updated_at"`
+	GuestName                 string         `json:"guest_name"`
+	GuestPhone                string         `json:"guest_phone"`
+	PendingSince              sql.NullTime   `json:"pending_since"`
+	SlaPausedSeconds          int64          `json:"sla_paused_seconds"`
+	ReopenCount               int32          `json:"reopen_count"`
+	LastReopenedAt            sql.NullTime   `json:"last_reopened_at"`
+	PausedSecondsAtLastReopen int64          `json:"paused_seconds_at_last_reopen"`
+	DescriptionFormat         string         `json:"description_format"`
+	SourceChannel             string         `json:"source_channel"`
+}
+
+// ListTicketsFiltered for a request with search text: the same columns,
+// visibility, filters and sort, plus the search condition and relevance as a
+// sort. TestSQL_DashboardQueriesShareTheListRule holds it to the list: change
+// one, copy the change to the other.
+//
+// The inner select orders and pages on ids and sort keys only; whole rows are
+// read for the page alone, so a word on a quarter of the tickets does not carry
+// every column of each through the sort (#1163).
+//
+// A ticket matches by number, by its own text, or by one reply. Every arm is a
+// condition on the ticket's own row, so Postgres chooses from how common the
+// words are: it reads the indexes for a rare word and walks the sort order,
+// stopping at a full page, for a common one. That choice needs the values, so
+// the statement runs with a custom plan (ForceCustomPlan). A search that
+// tokenises to nothing ("???") has search_query ” and matches on the number or
+// not at all.
+//
+// The reply arms read tickets.reply_tsv_public and reply_tsv_internal
+// (migration 000104), which hold every word of the ticket's replies. The store
+// sets search_replies false until they are filled and indexed
+// (ReplySearchReady). include_internal comes from the actor's role and nothing
+// else (the list door decides it, viewer.IsStaff); for a requester it is false
+// and an internal note is then never read, so it cannot decide which tickets
+// match. The snippet read (ReplyMatchesForTickets) applies the same condition.
+func (q *Queries) SearchTickets(ctx context.Context, arg SearchTicketsParams) ([]SearchTicketsRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchTickets,
+		arg.SortKey,
+		arg.SearchQuery,
+		arg.SortDir,
+		arg.Now,
+		arg.Sla,
+		arg.TrackingPattern,
+		arg.SearchReplies,
+		arg.IncludeInternal,
+		arg.Unrestricted,
+		arg.ReporterOnly,
+		arg.ExcludeReported,
+		arg.ActorID,
+		pq.Array(arg.CopiedTicketIds),
+		pq.Array(arg.ScopeGroupIds),
+		pq.Array(arg.ScopeCategoryIds),
+		pq.Array(arg.ScopeTypeIds),
+		pq.Array(arg.ScopeTypeCategoryIds),
+		arg.Queue,
+		pq.Array(arg.MineGroupIds),
+		pq.Array(arg.StatusIds),
+		arg.ExcludeClosed,
+		pq.Array(arg.Priorities),
+		arg.CategoryID,
+		arg.TypeID,
+		arg.ItemID,
+		arg.AssigneeUserID,
+		arg.AssigneeGroupID,
+		arg.HeldBy,
+		arg.AwaitingReply,
+		arg.ReopenedAfter,
+		arg.ReporterID,
+		arg.RequesterPattern,
+		arg.CreatedAfter,
+		arg.CreatedBefore,
+		arg.UpdatedAfter,
+		arg.UpdatedBefore,
+		pq.Array(arg.SourceChannels),
+		arg.ResultOffset,
+		arg.ResultLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchTicketsRow
+	for rows.Next() {
+		var i SearchTicketsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TrackingNumber,
+			&i.Subject,
+			&i.Description,
+			&i.CategoryID,
+			&i.TypeID,
+			&i.ItemID,
+			&i.Priority,
+			&i.StatusID,
+			&i.AssigneeUserID,
+			&i.AssigneeGroupID,
+			&i.ReporterUserID,
+			&i.GuestEmail,
+			&i.ResolutionNotes,
+			&i.ResolvedAt,
+			&i.ClosedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.GuestName,
+			&i.GuestPhone,
+			&i.PendingSince,
+			&i.SlaPausedSeconds,
+			&i.ReopenCount,
+			&i.LastReopenedAt,
+			&i.PausedSecondsAtLastReopen,
+			&i.DescriptionFormat,
+			&i.SourceChannel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const ticketVolumeByDay = `-- name: TicketVolumeByDay :many

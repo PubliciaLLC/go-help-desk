@@ -469,56 +469,42 @@ func (p *planRecorder) QueryContext(ctx context.Context, query string, args ...i
 	return p.tx.QueryContext(ctx, query, args...)
 }
 
-// The match query has to be able to use both of its indexes: the content index
-// for a rare word, and the recency index to walk replies newest first for a
-// common one. A table this small is never planned that way on its own, so each
-// test takes the alternatives away (in a transaction that rolls back, in a
-// database of the test's own) and looks at what is left. If the query stopped
-// matching the column, or stopped ordering by created_at, the plan would say
-// Seq Scan.
+// The reply arm has to be able to use the index on the ticket's reply words. A
+// table this small is never planned that way on its own, so the test takes the
+// alternatives away (in a transaction that rolls back, in a database of the
+// test's own) and looks at what is left.
 func TestReplySearch_MatchQueryCanUseItsIndexes(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	prep := replyindex.New(db.SQL, slog.New(slog.DiscardHandler))
 	prep.Pause = 0
-	_, err := prep.Prepare(ctx) // an empty table: just builds the indexes
+	_, err := prep.Prepare(ctx) // empty tables: just builds the indexes
 	require.NoError(t, err)
 
-	for _, tc := range []struct {
-		name  string
-		off   []string
-		index string
-	}{
-		{"content index", []string{"enable_seqscan", "enable_indexscan"}, "ticket_replies_body_tsv_idx"},
-		{"recency index", []string{"enable_seqscan", "enable_bitmapscan"}, "ticket_replies_created_at_idx"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, tx, rollback := testutil.TxQueriesTx(t, db)
-			defer rollback()
-			f := newReplySearchFixture(t, dbgen.New(tx))
-			for _, setting := range tc.off {
-				_, err := tx.ExecContext(ctx, `SET LOCAL `+setting+` = off`)
-				require.NoError(t, err)
-			}
-			_, err := tx.ExecContext(ctx, `ANALYZE ticket_replies`)
-			require.NoError(t, err)
-
-			rec := &planRecorder{DBTX: tx, tx: tx}
-			// A long limit: with the alternatives switched off the plan can be slow,
-			// and a statement cancelled by the limit would end this transaction.
-			ts := ticketstore.New(dbgen.New(rec)).WithReplyLimits(ticketstore.DefaultReplyCap, time.Minute)
-			res, err := ts.ListFilteredWithMeta(ctx, ticket.Filter{
-				ActorID: f.staff.ID, Visibility: ticket.VisibilityAll, Limit: 50,
-				Query: wordPublic, SearchReplies: true, IncludeInternal: true,
-			})
-			require.NoError(t, err)
-			requireSearched(t, res.Replies)
-			// The first statement recorded is the readiness check; the list is the last.
-			plan := rec.plans[len(rec.plans)-1]
-			require.Contains(t, plan, tc.index, "plan:\n%s", plan)
-		})
+	_, tx, rollback := testutil.TxQueriesTx(t, db)
+	defer rollback()
+	f := newReplySearchFixture(t, dbgen.New(tx))
+	for _, setting := range []string{"enable_seqscan", "enable_indexscan"} {
+		_, err := tx.ExecContext(ctx, `SET LOCAL `+setting+` = off`)
+		require.NoError(t, err)
 	}
+	_, err = tx.ExecContext(ctx, `ANALYZE tickets`)
+	require.NoError(t, err)
+
+	rec := &planRecorder{DBTX: tx, tx: tx}
+	// A long limit: with the alternatives switched off the plan can be slow,
+	// and a statement cancelled by the limit would end this transaction.
+	ts := ticketstore.New(dbgen.New(rec)).WithReplyTimeout(time.Minute)
+	res, err := ts.ListFilteredWithMeta(ctx, ticket.Filter{
+		ActorID: f.staff.ID, Visibility: ticket.VisibilityAll, Limit: 50,
+		Query: wordPublic, SearchReplies: true, IncludeInternal: true,
+	})
+	require.NoError(t, err)
+	requireSearched(t, res.Replies)
+	// The first statement recorded is the readiness check; the list is the last.
+	plan := rec.plans[len(rec.plans)-1]
+	require.Contains(t, plan, replyindex.PublicIndex, "plan:\n%s", plan)
 }
 
 // Until the background fill and the index build are done, a search that asks
@@ -588,7 +574,7 @@ func TestReplySearch_TimeLimitDropsTheReplyArm(t *testing.T) {
 
 	fl := ticket.Filter{ActorID: f.staff.ID, Visibility: ticket.VisibilityAll, Limit: 50, Query: wordSubject, SearchReplies: true, IncludeInternal: true}
 	// A limit that has passed before the statement starts.
-	res, err := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, time.Nanosecond).ListFilteredWithMeta(ctx, fl)
+	res, err := ticketstore.New(q).WithReplyTimeout(time.Nanosecond).ListFilteredWithMeta(ctx, fl)
 	require.NoError(t, err)
 	requireTimedOut(t, res.Replies)
 	require.False(t, res.Replies.ExcerptsApply(), "no excerpts for a page chosen without replies")
@@ -606,27 +592,22 @@ func TestReplySearch_TimeLimitDropsTheReplyArm(t *testing.T) {
 
 	// Not asked for: nothing to flag.
 	fl.SearchReplies = false
-	res, err = ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, time.Nanosecond).ListFilteredWithMeta(ctx, fl)
+	res, err = ticketstore.New(q).WithReplyTimeout(time.Nanosecond).ListFilteredWithMeta(ctx, fl)
 	require.NoError(t, err)
 	require.Equal(t, ticket.ReplySearchMeta{}, res.Replies, "replies not asked for: nothing to say")
 }
 
-// The cap on reply matches is applied AFTER the viewer's visibility. If it were
-// applied before, a requester's own matches would be crowded out by everyone
-// else's newer ones, and a word common across the help desk would find nothing
-// in their own tickets.
-func TestReplySearch_CapIsAppliedToWhatTheViewerMaySee(t *testing.T) {
+// Every matching reply is searched, and the viewer's visibility alone decides
+// which of the tickets come back.
+func TestReplySearch_EveryMatchingReplyIsSearched(t *testing.T) {
 	testutil.EnsureReplySearchReady(t)
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
 	q, rollback := testutil.TxQueries(t, db)
 	defer rollback()
 	f := newReplySearchFixture(t, q)
-	ts := ticketstore.New(q).WithReplyLimits(1, ticketstore.DefaultReplyTimeout)
+	ts := ticketstore.New(q)
 
-	// wordPublic is in three public replies: printer's, both's, and (newest of
-	// all) the other requester's. A cap of one keeps only the newest the viewer
-	// may see.
 	run := func(role user.Role, vis ticket.Visibility, actor uuid.UUID) map[uuid.UUID]bool {
 		fl := ticket.Filter{ActorID: actor, Visibility: vis, Limit: 50, Query: wordPublic, SearchReplies: true,
 			IncludeInternal: role != user.RoleUser}
@@ -640,15 +621,42 @@ func TestReplySearch_CapIsAppliedToWhatTheViewerMaySee(t *testing.T) {
 		return got
 	}
 
-	all := run(user.RoleStaff, ticket.VisibilityAll, f.staff.ID)
-	require.Equal(t, map[uuid.UUID]bool{f.foreign.ID: true}, all, "an administrator's newest match is the other requester's ticket")
+	require.Equal(t, map[uuid.UUID]bool{f.printer.ID: true, f.split.ID: true, f.both.ID: true, f.foreign.ID: true},
+		run(user.RoleStaff, ticket.VisibilityAll, f.staff.ID))
+	require.Equal(t, map[uuid.UUID]bool{f.printer.ID: true, f.split.ID: true, f.both.ID: true},
+		run(user.RoleUser, ticket.VisibilityReporter, f.requester.ID))
+}
 
-	mine := run(user.RoleUser, ticket.VisibilityReporter, f.requester.ID)
-	require.Equal(t, map[uuid.UUID]bool{f.both.ID: true}, mine,
-		"the requester's newest match, not nothing because newer matches belong to someone else")
+// A thread with too many words to keep on the ticket is marked instead, and the
+// search then reads its replies: nothing is missed and nothing false is found.
+func TestReplySearch_AnOverflowedTicketIsReadFromItsReplies(t *testing.T) {
+	testutil.EnsureReplySearchReady(t)
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	_, tx, rollback := testutil.TxQueriesTx(t, db)
+	defer rollback()
+	q := dbgen.New(tx)
+	f := newReplySearchFixture(t, q)
+	ctx := context.Background()
 
-	scoped := run(user.RoleStaff, ticket.VisibilityScoped, f.requester.ID)
-	require.Equal(t, map[uuid.UUID]bool{f.both.ID: true}, scoped, "the same for the staff scope")
+	var marked bool
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT ticket_reply_doc(
+		array_to_tsvector(ARRAY(SELECT 'word' || g FROM generate_series(1, 90000) g)), 'extra'::tsvector)
+		= array_to_tsvector(ARRAY[' overflow'])`).Scan(&marked))
+	require.True(t, marked, "past the limit the words give way to the mark")
+
+	_, err := tx.ExecContext(ctx, `UPDATE tickets SET reply_tsv_public = array_to_tsvector(ARRAY[' overflow'])
+		WHERE id IN ($1, $2)`, f.printer.ID, f.network.ID)
+	require.NoError(t, err)
+	res, err := ticketstore.New(q).ListFilteredWithMeta(ctx, ticket.Filter{ActorID: f.staff.ID,
+		Visibility: ticket.VisibilityAll, Limit: 50, Query: wordPublic, SearchReplies: true})
+	require.NoError(t, err)
+	var ids []uuid.UUID
+	for _, tk := range res.Tickets {
+		ids = append(ids, tk.ID)
+	}
+	require.True(t, has(ids, f.printer), "its public reply holds the word")
+	require.False(t, has(ids, f.network), "no reply of it does")
 }
 
 func deleteInternalNotes(t *testing.T, tx *sql.Tx) {
@@ -687,7 +695,7 @@ func requireTimedOut(t *testing.T, m ticket.ReplySearchMeta) {
 // arrays: groups, whole categories, one type of a category). If the two drifted,
 // a staff member's search would find replies of tickets they may not see, or miss
 // ones they may. The main query still filters by the rule, so the first can only
-// show up as a wasted cap; the second is a missed ticket, and this is what holds
+// show up as wasted work; the second is a missed ticket, and this is what holds
 // it: every kind of scope, and what lies outside each.
 func TestReplySearch_ScopedStaffFindsExactlyWhatTheirScopeAdmits(t *testing.T) {
 	testutil.EnsureReplySearchReady(t)
@@ -813,7 +821,7 @@ func TestTicketList_TimeLimit(t *testing.T) {
 	ctx := context.Background()
 	fl := ticket.Filter{ActorID: f.staff.ID, Visibility: ticket.VisibilityAll, Limit: 50, Query: wordSubject}
 
-	late := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, time.Nanosecond).WithListTimeout(time.Nanosecond)
+	late := ticketstore.New(q).WithReplyTimeout(time.Nanosecond).WithListTimeout(time.Nanosecond)
 	for _, replies := range []bool{false, true} {
 		fl.SearchReplies = replies
 		_, err := late.ListFilteredWithMeta(ctx, fl)

@@ -302,31 +302,6 @@ WHERE gm.user_id = $1;
 -- Every other criterion is a further AND, so a filter can only narrow what the
 -- caller may already see. Nothing below widens it.
 --
--- reply_hits is reply-text search (advanced search, section 2.5). It is empty
--- unless search_replies is set and the search has words. A ticket matches when
--- ONE reply holds every word, so a public reply and an internal note cannot
--- combine. include_internal comes from the actor's role and nothing else
--- (the list door decides it, viewer.IsStaff); for a requester it is false, and an internal note
--- is then never read, so it cannot decide which tickets match. The snippet read
--- (ReplyMatchesForTickets) applies the same condition.
---
--- It matches ticket_replies.body_tsv, a stored column the migration adds and a
--- trigger keeps current. The store sets search_replies false until the
--- background fill and the two indexes are done (ReplySearchReady), so this arm
--- never runs against a half-filled column.
---
--- It looks at only the reply_cap NEWEST matching replies of the tickets the
--- viewer may see, so a word in a quarter of all replies is not matched, joined
--- and deduplicated a million times over. The recency index lets the planner
--- walk replies newest first and stop; the content index serves the rare words.
--- The cap is applied AFTER the viewer's visibility, with the same predicate as
--- the main query below (rt is that ticket): applied before it, a requester's
--- own matches would be crowded out by everyone else's, and a ticket the viewer
--- may see could be missed because newer matches elsewhere used up the cap. The
--- main query still applies visibility and every filter itself, so this can
--- only narrow what it returns. Keep the two predicates in step: a store test
--- searches as a scoped member of staff and a requester with a cap of one.
---
 -- exclude_reported and copied_ticket_ids are the picker's `relation` (design 2.8).
 -- A requester's arm is their own reported tickets, unless exclude_reported is set
 -- (relation=cc), and the tickets they are linked to as a copy recipient, read by
@@ -334,45 +309,7 @@ WHERE gm.user_id = $1;
 -- them. Staff and administrators pass exclude_reported false and an empty array,
 -- and their arms do not use either. The dashboard passes the same empty array:
 -- it counts only the caller's own tickets.
-WITH reply_hits AS (
-  SELECT DISTINCT m.ticket_id FROM (
-    SELECT r.ticket_id
-    FROM ticket_replies r
-    JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE sqlc.arg(search_replies)::bool
-      AND sqlc.arg(search_query)::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)
-      AND (sqlc.arg(include_internal)::bool OR NOT r.internal)
-      AND (
-        sqlc.arg(unrestricted)::bool
-        OR (
-          sqlc.arg(reporter_only)::bool
-          AND (
-            (NOT sqlc.arg(exclude_reported)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
-            OR rt.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
-          )
-        )
-        OR (
-          NOT sqlc.arg(unrestricted)::bool
-          AND NOT sqlc.arg(reporter_only)::bool
-          AND (
-            rt.reporter_user_id = sqlc.arg(actor_id)::uuid
-            OR rt.assignee_user_id = sqlc.arg(actor_id)::uuid
-            -- The same arrays as the main query's scope below, for the same reason
-            -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY(sqlc.arg(scope_group_ids)::uuid[])
-            OR rt.category_id = ANY(sqlc.arg(scope_category_ids)::uuid[])
-            OR (rt.type_id = ANY(sqlc.arg(scope_type_ids)::uuid[])
-                AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest(sqlc.arg(scope_type_category_ids)::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest(sqlc.arg(scope_type_ids)::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-          )
-        )
-      )
-    ORDER BY r.created_at DESC, r.id
-    LIMIT sqlc.arg(reply_cap)
-  ) m
-)
+--
 -- Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
 -- one prepared statement serves every combination. The store always passes a
 -- non-nil array.
@@ -548,21 +485,6 @@ WHERE
   AND (sqlc.arg(sla)::text = ''
        OR (sqlc.arg(sla)::text = 'breached' AND sb.bucket = 0)
        OR (sqlc.arg(sla)::text = 'at_risk' AND sb.bucket = 1))
-  -- `searching` says whether the caller asked for a search at all, which is
-  -- NOT the same as search_query being empty. A term like "???" contains no
-  -- indexable tokens, so buildSearchTSQuery yields "" — and keying off that
-  -- alone made the whole clause vanish and returned every visible ticket as
-  -- though each one matched. A search that tokenises to nothing must match on
-  -- the tracking number or not at all.
-  AND (
-    NOT sqlc.arg(searching)::bool
-    OR t.tracking_number ILIKE sqlc.arg(tracking_pattern)::text
-    OR (
-      sqlc.arg(search_query)::text <> ''
-      AND t.search_vector @@ to_tsquery('english', sqlc.arg(search_query)::text)
-    )
-    OR t.id IN (SELECT ticket_id FROM reply_hits)
-  )
 -- sort_key and sort_dir come from Filter.ResolvedSort, already validated. Each
 -- CASE is NULL for every row unless it is the chosen column, so exactly one of
 -- them orders the result; with the parameters known the planner folds the rest
@@ -570,8 +492,6 @@ WHERE
 -- Every sort ends with created_at DESC, id, so equal rows keep a stable order
 -- across pages.
 ORDER BY
-  CASE WHEN sqlc.arg(sort_key)::text = 'relevance' AND sqlc.arg(search_query)::text <> ''
-       THEN ts_rank(t.search_vector, to_tsquery('english', sqlc.arg(search_query)::text)) END DESC,
   CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.tracking_number END ASC,
   CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.tracking_number END DESC,
   CASE WHEN sqlc.arg(sort_key)::text = 'subject' AND sqlc.arg(sort_dir)::text = 'asc' THEN lower(t.subject) END ASC,
@@ -595,52 +515,264 @@ ORDER BY
   t.id
 LIMIT sqlc.arg(result_limit) OFFSET sqlc.arg(result_offset);
 
+-- name: SearchTickets :many
+-- ListTicketsFiltered for a request with search text: the same columns,
+-- visibility, filters and sort, plus the search condition and relevance as a
+-- sort. TestSQL_DashboardQueriesShareTheListRule holds it to the list: change
+-- one, copy the change to the other.
+--
+-- The inner select orders and pages on ids and sort keys only; whole rows are
+-- read for the page alone, so a word on a quarter of the tickets does not carry
+-- every column of each through the sort (#1163).
+--
+-- A ticket matches by number, by its own text, or by one reply. Every arm is a
+-- condition on the ticket's own row, so Postgres chooses from how common the
+-- words are: it reads the indexes for a rare word and walks the sort order,
+-- stopping at a full page, for a common one. That choice needs the values, so
+-- the statement runs with a custom plan (ForceCustomPlan). A search that
+-- tokenises to nothing ("???") has search_query '' and matches on the number or
+-- not at all.
+--
+-- The reply arms read tickets.reply_tsv_public and reply_tsv_internal
+-- (migration 000104), which hold every word of the ticket's replies. The store
+-- sets search_replies false until they are filled and indexed
+-- (ReplySearchReady). include_internal comes from the actor's role and nothing
+-- else (the list door decides it, viewer.IsStaff); for a requester it is false
+-- and an internal note is then never read, so it cannot decide which tickets
+-- match. The snippet read (ReplyMatchesForTickets) applies the same condition.
+SELECT t.id, t.tracking_number, t.subject, t.description, t.category_id, t.type_id, t.item_id, t.priority, t.status_id, t.assignee_user_id, t.assignee_group_id, t.reporter_user_id, t.guest_email, t.resolution_notes, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.guest_name, t.guest_phone, t.pending_since, t.sla_paused_seconds, t.reopen_count, t.last_reopened_at, t.paused_seconds_at_last_reopen, t.description_format, t.source_channel
+FROM (
+  SELECT t.id,
+    CASE WHEN sqlc.arg(sort_key)::text = 'relevance' AND sqlc.arg(search_query)::text <> ''
+       THEN ts_rank(t.search_vector, to_tsquery('english', sqlc.arg(search_query)::text)) END AS by_relevance,
+    CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.tracking_number END AS by_number_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.tracking_number END AS by_number_desc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'subject' AND sqlc.arg(sort_dir)::text = 'asc' THEN lower(t.subject) END AS by_subject_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'subject' AND sqlc.arg(sort_dir)::text = 'desc' THEN lower(t.subject) END AS by_subject_desc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'status'
+       THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
+            * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END AS by_status,
+    CASE WHEN sqlc.arg(sort_key)::text = 'priority'
+       THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
+            * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END AS by_priority,
+    CASE WHEN sqlc.arg(sort_key)::text = 'sla'
+       THEN COALESCE(sb.bucket, 2) * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END AS by_sla,
+    CASE WHEN sqlc.arg(sort_key)::text = 'created' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.created_at END AS by_created_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'created' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.created_at END AS by_created_desc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'updated' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.updated_at END AS by_updated_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'updated' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.updated_at END AS by_updated_desc,
+    t.created_at AS newest
+  FROM tickets t
+  LEFT JOIN LATERAL (
+    SELECT CASE
+             WHEN e.response   >= make_interval(mins => p.response_target_min)
+               OR e.resolution >= make_interval(mins => p.resolution_target_min) THEN 0
+             WHEN e.response   >= make_interval(secs => (p.response_target_min::bigint   * 48)::double precision)
+               OR e.resolution >= make_interval(secs => (p.resolution_target_min::bigint * 48)::double precision) THEN 1
+             ELSE 2
+           END AS bucket
+    FROM sla_records r
+    JOIN sla_policies p ON p.id = r.policy_id
+    CROSS JOIN LATERAL (
+      SELECT
+        CASE WHEN r.first_response_at IS NOT NULL AND r.response_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.response_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.first_response_at, sqlc.arg(now)::timestamptz)),
+                        COALESCE(r.first_response_at, sqlc.arg(now)::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS response,
+        CASE WHEN r.resolved_at IS NOT NULL AND r.resolution_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.resolution_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.resolved_at, sqlc.arg(now)::timestamptz)),
+                        COALESCE(r.resolved_at, sqlc.arg(now)::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS resolution
+    ) e
+    WHERE (sqlc.arg(sla)::text <> '' OR sqlc.arg(sort_key)::text = 'sla')
+      AND r.ticket_id = t.id
+      AND r.superseded_at IS NULL
+  ) sb ON TRUE
+  WHERE
+  -- search: begin
+  (
+    t.tracking_number ILIKE sqlc.arg(tracking_pattern)::text
+    OR (sqlc.arg(search_query)::text <> ''
+        AND t.search_vector @@ to_tsquery('english', sqlc.arg(search_query)::text))
+    OR (sqlc.arg(search_replies)::bool
+        AND sqlc.arg(search_query)::text <> ''
+        AND t.reply_tsv_public @@ (regexp_replace(to_tsquery('english', sqlc.arg(search_query)::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', sqlc.arg(search_query)::text)::text ~ '[&<]'
+                   OR t.reply_tsv_public @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND NOT r.internal
+                                AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+    OR (sqlc.arg(include_internal)::bool
+        AND sqlc.arg(search_replies)::bool
+        AND sqlc.arg(search_query)::text <> ''
+        AND t.reply_tsv_internal @@ (regexp_replace(to_tsquery('english', sqlc.arg(search_query)::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', sqlc.arg(search_query)::text)::text ~ '[&<]'
+                   OR t.reply_tsv_internal @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND r.internal
+                                AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+  )
+  AND
+  -- search: end
+  -- visibility: begin
+  (
+    sqlc.arg(unrestricted)::bool
+    OR (
+      sqlc.arg(reporter_only)::bool
+      AND (
+        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
+        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
+      )
+    )
+    OR (
+      NOT sqlc.arg(unrestricted)::bool
+      AND NOT sqlc.arg(reporter_only)::bool
+      AND (
+        t.reporter_user_id = sqlc.arg(actor_id)::uuid
+        OR t.assignee_user_id = sqlc.arg(actor_id)::uuid
+        -- The caller's groups and the categories and types those groups cover
+        -- arrive as plain arrays, read by the store just before this runs, for
+        -- the reason given at mine_group_ids below. As subqueries the planner
+        -- could not tell a staff member in no group from one in every group,
+        -- assumed most tickets match, and walked the whole of tickets_created_at_idx
+        -- discarding every row that did not: 1M tickets read 205k buffers and took
+        -- 0.9 s for a staff member with 10 assignments, and the cost grew with the
+        -- table. As arrays an empty set folds away and each arm that remains can
+        -- use an index (reporter, assignee, group, category).
+        -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
+        -- over every kind of scope.
+        OR t.assignee_group_id = ANY(sqlc.arg(scope_group_ids)::uuid[])
+        OR t.category_id = ANY(sqlc.arg(scope_category_ids)::uuid[])
+        -- One type of a category: the type conjunct is what lets an index
+        -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
+        -- The conjunct is implied by the pair, so it never changes the answer.
+        -- A ticket with no type never matches the row comparison, as it never
+        -- matched gs.type_id = t.type_id.
+        OR (t.type_id = ANY(sqlc.arg(scope_type_ids)::uuid[])
+            AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
+                FROM unnest(sqlc.arg(scope_type_category_ids)::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest(sqlc.arg(scope_type_ids)::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+      )
+    )
+  )
+  -- visibility: end
+  -- queue: 'any' | 'mine' | 'assigned_to_me' | 'my_groups' | 'unassigned'. Set by
+  -- the handler, never the caller. (#676: assigned_to_me and my_groups are the two
+  -- halves of mine; held_by below splits my_groups three ways.)
+  AND (
+    sqlc.arg(queue)::text = 'any'
+    OR (sqlc.arg(queue)::text = 'unassigned'
+        AND t.assignee_user_id IS NULL AND t.assignee_group_id IS NULL)
+    OR (sqlc.arg(queue)::text = 'assigned_to_me'
+        AND t.assignee_user_id = sqlc.arg(actor_id)::uuid)
+    OR (sqlc.arg(queue)::text = 'my_groups'
+        AND t.assignee_group_id = ANY(sqlc.arg(mine_group_ids)::uuid[]))
+    -- mine_group_ids is the caller's groups, read by the store just before this
+    -- runs and passed as a plain array. That is deliberate: the planner cannot
+    -- know how many groups a subquery will return, assumes a lot, and then walks
+    -- the whole created_at index looking for rows a user with few or no
+    -- assignments does not have (83-95 ms at 200k tickets for an administrator).
+    -- Given the array itself it sees an empty or two-element list, and drives the
+    -- queue from the two assignee indexes instead (0.8 ms).
+    OR (sqlc.arg(queue)::text = 'mine' AND (
+        t.assignee_user_id = sqlc.arg(actor_id)::uuid
+        OR t.assignee_group_id = ANY(sqlc.arg(mine_group_ids)::uuid[])))
+  )
+  AND (cardinality(sqlc.arg(status_ids)::uuid[]) = 0 OR t.status_id = ANY(sqlc.arg(status_ids)::uuid[]))
+  -- IS DISTINCT FROM, not <>: if the Closed status were ever missing the
+  -- subquery is NULL, and <> would then exclude every ticket.
+  AND (NOT sqlc.arg(exclude_closed)::bool
+       OR t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed' AND s.kind = 'system'))
+  AND (cardinality(sqlc.arg(priorities)::text[]) = 0 OR t.priority = ANY(sqlc.arg(priorities)::text[]))
+  AND (sqlc.narg(category_id)::uuid IS NULL OR t.category_id = sqlc.narg(category_id)::uuid)
+  AND (sqlc.narg(type_id)::uuid IS NULL OR t.type_id = sqlc.narg(type_id)::uuid)
+  AND (sqlc.narg(item_id)::uuid IS NULL OR t.item_id = sqlc.narg(item_id)::uuid)
+  AND (sqlc.narg(assignee_user_id)::uuid IS NULL OR t.assignee_user_id = sqlc.narg(assignee_user_id)::uuid)
+  AND (sqlc.narg(assignee_group_id)::uuid IS NULL OR t.assignee_group_id = sqlc.narg(assignee_group_id)::uuid)
+  -- held_by (#676): who personally holds the ticket, relative to the caller.
+  -- '' is no restriction. Only the assignee user is read, never the group.
+  AND (sqlc.arg(held_by)::text = ''
+       OR (sqlc.arg(held_by)::text = 'nobody' AND t.assignee_user_id IS NULL)
+       OR (sqlc.arg(held_by)::text = 'me' AND t.assignee_user_id = sqlc.arg(actor_id)::uuid)
+       OR (sqlc.arg(held_by)::text = 'others' AND t.assignee_user_id IS NOT NULL
+           AND t.assignee_user_id <> sqlc.arg(actor_id)::uuid))
+  -- awaiting_reply (#675): not Resolved or Closed, and the newest public reply
+  -- is not the help desk's (no reply, a guest reply with no author, or an
+  -- author who is a requester, all wait for staff). The author's role is read
+  -- whether or not the account is soft-deleted, on purpose: no deleted_at test.
+  -- A copy recipient's reply (by_cc) is the requester's side whatever the
+  -- author's role. Internal notes are never read. Staff and administrators
+  -- only: the gate is Filter.AllowedFor, not this clause.
+  AND (NOT sqlc.arg(awaiting_reply)::bool OR (
+    t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
+    AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
+    AND NOT COALESCE((SELECT NOT r.by_cc AND u.role IN ('admin', 'staff')
+                      FROM ticket_replies r LEFT JOIN users u ON u.id = r.author_id
+                      WHERE r.ticket_id = t.id AND NOT r.internal
+                      ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
+  -- reopened_after (#675): server-set, the dashboard's recently reopened
+  -- window. NULL is not filtered, and a never-reopened ticket has no instant.
+  AND (sqlc.narg(reopened_after)::timestamptz IS NULL OR t.last_reopened_at >= sqlc.narg(reopened_after)::timestamptz)
+  AND (sqlc.narg(reporter_id)::uuid IS NULL OR t.reporter_user_id = sqlc.narg(reporter_id)::uuid)
+  -- requester_pattern is '%' || LIKE-escaped text || '%', built in the store.
+  -- It matches the ticket's guest fields and the reporting account's name and
+  -- email. Deleted and disabled accounts are included on purpose: their tickets
+  -- still exist and the ticket page still names them.
+  AND (sqlc.narg(requester_pattern)::text IS NULL
+       OR t.guest_name ILIKE sqlc.narg(requester_pattern)::text
+       OR t.guest_email ILIKE sqlc.narg(requester_pattern)::text
+       -- ARRAY(subquery), not IN (subquery), so all three arms can be indexes
+       -- feeding one BitmapOr (see the queue arm above for the same reason).
+       OR t.reporter_user_id = ANY(ARRAY(SELECT u.id FROM users u
+                                         WHERE u.display_name ILIKE sqlc.narg(requester_pattern)::text
+                                            OR u.email ILIKE sqlc.narg(requester_pattern)::text)))
+  AND (sqlc.narg(created_after)::timestamptz IS NULL OR t.created_at >= sqlc.narg(created_after)::timestamptz)
+  AND (sqlc.narg(created_before)::timestamptz IS NULL OR t.created_at < sqlc.narg(created_before)::timestamptz)
+  AND (sqlc.narg(updated_after)::timestamptz IS NULL OR t.updated_at >= sqlc.narg(updated_after)::timestamptz)
+  AND (sqlc.narg(updated_before)::timestamptz IS NULL OR t.updated_at < sqlc.narg(updated_before)::timestamptz)
+  AND (cardinality(sqlc.arg(source_channels)::text[]) = 0 OR t.source_channel = ANY(sqlc.arg(source_channels)::text[]))
+  AND (sqlc.arg(sla)::text = ''
+       OR (sqlc.arg(sla)::text = 'breached' AND sb.bucket = 0)
+       OR (sqlc.arg(sla)::text = 'at_risk' AND sb.bucket = 1))
+  ORDER BY by_relevance DESC, by_number_asc ASC, by_number_desc DESC, by_subject_asc ASC, by_subject_desc DESC, by_status ASC, by_priority ASC, by_sla ASC, by_created_asc ASC, by_created_desc DESC, by_updated_asc ASC, by_updated_desc DESC, newest DESC, t.id
+  LIMIT sqlc.arg(result_limit) OFFSET sqlc.arg(result_offset)
+) page
+JOIN tickets t ON t.id = page.id
+ORDER BY page.by_relevance DESC, page.by_number_asc ASC, page.by_number_desc DESC, page.by_subject_asc ASC, page.by_subject_desc DESC, page.by_status ASC, page.by_priority ASC, page.by_sla ASC, page.by_created_asc ASC, page.by_created_desc DESC, page.by_updated_asc ASC, page.by_updated_desc DESC, page.newest DESC, page.id;
+
+-- name: ForceCustomPlan :exec
+-- For the rest of the current transaction, plan each prepared statement for
+-- the values it is run with.
+SELECT set_config('plan_cache_mode', 'force_custom_plan', true);
+
 -- name: CountTicketsFiltered :one
 -- How many tickets ListTicketsFiltered would return for the same parameters,
 -- without paging: the dashboard's counts (#675). It is that query with the select
 -- list replaced by count(*) and everything from ORDER BY to the end removed,
--- the same reply_hits CTE, SLA lateral and WHERE, so the store fills both from
+-- the same SLA lateral and WHERE, so the store fills both from
 -- one function. The two are held equal by TestSQL_DashboardQueriesShareTheListRule
 -- (comments and whitespace aside): change one, copy the change to the other.
-WITH reply_hits AS (
-  SELECT DISTINCT m.ticket_id FROM (
-    SELECT r.ticket_id
-    FROM ticket_replies r
-    JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE sqlc.arg(search_replies)::bool
-      AND sqlc.arg(search_query)::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)
-      AND (sqlc.arg(include_internal)::bool OR NOT r.internal)
-      AND (
-        sqlc.arg(unrestricted)::bool
-        OR (
-          sqlc.arg(reporter_only)::bool
-          AND (
-            (NOT sqlc.arg(exclude_reported)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
-            OR rt.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
-          )
-        )
-        OR (
-          NOT sqlc.arg(unrestricted)::bool
-          AND NOT sqlc.arg(reporter_only)::bool
-          AND (
-            rt.reporter_user_id = sqlc.arg(actor_id)::uuid
-            OR rt.assignee_user_id = sqlc.arg(actor_id)::uuid
-            -- The same arrays as the main query's scope below, for the same reason
-            -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY(sqlc.arg(scope_group_ids)::uuid[])
-            OR rt.category_id = ANY(sqlc.arg(scope_category_ids)::uuid[])
-            OR (rt.type_id = ANY(sqlc.arg(scope_type_ids)::uuid[])
-                AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest(sqlc.arg(scope_type_category_ids)::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest(sqlc.arg(scope_type_ids)::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-          )
-        )
-      )
-    ORDER BY r.created_at DESC, r.id
-    LIMIT sqlc.arg(reply_cap)
-  ) m
-)
+--
 -- Single values are NULL-means-absent and arrays are cardinality(...) = 0, so
 -- one prepared statement serves every combination. The store always passes a
 -- non-nil array.
@@ -815,22 +947,7 @@ WHERE
   AND (cardinality(sqlc.arg(source_channels)::text[]) = 0 OR t.source_channel = ANY(sqlc.arg(source_channels)::text[]))
   AND (sqlc.arg(sla)::text = ''
        OR (sqlc.arg(sla)::text = 'breached' AND sb.bucket = 0)
-       OR (sqlc.arg(sla)::text = 'at_risk' AND sb.bucket = 1))
-  -- `searching` says whether the caller asked for a search at all, which is
-  -- NOT the same as search_query being empty. A term like "???" contains no
-  -- indexable tokens, so buildSearchTSQuery yields "" — and keying off that
-  -- alone made the whole clause vanish and returned every visible ticket as
-  -- though each one matched. A search that tokenises to nothing must match on
-  -- the tracking number or not at all.
-  AND (
-    NOT sqlc.arg(searching)::bool
-    OR t.tracking_number ILIKE sqlc.arg(tracking_pattern)::text
-    OR (
-      sqlc.arg(search_query)::text <> ''
-      AND t.search_vector @@ to_tsquery('english', sqlc.arg(search_query)::text)
-    )
-    OR t.id IN (SELECT ticket_id FROM reply_hits)
-  );
+       OR (sqlc.arg(sla)::text = 'at_risk' AND sb.bucket = 1));
 
 -- KPI reports (#131)
 

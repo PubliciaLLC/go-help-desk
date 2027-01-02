@@ -6220,7 +6220,7 @@ paths:
         - name: q
           in: query
           required: false
-          description: Search text (tracking number prefix, subject, description). Trimmed; blank means no search. Must be valid UTF-8 with no NUL character (400 bad_request otherwise).
+          description: Search text (tracking number prefix, subject, description). Trimmed; blank means no search. Must be valid UTF-8 with no NUL character (400 bad_request otherwise). A single letter on its own, punctuation and spaces aside, is not searched (400 bad_request, "q must be more than a single letter").
           schema:
             type: string
         - name: scope
@@ -6405,8 +6405,7 @@ paths:
             internal notes; a requester, and any role not recognised, searches public replies only, whatever
             the request says. A reply is searched, and excerpted, on its first 50,000 characters (the limit on a
             new reply; replies written before 1.3.0 can be longer), so a word after that in a very long reply is
-            not found. Ranking looks at the 2,000 newest matching replies the caller may see, and the
-            whole search runs under a five-second limit. When replies could not be searched (the reply index
+            not found. Every reply the caller may see is searched, under a five-second limit. When replies could not be searched (the reply index
             is still being built after an upgrade, or the limit passed) the answer is the tickets that match
             on their own text, and the X-Replies-Searched and X-Reply-Index headers say so.
           schema:

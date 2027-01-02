@@ -7,6 +7,7 @@ import {
   dayStart,
   effectiveSort,
   hasNarrowing,
+  isLoneLetter,
   nextSort,
   parseTicketSearch,
   toApiParams,
@@ -220,8 +221,8 @@ describe('toApiParams', () => {
   })
 
   it('the page searches replies unless told not to; the API default is off', () => {
-    expect(toApiParams({ q: 'x' }, staff).search_replies).toBe(true)
-    expect(toApiParams({ q: 'x', replies: false }, staff).search_replies).toBeUndefined()
+    expect(toApiParams({ q: 'xy' }, staff).search_replies).toBe(true)
+    expect(toApiParams({ q: 'xy', replies: false }, staff).search_replies).toBeUndefined()
   })
 
   it('sends no reply search without text to search', () => {
@@ -575,5 +576,16 @@ describe('relation (the copy picker, WP-23)', () => {
 
   it('staff never send relation, so the server does not answer 400', () => {
     expect(toApiParams(parseTicketSearch({ relation: 'cc' }), STAFF).relation).toBeUndefined()
+  })
+})
+
+// The server's rule (ticket.ParseListFilter), so the page does not send what it
+// would answer 400 to.
+describe('isLoneLetter', () => {
+  it.each(['a', ' Z ', 'é', 'ж', 'a?', '-b-'])('%j is a letter on its own', q => {
+    expect(isLoneLetter(q)).toBe(true)
+  })
+  it.each(['', '7', 'ab', 'a b', 'e-7', '???', 'का', 'plan b'])('%j is not', q => {
+    expect(isLoneLetter(q)).toBe(false)
   })
 })

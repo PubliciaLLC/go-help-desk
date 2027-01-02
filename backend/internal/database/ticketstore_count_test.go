@@ -106,8 +106,6 @@ func TestCountFiltered_AgreesWithTheList(t *testing.T) {
 		{"priority and category", func(x *ticket.Filter) {
 			x.Priorities, x.CategoryID = []ticket.Priority{ticket.PriorityMedium}, &f.catB.ID
 		}},
-		{"text", func(x *ticket.Filter) { x.Query = "covered" }},
-		{"text with reply search asked for", func(x *ticket.Filter) { x.Query, x.SearchReplies = "covered", true }},
 		{"created window", func(x *ticket.Filter) { x.CreatedAfter, x.CreatedBefore = ref(now.Add(-120*time.Minute)), ref(now) }},
 		{"all at once", func(x *ticket.Filter) {
 			x.ExcludeClosed, x.Queue, x.HeldBy, x.SLA = true, ticket.QueueMine, ticket.HeldMe, ticket.SLAAtRisk
@@ -143,12 +141,9 @@ func TestCountFiltered_AgreesWithTheList(t *testing.T) {
 		require.True(t, seen[k], "%s counted nothing, so it proved nothing", k)
 	}
 
-	// The reply arm never runs in a count: asking for it changes nothing.
-	a, err := f.ts.CountFilteredAt(f.ctx, withText(scoped, "covered", false), now)
-	require.NoError(t, err)
-	b, err := f.ts.CountFilteredAt(f.ctx, withText(scoped, "covered", true), now)
-	require.NoError(t, err)
-	require.Equal(t, a, b)
+	// A count has no search: asking for one is refused, not answered without it.
+	_, err = f.ts.CountFilteredAt(f.ctx, withText(scoped, "covered", false), now)
+	require.Error(t, err)
 
 	// CountFiltered is the same at the wall clock.
 	c, err := f.ts.CountFiltered(f.ctx, admin)

@@ -1,7 +1,7 @@
 -- name: ReplyMatchesForTickets :many
 -- One snippet per ticket: its newest matching reply the viewer may read. The
--- second half of reply search; the first is the reply_hits CTE in
--- ListTicketsFiltered, and both take the same include_internal.
+-- second half of reply search; the first is the reply arms of
+-- SearchTickets, and both take the same include_internal.
 --
 -- Run only for the tickets on the page (at most 200). ts_headline parses the
 -- body again, so it runs once per ticket, not once per matching reply.
@@ -35,16 +35,15 @@ CROSS JOIN LATERAL (
 ) m;
 
 -- name: ReplySearchReady :one
--- Whether reply search may run: both indexes it needs exist and are valid.
--- The server builds them in the background after the migration, and only once
--- every existing reply has its body_tsv (internal/database/replyindex), so a
--- valid index means the column is complete: a reply written since the
--- migration is filled by the trigger, an older one by the background fill.
--- Until then a search skips replies and says so.
+-- Whether reply search may run: both indexes on the tickets' reply columns
+-- exist and are valid. The server builds them after it has filled the columns
+-- (internal/database/replyindex), so a valid index means they are complete: a
+-- reply written since the migration is added by the trigger, an older one by
+-- the background fill. Until then a search skips replies and says so.
 --
 -- indisvalid is false for the index a failed CREATE INDEX CONCURRENTLY leaves
 -- behind, which still exists under its name and must not count.
 SELECT (
-  EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('ticket_replies_body_tsv_idx') AND indisvalid AND indisready)
-  AND EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('ticket_replies_created_at_idx') AND indisvalid AND indisready)
+  EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('tickets_reply_tsv_public_idx') AND indisvalid AND indisready)
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_index WHERE indexrelid = to_regclass('tickets_reply_tsv_internal_idx') AND indisvalid AND indisready)
 )::bool AS ready;

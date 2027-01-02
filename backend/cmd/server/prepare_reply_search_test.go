@@ -60,10 +60,12 @@ func oneTwoDatabase(t *testing.T) *sql.DB {
 		INSERT INTO ticket_replies (ticket_id, body, internal, created_at, body_format)
 		SELECT t.id, 'reply number ' || n || ' about the fuser', false, now() - (n || ' minutes')::interval, 'plain' FROM t, generate_series(1, 25) n`)
 	require.NoError(t, err)
-	down, err := os.ReadFile("../../internal/database/migrations/000062_reply_search.down.sql")
-	require.NoError(t, err)
-	_, err = db.Exec(string(down))
-	require.NoError(t, err)
+	for _, name := range []string{"000104_reply_search_document", "000062_reply_search"} {
+		down, err := os.ReadFile("../../internal/database/migrations/" + name + ".down.sql")
+		require.NoError(t, err)
+		_, err = db.Exec(string(down))
+		require.NoError(t, err)
+	}
 	// The test database is migrated to the newest version, which is the migration
 	// the command must NOT record. A 1.2 database is at 21; put it there, so a
 	// command that wrote the version would change the number.
@@ -114,7 +116,7 @@ func TestPrepareReplySearch_TheMemoryOverrideIsUsed(t *testing.T) {
 	require.Equal(t, 0, code)
 	// What each build reports is the setting its own session has, read back from
 	// Postgres, not the flag.
-	require.Contains(t, out.String(), "ticket_replies_body_tsv_idx with maintenance_work_mem 512MB")
+	require.Contains(t, out.String(), "tickets_reply_tsv_public_idx with maintenance_work_mem 512MB")
 	require.NotContains(t, out.String(), "maintenance_work_mem 1GB")
 }
 

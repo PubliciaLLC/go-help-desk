@@ -107,12 +107,22 @@ func TestSearchScale(t *testing.T) {
 	flush()
 
 	// Timed with the product's own limits: what a user gets today.
-	live := ticketstore.New(db.Queries)
+	live := ticketstore.NewWithDB(db.Queries, db.SQL)
 	// Explained with long limits, so the plan of the statement that misses its
-	// limit is still recorded.
-	rec := &planRecorder{DBTX: db.SQL, tx: db.SQL, explain: "EXPLAIN (ANALYZE, BUFFERS) "}
-	explained := ticketstore.New(dbgen.New(rec)).
-		WithReplyLimits(ticketstore.DefaultReplyCap, 2*time.Minute).WithListTimeout(2 * time.Minute)
+	// limit is still recorded. Each in a transaction of its own, which is where
+	// the search asks for its custom plan.
+	explain := func(f ticket.Filter) (*planRecorder, error) {
+		tx, err := db.SQL.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		rec := &planRecorder{DBTX: tx, tx: tx, explain: "EXPLAIN (ANALYZE, BUFFERS) "}
+		explained := ticketstore.New(dbgen.New(rec)).
+			WithReplyTimeout(2 * time.Minute).WithListTimeout(2 * time.Minute)
+		_, err = explained.ListFilteredWithMeta(ctx, f)
+		return rec, err
+	}
+	// Plans that break a rule, reported once everything has been written out.
+	var badPlans []string
 
 	csvFile, err := os.Create(filepath.Join(out, "cases.csv"))
 	require.NoError(t, err)
@@ -186,14 +196,21 @@ func TestSearchScale(t *testing.T) {
 							spent += d
 						}
 
-						rec.queries, rec.plans = nil, nil
 						var seq, idx, buffers, execMS string
-						if _, err := explained.ListFilteredWithMeta(ctx, f); err != nil {
+						rec, err := explain(f)
+						if err != nil {
 							fmt.Fprintf(plans, "=== %s replies=%v %s: %v\n\n", c.name, withReplies, label, err)
 						}
 						for i, q := range rec.queries {
-							if strings.Contains(q, "name: ListTicketsFiltered") {
+							if strings.Contains(q, "name: SearchTickets") {
 								seq, idx, buffers, execMS = planFacts(rec.plans[i])
+								where := fmt.Sprintf("%s %s replies=%v %s", term.name, c.name, withReplies, label)
+								if term.target == targetRare && planBigSeqScan.MatchString(rec.plans[i]) {
+									badPlans = append(badPlans, "sequential scan for a rare word: "+where)
+								}
+								if !c.internal && (len(scansReadingInternal(rec.plans[i])) > 0 || strings.Contains(rec.plans[i], "reply_tsv_internal")) {
+									badPlans = append(badPlans, "requester plan reads internal notes: "+where)
+								}
 								fmt.Fprintf(plans, "=== %s replies=%v %s\n%s\n", c.name, withReplies, label, rec.plans[i])
 							}
 						}
@@ -266,4 +283,5 @@ func TestSearchScale(t *testing.T) {
 	}
 	flush()
 	fmt.Println(summary.String())
+	require.Empty(t, badPlans)
 }

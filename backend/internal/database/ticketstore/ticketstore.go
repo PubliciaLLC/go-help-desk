@@ -24,15 +24,11 @@ import (
 type Store struct {
 	q            *dbgen.Queries
 	db           *sql.DB // nil: KPI reads on q as it is (see NewWithDB)
-	replyCap     int
 	replyTimeout time.Duration
 	listTimeout  time.Duration
 }
 
 const (
-	// DefaultReplyCap is how many of the newest matching replies a reply search
-	// looks at (see reply_hits in ListTicketsFiltered).
-	DefaultReplyCap = 2000
 	// DefaultReplyTimeout is how long a search that includes replies may run
 	// before the reply arm is dropped and the page is answered without it.
 	//
@@ -41,8 +37,7 @@ const (
 	// longer than two seconds on the machine measured, so those searches were
 	// answered from ticket text; five lets more of them finish. A request that
 	// still runs out costs the limit plus the ticket-only search, because the
-	// statement is answered again without the reply arm. The cap above is
-	// unchanged.
+	// statement is answered again without the reply arm.
 	DefaultReplyTimeout = 5 * time.Second
 	// DefaultListTimeout is how long one ticket list statement without the reply
 	// arm may run, the answer after a dropped reply arm included. Past it the
@@ -52,7 +47,7 @@ const (
 
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store {
-	return &Store{q: q, replyCap: DefaultReplyCap, replyTimeout: DefaultReplyTimeout, listTimeout: DefaultListTimeout}
+	return &Store{q: q, replyTimeout: DefaultReplyTimeout, listTimeout: DefaultListTimeout}
 }
 
 // NewWithDB is New with the handle KPI opens its read-only snapshot transaction
@@ -65,11 +60,11 @@ func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store {
 	return s
 }
 
-// WithReplyLimits returns a Store with a different reply cap and time limit, for
-// a test that needs a cap of one or a limit that has already passed.
-func (s *Store) WithReplyLimits(replyCap int, timeout time.Duration) *Store {
+// WithReplyTimeout returns a Store with a different time limit on a search that
+// includes replies, for a test that needs one that has already passed.
+func (s *Store) WithReplyTimeout(timeout time.Duration) *Store {
 	c := *s
-	c.replyCap, c.replyTimeout = replyCap, timeout
+	c.replyTimeout = timeout
 	return &c
 }
 
@@ -925,16 +920,26 @@ func isTimeout(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "57014" // query_canceled
 }
 
-// listFilteredAt runs ListTicketsFiltered for f exactly as it stands, for at most
-// limit. Running out is ticket.ErrListTimeout; the caller's own cancellation is
-// not, and stays the error it was.
+// listFilteredAt runs the list for f exactly as it stands, for at most limit:
+// ListTicketsFiltered, or SearchTickets when f has search text. Running out is
+// ticket.ErrListTimeout; the caller's own cancellation is not, and stays the
+// error it was.
 func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Time, limit time.Duration) (ticket.ListResult, error) {
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	p, err := s.filterParams(limited, f, now)
-	var rows []dbgen.ListTicketsFilteredRow
-	if err == nil {
+	var out []ticket.Ticket
+	switch {
+	case err != nil:
+	case strings.TrimSpace(f.Query) != "":
+		out, err = s.searchTickets(limited, searchParams(p, f))
+	default:
+		var rows []dbgen.ListTicketsFilteredRow
 		rows, err = s.q.ListTicketsFiltered(limited, p)
+		out = make([]ticket.Ticket, len(rows))
+		for i, r := range rows {
+			out[i] = fromRow(ticketRow(r))
+		}
 	}
 	if err != nil {
 		if ctx.Err() == nil && isTimeout(err) {
@@ -942,16 +947,86 @@ func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Ti
 		}
 		return ticket.ListResult{}, fmt.Errorf("listing filtered tickets: %w", err)
 	}
+	return ticket.ListResult{Tickets: out}, nil
+}
+
+// searchTickets runs SearchTickets with a custom plan, in a read-only
+// transaction that only holds that setting. pgx keeps the statement prepared,
+// and from the sixth run Postgres may switch to one plan for every value: it
+// then cannot tell a word on ten tickets from a word on a quarter of them, and
+// those want different plans (#1163). Planning costs well under what a wrong
+// plan does.
+func (s *Store) searchTickets(ctx context.Context, p dbgen.SearchTicketsParams) ([]ticket.Ticket, error) {
+	var rows []dbgen.SearchTicketsRow
+	err := database.InSnapshot(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		if err := q.ForceCustomPlan(ctx); err != nil {
+			return fmt.Errorf("asking for a custom plan: %w", err)
+		}
+		var err error
+		rows, err = q.SearchTickets(ctx, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
 	out := make([]ticket.Ticket, len(rows))
 	for i, r := range rows {
 		out[i] = fromRow(ticketRow(r))
 	}
-	return ticket.ListResult{Tickets: out}, nil
+	return out, nil
+}
+
+// searchParams is the list's parameters plus the search's own. Both come from
+// the Filter, which the caller built from the actor's role (IncludeInternal);
+// ReplyMatches reads the same two for the snippets.
+func searchParams(p dbgen.ListTicketsFilteredParams, f ticket.Filter) dbgen.SearchTicketsParams {
+	return dbgen.SearchTicketsParams{
+		Now:                  p.Now,
+		Sla:                  p.Sla,
+		SortKey:              p.SortKey,
+		SortDir:              p.SortDir,
+		Unrestricted:         p.Unrestricted,
+		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
+		ActorID:              p.ActorID,
+		ScopeGroupIds:        p.ScopeGroupIds,
+		ScopeCategoryIds:     p.ScopeCategoryIds,
+		ScopeTypeIds:         p.ScopeTypeIds,
+		ScopeTypeCategoryIds: p.ScopeTypeCategoryIds,
+		Queue:                p.Queue,
+		MineGroupIds:         p.MineGroupIds,
+		StatusIds:            p.StatusIds,
+		ExcludeClosed:        p.ExcludeClosed,
+		Priorities:           p.Priorities,
+		CategoryID:           p.CategoryID,
+		TypeID:               p.TypeID,
+		ItemID:               p.ItemID,
+		AssigneeUserID:       p.AssigneeUserID,
+		AssigneeGroupID:      p.AssigneeGroupID,
+		HeldBy:               p.HeldBy,
+		AwaitingReply:        p.AwaitingReply,
+		ReopenedAfter:        p.ReopenedAfter,
+		ReporterID:           p.ReporterID,
+		RequesterPattern:     p.RequesterPattern,
+		CreatedAfter:         p.CreatedAfter,
+		CreatedBefore:        p.CreatedBefore,
+		UpdatedAfter:         p.UpdatedAfter,
+		UpdatedBefore:        p.UpdatedBefore,
+		SourceChannels:       p.SourceChannels,
+		SearchQuery:          buildSearchTSQuery(f.Query),
+		TrackingPattern:      searchPattern(f.Query),
+		SearchReplies:        f.SearchReplies,
+		IncludeInternal:      f.IncludeInternal,
+		ResultLimit:          p.ResultLimit,
+		ResultOffset:         p.ResultOffset,
+	}
 }
 
 // CountFiltered is how many tickets ListFiltered would return for f, ignoring
-// Sort, Limit and Offset (#675). It never searches replies: no dashboard cell
-// searches text, and the reply arm is the expensive one.
+// Sort, Limit and Offset (#675). It does not search text, and refuses a Filter
+// that asks it to rather than counting without it: no dashboard cell has search
+// text, and the count statement has no search.
 func (s *Store) CountFiltered(ctx context.Context, f ticket.Filter) (int64, error) {
 	return s.CountFilteredAt(ctx, f, time.Now())
 }
@@ -959,7 +1034,9 @@ func (s *Store) CountFiltered(ctx context.Context, f ticket.Filter) (int64, erro
 // CountFilteredAt is CountFiltered with the instant the SLA filter judges
 // outstanding targets by, as ListFilteredAt is to ListFiltered.
 func (s *Store) CountFilteredAt(ctx context.Context, f ticket.Filter, now time.Time) (int64, error) {
-	f.SearchReplies = false
+	if strings.TrimSpace(f.Query) != "" {
+		return 0, errors.New("counting filtered tickets: a count does not search text")
+	}
 	p, err := s.filterParams(ctx, f, now)
 	if err != nil {
 		return 0, err
@@ -1072,16 +1149,11 @@ func countParams(p dbgen.ListTicketsFilteredParams) dbgen.CountTicketsFilteredPa
 		UpdatedAfter:         p.UpdatedAfter,
 		UpdatedBefore:        p.UpdatedBefore,
 		SourceChannels:       p.SourceChannels,
-		Searching:            p.Searching,
-		TrackingPattern:      p.TrackingPattern,
-		SearchQuery:          p.SearchQuery,
-		SearchReplies:        p.SearchReplies,
-		IncludeInternal:      p.IncludeInternal,
-		ReplyCap:             p.ReplyCap,
 	}
 }
 
-// filterParams is f as the parameters ListTicketsFiltered takes, including the
+// filterParams is f as the parameters ListTicketsFiltered takes (everything but
+// the search text, which searchParams adds), including the
 // caller's groups and what they cover, which it reads. The count query takes
 // the same through countParams, so the two are filled from one place.
 func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time) (dbgen.ListTicketsFilteredParams, error) {
@@ -1120,17 +1192,6 @@ func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time
 		CreatedBefore:   database.NullTime(f.CreatedBefore),
 		UpdatedAfter:    database.NullTime(f.UpdatedAfter),
 		UpdatedBefore:   database.NullTime(f.UpdatedBefore),
-		// Searching is whether a term was ASKED for, which is not the same as
-		// the tsquery being non-empty: "???" tokenises to nothing but is still
-		// a search, and must not quietly match every ticket.
-		Searching:       strings.TrimSpace(f.Query) != "",
-		SearchQuery:     buildSearchTSQuery(f.Query),
-		TrackingPattern: searchPattern(f.Query),
-		// Both come from the Filter, which the caller built from the actor's
-		// role; ReplyMatches reads the same two for the snippets.
-		SearchReplies:   f.SearchReplies,
-		IncludeInternal: f.IncludeInternal,
-		ReplyCap:        database.PageInt32(s.replyCap),
 		ResultLimit:     database.PageInt32(f.Limit),
 		ResultOffset:    database.PageInt32(f.Offset),
 	}

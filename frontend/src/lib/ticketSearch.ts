@@ -377,6 +377,14 @@ export const dayEnd = (ymd: string) => localMidnight(ymd, 1).toISOString()
 
 // --- State to API ------------------------------------------------------------
 
+// Whether q holds one letter and nothing else to search for. The server refuses
+// it (ticket.ParseListFilter, whose rule this is): punctuation and spaces do
+// not count, digits and marks do.
+export function isLoneLetter(q: string): boolean {
+  const chars = q.match(/[\p{L}\p{M}\p{N}]/gu)
+  return chars?.length === 1 && /\p{L}/u.test(chars[0])
+}
+
 // A page of results. The server returns an array with no total, so a full page
 // is the only sign there may be another.
 export const PAGE_SIZE = 50
@@ -480,7 +488,8 @@ export function toApiParams(s: TicketSearch, viewer: Viewer): TicketListParams {
   const view = resolveView(s, viewer)
   const offers = (k: FilterKey) => view === undefined || VIEW_FILTERS[view].includes(k)
 
-  const q = (s.q ?? '').trim()
+  const typed = (s.q ?? '').trim()
+  const q = isLoneLetter(typed) ? '' : typed
   set('q', q || undefined)
   // The API default is off; the page's is on.
   if (q && s.replies !== false) p.search_replies = true

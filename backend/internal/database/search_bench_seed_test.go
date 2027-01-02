@@ -276,6 +276,9 @@ func seedSearchBench(t *testing.T, db *testutil.DB, tickets, replies int, progre
 
 	// The first benchBigThread replies are one ticket's; the rest go round the others.
 	big := tickets / 2
+	// Filled by the preparer below, as on an upgraded instance: by the trigger,
+	// millions of replies would rewrite each ticket once per reply.
+	exec(`ALTER TABLE ticket_replies DISABLE TRIGGER ticket_replies_ticket_doc_trg`)
 	body, rjoins := textOf("b", "i", 4, 200)
 	ticketOf := fmt.Sprintf("(CASE WHEN i <= %d THEN %d ELSE 1 + i %% %d END)", benchBigThread, big, tickets)
 	inChunks(t, db.SQL, replies, fmt.Sprintf(`
@@ -290,6 +293,7 @@ func seedSearchBench(t *testing.T, db *testutil.DB, tickets, replies int, progre
 		ticketOf, body, markers("i", fmt.Sprintf("%s <= %d", ticketOf, oldTickets), replies),
 		h("i", 905, 100), markInternal, createdAt(ticketOf), tickets, rjoins, h("i", 907, 10)))
 	step("replies")
+	exec(`ALTER TABLE ticket_replies ENABLE TRIGGER ticket_replies_ticket_doc_trg`)
 
 	// SLA records on the open tickets, so sort=sla has something to read.
 	exec(`INSERT INTO sla_policies (id, name, response_target_min, resolution_target_min) VALUES (md5('sla')::uuid, 'bench', 240, 2880)`)

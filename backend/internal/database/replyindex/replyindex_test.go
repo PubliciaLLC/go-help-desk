@@ -28,8 +28,9 @@ func newPreparer(db *sql.DB) *replyindex.Preparer {
 	return p
 }
 
-// replies puts n committed replies on one ticket and blanks their body_tsv, the
-// state a reply written before the migration is in.
+// replies puts n committed replies on one ticket and blanks their search
+// columns and the ticket's, the state a reply written before the migrations is
+// in.
 func replies(t *testing.T, db *sql.DB, n int) {
 	t.Helper()
 	ctx := context.Background()
@@ -43,6 +44,8 @@ func replies(t *testing.T, db *sql.DB, n int) {
 		SELECT $1, 'reply number ' || n || ' about the fuser', false, now() - (n || ' minutes')::interval, 'plain' FROM generate_series(1, $2) n`, tk, n)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE ticket_replies SET body_tsv = NULL`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE tickets SET reply_tsv_public = NULL, reply_tsv_internal = NULL`)
 	require.NoError(t, err)
 }
 
@@ -80,7 +83,7 @@ func TestPrepare_FillsInBatchesAndBuildsBothIndexes(t *testing.T) {
 	require.GreaterOrEqual(t, res.Batches, 4, "10 rows in batches of 3")
 	require.Zero(t, nullCount(t, db.SQL), "every existing reply has a search column")
 
-	for _, name := range []string{"ticket_replies_body_tsv_idx", "ticket_replies_created_at_idx"} {
+	for _, name := range []string{replyindex.PublicIndex, replyindex.InternalIndex} {
 		exists, valid := indexValid(t, db.SQL, name)
 		require.True(t, exists && valid, name)
 	}
@@ -165,6 +168,31 @@ func TestPrepare_OnlyOneRunnerAtATime(t *testing.T) {
 	require.True(t, res.Done)
 }
 
+// The words of each ticket's replies are gathered onto the ticket before the
+// indexes are built, public and internal apart.
+func TestPrepare_GathersTheReplyWordsOntoTheTicket(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	replies(t, db.SQL, 5)
+	_, err := db.SQL.Exec(`INSERT INTO ticket_replies (ticket_id, body, internal, body_format) SELECT id, 'check the solenoid', true, 'plain' FROM tickets`)
+	require.NoError(t, err)
+	_, err = db.SQL.Exec(`UPDATE tickets SET reply_tsv_public = NULL, reply_tsv_internal = NULL`)
+	require.NoError(t, err)
+
+	res, err := newPreparer(db.SQL).Prepare(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, res.Tickets)
+	var public, internal, crossed bool
+	require.NoError(t, db.SQL.QueryRow(`SELECT reply_tsv_public @@ to_tsquery('english', 'fuser'),
+		reply_tsv_internal @@ to_tsquery('english', 'solenoid'),
+		reply_tsv_public @@ to_tsquery('english', 'solenoid') OR reply_tsv_internal @@ to_tsquery('english', 'fuser')
+		FROM tickets`).Scan(&public, &internal, &crossed))
+	require.True(t, public, "the public replies' words")
+	require.True(t, internal, "the internal notes' words")
+	require.False(t, crossed, "neither column holds the other's")
+}
+
 // A CREATE INDEX CONCURRENTLY that failed leaves an INVALID index under its
 // name, and IF NOT EXISTS would skip it without a word. Search would then never
 // switch on, or worse scan the table. It is dropped and built again.
@@ -177,8 +205,8 @@ func TestPrepare_ReplacesAnInvalidIndex(t *testing.T) {
 	require.NoError(t, err)
 
 	var oid uint32
-	require.NoError(t, db.SQL.QueryRow(`SELECT 'ticket_replies_body_tsv_idx'::regclass::oid::int8`).Scan(&oid))
-	_, err = db.SQL.Exec(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'ticket_replies_body_tsv_idx'::regclass`)
+	require.NoError(t, db.SQL.QueryRow(`SELECT 'tickets_reply_tsv_public_idx'::regclass::oid::int8`).Scan(&oid))
+	_, err = db.SQL.Exec(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'tickets_reply_tsv_public_idx'::regclass`)
 	require.NoError(t, err)
 	ready, err := replyindex.Ready(ctx, db.SQL)
 	require.NoError(t, err)
@@ -187,10 +215,10 @@ func TestPrepare_ReplacesAnInvalidIndex(t *testing.T) {
 	res, err := newPreparer(db.SQL).Prepare(ctx)
 	require.NoError(t, err)
 	require.True(t, res.Done)
-	exists, valid := indexValid(t, db.SQL, "ticket_replies_body_tsv_idx")
+	exists, valid := indexValid(t, db.SQL, replyindex.PublicIndex)
 	require.True(t, exists && valid)
 	var oid2 uint32
-	require.NoError(t, db.SQL.QueryRow(`SELECT 'ticket_replies_body_tsv_idx'::regclass::oid::int8`).Scan(&oid2))
+	require.NoError(t, db.SQL.QueryRow(`SELECT 'tickets_reply_tsv_public_idx'::regclass::oid::int8`).Scan(&oid2))
 	require.NotEqual(t, oid, oid2, "a new index, not the old one revalidated")
 	ready, err = replyindex.Ready(ctx, db.SQL)
 	require.NoError(t, err)
@@ -333,8 +361,8 @@ func TestPrepare_BuildsWithItsOwnMaintenanceWorkMem(t *testing.T) {
 	_, err := p.Prepare(ctx)
 	require.NoError(t, err)
 	require.Equal(t, []string{
-		"ticket_replies_created_at_idx=256MB",
-		"ticket_replies_body_tsv_idx=256MB",
+		replyindex.PublicIndex + "=256MB",
+		replyindex.InternalIndex + "=256MB",
 	}, seen, "each build ran in a session set to 256MB")
 
 	// Nothing leaked: every connection the pool kept has the default. database/sql
@@ -386,7 +414,7 @@ func TestPrepare_DoesNotLowerAnAdministratorsMaintenanceWorkMem(t *testing.T) {
 	p.OnBuild = func(index, mwm string) { seen = append(seen, mwm) }
 	_, err = p.Prepare(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []string{"512MB", "512MB"}, seen, "the larger setting stays")
+	require.Equal(t, []string{"512MB", "512MB", "512MB"}, seen, "the larger setting stays")
 }
 
 // oversizedReply writes a reply no tsvector can hold (Postgres refuses one over

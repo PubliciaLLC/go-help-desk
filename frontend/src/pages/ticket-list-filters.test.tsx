@@ -589,6 +589,42 @@ describe('Search replies', () => {
   })
 })
 
+// "No single letter word searches unless part of a phrase" (#1163).
+describe('a single letter on its own', () => {
+  const box = () => screen.findByPlaceholderText(/Search by tracking number/)
+  const HINT = 'Type at least one more character to search.'
+
+  it('is not searched or written to the address, and says why', async () => {
+    setRole('staff')
+    renderWithQuery(<TicketListPage />)
+    fireEvent.change(await box(), { target: { value: 'p' } })
+    expect(screen.getByText(HINT)).toBeTruthy()
+    // Past the 300 ms debounce.
+    await new Promise(r => setTimeout(r, 400))
+    expect(router.search.q).toBeUndefined()
+    expect(ticketCalls().every(c => c.q === undefined)).toBe(true)
+  })
+
+  it('is searched once it is part of something longer', async () => {
+    setRole('staff')
+    renderWithQuery(<TicketListPage />)
+    fireEvent.change(await box(), { target: { value: 'p' } })
+    fireEvent.change(await box(), { target: { value: 'plan b' } })
+    expect(screen.queryByText(HINT)).toBeNull()
+    await waitFor(() => expect(lastCall()).toMatchObject({ q: 'plan b' }))
+  })
+
+  it('from a link is not sent, and says why', async () => {
+    setRole('staff')
+    go({ q: 'p' })
+    renderWithQuery(<TicketListPage />)
+    expect(await screen.findByText(HINT)).toBeTruthy()
+    await waitFor(() => expect(ticketCalls().length).toBeGreaterThan(0))
+    expect(lastCall().q).toBeUndefined()
+    expect(lastCall().search_replies).toBeUndefined()
+  })
+})
+
 describe('reply matches', () => {
   const START = '\u0002'
   const STOP = '\u0003'

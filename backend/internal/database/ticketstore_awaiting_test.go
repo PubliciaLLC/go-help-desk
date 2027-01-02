@@ -137,10 +137,12 @@ func TestListFiltered_ReopenedAfter(t *testing.T) {
 	fl.SearchReplies = false
 	fl.ReopenedAfter = &cut
 	require.Equal(t, []string{"ro after", "ro at the boundary"}, f.set(fl))
+	// A count does not search text; only these tickets were ever reopened.
+	fl.Query = ""
 	n, err := f.ts.CountFilteredAt(f.ctx, fl, now)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, n)
 
-	fl.ReopenedAfter = nil
+	fl.Query, fl.ReopenedAfter = "ro", nil
 	require.Len(t, f.set(fl), 4)
 }

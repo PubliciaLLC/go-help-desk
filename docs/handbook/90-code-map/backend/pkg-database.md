@@ -104,7 +104,7 @@ The embedded directory `backend/internal/database/migrations/` holds 190 files: 
 - `000096_smtp_stale_rows`: deletes the `smtp_*` settings rows 1.2.0 could have stored.
 - `000097_sso_link_needs_provider`: two CHECKs, a SAML or OIDC subject has a provider.
 
-`ReplySearchSchemaSQL` reads `000062_reply_search.up.sql` from the embedded files for the `prepare-reply-search` command. 34 test files named `migration_0000NN_*_test.go` pin individual migrations; they need Postgres. `migration_isolation_guard_test.go` reads the test files and refuses a migration test that runs a down step against a table of the shared test database without its own database or temporary tables (#682), because the table lock it takes waits on every other package's tests.
+`ReplySearchSchemaSQL` reads `000062_reply_search.up.sql` and `000104_reply_search_document.up.sql` from the embedded files for the `prepare-reply-search` command. 34 test files named `migration_0000NN_*_test.go` pin individual migrations; they need Postgres. `migration_isolation_guard_test.go` reads the test files and refuses a migration test that runs a down step against a table of the shared test database without its own database or temporary tables (#682), because the table lock it takes waits on every other package's tests.
 
 ## Rules
 
