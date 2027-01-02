@@ -169,7 +169,7 @@ func (s *Server) handleSaveOIDCConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	after.OIDCKept = body.KeepLinksFrom
 
-	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	domains, err := s.guardDomains(ctx)
 	if err != nil {
 		handleError(w, err)
 		return
@@ -664,7 +664,7 @@ func (s *Server) handleSaveSAMLConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	after.SAMLKept = body.KeepLinksFrom
 
-	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	domains, err := s.guardDomains(ctx)
 	if err != nil {
 		handleError(w, err)
 		return

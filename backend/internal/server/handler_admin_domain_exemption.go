@@ -88,7 +88,7 @@ func (s *Server) clearingExemptionWarning(r *http.Request, id uuid.UUID) (string
 	if target.DeletedAt != nil || target.Role != user.RoleAdmin || !target.DomainExempt {
 		return "", nil
 	}
-	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	domains, err := s.guardDomains(ctx)
 	if err != nil {
 		return "", err
 	}

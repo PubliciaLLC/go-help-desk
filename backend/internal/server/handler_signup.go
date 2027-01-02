@@ -24,7 +24,9 @@ import (
 // reported so the admin page can say why. Who may sign up is unchanged.
 func (s *Server) handleSignupStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	restricted := len(s.adminSvc.AllowedEmailDomains(ctx)) > 0
+	// An unreadable list refuses every address, so it is not "anyone may".
+	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	restricted := err != nil || len(domains) > 0
 	saml := s.adminSvc.SAMLEnabled(ctx)
 	JSON(w, http.StatusOK, map[string]any{
 		// "Require SAML" refuses every signup (signupRefused).
