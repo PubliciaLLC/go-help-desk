@@ -101,7 +101,7 @@ func TestParseListFilter_Valid(t *testing.T) {
 		{"awaiting_reply true", "awaiting_reply=true", func(f Filter) bool { return f.AwaitingReply }},
 		{"awaiting_reply false is off", "awaiting_reply=false", func(f Filter) bool { return !f.AwaitingReply }},
 		{"awaiting_reply empty is off", "awaiting_reply=", func(f Filter) bool { return !f.AwaitingReply }},
-		{"awaiting_reply absent is off", "q=x", func(f Filter) bool { return !f.AwaitingReply }},
+		{"awaiting_reply absent is off", "q=xy", func(f Filter) bool { return !f.AwaitingReply }},
 		{"empty values are absent", "q=&reporter_id=&status_id=&priority=&sla=&held_by=&sort=&order=&created_after=", func(f Filter) bool {
 			return reflect.DeepEqual(f, Filter{})
 		}},
@@ -246,7 +246,7 @@ func TestFilter_ResolvedSort(t *testing.T) {
 		{"created: newest first", "sort=created", SortCreated, OrderDesc},
 		{"updated: newest first", "sort=updated", SortUpdated, OrderDesc},
 		{"order alone changes nothing", "order=asc", SortCreated, OrderDesc},
-		{"order alone changes nothing with q", "q=x&order=asc", SortRelevance, OrderDesc},
+		{"order alone changes nothing with q", "q=xy&order=asc", SortRelevance, OrderDesc},
 		{"explicit desc", "sort=subject&order=desc", SortSubject, OrderDesc},
 	}
 	for _, tc := range tests {
@@ -286,7 +286,7 @@ var allRoles = []struct {
 // filterRaw gives one valid query string per filter, so the role tests cover
 // each in isolation.
 var filterRaw = map[string]string{
-	"Query":           "q=x",
+	"Query":           "q=xy",
 	"SearchReplies":   "search_replies=true",
 	"ReporterID":      "reporter_id=" + uuid.NewString(),
 	"Requester":       "requester=dana",

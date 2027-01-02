@@ -48,7 +48,7 @@ type ReplyMatchesForTicketsRow struct {
 
 // One snippet per ticket: its newest matching reply the viewer may read. The
 // second half of reply search; the first is the reply_hits CTE in
-// ListTicketsFiltered, and both take the same include_internal.
+// SearchTickets, and both take the same include_internal.
 //
 // Run only for the tickets on the page (at most 200). ts_headline parses the
 // body again, so it runs once per ticket, not once per matching reply.

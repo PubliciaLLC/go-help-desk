@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient, useQueries } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { listLinks, addLink, removeLink, listTickets, getTicket, resolveTicket, duplicateResolutionNotes, addDuplicateLinkAndResolve } from '@/api/tickets'
+import { isLoneLetter } from '@/lib/ticketSearch'
 import { listStatuses } from '@/api/admin'
 import { extractError } from '@/api/client'
 import { QueryError } from '@/components/QueryError'
@@ -103,7 +104,8 @@ export function LinkedTicketsPanel({ ticketId }: LinkedTicketsPanelProps) {
   const { data: suggestions = [] } = useQuery({
     queryKey: ['search-tickets', debouncedSearch],
     queryFn: () => listTickets({ q: debouncedSearch, limit: 8 }),
-    enabled: debouncedSearch.length >= 2,
+    // The server refuses a letter on its own, with or without punctuation.
+    enabled: debouncedSearch.trim().length >= 2 && !isLoneLetter(debouncedSearch),
   })
 
   // Filter out viewed ticket and already-linked tickets

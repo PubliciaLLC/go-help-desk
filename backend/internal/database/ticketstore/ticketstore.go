@@ -31,7 +31,7 @@ type Store struct {
 
 const (
 	// DefaultReplyCap is how many of the newest matching replies a reply search
-	// looks at (see reply_hits in ListTicketsFiltered).
+	// looks at (see reply_hits in SearchTickets).
 	DefaultReplyCap = 2000
 	// DefaultReplyTimeout is how long a search that includes replies may run
 	// before the reply arm is dropped and the page is answered without it.
@@ -1030,8 +1030,9 @@ func searchParams(p dbgen.ListTicketsFilteredParams, f ticket.Filter, replyCap i
 }
 
 // CountFiltered is how many tickets ListFiltered would return for f, ignoring
-// Sort, Limit and Offset (#675). It never searches replies: no dashboard cell
-// searches text, and the reply arm is the expensive one.
+// Sort, Limit and Offset (#675). It does not search text, and refuses a Filter
+// that asks it to rather than counting without it: no dashboard cell has search
+// text, and the count statement has no search.
 func (s *Store) CountFiltered(ctx context.Context, f ticket.Filter) (int64, error) {
 	return s.CountFilteredAt(ctx, f, time.Now())
 }
@@ -1039,7 +1040,9 @@ func (s *Store) CountFiltered(ctx context.Context, f ticket.Filter) (int64, erro
 // CountFilteredAt is CountFiltered with the instant the SLA filter judges
 // outstanding targets by, as ListFilteredAt is to ListFiltered.
 func (s *Store) CountFilteredAt(ctx context.Context, f ticket.Filter, now time.Time) (int64, error) {
-	f.SearchReplies = false
+	if strings.TrimSpace(f.Query) != "" {
+		return 0, errors.New("counting filtered tickets: a count does not search text")
+	}
 	p, err := s.filterParams(ctx, f, now)
 	if err != nil {
 		return 0, err
@@ -1152,16 +1155,11 @@ func countParams(p dbgen.ListTicketsFilteredParams) dbgen.CountTicketsFilteredPa
 		UpdatedAfter:         p.UpdatedAfter,
 		UpdatedBefore:        p.UpdatedBefore,
 		SourceChannels:       p.SourceChannels,
-		Searching:            p.Searching,
-		TrackingPattern:      p.TrackingPattern,
-		SearchQuery:          p.SearchQuery,
-		SearchReplies:        p.SearchReplies,
-		IncludeInternal:      p.IncludeInternal,
-		ReplyCap:             p.ReplyCap,
 	}
 }
 
-// filterParams is f as the parameters ListTicketsFiltered takes, including the
+// filterParams is f as the parameters ListTicketsFiltered takes (everything but
+// the search text, which searchParams adds), including the
 // caller's groups and what they cover, which it reads. The count query takes
 // the same through countParams, so the two are filled from one place.
 func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time) (dbgen.ListTicketsFilteredParams, error) {
@@ -1200,17 +1198,6 @@ func (s *Store) filterParams(ctx context.Context, f ticket.Filter, now time.Time
 		CreatedBefore:   database.NullTime(f.CreatedBefore),
 		UpdatedAfter:    database.NullTime(f.UpdatedAfter),
 		UpdatedBefore:   database.NullTime(f.UpdatedBefore),
-		// Searching is whether a term was ASKED for, which is not the same as
-		// the tsquery being non-empty: "???" tokenises to nothing but is still
-		// a search, and must not quietly match every ticket.
-		Searching:       strings.TrimSpace(f.Query) != "",
-		SearchQuery:     buildSearchTSQuery(f.Query),
-		TrackingPattern: searchPattern(f.Query),
-		// Both come from the Filter, which the caller built from the actor's
-		// role; ReplyMatches reads the same two for the snippets.
-		SearchReplies:   f.SearchReplies,
-		IncludeInternal: f.IncludeInternal,
-		ReplyCap:        database.PageInt32(s.replyCap),
 		ResultLimit:     database.PageInt32(f.Limit),
 		ResultOffset:    database.PageInt32(f.Offset),
 	}

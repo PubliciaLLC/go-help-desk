@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -333,6 +334,21 @@ func invalid(format string, args ...any) *FilterError {
 // refuse a long list without doing any work per value.
 const MaxRepeated = 20
 
+// loneLetter says whether q holds one letter and nothing else to search for.
+// It is not searched (owner, #1163): it starts a word in nearly every ticket.
+// Punctuation and spaces do not count. A digit does (it is part of a ticket
+// number), and so does a mark, so a syllable such as "का" is searched.
+func loneLetter(q string) bool {
+	var first rune
+	n := 0
+	for _, r := range q {
+		if unicode.In(r, unicode.L, unicode.M, unicode.N) {
+			first, n = r, n+1
+		}
+	}
+	return n == 1 && unicode.IsLetter(first)
+}
+
 // ParseListFilter reads the filter and sort parameters of GET /tickets. It does
 // no authorisation (see AllowedForViewer) and sets none of the server fields.
 //
@@ -348,6 +364,9 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	f.Query = strings.TrimSpace(q.Get("q"))
 	if CheckFreeText("q", f.Query) != nil {
 		return Filter{}, invalid("q must be valid UTF-8 with no NUL character")
+	}
+	if loneLetter(f.Query) {
+		return Filter{}, invalid("q must be more than a single letter")
 	}
 
 	if f.SearchReplies, err = parseBool(q, "search_replies", false); err != nil {

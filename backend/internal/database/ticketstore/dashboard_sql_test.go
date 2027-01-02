@@ -115,6 +115,10 @@ func checkDashboardSQL(src string) error {
 		return errString("CountTicketsFiltered is not ListTicketsFiltered with count(*) and no ORDER BY/LIMIT:\n got: " + got + "\nwant: " + want)
 	}
 
+	if err := checkSearchSQL(src, l); err != nil {
+		return err
+	}
+
 	blocks, err := visibilityBlocks(src)
 	if err != nil {
 		return err
@@ -135,6 +139,36 @@ func checkDashboardSQL(src string) error {
 	return nil
 }
 
+// checkSearchSQL holds SearchTickets to the list: after its id sets, the same
+// statement with the join to them and the relevance term added. list is bare.
+func checkSearchSQL(src, list string) error {
+	search, ok := queryNamed(src, "SearchTickets :many")
+	if !ok {
+		return errString("SearchTickets is missing")
+	}
+	const from, order = " FROM tickets t LEFT JOIN LATERAL ", " ORDER BY "
+	want := list[strings.Index(list, "SELECT t.id, "):]
+	want = strings.Replace(want, from, " FROM search_hits h JOIN tickets t ON t.id = h.id LEFT JOIN LATERAL ", 1)
+	want = strings.Replace(want, order+"CASE WHEN sqlc.arg(sort_key)", order+
+		"CASE WHEN sqlc.arg(sort_key)::text = 'relevance' AND sqlc.arg(search_query)::text <> '' "+
+		"THEN ts_rank(t.search_vector, to_tsquery('english', sqlc.arg(search_query)::text)) END DESC, "+
+		"CASE WHEN sqlc.arg(sort_key)", 1)
+	got := bare(search)
+	i := strings.Index(got, " SELECT t.id, t.tracking_number")
+	if i < 0 || got[i+1:] != want {
+		return errString("SearchTickets is not ListTicketsFiltered over its id sets:\n got: " + got + "\nwant: " + want)
+	}
+	// The reply arm and the two ticket arms: each ticket arm carries the rule.
+	marked, err := visibilityBlocks(search)
+	if err != nil {
+		return err
+	}
+	if len(marked) != 3 {
+		return fmt.Errorf("SearchTickets has %d visibility blocks, want one for each ticket arm and one outside", len(marked))
+	}
+	return nil
+}
+
 func TestSQL_DashboardQueriesShareTheListRule(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "queries", "tickets.sql")
 	raw, err := os.ReadFile(path)
@@ -146,6 +180,7 @@ func TestSQL_DashboardQueriesShareTheListRule(t *testing.T) {
 	// The check is only worth having if it fails when a copy drifts.
 	list, _ := queryNamed(src, "ListTicketsFiltered :many")
 	count, _ := queryNamed(src, "CountTicketsFiltered :one")
+	search, _ := queryNamed(src, "SearchTickets :many")
 	blocks, err := visibilityBlocks(list)
 	require.NoError(t, err)
 	require.Len(t, blocks, 1)
@@ -171,6 +206,15 @@ func TestSQL_DashboardQueriesShareTheListRule(t *testing.T) {
 		}},
 		{"a second visibility block that differs", func(s string) string {
 			return s + "\n-- name: Extra :one\n-- visibility: begin\nSELECT 1\n-- visibility: end\n"
+		}},
+		{"a filter changed in the search copy", func(s string) string {
+			return strings.Replace(s, search, strings.Replace(search, "t.priority = ANY", "t.priority <> ANY", 1), 1)
+		}},
+		{"an arm's visibility changed by one character", func(s string) string {
+			return strings.Replace(s, search, strings.Replace(search, "AND t.reporter_user_id = sqlc.arg(actor_id)::uuid", "AND t.reporter_user_id <> sqlc.arg(actor_id)::uuid", 1), 1)
+		}},
+		{"an arm that lost its visibility rule", func(s string) string {
+			return strings.Replace(s, search, strings.Replace(search, visibilityBegin, "", 1), 1)
 		}},
 		{"a visibility block that never ends", func(s string) string {
 			return strings.Replace(s, visibilityEnd, "-- visibility: over", 1)

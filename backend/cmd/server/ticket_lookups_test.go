@@ -91,11 +91,14 @@ func TestRun_ReopeningRepliesDoNotFreezeTheServer(t *testing.T) {
 	go func() { errCh <- run(ctx) }()
 	waitForStatus(t, port, "/health", http.StatusOK, 60*time.Second)
 	// The start's index build holds connections of the pool too. It would keep
-	// the last transaction from lining up.
+	// the last transaction from lining up, and the build on tickets would meet
+	// the table lock below. The number index is the last one built.
 	require.Eventually(t, func() bool {
-		ready, err := replyindex.Ready(ctx, db)
-		return err == nil && ready
-	}, 60*time.Second, 50*time.Millisecond, "reply search was never ready")
+		var built bool
+		err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)), false)`,
+			replyindex.NumberIndex).Scan(&built)
+		return err == nil && built
+	}, 60*time.Second, 50*time.Millisecond, "the search indexes were never built")
 
 	for _, tc := range []struct{ name, path, body string }{
 		// The SLA toggle, read by every reopen.

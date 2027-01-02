@@ -143,12 +143,9 @@ func TestCountFiltered_AgreesWithTheList(t *testing.T) {
 		require.True(t, seen[k], "%s counted nothing, so it proved nothing", k)
 	}
 
-	// The reply arm never runs in a count: asking for it changes nothing.
-	a, err := f.ts.CountFilteredAt(f.ctx, withText(scoped, "covered", false), now)
-	require.NoError(t, err)
-	b, err := f.ts.CountFilteredAt(f.ctx, withText(scoped, "covered", true), now)
-	require.NoError(t, err)
-	require.Equal(t, a, b)
+	// A count has no search: asking for one is refused, not answered without it.
+	_, err = f.ts.CountFilteredAt(f.ctx, withText(scoped, "covered", false), now)
+	require.Error(t, err)
 
 	// CountFiltered is the same at the wall clock.
 	c, err := f.ts.CountFiltered(f.ctx, admin)

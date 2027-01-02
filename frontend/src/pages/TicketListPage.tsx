@@ -39,6 +39,7 @@ import {
   HELD_BY_LABEL,
   nextSort,
   parseTicketSearch,
+  isLoneLetter,
   resolveView,
   toApiParams,
   toUrlSearch,
@@ -193,6 +194,8 @@ export function TicketListPage() {
 
   // 300 ms debounce on the search box, then into the address.
   useEffect(() => {
+    // A letter on its own waits for more: the list stays as it is (#1163).
+    if (isLoneLetter(query)) return
     const id = setTimeout(() => {
       setDebouncedQuery(query)
       const t = query.trim()
@@ -265,7 +268,9 @@ export function TicketListPage() {
   const effective: TicketSearch = {
     ...search,
     item: hideItem ? undefined : search.item,
-    q: typed || undefined,
+    // A link can carry a lone letter, which is not searched (toApiParams drops
+    // it), so nothing here may act as if it were.
+    q: typed && !isLoneLetter(typed) ? typed : undefined,
     view,
     held_by: heldBy,
     scope: undefined,
@@ -558,6 +563,11 @@ export function TicketListPage() {
           </div>
         )}
 
+        {/* Always in the page, so that a screen reader hears it arrive. */}
+        <div role="status" aria-label="Search hint" className={isLoneLetter(query) ? 'text-sm text-fg-muted' : 'sr-only'}>
+          {isLoneLetter(query) ? 'Type at least one more character to search.' : ''}
+        </div>
+
         {jumpError && (
           <p role="alert" className="text-sm text-danger-fg">{jumpError}</p>
         )}
@@ -708,7 +718,7 @@ export function TicketListPage() {
                 </button>
               </>
             ) : (
-              <p>{query.trim() ? 'No tickets match your search.' : emptyMessageFor(view, heldBy)}</p>
+              <p>{query.trim() && !isLoneLetter(query) ? 'No tickets match your search.' : emptyMessageFor(view, heldBy)}</p>
             )}
           </div>
         ) : (
