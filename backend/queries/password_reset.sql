@@ -39,10 +39,13 @@ SET token_hash = EXCLUDED.token_hash,
 -- reason: unknown, used, replaced, expired, or an account that cannot have its
 -- password set. The caller does not tell those apart.
 --
--- An account with an empty password_hash has no password to replace and is not
--- given one: it signs in through an identity provider, or was created without a
--- password. A link made before it lost its password, or for one that never had
--- it, spends itself and changes nothing.
+-- An account with an empty password_hash is given a password only when it is
+-- allowed to choose a first one (first_password_allowed, set by the CSV import).
+-- Otherwise it signs in through an identity provider, or was created without a
+-- password: a link made before it lost its password, or for one that never had
+-- it, spends itself and changes nothing. Both conditions are judged at the
+-- write, so an SSO link made after the mail went out, which clears the flag,
+-- wins.
 --
 -- The same goes for a link made before the account's security epoch last moved
 -- (a password set or changed, sign out everywhere): a mailed link must not
@@ -60,13 +63,13 @@ WITH spent AS (
               password_reset_tokens.account_epoch
 ), changed AS (
     UPDATE users
-    SET password_hash = $2, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
+    SET password_hash = $2, first_password_allowed = false, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
     FROM spent
     WHERE users.id = spent.user_id
       AND users.deleted_at IS NULL
       AND NOT users.disabled
       AND NOT users.service_account
-      AND users.password_hash <> ''
+      AND (users.password_hash <> '' OR users.first_password_allowed)
       AND users.session_epoch = spent.account_epoch
       AND lower(users.email) = lower(spent.sent_to)
     RETURNING users.id, users.email

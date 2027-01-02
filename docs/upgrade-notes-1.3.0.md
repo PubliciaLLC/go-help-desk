@@ -344,7 +344,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000098)
+#### Migrations in this release (000072 to 000099)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -382,8 +382,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000096 `smtp_stale_rows`**: deletes the `smtp_*` rows 1.2.0 could have stored (*Stored `smtp_*` rows from 1.2 are removed*, below). The `down` restores nothing.
 - **000098 `audit_actor_role`**: adds the role stamps to the Audit Log (`audit_log.actor_role`, `audit_log.named_roles`, `audit_log.roles_filled` and `ticket_status_history.changed_by_role`), the triggers that write them for each new row, and two tables: `audit_role_snapshot`, the role of every account as the upgrade runs, and `audit_role_fill`, which tracks the fill. The migration changes no existing row. It takes locks on the two tables for about a second, and it waits for any transaction that holds them, so **do not upgrade while a backup or a long report is running**, and upgrade outside busy hours. **The entries and status rows written before the upgrade are stamped in the background**, after the server starts, in batches of 1,000 with a pause between, resumable, one runner at a time across replicas, and only on a normal start (not in maintenance). Measured on a 2,000,000-entry audit log at the default settings: the migration took 1.1 seconds, and the fill took about 12 minutes (12 minutes 15 seconds measured, 2,096 batches); during it a role change took 35 ms and 16 ms. The fill holds row locks on one batch at a time, for that batch's transaction; it does not lock the accounts. It rewrites every older row once: on 2,000,000 entries the audit table and its indexes went from 613 MB to 690 MB, and the space the old versions leave is reused by later writes after VACUUM (the file does not shrink). The fill logs counts and table names only. When it is done it drops the snapshot and validates the checks. Until the masked Audit Log views are switched to the stamps (a later change), they read each person's role now.
 - **000097 `sso_link_needs_provider`**: the database now refuses a single sign-on link with no provider. 000095 leaves none; one written since is named `unrecorded` and can be cleared. The check reads `users` once under a lock. The down drops the checks. A replica still running a build older than 000095 can no longer link accounts, so stop those before migrating.
+- **000099 `first_password_allowed`**: adds `users.first_password_allowed` (`boolean`, default `false`) with a CHECK that only an account with no password, no single sign-on link and not a service account can hold it. No existing account gets it. The CSV user import sets it on the accounts it creates in **generate** mode: they are stored with no password, and the person chooses a first one through **Forgot password** (which needs email). The down drops the column; see *Rolling Back to 1.2.0*.
 
-**The newest migration in 1.3.0 is 000098** (the startup log says `database migrated from 21 to 98`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000099** (the startup log says `database migrated from 21 to 99`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -2250,12 +2251,12 @@ Changing a ticket's category (`PATCH /tickets/{id}` with `category_id`, or the c
 
 The server now says what it did to the schema, at startup, before it opens the port. When there are migrations to run, one line comes before them:
 
-- `migrating the database from 21 to 98; this can take minutes, do not stop the server`
+- `migrating the database from 21 to 99; this can take minutes, do not stop the server`
 
 and one after:
 
-- `database migrated from 21 to 98`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
-- `database schema at 98, no migrations needed`: an ordinary restart.
+- `database migrated from 21 to 99`: an upgrade from 1.2.0 (the first number is the version the database was at, the second the version it is at now). A new database says `from 0`. The second number is the newest migration listed under *Migrations in this release*.
+- `database schema at 99, no migrations needed`: an ordinary restart.
 
 Both carry `from` and `to` fields as well. Use the last one to check that an upgrade ran before you look anywhere else. Migrations still run on their own, before the server accepts traffic, and a failed one still stops the start with `running migrations: ...`.
 
@@ -2309,6 +2310,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000082 `cti_levels_on_upgrade`** stores the three #711 switches as on for an upgraded install; its down does nothing.
 
 **Migration 000087 `idempotency_keys`** adds the table of Idempotency-Keys (*Safe retries*). The down drops it: the keys are forgotten, so a client that retries a request sent before the downgrade gets a second ticket or reply, as under 1.2.0, which has no keys.
+
+**Migration 000099 `first_password_allowed`** drops the CHECK and the column. An imported account that had not yet chosen a password keeps an empty one and reads as a single sign-on account, so Forgot password mails it nothing: an administrator sets a password for it.
 
 **Migration 000098 `audit_actor_role`** drops its two insert triggers, its four checks, the four stamp columns (`audit_log.actor_role`, `audit_log.named_roles`, `audit_log.roles_filled`, `ticket_status_history.changed_by_role`) and the tables `audit_role_fill` and `audit_role_snapshot`. **Four functions stay**: `audit_named_user_ids`, `audit_named_roles`, `audit_log_stamp_roles` and `ticket_status_history_stamp_role`. Nothing calls them once the triggers are gone, and up replaces them. **The role stamps are lost**: every other field of the entries and status rows stays. A later up takes a new snapshot of the roles held at that time and stamps the entries again, and a requester promoted before that second upgrade stays named on their earlier entries, as they were before this release.
 

@@ -169,6 +169,8 @@ func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) e
 		CreatedAt:    u.CreatedAt,
 		UpdatedAt:    u.UpdatedAt,
 		MfaFp:        fp,
+
+		FirstPasswordAllowed: u.FirstPasswordAllowed,
 	})
 	// Any unique violation, as UpdateProfile reads it: the address is the one a
 	// caller can hit, and the domain layer imports no driver to tell for itself.
@@ -1077,6 +1079,8 @@ func convertRow(k *atrest.Key, r dbgen.User) user.User {
 		SessionEpoch: r.SessionEpoch,
 
 		DomainExempt: r.DomainExempt,
+
+		FirstPasswordAllowed: r.FirstPasswordAllowed,
 	}
 }
 

@@ -16,7 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
 import { UserDetailPage } from './UserDetailPage'
 
 // What the server holds: a password set by the page is there at the next read.
-let account: { has_password: boolean; service_account: boolean }
+let account: { has_password: boolean; service_account: boolean; first_password_pending?: boolean }
 
 beforeEach(() => {
   account = { has_password: false, service_account: false }
@@ -49,6 +49,15 @@ describe('an account with no password', () => {
     expect(await screen.findByText('Set a password')).toBeTruthy()
     expect(screen.getByText(/this account has no password/i)).toBeTruthy()
     expect(screen.getByText(/the password you set is temporary/i)).toBeTruthy()
+  })
+
+  it('says an imported person has not chosen one yet, and how they can', async () => {
+    account.first_password_pending = true
+    renderWithQuery(<UserDetailPage />)
+    expect(await screen.findByText(/has not chosen a password yet/i)).toBeTruthy()
+    expect(screen.getByText(/they can with forgot password, or you can set one here/i)).toBeTruthy()
+    expect(screen.queryByText(/second way to sign in/i)).toBeNull()
+    expect(screen.getByPlaceholderText('New password')).toBeTruthy()
   })
 
   it('reads as an account with a password once it is set', async () => {

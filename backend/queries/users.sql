@@ -13,9 +13,10 @@ INSERT INTO users (
     updated_at,
     mfa_fp,
     saml_provider,
-    oidc_provider
+    oidc_provider,
+    first_password_allowed
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL;
@@ -65,6 +66,7 @@ SELECT * FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT servic
 WITH upd AS (
     UPDATE users
     SET password_hash = sqlc.arg(password_hash), must_change_password = false,
+        first_password_allowed = false,
         session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = sqlc.arg(id) AND users.deleted_at IS NULL
       AND users.password_hash = sqlc.arg(verified_hash)
@@ -98,6 +100,7 @@ WITH upd AS (
         mfa_locked_until = NULL,
         mfa_lock_count = 0,
         password_hash = $2,
+        first_password_allowed = false,
         must_change_password = true,
         session_epoch = session_epoch + 1,
         updated_at = now()
@@ -551,7 +554,7 @@ SELECT
 -- Sets must_change_password: a password an administrator chose is known to the
 -- administrator, so the account must change it at its next sign-in.
 WITH upd AS (
-    UPDATE users SET password_hash = $2, must_change_password = true, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET password_hash = $2, first_password_allowed = false, must_change_password = true, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
 ), ended AS (
@@ -656,10 +659,12 @@ WHERE id = $1;
 -- (user.linkRefusal) is asked again at the write: same address, live, enabled, not
 -- admin or service account, no subject yet. Keep it in step with
 -- LinkLocalUserToSAMLSubject (TestLinkWritesAskTheSameRules). Writes only the
--- subject and name; an empty name keeps the stored one.
+-- subject and name, and ends any right to choose a first password; an empty
+-- name keeps the stored one.
 UPDATE users
 SET oidc_provider = sqlc.arg('oidc_provider'),
     oidc_subject = sqlc.arg('oidc_subject'),
+    first_password_allowed = false,
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE id = sqlc.arg('id')
@@ -720,12 +725,13 @@ RETURNING *;
 -- name: LinkLocalUserToSAMLSubject :one
 -- Links a SAML subject to a live local account at first SAML sign-in (DESIGN: SAML,
 -- step 5). Rules re-asked at the write: same address, enabled, not admin or service
--- account, no SAML or OIDC subject. Writes subject and name only: password, MFA,
--- passkeys, role and epoch are untouched
+-- account, no SAML or OIDC subject. Writes subject and name, and ends any right to
+-- choose a first password: password, MFA, passkeys, role and epoch are untouched
 -- (TestLinkWritesAskTheSameRules, TestSAMLSignIn_LinkReasksTheRulesAtTheWrite).
 UPDATE users
 SET saml_provider = sqlc.arg('saml_provider'),
     saml_subject = sqlc.arg('saml_subject'),
+    first_password_allowed = false,
     display_name = COALESCE(sqlc.narg('display_name'), display_name),
     updated_at   = now()
 WHERE id = sqlc.arg('id')

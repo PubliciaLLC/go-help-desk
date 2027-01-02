@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/passwordresetstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/passwordreset"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -389,6 +390,112 @@ func TestRedeem_ALinkSentToAnotherAddressIsRefused(t *testing.T) {
 			}
 			require.ErrorIs(t, err, passwordreset.ErrTokenInvalid)
 			require.Equal(t, before, r.hashOf(t, ada.ID))
+		})
+	}
+}
+
+// imported is an account as the CSV import's Generate mode makes it: no
+// password, and allowed to choose a first one.
+func imported(t *testing.T, ctx context.Context, users *user.Service, email string) user.User {
+	t.Helper()
+	u, outcome, err := users.CreateImported(ctx, user.ImportInput{
+		Email: email, DisplayName: "Ada", Role: user.RoleUser, Mode: user.PasswordGenerated}, uuid.New(), uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, user.ImportCreated, outcome)
+	return u
+}
+
+// #876: a link sets the first password of an account that is allowed to choose
+// one, and that permission is then gone.
+func TestPasswordResetStore_RedeemSetsAFirstPasswordAndEndsThePermission(t *testing.T) {
+	r := newResetRig(t)
+	ada := imported(t, r.ctx, r.users, "ada@first.test")
+	require.Empty(t, r.hashOf(t, ada.ID))
+	require.NoError(t, r.store.Issue(r.ctx, ada.ID, "first-link", ada.Email, passwordreset.TokenTTL))
+
+	got, err := r.store.Redeem(r.ctx, "first-link", "new-hash")
+
+	require.NoError(t, err)
+	require.Equal(t, ada.ID, got.UserID)
+	require.Equal(t, "new-hash", r.hashOf(t, ada.ID))
+	var allowed bool
+	require.NoError(t, r.query(`SELECT first_password_allowed FROM users WHERE id = $1`, ada.ID).scan(&allowed))
+	require.False(t, allowed)
+}
+
+// linkFn binds an SSO subject to an account, the way a first sign-in does.
+var ssoLinkers = map[string]func(ctx context.Context, s *userstore.Store, u user.User) (bool, error){
+	"saml": func(ctx context.Context, s *userstore.Store, u user.User) (bool, error) {
+		_, ok, err := s.LinkSAMLSubject(ctx, u.ID, u.Email, "https://idp.test", "subject-"+u.ID.String(), "")
+		return ok, err
+	},
+	"oidc": func(ctx context.Context, s *userstore.Store, u user.User) (bool, error) {
+		ok, _, err := s.AdoptOIDCSubject(ctx, u.ID, u.Email, "https://idp.test", "subject-"+u.ID.String(), "")
+		return ok, err
+	},
+}
+
+// A link mailed before the account was bound to single sign-on must not give it
+// a password afterwards.
+func TestPasswordResetStore_AFirstPasswordLinkDiesWithAnSSOLink(t *testing.T) {
+	for name, link := range ssoLinkers {
+		t.Run(name, func(t *testing.T) {
+			db, closeDB := testutil.NewIsolatedDB(t)
+			t.Cleanup(closeDB)
+			ctx := context.Background()
+			q := dbgen.New(db.SQL)
+			users := userstore.NewWithDB(q, db.SQL)
+			resets := passwordresetstore.New(q)
+			ada := imported(t, ctx, user.NewService(users, auth.KeyCeiling), "ada@linked.test")
+			require.NoError(t, resets.Issue(ctx, ada.ID, "mailed", ada.Email, passwordreset.TokenTTL))
+
+			ok, err := link(ctx, users, ada)
+			require.NoError(t, err)
+			require.True(t, ok)
+			_, err = resets.Redeem(ctx, "mailed", "new-hash")
+
+			require.ErrorIs(t, err, passwordreset.ErrTokenInvalid)
+			got, err := users.GetByID(ctx, ada.ID)
+			require.NoError(t, err)
+			require.Empty(t, got.PasswordHash)
+			require.False(t, got.FirstPasswordAllowed)
+		})
+	}
+}
+
+// The same while the link is still being written: the redeem waits for the
+// account's row and then judges the row as it was committed.
+func TestPasswordResetStore_ARedeemWaitingOnAnSSOLinkIsRefused(t *testing.T) {
+	for name, link := range ssoLinkers {
+		t.Run(name, func(t *testing.T) {
+			db, closeDB := testutil.NewIsolatedDB(t)
+			t.Cleanup(closeDB)
+			ctx := context.Background()
+			q := dbgen.New(db.SQL)
+			users := userstore.NewWithDB(q, db.SQL)
+			resets := passwordresetstore.New(q)
+			ada := imported(t, ctx, user.NewService(users, auth.KeyCeiling), "ada@race.test")
+			require.NoError(t, resets.Issue(ctx, ada.ID, "mailed", ada.Email, passwordreset.TokenTTL))
+
+			tx, err := db.SQL.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			ok, err := link(ctx, userstore.New(q.WithTx(tx)), ada)
+			require.NoError(t, err)
+			require.True(t, ok)
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := resets.Redeem(ctx, "mailed", "new-hash")
+				done <- err
+			}()
+			waitForLockWait(t, db.SQL)
+			require.NoError(t, tx.Commit())
+
+			require.ErrorIs(t, <-done, passwordreset.ErrTokenInvalid)
+			got, err := users.GetByID(ctx, ada.ID)
+			require.NoError(t, err)
+			require.Empty(t, got.PasswordHash)
 		})
 	}
 }

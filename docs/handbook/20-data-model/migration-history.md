@@ -191,6 +191,7 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000095 | `users.saml_provider` and `users.oidc_provider` (`text`, NOT NULL, default empty); existing links get the provider configured then (a SAML one the name of its metadata source); both subject indexes become unique per provider | Drops the columns and restores the indexes on the subject alone; where two rows then share one, the row changed last keeps it |
 | 000096 | Data repair: deletes the seven `smtp_*` settings rows 1.2.0 could have stored (#872) | `SELECT 1;` only |
 | 000097 | Two CHECKs: a SAML or OIDC subject has a provider. A link found without one is named `unrecorded` | Drops the CHECKs |
+| 000099 | `users.first_password_allowed` (`boolean`, NOT NULL, default `false`) and CHECK `users_first_password_allowed_check` (#876). No data step | Drops the CHECK and the column |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)

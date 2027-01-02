@@ -129,6 +129,9 @@ func TestVerifyPassword_EveryFailurePathSpendsTheSameWork(t *testing.T) {
 	// column is NOT NULL DEFAULT ''), and a damaged row is not a bcrypt hash.
 	// bcrypt refuses both before any hashing (#476).
 	store.seed(user.User{ID: uuid.New(), Email: "sso@example.com", DisplayName: "SSO", Role: user.RoleUser, OIDCSubject: "sub-1", OIDCProvider: testIDP})
+	// Imported: no password yet, and may set a first one by a mailed link. Signing
+	// in must say nothing about that.
+	store.seed(user.User{ID: uuid.New(), Email: "pending@example.com", DisplayName: "Pending", Role: user.RoleUser, FirstPasswordAllowed: true})
 	store.seed(user.User{ID: uuid.New(), Email: "bad@example.com", DisplayName: "Bad", Role: user.RoleUser, PasswordHash: "not-a-bcrypt-hash"})
 
 	svc := user.NewService(store, testCeiling, user.WithBcryptCost(target))
@@ -143,12 +146,13 @@ func TestVerifyPassword_EveryFailurePathSpendsTheSameWork(t *testing.T) {
 	})
 
 	for _, email := range []string{
-		"nobody@example.com", // unknown address
-		"old@example.com",    // wrong password, hash below target
-		"new@example.com",    // wrong password, hash at target
-		"off@example.com",    // disabled account
-		"sso@example.com",    // SSO-only account, no password hash
-		"bad@example.com",    // hash bcrypt cannot read
+		"nobody@example.com",  // unknown address
+		"old@example.com",     // wrong password, hash below target
+		"new@example.com",     // wrong password, hash at target
+		"off@example.com",     // disabled account
+		"sso@example.com",     // SSO-only account, no password hash
+		"bad@example.com",     // hash bcrypt cannot read
+		"pending@example.com", // imported, no password chosen yet
 	} {
 		work = 0
 		_, err := svc.VerifyPassword(context.Background(), email, "wrong guess")
