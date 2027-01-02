@@ -485,14 +485,13 @@ var shownKeys = map[string]bool{
 	// old or new.
 	"changedsettings": true,
 	// A CSV account import (#876). The confirm call's summary (users_imported)
-	// holds counts, the mode's name (credential_mode: "generated" or "none",
-	// never a password), and the ids of the accounts it created joined into one
-	// string (import_user_ids, as scopes is). The per-account entry (user_created)
-	// holds auth ("local" or "none") and import_id, the import it came from. The
-	// role counts are flattened: the view drops containers. notify is a bool:
+	// holds counts and the mode's name (credential_mode: "choose" or "none",
+	// never a password). The per-account entry (user_created) holds auth
+	// ("local" or "none") and import_id, the import it came from. The role
+	// counts are flattened: the view drops containers. notify is a bool:
 	// whether the accounts were mailed.
 	"importrows": true, "importcreated": true, "importexists": true, "importerrors": true,
-	"importreleased": true, "importroleuser": true, "importrolestaff": true, "importuserids": true,
+	"importreleased": true, "importroleuser": true, "importrolestaff": true,
 	"credentialmode": true, "importid": true, "auth": true, "notify": true,
 }
 

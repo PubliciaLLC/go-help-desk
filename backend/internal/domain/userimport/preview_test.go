@@ -15,18 +15,11 @@ func okRow(line int, email string, role user.Role) Row {
 }
 
 // Preview says what a confirm would do: a live holder exists, a deleted one is
-// replaced, a refused row is left as the parser said and never looked up.
+// replaced, a refused row is left as the parser said and never looked up. Every
+// address is asked about in one lookup.
 func TestPreview_ClassifiesRowsAndCounts(t *testing.T) {
 	f := newFixture()
-	f.accounts.holder = func(email string) (user.Holder, error) {
-		switch email {
-		case "live@x.test":
-			return user.HolderLive, nil
-		case "gone@x.test":
-			return user.HolderDeleted, nil
-		}
-		return user.HolderNone, nil
-	}
+	f.accounts.holders = map[string]user.Holder{"live@x.test": user.HolderLive, "gone@x.test": user.HolderDeleted}
 	got, err := f.service().Preview(context.Background(), parsedRows(
 		okRow(2, "new@x.test", user.RoleUser),
 		okRow(3, "live@x.test", user.RoleUser),
@@ -50,29 +43,27 @@ func TestPreview_ClassifiesRowsAndCounts(t *testing.T) {
 	if c.Created != 2 || c.Exists != 1 || c.Errors != 1 || c.ByRole[user.RoleUser] != 1 || c.ByRole[user.RoleStaff] != 1 {
 		t.Errorf("counts = %+v", c)
 	}
-	if len(f.accounts.classified) != 3 {
-		t.Errorf("looked up %v: a refused row is not looked up", f.accounts.classified)
+	if len(f.accounts.lookups) != 1 || len(f.accounts.lookups[0]) != 3 {
+		t.Errorf("lookups = %v: one, without the refused row", f.accounts.lookups)
 	}
 	if got.Rows[1].Reason == "" {
 		t.Error("an existing row says why")
 	}
-	if len(f.accounts.seen) != 0 || len(f.audit.entries) != 0 {
+	if len(f.accounts.batches) != 0 {
 		t.Error("a preview writes nothing")
 	}
 }
 
 // A lookup failure refuses the whole preview, and the error that comes out does
-// not carry the store's text, which quotes the address.
+// not carry the store's text, which can quote an address.
 func TestPreview_LookupFailureNeverQuotesTheAddress(t *testing.T) {
 	f := newFixture()
-	f.accounts.holder = func(string) (user.Holder, error) {
-		return "", stateErr{msg: "user by email secret@x.test: broken", state: "57014"}
-	}
+	f.accounts.lookErr = stateErr{msg: "user by email secret@x.test: broken", state: "57014"}
 	_, err := f.service().Preview(context.Background(), parsedRows(okRow(7, "secret@x.test", user.RoleUser)))
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	if got := err.Error(); got != "looking up line 7: SQLSTATE 57014" {
+	if got := err.Error(); got != "looking up the file's addresses: SQLSTATE 57014" {
 		t.Fatalf("error = %q", got)
 	}
 }
@@ -86,7 +77,7 @@ func TestOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Generate.Available || o.Generate.Why == "" || !o.None.Available || o.None.Why != "" || !o.EmailEnabled {
+	if o.Choose.Available || o.Choose.Why == "" || !o.None.Available || o.None.Why != "" || !o.EmailEnabled {
 		t.Fatalf("options = %+v", o)
 	}
 

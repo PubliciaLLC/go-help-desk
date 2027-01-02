@@ -858,7 +858,7 @@ paths:
         account. Whether anything is mailed is decided when the mail would be sent,
         off the request. Nothing is sent for an address with no account, a disabled
         or deleted account, an account with no password (an identity-provider account, or a local account
-        created without one; an account imported from CSV in generate mode that has not chosen its first
+        created without one; an account imported from CSV in choose mode that has not chosen its first
         password yet does get a link), or an account that cannot use a password because
         saml_enabled limits password sign-in to administrators; and an account is
         mailed at most once per five minutes however many requests arrive. A string
@@ -12458,18 +12458,15 @@ paths:
   /api/v1/admin/users/import:
     post:
       operationId: confirmUserImport
-      summary: Create a chunk of imported accounts.
+      summary: Create the accounts of a CSV file.
       description: >-
         Administrators only, in a signed-in session (second factor required). Keys can't write users: an API key is refused with 403 session_required (an OAuth client, which is a staff identity, with 403 forbidden), whatever the body.
-        Creates 1 to 25 of the previewed rows. Every rule is applied again, each
-        row is its own transaction, and an address a live account holds is
-        reported exists and left alone, so sending a chunk again is safe. A chunk
-        that spends its time budget stops between rows and answers 200 with the
-        rows that ran; send the others again. One generate chunk runs at a time
-        on the server, and each administrator may have one running or waiting; a
-        further request, or one that waits too long, is answered 429.
-        Confirm keeps no state, so the preview's 1,000-row file limit is not
-        enforced here.
+        Takes the file the preview was given, applies every rule again and creates
+        every account in one transaction, with their mail and audit entries. An
+        address a live account holds is reported exists and left alone, so sending
+        a file again is safe. A row the database itself refuses is reported with
+        reason_code rejected and the others are created. Any other failure creates
+        nothing. There is no limit on the number of rows.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read or changed.
@@ -12480,43 +12477,46 @@ paths:
       x-ghd-roles: [admin]
       x-ghd-mfa: true
       x-ghd-step-up: always
+      parameters:
+        - name: password_mode
+          in: query
+          required: true
+          description: >-
+            Neither mode stores a password. choose lets the person choose their first one
+            through forgot-password; none leaves the account to single sign-on.
+          schema:
+            type: string
+            enum: [choose, none]
+        - name: default_role
+          in: query
+          required: false
+          description: The role of a row that gives none. Any other value, admin included, is 400 bad_request.
+          schema:
+            type: string
+            enum: [user, staff]
+            default: user
+        - name: notify
+          in: query
+          required: false
+          description: Mail each created account that it exists.
+          schema:
+            type: boolean
+            default: false
       requestBody:
         required: true
         content:
-          application/json:
+          text/csv:
             schema:
-              type: object
-              required: [import_id, password_mode, rows]
-              properties:
-                import_id:
-                  type: string
-                  format: uuid
-                  description: The id the preview gave. The nil UUID is refused.
-                password_mode:
-                  type: string
-                  enum: [generate, none]
-                  description: >-
-                    Neither mode stores a password. generate lets the person choose their first one
-                    through forgot-password; none leaves the account to single sign-on.
-                notify:
-                  type: boolean
-                  description: Mail each created account that it exists.
-                rows:
-                  type: array
-                  minItems: 1
-                  maxItems: 25
-                  items:
-                    type: object
-                    properties:
-                      line: {type: integer}
-                      email: {type: string}
-                      display_name: {type: string}
-                      role: {type: string, description: 'user or staff; empty is user. An administrator is a row error.'}
+              type: string
+          text/plain:
+            schema:
+              type: string
+          application/vnd.ms-excel:
+            schema:
+              type: string
       responses:
         '200':
-          description: >-
-            One entry for each row that ran, matched to the request by line. Fewer
-            entries than rows sent means the rest were not attempted.
+          description: One entry for each row of the file, in file order, matched to the preview by line.
           content:
             application/json:
               schema:
@@ -12531,7 +12531,7 @@ paths:
                       properties:
                         line: {type: integer}
                         result: {type: string, enum: [created, exists, error]}
-                        reason_code: {type: string}
+                        reason_code: {type: string, description: 'rejected is a row the database refused; the rest are the preview''s.'}
                         reason: {type: string}
                         user_id: {type: string, format: uuid, description: Present on a created row.}
                         replaces_deleted: {type: boolean}
@@ -12539,9 +12539,8 @@ paths:
                     $ref: '#/components/schemas/UserImportCounts'
         '400':
           description: >-
-            bad_request: no rows or more than 25, an import_id that is not a non-nil UUID, an
-            unknown password_mode, or a body that does not decode. unknown_field for a field
-            the route does not declare.
+            invalid_file: the whole file is refused, and the message says why. bad_request: a
+            password_mode, default_role or notify that is not one of the listed values.
           content:
             application/json:
               schema:
@@ -12574,7 +12573,7 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
-          description: rate_limited. A generate chunk of this administrator is already running or waiting, or another's is running and this one's wait ran out, or the caller's write budget is spent. Retry-After says how long.
+          description: rate_limited. The caller's write budget is spent. Retry-After says how long.
           content:
             application/json:
               schema:
@@ -12589,10 +12588,8 @@ paths:
         is created or stored. The columns are email, display name and an optional
         role (requester, user or staff; never an administrator); the header row
         is optional, the delimiter is a comma or a semicolon, and the file is
-        UTF-8 with at most 1,000 rows and 256 KiB. The 1,000-row limit is
-        enforced here only: POST /api/v1/admin/users/import keeps no state and
-        accepts any number of calls. The allowed-domain list is read on the
-        server and applied to every row.
+        UTF-8 and at most 1 MiB. There is no limit on the number of rows. The
+        allowed-domain list is read on the server and applied to every row.
         Asks for a fresh proof of identity (x-ghd-step-up: always): a session whose last
         proof is more than 15 minutes old, or that has none, is refused with 403
         reauth_required before anything is read.
@@ -12621,7 +12618,7 @@ paths:
             so); any other value is 400 bad_request.
           schema:
             type: string
-            enum: [generate, none]
+            enum: [choose, none]
       requestBody:
         required: true
         content:
@@ -12641,12 +12638,8 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [import_id, header, delimiter, rows, counts, password_modes, email_enabled]
+                required: [header, delimiter, rows, counts, password_modes, email_enabled]
                 properties:
-                  import_id:
-                    type: string
-                    format: uuid
-                    description: A new id for this import. Send it with every confirm call.
                   header:
                     type: boolean
                   delimiter:
@@ -12670,9 +12663,9 @@ paths:
                     $ref: '#/components/schemas/UserImportCounts'
                   password_modes:
                     type: object
-                    required: [generate, none]
+                    required: [choose, none]
                     properties:
-                      generate:
+                      choose:
                         $ref: '#/components/schemas/UserImportMode'
                       none:
                         $ref: '#/components/schemas/UserImportMode'

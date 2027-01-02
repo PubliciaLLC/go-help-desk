@@ -262,25 +262,34 @@ func (s *Service) CreateByAdmin(ctx context.Context, in CreateUserInput, actorID
 		return User{}, fmt.Errorf("creating user: %w", err)
 	}
 	s.releaseAudit(ctx, released, u.ID, actorID)
-	s.creationAudit(ctx, u, actorID, nil)
+	// Best effort and detached, like every user entry.
+	s.writeAuditEntry(context.WithoutCancel(ctx), creationEntry(u, actorID, nil))
 	return u, nil
 }
 
-// releaseAudit records that a deleted account gave up its address to a new
-// one, on both rows. Ids only: neither address nor any subject is written.
-// Best effort and detached, like every user audit entry (writeAuditEntry).
+// releaseAudit writes releaseEntries, best effort and detached, like every user
+// audit entry (writeAuditEntry).
 func (s *Service) releaseAudit(ctx context.Context, released []uuid.UUID, replacement uuid.UUID, actorID *uuid.UUID) {
 	ctx = context.WithoutCancel(ctx)
+	for _, e := range releaseEntries(released, replacement, actorID) {
+		s.writeAuditEntry(ctx, e)
+	}
+}
+
+// releaseEntries records that a deleted account gave up its address to a new
+// one, on both rows. Ids only: neither address nor any subject is written.
+func releaseEntries(released []uuid.UUID, replacement uuid.UUID, actorID *uuid.UUID) []audit.Entry {
+	var out []audit.Entry
 	for _, id := range released {
-		s.writeAuditEntry(ctx, audit.Entry{
+		out = append(out, audit.Entry{
 			ActorID: actorID, EntityType: "user", EntityID: id, Action: "email_released",
 			After: map[string]any{"replaced_by_user_id": replacement.String()},
-		})
-		s.writeAuditEntry(ctx, audit.Entry{
+		}, audit.Entry{
 			ActorID: actorID, EntityType: "user", EntityID: replacement, Action: "replaced_deleted_user",
 			After: map[string]any{"previous_user_id": id.String()},
 		})
 	}
+	return out
 }
 
 // newUser validates in and builds the row, hashing the password if given.

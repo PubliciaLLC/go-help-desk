@@ -327,5 +327,5 @@ func TestAuditInsertsNameProvenance(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, 4, found, "CreateAuditEntry and the three category-node CTEs; a new insert belongs in this count, with its provenance")
+	require.Equal(t, 5, found, "CreateAuditEntry, CreateAuditEntries and the three category-node CTEs; a new insert belongs in this count, with its provenance")
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	uuid "github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const claimNotifications = `-- name: ClaimNotifications :many
@@ -162,6 +163,25 @@ type EnqueueNotificationParams struct {
 // twice (#448).
 func (q *Queries) EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error {
 	_, err := q.db.ExecContext(ctx, enqueueNotification, arg.ID, arg.Channel, arg.Event)
+	return err
+}
+
+const enqueueNotifications = `-- name: EnqueueNotifications :exec
+INSERT INTO notification_outbox (id, channel, event)
+SELECT unnest($1::uuid[]), $2::text, unnest($3::text[])::jsonb
+ON CONFLICT (id) DO NOTHING
+`
+
+type EnqueueNotificationsParams struct {
+	Ids     []uuid.UUID `json:"ids"`
+	Channel string      `json:"channel"`
+	Events  []string    `json:"events"`
+}
+
+// EnqueueNotification for many rows of one channel at once; the arrays are
+// parallel.
+func (q *Queries) EnqueueNotifications(ctx context.Context, arg EnqueueNotificationsParams) error {
+	_, err := q.db.ExecContext(ctx, enqueueNotifications, pq.Array(arg.Ids), arg.Channel, pq.Array(arg.Events))
 	return err
 }
 
