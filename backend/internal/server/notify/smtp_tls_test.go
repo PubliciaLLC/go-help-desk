@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"net"
 	"testing"
 	"time"
@@ -134,7 +135,7 @@ func TestSendMail_TLSRule(t *testing.T) {
 			if tc.password != "" || tc.userOnly {
 				opts.User = "user"
 			}
-			err := sendMail(opts, "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), opts, "from@example.com", "to@example.com", testMsg)
 
 			delivered, auth, _, plaintextAuth := srv.snapshot()
 			require.False(t, plaintextAuth, "credentials were sent on an unencrypted connection")
@@ -157,14 +158,14 @@ func TestSendMail_TLSRule(t *testing.T) {
 // The clear error names the cause, so the admin warning can show it.
 func TestSendMail_PasswordWithoutSTARTTLSSaysWhy(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
-	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second, RootCAs: srv.pool},
+	err := sendMail(context.Background(), smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second, RootCAs: srv.pool},
 		"from@example.com", "to@example.com", testMsg)
 	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted, but a user name or password is set: refusing to send")
 }
 
 func TestSendMail_PublicServerWithoutSTARTTLSSaysWhy(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS = true })
-	err := sendMail(smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second, RootCAs: srv.pool, dial: dialAs(publicIP)},
+	err := sendMail(context.Background(), smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second, RootCAs: srv.pool, dial: dialAs(publicIP)},
 		"from@example.com", "to@example.com", testMsg)
 	require.EqualError(t, err, "SMTP server does not offer STARTTLS, and the connection is not encrypted, to an address that is not private: refusing to send")
 }
@@ -173,7 +174,7 @@ func TestSendMail_PublicServerWithoutSTARTTLSSaysWhy(t *testing.T) {
 // A relay that never offers it fails the send instead of sending anonymously.
 func TestSendMail_UserSetButNoAUTHFails(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideAUTH = true })
-	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second, RootCAs: srv.pool},
+	err := sendMail(context.Background(), smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second, RootCAs: srv.pool},
 		"from@example.com", "to@example.com", testMsg)
 	require.EqualError(t, err, "SMTP server does not offer AUTH but a user name is set")
 	delivered, auth, mail, _ := srv.snapshot()
@@ -185,7 +186,7 @@ func TestSendMail_UserSetButNoAUTHFails(t *testing.T) {
 // No user: nothing to authenticate, so a server with no AUTH is fine.
 func TestSendMail_NoUserNoAUTHDelivers(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideAUTH = true })
-	err := sendMail(smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second, RootCAs: srv.pool},
+	err := sendMail(context.Background(), smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second, RootCAs: srv.pool},
 		"from@example.com", "to@example.com", testMsg)
 	require.NoError(t, err)
 	delivered, _, _, _ := srv.snapshot()
@@ -198,7 +199,7 @@ func TestSendMail_NoUserNoAUTHDelivers(t *testing.T) {
 func TestSendMail_ImplicitTLSAgainstAPlainServerFailsFast(t *testing.T) {
 	srv := newFakeSMTP(t, nil) // speaks plain SMTP
 	start := time.Now()
-	err := sendMail(smtpOptions{Addr: srv.addr(), Implicit: true, Timeout: 5 * time.Second, RootCAs: srv.pool},
+	err := sendMail(context.Background(), smtpOptions{Addr: srv.addr(), Implicit: true, Timeout: 5 * time.Second, RootCAs: srv.pool},
 		"from@example.com", "to@example.com", testMsg)
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 3*time.Second)
@@ -210,7 +211,7 @@ func TestSendMail_ImplicitTLSAgainstAPlainServerFailsFast(t *testing.T) {
 // adds a root; without it the self-signed certificate must be refused.
 func TestSendMail_UntrustedCertificateIsRefused(t *testing.T) {
 	srv := newFakeSMTP(t, nil)
-	err := sendMail(smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second},
+	err := sendMail(context.Background(), smtpOptions{Addr: srv.addr(), User: "u", Password: admin.NewSMTPSecret("p"), Timeout: 5 * time.Second},
 		"from@example.com", "to@example.com", testMsg)
 	require.EqualError(t, err, "SMTP TLS: the server's certificate is not trusted")
 	delivered, auth, _, _ := srv.snapshot()

@@ -53,19 +53,19 @@ describe('MaintenanceScreen', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('checks /health after 15 seconds, then 30, then 60, and never more often than 60 while it is down', async () => {
+  it('checks /health every 15 seconds for as long as the server is down', async () => {
     render(<MaintenanceScreen />)
     const checks = () => vi.mocked(fetch).mock.calls.length
     await act(async () => { await vi.advanceTimersByTimeAsync(14_999) })
     expect(checks()).toBe(0)
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
     expect(checks()).toBe(1)
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     expect(checks()).toBe(2)
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     expect(checks()).toBe(3)
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-    expect(checks()).toBe(4)
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000 * 20) })
+    expect(checks()).toBe(23)
     expect(fetch).toHaveBeenCalledWith('/health', expect.objectContaining({ cache: 'no-store', credentials: 'omit' }))
   })
 
@@ -74,7 +74,7 @@ describe('MaintenanceScreen', () => {
     render(<MaintenanceScreen />)
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     expect(reload).not.toHaveBeenCalled()
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
@@ -82,7 +82,7 @@ describe('MaintenanceScreen', () => {
     health = ['down', 'down']
     render(<MaintenanceScreen />)
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     expect(reload).not.toHaveBeenCalled()
     expect(vi.mocked(fetch).mock.calls.length).toBe(2)
   })
@@ -100,9 +100,9 @@ describe('MaintenanceScreen', () => {
     const live = screen.getByRole('status')
     expect(live.textContent).toBe('')
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
-    expect(live.textContent).toBe('Still in maintenance. Checking again in 30 seconds.')
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
-    expect(live.textContent).toBe('Still in maintenance. Checking again in 30 seconds.')
+    expect(live.textContent).toBe('Still in maintenance. Checking again in 15 seconds.')
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(live.textContent).toBe('Still in maintenance. Checking again in 15 seconds.')
   })
 
   it('stops polling when it leaves the screen', async () => {

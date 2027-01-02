@@ -395,7 +395,7 @@ Not applicable: the pages are in [[webhooks]] and [[email-templates]].
 ## Configuration
 
 No setting changes the outbox. The worker's numbers are constants in `NewWorker`: a 5-second poll, a batch
-of 4, a 10-minute lease, a 1-minute send timeout, a 40-second channel overrun, 31 attempts (the `email` and `welcome` channels), and failed rows
+of 4, a 10-minute lease, a 1-minute send timeout, 31 attempts (the `email` and `welcome` channels), and failed rows
 kept 30 days. (src: backend/internal/server/notify/outbox.go#NewWorker) Email is sent only when a complete mail server is in force and the Send email switch is on
 ([[env-vars]], [[settings-keys#smtp_enabled]]). The outbox still queues `email` rows when mail is off; the email
 dispatcher then returns without sending, so the worker deletes each row as delivered. (src: backend/internal/server/notify/email.go#EmailDispatcher.Dispatch)

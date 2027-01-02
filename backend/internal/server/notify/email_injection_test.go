@@ -119,7 +119,7 @@ func TestEmail_SubjectCannotInjectAHeader(t *testing.T) {
 	d := dispatcherFor(t, addr)
 
 	evil := "Printer broken\r\nBcc: attacker@evil.test\r\nX-Injected: yes"
-	require.NoError(t, d.send(smtpOf(t, d), "victim@example.com", evil, []byte("body")))
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "victim@example.com", evil, []byte("body")))
 
 	raw := <-received
 	headers := raw
@@ -149,7 +149,7 @@ func TestEmail_RecipientCannotInjectAHeader(t *testing.T) {
 	addr, _ := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	err := d.send(smtpOf(t, d), "victim@example.com>\r\nBcc: attacker@evil.test", "Subject", []byte("body"))
+	err := d.send(context.Background(), smtpOf(t, d), "victim@example.com>\r\nBcc: attacker@evil.test", "Subject", []byte("body"))
 	require.Error(t, err, "an address containing CRLF must be refused")
 	require.Contains(t, err.Error(), "invalid recipient address")
 }
@@ -162,7 +162,7 @@ func TestEmail_BodyCannotInjectAHeaderOrEndTheMessage(t *testing.T) {
 
 	// A bare "." line ends DATA in SMTP unless the writer dot-stuffs it.
 	body := "hello\r\n.\r\nMAIL FROM:<attacker@evil.test>\r\nX-Injected: yes\r\n"
-	require.NoError(t, d.send(smtpOf(t, d), "victim@example.com", "Subject", []byte(body)))
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "victim@example.com", "Subject", []byte(body)))
 
 	raw := <-received
 	i := strings.Index(raw, "\r\n\r\n")
@@ -233,7 +233,7 @@ func TestEmail_MultiLineBodySurvivesToTheWire(t *testing.T) {
 	addr, received := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	require.NoError(t, d.send(smtpOf(t, d), "user@example.com", "Subject",
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "user@example.com", "Subject",
 		[]byte("First line\nSecond line\n\nAfter a blank line")))
 
 	raw := strings.ReplaceAll(<-received, "=\r\n", "")
@@ -249,7 +249,7 @@ func TestEmail_IsPlainTextWithNoHTMLPart(t *testing.T) {
 	addr, received := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	require.NoError(t, d.send(smtpOf(t, d), "user@example.com", "Subject",
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "user@example.com", "Subject",
 		[]byte("<script>alert(1)</script> and <b>bold</b>")))
 
 	raw := <-received
@@ -362,7 +362,7 @@ func TestEmail_RecipientDisplayNameDoesNotReachTheWire(t *testing.T) {
 	addr, received := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	require.NoError(t, d.send(smtpOf(t, d),
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d),
 		`"URGENT: your account is suspended, call 555-0100" <victim@example.com>`,
 		"Subject", []byte("body")))
 
