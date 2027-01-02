@@ -221,8 +221,9 @@ func TestTemporaryPassword_ChangingTheAddressIssuesANewOne(t *testing.T) {
 	holder := &session{h: h}
 	res, body := holder.send(t, http.MethodPost, "/api/v1/auth/local/login", map[string]any{"email": email, "password": mail.password})
 	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+	// A live session, held to the password change.
 	res, body = holder.send(t, http.MethodGet, "/api/v1/me", nil)
-	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)
+	require.Equal(t, http.StatusForbidden, res.StatusCode, "%s", body)
 
 	res, body = admin.send(t, http.MethodPatch, "/api/v1/admin/users/"+id.String(), map[string]any{"email": moved})
 	require.Equal(t, http.StatusOK, res.StatusCode, "%s", body)

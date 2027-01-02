@@ -21,7 +21,7 @@ import (
 func TestUserStore_SetTemporaryPassword(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	s := userstore.New(q)
 	ctx := context.Background()
@@ -32,8 +32,8 @@ func TestUserStore_SetTemporaryPassword(t *testing.T) {
 			Disabled: disabled, FirstPasswordAllowed: allowed, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 		require.NoError(t, s.Create(ctx, u))
 		if disabled {
-			_, _, err := s.DisableUnlessLastAdmin(ctx, u.ID, nil, nil)
-			require.NoError(t, err)
+			// Not DisableUnlessLastAdmin: this database has no administrator.
+			testutil.DisableUser(t, tx, u.ID)
 		}
 		return u
 	}
