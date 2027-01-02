@@ -25,6 +25,11 @@ const (
 	// WaitDamaged means the check row names this key and its canary does not
 	// open: the row was changed or damaged.
 	WaitDamaged
+	// WaitUnsealed means the check row is the unseal marker: `server
+	// unseal-secrets` wrote the values back as plaintext for a rollback. No key
+	// seals them, so a start waits (and seals nothing) until `server
+	// adopt-secrets-key` makes the check row name a key again.
+	WaitUnsealed
 )
 
 // String names the verdict for a log line.
@@ -36,6 +41,8 @@ func (v Verdict) String() string {
 		return "waiting-for-rotation"
 	case WaitDamaged:
 		return "waiting-damaged-check"
+	case WaitUnsealed:
+		return "waiting-unsealed"
 	}
 	return fmt.Sprintf("verdict(%d)", int(v))
 }
@@ -55,6 +62,10 @@ var (
 	ErrKeyMismatch = errors.New("stored secrets are sealed under another key")
 	// ErrCanaryDamaged means the check row names this key but does not open under it.
 	ErrCanaryDamaged = errors.New("the secret_key_check row does not open under this key")
+	// ErrUnsealed means the check row is the unseal marker: the values were
+	// written back as plaintext for a rollback, and nothing is sealed under any key.
+	ErrUnsealed = errors.New("the stored secrets were unsealed for a rollback and no key seals them; nothing was changed. " +
+		"Run `server adopt-secrets-key` with this SESSION_SECRET to seal them under it, which discards nothing")
 )
 
 // verdictError is an Open refusal: its text is the operator's message, and it
@@ -103,6 +114,12 @@ func judge(ctx context.Context, q *dbgen.Queries, key *atrest.Key, locs []locati
 		return judgement{}, fmt.Errorf("reading secret key check: %w", err)
 	}
 	cur := Detail{CurrentKeyID: key.ID(), CheckRow: hasRow}
+
+	// The marker names no key, so no start may seal under one. It is not a
+	// foreign key either: nothing is sealed, and the values are plaintext.
+	if hasRow && stored.KeyID == "" {
+		return judgement{verdict: WaitUnsealed, detail: cur, hasRow: true}, nil
+	}
 
 	if !hasRow || stored.KeyID != key.ID() {
 		foreign, found, err := foreignKeyID(ctx, q, key.ID(), locs, locked)

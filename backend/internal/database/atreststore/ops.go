@@ -19,16 +19,13 @@ import (
 // is connected (see begin).
 
 var (
-	// ErrServerConnected means a server is connected to this database. Its
-	// process holds the old key in memory and would write under it after a
-	// rotation or adoption, so the command stops.
-	ErrServerConnected = errors.New("a server is connected to this database, and it would write under the old key: " +
-		"stop it, or restart it with the new SESSION_SECRET so it waits in maintenance mode (a waiting server does not block " +
-		"rotate-secrets or adopt-secrets-key), then run the command again; nothing was changed")
-	// ErrWaitingServerConnected means a server waiting for the secrets migration
-	// is connected. unseal refuses while one is, because the waiting server would
-	// re-seal the values under its own key as soon as the check row is gone.
-	ErrWaitingServerConnected = errors.New("a server is waiting for the secrets migration: stop the servers that are waiting for the secrets migration first; nothing was changed")
+	// ErrServerConnected means a running server is connected to this database.
+	// Its process holds the old key and could not read the stored secrets after
+	// the command, so the command stops. The fence is a convenience: a server
+	// that is connected and holds the wrong key is refused at its next write
+	// (database.SealSecret), whether or not the fence sees it.
+	ErrServerConnected = errors.New("a server is connected to this database, and it could not read the stored secrets after this command: " +
+		"stop it, then run the command again; nothing was changed")
 	// ErrNeitherKey means the key the check row names is neither the old key
 	// given nor the new one, or the old key does not open the canary.
 	ErrNeitherKey = errors.New("the old SESSION_SECRET does not open the stored secrets, and they are not under SESSION_SECRET; nothing was changed. Give the value the stored secrets were sealed under")
@@ -70,9 +67,9 @@ type UnsealReport struct {
 const ServerAppName = "go-help-desk"
 
 // MaintenanceAppName is the application_name of the one connection a server
-// waiting in maintenance mode holds, to poll the key verdict. The fence is an
-// exact match on ServerAppName, so a waiting server does not block a command,
-// and a running server still does.
+// waiting in maintenance mode holds, to poll the key verdict. No command fences
+// on it: a waiting server seals nothing, and the check row tells it so (an
+// unseal leaves the marker; only adopt-secrets-key clears it).
 const MaintenanceAppName = "go-help-desk-maintenance"
 
 // fenceSQL counts the connections to this database under one application name,
@@ -96,22 +93,17 @@ func connectedCount(ctx context.Context, q queryRower, appName string) (int, err
 }
 
 // begin opens a transaction, takes the start lock and runs the fence. The
-// caller commits or rolls back. The fence matters: a server connected under the
-// old key would write under it after the commit, and those values would be
-// stranded.
+// caller commits or rolls back.
 //
-// fenced names the application names whose connections refuse the command. A
-// running server (ServerAppName) always refuses. A server waiting for the
-// secrets migration (MaintenanceAppName) refuses only the commands that would
-// leave it with values it cannot read: unseal refuses, rotate and adopt do not.
-//
-// The fence sees only connections open at the moment it runs. A waiting server
-// that loses its connection, for up to 60 s while the database is down, is not
-// counted; if it reconnects after an unseal has committed, it re-seals the
-// values under its own key. So an operator stops the waiting servers before
-// unseal-secrets (the rollback steps say so). Closing that window needs a fence
-// that outlives a dropped connection, which this version does not have.
-func begin(ctx context.Context, db *sql.DB, fenced ...string) (*sql.Tx, *dbgen.Queries, error) {
+// The fence refuses while a running server (ServerAppName) is connected. It is
+// not what keeps the secrets safe: it sees only the connections open at the
+// moment it runs, so it can miss one that drops and comes back. The guarantee is
+// in the writes. Every sealed write checks the check row under a lock
+// (database.SealSecret), and the commands change the row (rotation, adoption,
+// unseal marker), so a server still holding the old key is refused rather than
+// storing under it. The fence stops a server that is visibly connected from
+// being left to read everything as unset until it restarts.
+func begin(ctx context.Context, db *sql.DB) (*sql.Tx, *dbgen.Queries, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("beginning secrets command: %w", err)
@@ -120,22 +112,25 @@ func begin(ctx context.Context, db *sql.DB, fenced ...string) (*sql.Tx, *dbgen.Q
 		_ = tx.Rollback()
 		return nil, nil, fmt.Errorf("locking secrets: %w", err)
 	}
-	for _, name := range fenced {
-		n, err := connectedCount(ctx, tx, name)
-		if err != nil {
-			_ = tx.Rollback()
-			return nil, nil, err
-		}
-		if n == 0 {
-			continue
-		}
+	n, err := connectedCount(ctx, tx, ServerAppName)
+	if err != nil {
 		_ = tx.Rollback()
-		if name == MaintenanceAppName {
-			return nil, nil, fmt.Errorf("%w (%d connection(s))", ErrWaitingServerConnected, n)
-		}
+		return nil, nil, err
+	}
+	if n > 0 {
+		_ = tx.Rollback()
 		return nil, nil, fmt.Errorf("%w (%d connection(s))", ErrServerConnected, n)
 	}
 	return tx, dbgen.New(tx), nil
+}
+
+// lockCheck takes the check row for update, before any stored value is read or
+// written, for the commands and for Open. A row that is not there locks nothing.
+func lockCheck(ctx context.Context, q *dbgen.Queries) error {
+	if _, err := q.GetSecretKeyCheckForUpdate(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading secret key check: %w", err)
+	}
+	return nil
 }
 
 // CheckFence is the read-only form of the fence begin runs: it refuses while a

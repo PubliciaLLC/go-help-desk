@@ -7353,6 +7353,17 @@ random nonce would break the SQL match on `url`); and the staged values in
     The verdict is a read-only transaction with no row locks, so it writes nothing
     and never waits on a writer. The log names the two key ids and the commands
     below, never a secret.
+  - check row is the unseal marker (key id and canary empty, see Commands): **start
+    in maintenance mode** with verdict `waiting-unsealed`, and seal nothing under any key.
+- **Write rule.** Every sealed write (`database.SealSecret`, in
+  `backend/internal/database/seal.go`) share-locks the check row in the same
+  transaction that writes the value, and refuses with `secret_key_changed` (503,
+  "This server is running with an out-of-date SESSION_SECRET, so it cannot save
+  secrets. An administrator must restart it with the current one.") when the row
+  names a key other than the one the process holds. This is the guarantee against a
+  server still holding an old key. Rotation, adoption and unseal lock the check row
+  first, before any stored secret, so a save in flight finishes before a rotation
+  lists the values, and a save that starts after waits for the rotation.
 - **Changing `SESSION_SECRET`.** It already signs every session out, because the
   cookie keys change. Once any secret is stored it also needs `server rotate-secrets`;
   until it runs, the server waits in maintenance mode. Back up `SESSION_SECRET` separately from the
@@ -7378,9 +7389,10 @@ random nonce would break the SQL match on `url`); and the staged values in
   store, worker, scheduler, mail or webhook starts, and no route of the application
   is reachable. The waiting process holds one connection named
   `go-help-desk-maintenance` (`rotate-secrets` and `adopt-secrets-key` run while it
-  waits, and release it; `unseal-secrets` refuses while it waits, see Commands
-  below); a running server still holds `go-help-desk` connections, and the fence
-  refuses on those. The answer is the same for every route: HTML 503 for the pages,
+  waits, and release it; `unseal-secrets` does not refuse for it either); a running
+  server still holds `go-help-desk` connections, and the fence refuses on those.
+  A start after `unseal-secrets` waits in the same way, with verdict
+  `waiting-unsealed`, until `adopt-secrets-key` names a key. The answer is the same for every route: HTML 503 for the pages,
   JSON 503 `maintenance` for `/api/` and `/mcp`, OAuth `temporarily_unavailable` for
   `/oauth/` and `/.well-known/`, and `/health` 503 `{"status":"maintenance"}`, all with
   `Retry-After: 30` and `Cache-Control: no-store`. The page is fixed text: it reads
@@ -7397,11 +7409,10 @@ random nonce would break the SQL match on `url`); and the staged values in
   after the reload does, once.
 - **Commands.** All three refuse while another connection named `go-help-desk` is
   open to the database (the fence), so stop every running replica first. Waiting
-  replicas do not count for `rotate-secrets` and `adopt-secrets-key`, which release
-  them. `unseal-secrets` also refuses while a waiting replica is connected, and says
-  to stop the servers that are waiting for the secrets migration first: a waiting
-  replica would re-seal the values under its own key the moment the check row is
-  gone. None takes a `--force`.
+  replicas do not count: none of the three refuses for one. The fence is a
+  convenience that reports a visibly connected server holding the wrong key. It is
+  not the guarantee; the write rule in the Guard above is, and it refuses a save
+  whether or not the fence saw the server. None takes a `--force`.
   - `server rotate-secrets [--confirm]`: with `SESSION_SECRET` set to the new value,
     re-seals every value and the canary in one transaction. The old value is given
     from exactly one source: a hidden prompt (the default at a terminal),
@@ -7423,9 +7434,15 @@ random nonce would break the SQL match on `url`); and the staged values in
     enrol again. It refuses when the current key already opens the canary. The audit
     entry holds counts and ids, never values.
   - `server unseal-secrets [--confirm]`: the rollback path. It writes every value back
-    as plaintext and deletes the check row. It refuses, listing the values, if any
-    cannot be opened. The down migration of 000078 refuses while anything is sealed,
-    so run this first.
+    as plaintext and leaves the unseal marker in the check row (key id and canary
+    empty) instead of deleting the row. It refuses, listing the values, if any
+    cannot be opened. The marker is what stops a start from sealing the plaintext
+    again: a start under any `SESSION_SECRET` waits in maintenance mode (verdict
+    `waiting-unsealed`) and seals nothing. The way back without a rollback is
+    `server adopt-secrets-key --confirm` with the current `SESSION_SECRET`: it
+    discards nothing, seals the plaintext under that key, and the waiting replicas
+    then start by themselves. The down migration of 000078 refuses while anything is
+    sealed, so run this first.
 - **Recovery** for each feature, and the lost-key consequences, are in the SAML and
   OIDC sections, and in the upgrade notes for 1.3.0.
 

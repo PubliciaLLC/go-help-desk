@@ -19,6 +19,7 @@ design_sections:
   - Secrets at rest (1.3.0)
 migrations:
   - "000078"
+  - "000100"
 openapi_tags: []
 aliases: [ADR-0031, secrets sealed under session secret]
 ---
@@ -95,3 +96,12 @@ The TOTP fingerprint is stored in `users.mfa_fp` over the plaintext secret, so s
 
 - A value sealed under another key, with no check row, refuses: (test: backend/internal/database/atreststore/open_test.go#TestOpen_NoCheckRowButForeignSealedValueRefuses)
 - An unreadable webhook secret never sends: (test: backend/internal/server/notify/webhook_atrest_test.go#TestWebhookDispatch_UnreadableSecretNeverSends)
+
+
+> [!note] Ruling recorded 2027-01-01. This adds to the Decision above and does not change the rulings before it. The sealed-write check and the unseal marker were decided after the fence review; the rule is the following.
+
+- **The rule.** `secret_key_check.key_id` names the only key that may store a sealed secret. Every sealed write (the six write-only settings, the outgoing-mail password, the SAML service provider key, webhook signing secrets and TOTP secrets) checks that row under a share lock, in the transaction that writes the value. A write under a key the row does not name is refused with `secret_key_changed` (HTTP 503), and nothing is written.
+- **Order.** Rotation, adoption and unseal lock the check row before any stored secret. A save in flight finishes before a rotation lists the values, and a save that starts during a rotation waits for it.
+- **Unseal leaves a marker.** `unseal-secrets` replaces the check row with one whose key id and canary are both empty (migration 000100), in place of deleting it. A start under any `SESSION_SECRET` then waits in maintenance mode (verdict `waiting-unsealed`) and seals nothing. `adopt-secrets-key --confirm` is the way back without a rollback: it discards nothing and seals the plaintext under the key it is given.
+- **The fence.** `unseal-secrets` no longer refuses because a waiting server is connected. Every secrets command still refuses while a running server (`go-help-desk`) is connected. The fence reports a visibly connected server that holds the wrong key; the guarantee is the write check above.
+- **Consequence.** A server on the previously published 1.3.0 beta has neither the write check nor the marker. Every server must run this build before any secrets command is run. A secret stored before this build under a key the database did not name is not repaired by the upgrade (see the upgrade notes for 1.3.0).

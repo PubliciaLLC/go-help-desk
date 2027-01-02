@@ -45,6 +45,7 @@ func newKeyFixture(t *testing.T) *keyFixture {
 	db, closeDB := testutil.NewDB(t)
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	t.Cleanup(rollback)
 	store := userstore.New(q).WithKey(testAtRestKey())
 	f := &keyFixture{
@@ -188,6 +189,7 @@ func TestSetRole_LastAdminRefusalRevokesNothing(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	t.Cleanup(rollback)
 	// Every administrator that is not ours is out of the way for this test, or
 	// the one made here would not be the last.
@@ -281,6 +283,7 @@ func TestSetRoleUnlessLastAdmin_NilCeilingMeansNoKeySurvives(t *testing.T) {
 // integrations and no record of why.
 func TestKeyRevocation_AuditIsInTheSameTransaction(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	t.Cleanup(closeDB)
 	ctx := context.Background()
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(testAtRestKey())

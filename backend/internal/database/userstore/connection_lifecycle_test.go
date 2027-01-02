@@ -273,6 +273,7 @@ func TestLifecycle_LastAdminRefusalDeletesNothing(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	t.Cleanup(rollback)
 	_, err := tx.ExecContext(context.Background(), `UPDATE users SET disabled = TRUE WHERE role = 'admin'`)
 	require.NoError(t, err)

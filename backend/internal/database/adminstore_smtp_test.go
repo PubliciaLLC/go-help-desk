@@ -42,6 +42,7 @@ func newSMTPFx(t *testing.T) *smtpFx {
 	t.Cleanup(cleanup)
 	key, err := atrest.DeriveKey("0123456789abcdef0123456789abcdef-smtp-store-test")
 	require.NoError(t, err)
+	testutil.UseSecretsKey(t, db.SQL, key)
 	store := adminstore.NewWithDB(db.Queries, db.SQL).WithKey(key)
 	return &smtpFx{ctx: context.Background(), db: db, store: store, svc: admin.NewService(store), au: auditstore.New(db.Queries), key: key}
 }

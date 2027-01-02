@@ -22,11 +22,12 @@ import (
 func TestWebhookSignatureV2_SealedSecretSignsWithPlaintext(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
 	key, err := atrest.DeriveKey("notify-at-rest-test-session-secret-32")
 	require.NoError(t, err)
+	testutil.UseSecretsKey(t, tx, key)
 	as := authstore.New(q).WithKey(key)
 
 	srv, c := newSigCapture(t, 200)

@@ -195,6 +195,20 @@ func TestSecretsGate_GuardResults(t *testing.T) {
 		noLog   string // must not appear in the log
 	}{
 		{
+			name: "waiting: unsealed for a rollback, nothing sealed under any key",
+			setup: func(t *testing.T, dsn string) {
+				db := openSQL(t, dsn)
+				_, err := atreststore.Open(context.Background(), db, gateKey(t, gateSecretA))
+				require.NoError(t, err)
+				sealSetting(t, db, gateKey(t, gateSecretA), "client-secret")
+				_, err = atreststore.Unseal(context.Background(), db, gateKey(t, gateSecretA), true)
+				require.NoError(t, err)
+			},
+			wait:    true,
+			wantLog: "adopt-secrets-key",
+			noLog:   "rotate-secrets",
+		},
+		{
 			name:  "ready: fresh database",
 			setup: func(t *testing.T, dsn string) {},
 			wait:  false,

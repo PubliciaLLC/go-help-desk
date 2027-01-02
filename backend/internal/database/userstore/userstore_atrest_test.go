@@ -67,6 +67,7 @@ func TestUserStore_MFASecretSealedAndFingerprintOverPlaintext(t *testing.T) {
 	defer closeDB()
 	ctx := context.Background()
 	key := atRestKey(t)
+	testutil.UseSecretsKey(t, db.SQL, key)
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(key)
 	const secret = "JBSWY3DPEHPK3PXP"
 
@@ -87,6 +88,7 @@ func TestUserStore_MFASecretSealedAndFingerprintOverPlaintext(t *testing.T) {
 // secret written without one.
 func TestUserStore_ClearsSetFingerprintEmpty(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, atRestKey(t))
 	defer closeDB()
 	ctx := context.Background()
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(atRestKey(t))
@@ -107,6 +109,7 @@ func TestUserStore_ClearsSetFingerprintEmpty(t *testing.T) {
 // having no secret, and its MFA stays on with nothing to verify against.
 func TestUserStore_SwappedMFASecretsFailClosed(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, atRestKey(t))
 	defer closeDB()
 	ctx := context.Background()
 	store := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(atRestKey(t))
@@ -130,6 +133,7 @@ func TestUserStore_SwappedMFASecretsFailClosed(t *testing.T) {
 // unset: nothing is written in clear by accident.
 func TestUserStore_NoKeyRefusesToSealAndReadsSealedAsUnset(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, atRestKey(t))
 	defer closeDB()
 	ctx := context.Background()
 	keyed := userstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(atRestKey(t))

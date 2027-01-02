@@ -54,6 +54,7 @@ func TestWebhookSecret_StoredSealed(t *testing.T) {
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 	const plain = "a-signing-secret-of-sixteen-plus"
 
@@ -110,6 +111,7 @@ func TestWebhookSecret_UpdateReseals(t *testing.T) {
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 	wh := newSecretHook(t, as, "the-first-signing-secret-here")
 
@@ -130,6 +132,7 @@ func TestWebhookAudit_ResaveWithoutSecretChangeIsNotSigChanged(t *testing.T) {
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 	const plain = "the-same-signing-secret-again"
 	wh := newSecretHook(t, as, plain)
@@ -153,6 +156,7 @@ func TestWebhookSecret_SwappedBetweenHooksPausesBoth(t *testing.T) {
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 	a := newSecretHook(t, as, "signing-secret-of-hook-a-here")
 	b := newSecretHook(t, as, "signing-secret-of-hook-b-here")
@@ -179,6 +183,7 @@ func TestWebhookSecret_UnreadableIsPausedInTheDispatchListing(t *testing.T) {
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 	wh := newSecretHook(t, as, "a-signing-secret-that-will-break")
 

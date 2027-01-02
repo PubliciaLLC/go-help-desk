@@ -401,11 +401,13 @@ func (s *Store) SetSessionMFA(ctx context.Context, id uuid.UUID, secret string, 
 	callerSession string, ends user.FactorChangeEnds) (bool, user.FactorChangeResult, error) {
 	var adopted bool
 	var res user.FactorChangeResult
-	sealed, fp, err := sealMFA(s.key, id, secret)
-	if err != nil {
-		return false, user.FactorChangeResult{}, err
-	}
-	err = database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		// Sealed before the account lock, inside the transaction: a refused key
+		// writes nothing.
+		sealed, fp, err := sealMFA(ctx, q, s.key, id, secret)
+		if err != nil {
+			return err
+		}
 		adopted = false
 		res = user.FactorChangeResult{Epoch: epoch}
 		current, err := database.LockForFactorWrite(ctx, q, id, epoch)

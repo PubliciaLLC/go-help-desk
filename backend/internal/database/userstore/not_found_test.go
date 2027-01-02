@@ -65,6 +65,7 @@ func TestSetPasswordHash_ReportsNotFoundForADeletedAccount(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()

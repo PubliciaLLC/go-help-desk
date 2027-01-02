@@ -82,20 +82,19 @@ func (s *Store) reveal(key string, stored []byte) ([]byte, error) {
 	return []byte(plain), nil
 }
 
-// seal returns the JSON to store for value under key. A secret is sealed as the
-// JSON text of the value, and the envelope is stored as a JSON string. The
-// empty string stays empty, because unset is the empty string everywhere. A
-// secret with no key is refused, never stored in clear.
-func (s *Store) seal(key string, value []byte) ([]byte, error) {
+// seal returns the JSON to store for value under key, sealed for the
+// transaction q runs in (database.SealSecret). A secret is sealed as the JSON
+// text of the value, and the envelope is stored as a JSON string. The empty
+// string stays empty, because unset is the empty string everywhere. A secret
+// with no key, or under a key the check row does not name, is refused, never
+// stored in clear or under the wrong key.
+func (s *Store) seal(ctx context.Context, q *dbgen.Queries, key string, value []byte) ([]byte, error) {
 	if !admin.IsSecretKey(key) || atrest.IsEmptyJSONString(value) {
 		return value, nil
 	}
-	if s.key == nil {
-		return nil, fmt.Errorf("setting %q: %w", key, admin.ErrSecretKeyMissing)
-	}
-	sealed, err := s.key.Seal(settingLocation(key), string(value))
+	sealed, err := database.SealSecret(ctx, q, s.key, settingLocation(key), string(value))
 	if err != nil {
-		return nil, fmt.Errorf("sealing setting %q: %w", key, err)
+		return nil, fmt.Errorf("setting %q: %w", key, err)
 	}
 	out, err := json.Marshal(sealed)
 	if err != nil {
@@ -113,14 +112,7 @@ func (s *Store) GetMany(ctx context.Context, keys []string) (map[string][]byte, 
 }
 
 func (s *Store) Set(ctx context.Context, key string, value []byte) error {
-	stored, err := s.seal(key, value)
-	if err != nil {
-		return err
-	}
-	return s.q.SetSetting(ctx, dbgen.SetSettingParams{
-		Key:   key,
-		Value: json.RawMessage(stored),
-	})
+	return s.setMany(ctx, map[string][]byte{key: value}, nil, nil)
 }
 
 // SetMany writes every value, and the audit entry when there is one, in one
@@ -153,16 +145,17 @@ func (s *Store) setMany(ctx context.Context, values map[string][]byte, entry *au
 	// Sorted so two saves lock rows in one order (the SAML pair stays
 	// certificate first, as in SetSAMLSPPair).
 	keys := slices.Sorted(maps.Keys(values))
-	// Sealed before the transaction, so a missing secrets key writes nothing.
-	stored := make([][]byte, len(keys))
-	for i, k := range keys {
-		v, err := s.seal(k, values[k])
-		if err != nil {
-			return err
-		}
-		stored[i] = v
-	}
 	return s.inTx(ctx, func(q *dbgen.Queries) error {
+		// Sealed inside the transaction, before the first row is written, so a
+		// missing or out-of-date key writes nothing.
+		stored := make([][]byte, len(keys))
+		for i, k := range keys {
+			v, err := s.seal(ctx, q, k, values[k])
+			if err != nil {
+				return err
+			}
+			stored[i] = v
+		}
 		for i, k := range keys {
 			if err := q.SetSetting(ctx, dbgen.SetSettingParams{Key: k, Value: stored[i]}); err != nil {
 				return fmt.Errorf("saving setting %q: %w", k, err)
@@ -221,10 +214,6 @@ var errYield = errors.New("an SP certificate or key is already stored")
 func (s *Store) SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifAbsent bool, e audit.Entry) (bool, error) {
 	cert, _ := json.Marshal(certPEM)
 	plainKey, _ := json.Marshal(keyPEM)
-	key, err := s.seal(admin.KeySAMLKeyPEM, plainKey)
-	if err != nil {
-		return false, fmt.Errorf("storing the SAML SP certificate and key: %w", err)
-	}
 	write := func(q *dbgen.Queries, k string, v []byte) error {
 		if !ifAbsent {
 			return q.SetSetting(ctx, dbgen.SetSettingParams{Key: k, Value: v})
@@ -238,7 +227,12 @@ func (s *Store) SetSAMLSPPair(ctx context.Context, certPEM, keyPEM string, ifAbs
 		}
 		return nil
 	}
-	err = s.inTx(ctx, func(q *dbgen.Queries) error {
+	err := s.inTx(ctx, func(q *dbgen.Queries) error {
+		// Sealed first, inside the transaction: a refused key writes nothing.
+		key, err := s.seal(ctx, q, admin.KeySAMLKeyPEM, plainKey)
+		if err != nil {
+			return fmt.Errorf("storing the SAML SP certificate and key: %w", err)
+		}
 		// Certificate first, always, so two writers take the same lock first.
 		if err := write(q, admin.KeySAMLCertPEM, cert); err != nil {
 			return err
@@ -436,7 +430,7 @@ func (s *Store) putRow(ctx context.Context, q *dbgen.Queries, key string, val an
 	if err != nil {
 		return fmt.Errorf("encoding setting %q: %w", key, err)
 	}
-	stored, err := s.seal(key, plain)
+	stored, err := s.seal(ctx, q, key, plain)
 	if err != nil {
 		return err
 	}

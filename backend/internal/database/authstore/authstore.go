@@ -16,7 +16,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/dbgen"
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
@@ -618,19 +617,14 @@ func webhookSecretLocation(id uuid.UUID) string {
 	return "webhook_configs.secret/" + id.String()
 }
 
-// sealSecret returns the stored form of a signing secret. The empty string
-// stays empty: an unsigned hook has no secret to seal. A secret with no key is
-// refused, never stored in clear.
-func (s *Store) sealSecret(id uuid.UUID, secret string) (string, error) {
-	if secret == "" {
-		return "", nil
-	}
-	if s.key == nil {
-		return "", fmt.Errorf("webhook %s: %w", id, admin.ErrSecretKeyMissing)
-	}
-	sealed, err := s.key.Seal(webhookSecretLocation(id), secret)
+// sealSecret returns the stored form of a signing secret, sealed for the
+// transaction s runs in. The empty string stays empty: an unsigned hook has no
+// secret to seal. A secret with no key, or under a key the check row does not
+// name, is refused, never stored in clear or under the wrong key.
+func (s *Store) sealSecret(ctx context.Context, id uuid.UUID, secret string) (string, error) {
+	sealed, err := database.SealSecret(ctx, s.q, s.key, webhookSecretLocation(id), secret)
 	if err != nil {
-		return "", fmt.Errorf("sealing secret of webhook %s: %w", id, err)
+		return "", fmt.Errorf("webhook %s: %w", id, err)
 	}
 	return sealed, nil
 }
@@ -691,7 +685,7 @@ func (s *Store) CreateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return fmt.Errorf("encoding message layouts: %w", err)
 	}
-	secret, err := s.sealSecret(wh.ID, wh.Secret)
+	secret, err := s.sealSecret(ctx, wh.ID, wh.Secret)
 	if err != nil {
 		return err
 	}
@@ -786,7 +780,7 @@ func (s *Store) UpdateWebhook(ctx context.Context, wh WebhookConfig) error {
 	if err != nil {
 		return fmt.Errorf("encoding message layouts: %w", err)
 	}
-	secret, err := s.sealSecret(wh.ID, wh.Secret)
+	secret, err := s.sealSecret(ctx, wh.ID, wh.Secret)
 	if err != nil {
 		return err
 	}
@@ -857,6 +851,12 @@ func (s *Store) CreateWebhookAudited(ctx context.Context, wh WebhookConfig, entr
 // is auth.ErrNotFound, and mutate is not called.
 func (s *Store) UpdateWebhookAudited(ctx context.Context, id uuid.UUID, mutate func(before WebhookConfig) (WebhookConfig, *audit.Entry, error)) error {
 	return s.inTx(ctx, func(q *dbgen.Queries) error {
+		// The key check row first, as every sealed write does: a rotation in
+		// flight finishes before this edit can seal anything. A database with no
+		// check row has no key to wait for.
+		if _, err := q.LockSecretKeyCheck(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading secret key check: %w", err)
+		}
 		before, err := s.with(q).lockWebhook(ctx, id)
 		if err != nil {
 			return err

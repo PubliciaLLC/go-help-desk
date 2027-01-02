@@ -39,6 +39,7 @@ func newDisabledFixture(t *testing.T) disabledFixture {
 	db, closeDB := testutil.NewDB(t)
 	t.Cleanup(closeDB)
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	t.Cleanup(rollback)
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()

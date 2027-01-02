@@ -20,6 +20,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/apierr"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
@@ -252,6 +253,9 @@ var errorAnswers = []struct {
 	{[]error{ticket.ErrInvalidTextFormat}, http.StatusBadRequest, "invalid_format", ""},
 	// 503: the server stopped its own work on the list. Asking for less helps.
 	{[]error{ticket.ErrListTimeout}, http.StatusServiceUnavailable, "list_timeout", ""},
+	// A save refused because this process holds a key the secrets no longer
+	// name: it must be restarted with the current SESSION_SECRET.
+	{[]error{admin.ErrSecretKeyChanged}, http.StatusServiceUnavailable, "secret_key_changed", "This server is running with an out-of-date SESSION_SECRET, so it cannot save secrets. An administrator must restart it with the current one."},
 	{[]error{ticket.ErrValidation, tag.ErrValidation}, http.StatusBadRequest, "bad_request", ""},
 	// 409, like ErrClosed: the ticket's state refuses a follow-up, not the
 	// caller's permissions.

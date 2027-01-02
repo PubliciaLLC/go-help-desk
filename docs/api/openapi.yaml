@@ -405,6 +405,17 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: >-
+            secret_key_changed. This server holds an out-of-date SESSION_SECRET, so it cannot
+            save secrets: the stored secrets are under another key, because they were rotated,
+            adopted or unsealed after this process started. Nothing is written. An administrator
+            must restart the server with the current SESSION_SECRET. Returned when the body sets
+            the OIDC client secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/oidc/links:
     delete:
       operationId: clearOIDCLinks
@@ -755,6 +766,17 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: >-
+            secret_key_changed. This server holds an out-of-date SESSION_SECRET, so it cannot
+            save secrets: the stored secrets are under another key, because they were rotated,
+            adopted or unsealed after this process started. Nothing is written. An administrator
+            must restart the server with the current SESSION_SECRET. Returned when the save
+            writes the SAML service provider key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/saml/links:
     delete:
       operationId: clearSAMLLinks
@@ -5089,6 +5111,17 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: >-
+            secret_key_changed. This server holds an out-of-date SESSION_SECRET, so it cannot
+            save secrets: the stored secrets are under another key, because they were rotated,
+            adopted or unsealed after this process started. Nothing is written. An administrator
+            must restart the server with the current SESSION_SECRET. Returned when the confirmed
+            TOTP secret is stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/passkeys:
     get:
       operationId: listPasskeys
@@ -9699,6 +9732,17 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: >-
+            secret_key_changed. This server holds an out-of-date SESSION_SECRET, so it cannot
+            save secrets: the stored secrets are under another key, because they were rotated,
+            adopted or unsealed after this process started. Nothing is written. An administrator
+            must restart the server with the current SESSION_SECRET. Returned when the body sets
+            a secret setting (for example the OIDC client secret or a reputation key).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/settings/policy:
     get:
       operationId: getSettingsPolicy
@@ -13780,6 +13824,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '503':
+          description: >-
+            secret_key_changed. This server holds an out-of-date SESSION_SECRET, so it cannot
+            save secrets: the stored secrets are under another key, because they were rotated,
+            adopted or unsealed after this process started. Nothing is written. An administrator
+            must restart the server with the current SESSION_SECRET. Returned when the SMTP
+            password is written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       operationId: removeSMTP
       summary: Remove the saved outgoing-mail server.
@@ -14179,6 +14234,17 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: >-
+            secret_key_changed. This server holds an out-of-date SESSION_SECRET, so it cannot
+            save secrets: the stored secrets are under another key, because they were rotated,
+            adopted or unsealed after this process started. Nothing is written. An administrator
+            must restart the server with the current SESSION_SECRET. Returned when the hook has
+            a signing secret to seal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/webhooks/message-fields:
     get:
       operationId: listWebhookMessageFields
@@ -14360,6 +14426,17 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: >-
+            secret_key_changed. This server holds an out-of-date SESSION_SECRET, so it cannot
+            save secrets: the stored secrets are under another key, because they were rotated,
+            adopted or unsealed after this process started. Nothing is written. An administrator
+            must restart the server with the current SESSION_SECRET. Returned when the body sets
+            a new signing secret.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       operationId: deleteWebhook
       summary: Delete a webhook.

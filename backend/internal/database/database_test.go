@@ -1485,10 +1485,11 @@ func TestAdminStore(t *testing.T) {
 func TestAuthStore_APIKeys(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 	us := userstore.New(q)
 
@@ -1538,10 +1539,11 @@ func TestAuthStore_APIKeys(t *testing.T) {
 func TestAuthStore_APIKeys_CreatedByAndOwnerScopedDelete(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 	us := userstore.New(q)
 
@@ -1606,10 +1608,11 @@ func TestAuthStore_APIKeys_CreatedByAndOwnerScopedDelete(t *testing.T) {
 func TestAuthStore_OAuthClients(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	_, secret, err := auth.GenerateToken()
@@ -1647,10 +1650,11 @@ func TestAuthStore_OAuthClients(t *testing.T) {
 func TestAuthStore_Webhooks(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -1691,10 +1695,11 @@ func TestAuthStore_Webhooks(t *testing.T) {
 func TestAuthStore_WebhookDelivery_NoneUntilRecorded(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -1731,10 +1736,11 @@ func TestAuthStore_WebhookDelivery_NoneUntilRecorded(t *testing.T) {
 func TestAuthStore_WebhookDelivery_RecordedAndReadBackEverywhere(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -1796,10 +1802,11 @@ func TestAuthStore_WebhookDelivery_RecordedAndReadBackEverywhere(t *testing.T) {
 func TestAuthStore_WebhookDelivery_OlderAttemptDoesNotOverwriteNewer(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -1836,10 +1843,11 @@ func TestAuthStore_WebhookDelivery_OlderAttemptDoesNotOverwriteNewer(t *testing.
 func TestAuthStore_WebhookDelivery_ResultForAnOldURLIsIgnored(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -1864,10 +1872,11 @@ func TestAuthStore_WebhookDelivery_ResultForAnOldURLIsIgnored(t *testing.T) {
 func TestAuthStore_WebhookDelivery_URLChangeClearsItOtherEditsKeepIt(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -1914,10 +1923,11 @@ func TestAuthStore_WebhookDelivery_URLChangeClearsItOtherEditsKeepIt(t *testing.
 func TestAuthStore_WebhookDelivery_DeletedHookIsANoop(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	unknownID := uuid.New()
@@ -2050,10 +2060,11 @@ func fullFilter() notification.WebhookFilter {
 func TestAuthStore_WebhookFilter_RoundTrips(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -2090,10 +2101,11 @@ func TestAuthStore_WebhookFilter_RoundTrips(t *testing.T) {
 func TestAuthStore_WebhookWithoutAFilterReadsBackEmpty(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -2175,10 +2187,11 @@ func fullLayouts() notification.MessageLayouts {
 func TestAuthstore_WebhookMessageLayoutsRoundTrip(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	wh := authstore.WebhookConfig{
@@ -2232,6 +2245,7 @@ func TestAuthstore_UndecodableLayoutsReadAsDefault(t *testing.T) {
 	defer rollback()
 
 	ctx := context.Background()
+	testutil.UseSecretsKey(t, tx, webhookAtRestKey())
 	as := authstore.New(q).WithKey(webhookAtRestKey())
 
 	id := uuid.New()

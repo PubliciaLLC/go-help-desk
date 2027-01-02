@@ -9,20 +9,25 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/atrest"
 )
 
-// Unseal writes every sealed secret back as plaintext and deletes the check row.
-// It is the way back to a release that does not seal. It refuses, and changes
-// nothing, when any value does not open under key: restoring some of them would
-// let a rollback run with silently broken secrets.
+// Unseal writes every sealed secret back as plaintext and leaves the unseal
+// marker in the check row (no key, no canary). It is the way back to a release
+// that does not seal. The marker is what keeps a start from sealing the values
+// again: a start waits until adopt-secrets-key. It refuses, and changes nothing,
+// when any value does not open under key: restoring some of them would let a
+// rollback run with silently broken secrets.
 func Unseal(ctx context.Context, db *sql.DB, key *atrest.Key, confirm bool) (UnsealReport, error) {
 	return unseal(ctx, db, key, allLocations(), confirm)
 }
 
 func unseal(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location, confirm bool) (UnsealReport, error) {
-	tx, q, err := begin(ctx, db, ServerAppName, MaintenanceAppName)
+	tx, q, err := begin(ctx, db)
 	if err != nil {
 		return UnsealReport{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockCheck(ctx, q); err != nil {
+		return UnsealReport{}, err
+	}
 
 	type pending struct {
 		l     location
@@ -58,8 +63,8 @@ func unseal(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location, c
 			return UnsealReport{}, fmt.Errorf("restoring %s%s: %w", p.l.prefix, p.id, err)
 		}
 	}
-	if err := q.DeleteSecretKeyCheck(ctx); err != nil {
-		return UnsealReport{}, fmt.Errorf("removing secret key check: %w", err)
+	if err := q.MarkSecretsUnsealed(ctx); err != nil {
+		return UnsealReport{}, fmt.Errorf("marking secrets unsealed: %w", err)
 	}
 	if err := record(ctx, q, "secrets_unsealed", map[string]any{"unsealed": len(todo)}); err != nil {
 		return UnsealReport{}, err

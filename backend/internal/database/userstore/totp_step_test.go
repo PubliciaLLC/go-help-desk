@@ -34,6 +34,7 @@ func lastStepOf(t *testing.T, f *keyFixture, id uuid.UUID) sql.NullInt64 {
 // statements by construction and would hide the race.
 func TestAcceptTOTPStep_OnlyOneOfTwoConcurrentAcceptsWins(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 	ctx := context.Background()
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())

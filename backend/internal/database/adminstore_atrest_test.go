@@ -38,6 +38,7 @@ func newAtRestFx(t *testing.T) *atRestFx {
 	t.Cleanup(rollback)
 	key, err := atrest.DeriveKey(atRestSecret)
 	require.NoError(t, err)
+	testutil.UseSecretsKey(t, tx, key)
 	return &atRestFx{
 		ctx:   context.Background(),
 		tx:    tx,
