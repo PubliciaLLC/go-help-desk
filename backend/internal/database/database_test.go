@@ -920,7 +920,7 @@ func TestSLAStore_Records(t *testing.T) {
 
 	// Update record.
 	firstResp := time.Now().UTC().Truncate(time.Millisecond)
-	require.NoError(t, ss.SetFirstResponse(ctx, got.ID, firstResp, 60, 1800))
+	require.NoError(t, ts.SetSLAFirstResponse(ctx, got.ID, firstResp, 60, 1800))
 
 	updated, err := ss.GetRecord(ctx, tk.ID)
 	require.NoError(t, err)

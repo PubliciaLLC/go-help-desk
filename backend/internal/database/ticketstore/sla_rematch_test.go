@@ -106,7 +106,7 @@ func TestCurrentSLARecordForUpdate(t *testing.T) {
 		want ticket.SLAFacts
 	}{
 		"first_response_at": {
-			set:  func(f *rematchStoreFx) error { return f.ss.SetFirstResponse(f.ctx, f.recordID(), at, 60, 1800) },
+			set:  func(f *rematchStoreFx) error { return f.ts.SetSLAFirstResponse(f.ctx, f.recordID(), at, 60, 1800) },
 			want: ticket.SLAFacts{FirstResponseAt: &at, ResponseElapsedAtMetSeconds: ptr(int64(60))},
 		},
 		"resolved_at": {
@@ -173,7 +173,7 @@ func TestSLARematchStore_SupersedeAndStartRoundTrip(t *testing.T) {
 	old := f.policy(t, "old", nil)
 	next := f.policy(t, "next", nil)
 	require.NoError(t, f.ss.CreateRecord(f.ctx, sla.Record{TicketID: f.tk.ID, PolicyID: old.ID}))
-	require.NoError(t, f.ss.SetFirstResponse(f.ctx, f.recordID(), time.Now().UTC().Truncate(time.Millisecond), 60, 1800))
+	require.NoError(t, f.ts.SetSLAFirstResponse(f.ctx, f.recordID(), time.Now().UTC().Truncate(time.Millisecond), 60, 1800))
 	before, err := f.ss.GetRecord(f.ctx, f.tk.ID)
 	require.NoError(t, err)
 

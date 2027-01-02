@@ -148,54 +148,40 @@ func (q *Queries) EmailOutboxHealth(ctx context.Context) (EmailOutboxHealthRow, 
 }
 
 const enqueueNotification = `-- name: EnqueueNotification :exec
-INSERT INTO notification_outbox (id, channel, event, available_at)
-VALUES ($1, $2, $3, now() + make_interval(secs => $4::int))
+INSERT INTO notification_outbox (id, channel, event) VALUES ($1, $2, $3)
 ON CONFLICT (id) DO NOTHING
 `
 
 type EnqueueNotificationParams struct {
-	ID           uuid.UUID       `json:"id"`
-	Channel      string          `json:"channel"`
-	Event        json.RawMessage `json:"event"`
-	DelaySeconds int32           `json:"delay_seconds"`
+	ID      uuid.UUID       `json:"id"`
+	Channel string          `json:"channel"`
+	Event   json.RawMessage `json:"event"`
 }
 
 // A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
 // from the fan-out row, can be re-run after a crash without queueing a hook
 // twice (#448).
 func (q *Queries) EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error {
-	_, err := q.db.ExecContext(ctx, enqueueNotification,
-		arg.ID,
-		arg.Channel,
-		arg.Event,
-		arg.DelaySeconds,
-	)
+	_, err := q.db.ExecContext(ctx, enqueueNotification, arg.ID, arg.Channel, arg.Event)
 	return err
 }
 
 const enqueueNotifications = `-- name: EnqueueNotifications :exec
-INSERT INTO notification_outbox (id, channel, event, available_at)
-SELECT unnest($1::uuid[]), $2::text, unnest($3::text[])::jsonb,
-       now() + make_interval(secs => $4::int)
+INSERT INTO notification_outbox (id, channel, event)
+SELECT unnest($1::uuid[]), $2::text, unnest($3::text[])::jsonb
 ON CONFLICT (id) DO NOTHING
 `
 
 type EnqueueNotificationsParams struct {
-	Ids          []uuid.UUID `json:"ids"`
-	Channel      string      `json:"channel"`
-	Events       []string    `json:"events"`
-	DelaySeconds int32       `json:"delay_seconds"`
+	Ids     []uuid.UUID `json:"ids"`
+	Channel string      `json:"channel"`
+	Events  []string    `json:"events"`
 }
 
 // EnqueueNotification for many rows of one channel at once; the arrays are
 // parallel.
 func (q *Queries) EnqueueNotifications(ctx context.Context, arg EnqueueNotificationsParams) error {
-	_, err := q.db.ExecContext(ctx, enqueueNotifications,
-		pq.Array(arg.Ids),
-		arg.Channel,
-		pq.Array(arg.Events),
-		arg.DelaySeconds,
-	)
+	_, err := q.db.ExecContext(ctx, enqueueNotifications, pq.Array(arg.Ids), arg.Channel, pq.Array(arg.Events))
 	return err
 }
 

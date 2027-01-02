@@ -370,7 +370,7 @@ func TestSweepAlerts_ALateReplyThatStampsFirstAnnouncesNothing(t *testing.T) {
 	reply := func() {
 		// The reply lands at 34 minutes: already late, so the same statement
 		// that records it stamps the breach.
-		require.NoError(t, f.ss.SetFirstResponse(f.ctx, rec.ID, f.now.Add(-time.Minute), int64(34*60), int64(30*60)))
+		require.NoError(t, f.ts.SetSLAFirstResponse(f.ctx, rec.ID, f.now.Add(-time.Minute), int64(34*60), int64(30*60)))
 	}
 	svc := sla.NewService(f.ss, &beforeTx{inner: txrunner.New(f.db.SQL, sweepChannels, nil), before: reply})
 
@@ -393,7 +393,7 @@ func TestSweepAlerts_ASweepThatStampsFirstStillAnnouncesAndTheReplyKeepsTheStamp
 
 	f.sweep(t, f.now, true)
 	stamp := f.row(t, tk.ID).ResponseBreachedAt
-	require.NoError(t, f.ss.SetFirstResponse(f.ctx, rec.ID, f.now.Add(time.Minute), int64(36*60), int64(30*60)))
+	require.NoError(t, f.ts.SetSLAFirstResponse(f.ctx, rec.ID, f.now.Add(time.Minute), int64(36*60), int64(30*60)))
 
 	require.Equal(t, map[string]int{"email": 1, "webhook": 1}, f.perChannel(t, tk.ID))
 	row := f.row(t, tk.ID)
