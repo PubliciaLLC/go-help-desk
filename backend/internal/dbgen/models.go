@@ -416,6 +416,8 @@ type Ticket struct {
 	PausedSecondsAtLastReopen int64          `json:"paused_seconds_at_last_reopen"`
 	DescriptionFormat         string         `json:"description_format"`
 	SourceChannel             string         `json:"source_channel"`
+	ReplyTsvPublic            interface{}    `json:"reply_tsv_public"`
+	ReplyTsvInternal          interface{}    `json:"reply_tsv_internal"`
 }
 
 type TicketCc struct {

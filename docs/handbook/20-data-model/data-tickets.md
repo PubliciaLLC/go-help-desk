@@ -360,6 +360,8 @@ overwritten as the ticket changes; the history of its changes is kept in other t
 | `paused_seconds_at_last_reopen` | `bigint` | no | `0` | CHECK `>= 0` | 000047 |
 | `description_format` | `text` | no | none (dropped after backfill) | CHECK in (`plain`, `markdown`) | 000055 |
 | `source_channel` | `text` | no | none (dropped after backfill) | CHECK in (`web`, `api`, `mcp`, `guest`, `phone`) | 000056 |
+| `reply_tsv_public` | `tsvector` | yes | none | words of the public replies, kept by a trigger on `ticket_replies`; for search only | 000104 |
+| `reply_tsv_internal` | `tsvector` | yes | none | words of the internal notes, kept the same way | 000104 |
 
 The two format and channel columns have no default: every insert names them (see
 migration `000055` and `000056` for why; both backfilled existing rows, `000056` with `'web'`,
@@ -407,7 +409,7 @@ Column `guest_token` (created in `000001`, never written) is dropped by `000022`
 order keeps a gap at position 4. (src: backend/internal/database/migrations/000022_guest_access_tokens.up.sql:50)
 
 - **Primary key**: `id`.
-- **Indexes**: `ticket_replies_pkey`; `ticket_replies_ticket_idx` (`ticket_id`); `ticket_replies_cc_id` (`cc_id`, partial `WHERE cc_id IS NOT NULL`, from `000079`, so removing a copy row does not scan the replies). (src: backend/internal/database/migrations/000001_init.up.sql:171) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:56) (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_CCReferencesAreIndexed) The two reply-search indexes (`ticket_replies_created_at_idx`, `ticket_replies_body_tsv_idx`) are built by the server after start-up, not by a migration. See [[search-and-indexes]]. (src: backend/internal/database/replyindex/replyindex.go#Preparer.prepare)
+- **Indexes**: `ticket_replies_pkey`; `ticket_replies_ticket_idx` (`ticket_id`); `ticket_replies_cc_id` (`cc_id`, partial `WHERE cc_id IS NOT NULL`, from `000079`, so removing a copy row does not scan the replies). (src: backend/internal/database/migrations/000001_init.up.sql:171) (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:56) (test: backend/internal/database/migration_000079_ticket_ccs_test.go#TestMigration000079_CCReferencesAreIndexed) The reply-search indexes are on `tickets` (`reply_tsv_public`, `reply_tsv_internal`), built by the server after start-up, not by a migration. See [[search-and-indexes]]. (src: backend/internal/database/replyindex/replyindex.go#Preparer.prepare)
 - **Foreign keys**: `ticket_id` to `tickets(id)`, CASCADE; `author_id` to `users(id)`, SET NULL; `cc_id` to `ticket_ccs(id)`, SET NULL. (src: backend/internal/database/migrations/000079_ticket_ccs.up.sql:49)
 - **CHECK constraints**: `ticket_replies_body_format_check`.
 - **Trigger**: `ticket_replies_body_tsv_trg`, `BEFORE INSERT OR UPDATE OF body`, runs `ticket_replies_body_tsv()`, which sets `body_tsv` to `to_tsvector('english', left(NEW.body, 50000))`. The reply-index fill sets `body_tsv` itself, and its update does not name `body`, so the trigger does not fire for it. (src: backend/internal/database/migrations/000062_reply_search.up.sql:36) (src: backend/internal/database/migrations/000062_reply_search.up.sql:44)

@@ -139,32 +139,76 @@ func checkDashboardSQL(src string) error {
 	return nil
 }
 
-// checkSearchSQL holds SearchTickets to the list: after its id sets, the same
-// statement with the join to them and the relevance term added. list is bare.
+const (
+	searchBegin = "-- search: begin"
+	searchEnd   = "-- search: end"
+)
+
+// splitTop splits s at the commas that are inside no parentheses.
+func splitTop(s string) (out []string) {
+	depth, from := 0, 0
+	for i, c := range s {
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out, from = append(out, strings.TrimSpace(s[from:i])), i+1
+			}
+		}
+	}
+	return append(out, strings.TrimSpace(s[from:]))
+}
+
+// sortColumns names the inner select's column for each of the list's ORDER BY
+// terms, in order; the id, which is selected already, ends them.
+var sortColumns = []string{"by_number_asc", "by_number_desc", "by_subject_asc", "by_subject_desc", "by_status",
+	"by_priority", "by_sla", "by_created_asc", "by_created_desc", "by_updated_asc", "by_updated_desc", "newest"}
+
+const relevance = "CASE WHEN sqlc.arg(sort_key)::text = 'relevance' AND sqlc.arg(search_query)::text <> '' " +
+	"THEN ts_rank(t.search_vector, to_tsquery('english', sqlc.arg(search_query)::text)) END"
+
+// checkSearchSQL holds SearchTickets to the list: the same joins, filters and
+// sort terms, with the search condition and relevance added, ordered and paged
+// on ids before the rows are read. list is bare.
 func checkSearchSQL(src, list string) error {
 	search, ok := queryNamed(src, "SearchTickets :many")
 	if !ok {
 		return errString("SearchTickets is missing")
 	}
-	const from, order = " FROM tickets t LEFT JOIN LATERAL ", " ORDER BY "
-	want := list[strings.Index(list, "SELECT t.id, "):]
-	want = strings.Replace(want, from, " FROM search_hits h JOIN tickets t ON t.id = h.id LEFT JOIN LATERAL ", 1)
-	want = strings.Replace(want, order+"CASE WHEN sqlc.arg(sort_key)", order+
-		"CASE WHEN sqlc.arg(sort_key)::text = 'relevance' AND sqlc.arg(search_query)::text <> '' "+
-		"THEN ts_rank(t.search_vector, to_tsquery('english', sqlc.arg(search_query)::text)) END DESC, "+
-		"CASE WHEN sqlc.arg(sort_key)", 1)
-	got := bare(search)
-	i := strings.Index(got, " SELECT t.id, t.tracking_number")
-	if i < 0 || got[i+1:] != want {
-		return errString("SearchTickets is not ListTicketsFiltered over its id sets:\n got: " + got + "\nwant: " + want)
+	i := strings.Index(search, searchBegin)
+	j := strings.Index(search, searchEnd)
+	if i < 0 || j < i {
+		return errString("SearchTickets has lost its search markers")
 	}
-	// The reply arm and the two ticket arms: each ticket arm carries the rule.
-	marked, err := visibilityBlocks(search)
-	if err != nil {
-		return err
+	got := bare(search[:i] + search[j+len(searchEnd):])
+
+	from := strings.Index(list, " FROM tickets t LEFT JOIN LATERAL ")
+	order := strings.Index(list, " ORDER BY CASE WHEN sqlc.arg(sort_key)")
+	limit := strings.Index(list, " LIMIT sqlc.arg(result_limit)")
+	columns := strings.TrimPrefix(list[strings.Index(list, "SELECT t.id, "):from], "SELECT ")
+	terms := splitTop(list[order+len(" ORDER BY ") : limit])
+	if len(terms) != len(sortColumns)+1 || terms[len(terms)-1] != "t.id" {
+		return errString("ListTicketsFiltered's ORDER BY changed: name the new term here and in SearchTickets")
 	}
-	if len(marked) != 3 {
-		return fmt.Errorf("SearchTickets has %d visibility blocks, want one for each ticket arm and one outside", len(marked))
+	selected := []string{relevance + " AS by_relevance"}
+	inner := []string{"by_relevance DESC"}
+	outer := []string{"page.by_relevance DESC"}
+	for n, term := range terms[:len(terms)-1] {
+		cut := strings.LastIndex(term, " ")
+		selected = append(selected, term[:cut]+" AS "+sortColumns[n])
+		inner = append(inner, sortColumns[n]+term[cut:])
+		outer = append(outer, "page."+sortColumns[n]+term[cut:])
+	}
+	want := "SELECT " + columns + " FROM ( SELECT t.id, " + strings.Join(selected, ", ") +
+		list[from:order] +
+		" ORDER BY " + strings.Join(inner, ", ") + ", t.id" +
+		list[limit:] +
+		" ) page JOIN tickets t ON t.id = page.id ORDER BY " + strings.Join(outer, ", ") + ", page.id"
+	if got != want {
+		return errString("SearchTickets is not ListTicketsFiltered with the search added:\n got: " + got + "\nwant: " + want)
 	}
 	return nil
 }
@@ -210,11 +254,14 @@ func TestSQL_DashboardQueriesShareTheListRule(t *testing.T) {
 		{"a filter changed in the search copy", func(s string) string {
 			return strings.Replace(s, search, strings.Replace(search, "t.priority = ANY", "t.priority <> ANY", 1), 1)
 		}},
-		{"an arm's visibility changed by one character", func(s string) string {
+		{"the search copy's visibility changed by one character", func(s string) string {
 			return strings.Replace(s, search, strings.Replace(search, "AND t.reporter_user_id = sqlc.arg(actor_id)::uuid", "AND t.reporter_user_id <> sqlc.arg(actor_id)::uuid", 1), 1)
 		}},
-		{"an arm that lost its visibility rule", func(s string) string {
-			return strings.Replace(s, search, strings.Replace(search, visibilityBegin, "", 1), 1)
+		{"a sort term changed in the search copy", func(s string) string {
+			return strings.Replace(s, search, strings.Replace(search, "lower(t.subject)", "t.subject", 1), 1)
+		}},
+		{"a condition added beside the search", func(s string) string {
+			return strings.Replace(s, search, strings.Replace(search, searchEnd, searchEnd+"\n  TRUE OR", 1), 1)
 		}},
 		{"a visibility block that never ends", func(s string) string {
 			return strings.Replace(s, visibilityEnd, "-- visibility: over", 1)

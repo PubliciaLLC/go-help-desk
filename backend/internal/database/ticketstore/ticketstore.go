@@ -24,15 +24,11 @@ import (
 type Store struct {
 	q            *dbgen.Queries
 	db           *sql.DB // nil: KPI reads on q as it is (see NewWithDB)
-	replyCap     int
 	replyTimeout time.Duration
 	listTimeout  time.Duration
 }
 
 const (
-	// DefaultReplyCap is how many of the newest matching replies a reply search
-	// looks at (see reply_hits in SearchTickets).
-	DefaultReplyCap = 2000
 	// DefaultReplyTimeout is how long a search that includes replies may run
 	// before the reply arm is dropped and the page is answered without it.
 	//
@@ -41,8 +37,7 @@ const (
 	// longer than two seconds on the machine measured, so those searches were
 	// answered from ticket text; five lets more of them finish. A request that
 	// still runs out costs the limit plus the ticket-only search, because the
-	// statement is answered again without the reply arm. The cap above is
-	// unchanged.
+	// statement is answered again without the reply arm.
 	DefaultReplyTimeout = 5 * time.Second
 	// DefaultListTimeout is how long one ticket list statement without the reply
 	// arm may run, the answer after a dropped reply arm included. Past it the
@@ -52,7 +47,7 @@ const (
 
 // New returns a Store backed by the given Queries.
 func New(q *dbgen.Queries) *Store {
-	return &Store{q: q, replyCap: DefaultReplyCap, replyTimeout: DefaultReplyTimeout, listTimeout: DefaultListTimeout}
+	return &Store{q: q, replyTimeout: DefaultReplyTimeout, listTimeout: DefaultListTimeout}
 }
 
 // NewWithDB is New with the handle KPI opens its read-only snapshot transaction
@@ -65,11 +60,11 @@ func NewWithDB(q *dbgen.Queries, db *sql.DB) *Store {
 	return s
 }
 
-// WithReplyLimits returns a Store with a different reply cap and time limit, for
-// a test that needs a cap of one or a limit that has already passed.
-func (s *Store) WithReplyLimits(replyCap int, timeout time.Duration) *Store {
+// WithReplyTimeout returns a Store with a different time limit on a search that
+// includes replies, for a test that needs one that has already passed.
+func (s *Store) WithReplyTimeout(timeout time.Duration) *Store {
 	c := *s
-	c.replyCap, c.replyTimeout = replyCap, timeout
+	c.replyTimeout = timeout
 	return &c
 }
 
@@ -937,7 +932,7 @@ func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Ti
 	switch {
 	case err != nil:
 	case strings.TrimSpace(f.Query) != "":
-		out, err = s.searchTickets(limited, searchParams(p, f, s.replyCap))
+		out, err = s.searchTickets(limited, searchParams(p, f))
 	default:
 		var rows []dbgen.ListTicketsFilteredRow
 		rows, err = s.q.ListTicketsFiltered(limited, p)
@@ -984,7 +979,7 @@ func (s *Store) searchTickets(ctx context.Context, p dbgen.SearchTicketsParams) 
 // searchParams is the list's parameters plus the search's own. Both come from
 // the Filter, which the caller built from the actor's role (IncludeInternal);
 // ReplyMatches reads the same two for the snippets.
-func searchParams(p dbgen.ListTicketsFilteredParams, f ticket.Filter, replyCap int) dbgen.SearchTicketsParams {
+func searchParams(p dbgen.ListTicketsFilteredParams, f ticket.Filter) dbgen.SearchTicketsParams {
 	return dbgen.SearchTicketsParams{
 		Now:                  p.Now,
 		Sla:                  p.Sla,
@@ -1023,7 +1018,6 @@ func searchParams(p dbgen.ListTicketsFilteredParams, f ticket.Filter, replyCap i
 		TrackingPattern:      searchPattern(f.Query),
 		SearchReplies:        f.SearchReplies,
 		IncludeInternal:      f.IncludeInternal,
-		ReplyCap:             database.PageInt32(replyCap),
 		ResultLimit:          p.ResultLimit,
 		ResultOffset:         p.ResultOffset,
 	}

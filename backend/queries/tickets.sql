@@ -517,216 +517,123 @@ LIMIT sqlc.arg(result_limit) OFFSET sqlc.arg(result_offset);
 
 -- name: SearchTickets :many
 -- ListTicketsFiltered for a request with search text: the same columns,
--- visibility, filters and sort, over the tickets that match, with relevance as
--- a sort. The text is ListTicketsFiltered's except for the id sets, the join to
--- them and the relevance term, and TestSQL_DashboardQueriesShareTheListRule
--- holds it to that: change one, copy the change to the other. Run with a custom
--- plan (ForceCustomPlan): how many tickets a word matches decides the plan, and
--- a generic plan cannot know it.
+-- visibility, filters and sort, plus the search condition and relevance as a
+-- sort. TestSQL_DashboardQueriesShareTheListRule holds it to the list: change
+-- one, copy the change to the other.
 --
--- A ticket matches by number, by its own text, or by one reply. A search that
+-- The inner select orders and pages on ids and sort keys only; whole rows are
+-- read for the page alone, so a word on a quarter of the tickets does not carry
+-- every column of each through the sort (#1163).
+--
+-- A ticket matches by number, by its own text, or by one reply. Every arm is a
+-- condition on the ticket's own row, so Postgres chooses from how common the
+-- words are: it reads the indexes for a rare word and walks the sort order,
+-- stopping at a full page, for a common one. That choice needs the values, so
+-- the statement runs with a custom plan (ForceCustomPlan). A search that
 -- tokenises to nothing ("???") has search_query '' and matches on the number or
 -- not at all.
 --
--- reply_hits is reply-text search (advanced search, section 2.5). It is empty
--- unless search_replies is set and the search has words. A ticket matches when
--- ONE reply holds every word, so a public reply and an internal note cannot
--- combine. include_internal comes from the actor's role and nothing else
--- (the list door decides it, viewer.IsStaff); for a requester it is false, and an internal note
--- is then never read, so it cannot decide which tickets match. The snippet read
--- (ReplyMatchesForTickets) applies the same condition.
---
--- It matches ticket_replies.body_tsv, a stored column the migration adds and a
--- trigger keeps current. The store sets search_replies false until the
--- background fill and the two indexes are done (ReplySearchReady), so this arm
--- never runs against a half-filled column.
---
--- It looks at only the reply_cap NEWEST matching replies of the tickets the
--- viewer may see, so a word in a quarter of all replies is not matched, joined
--- and deduplicated a million times over. The recency index lets the planner
--- walk replies newest first and stop; the content index serves the rare words.
--- The cap is applied AFTER the viewer's visibility, with the same predicate as
--- the main query below (rt is that ticket): applied before it, a requester's
--- own matches would be crowded out by everyone else's, and a ticket the viewer
--- may see could be missed because newer matches elsewhere used up the cap. The
--- main query still applies visibility and every filter itself, so this can
--- only narrow what it returns. Keep the two predicates in step: a store test
--- searches as a scoped member of staff and a requester with a cap of one.
-WITH reply_hits AS (
-  SELECT DISTINCT m.ticket_id FROM (
-    SELECT r.ticket_id
-    FROM ticket_replies r
-    JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE sqlc.arg(search_replies)::bool
-      AND sqlc.arg(search_query)::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)
-      AND (sqlc.arg(include_internal)::bool OR NOT r.internal)
-      AND (
-        sqlc.arg(unrestricted)::bool
-        OR (
-          sqlc.arg(reporter_only)::bool
-          AND (
-            (NOT sqlc.arg(exclude_reported)::bool AND rt.reporter_user_id = sqlc.arg(actor_id)::uuid)
-            OR rt.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
-          )
-        )
-        OR (
-          NOT sqlc.arg(unrestricted)::bool
-          AND NOT sqlc.arg(reporter_only)::bool
-          AND (
-            rt.reporter_user_id = sqlc.arg(actor_id)::uuid
-            OR rt.assignee_user_id = sqlc.arg(actor_id)::uuid
-            -- The same arrays as the main query's scope below, for the same reason
-            -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY(sqlc.arg(scope_group_ids)::uuid[])
-            OR rt.category_id = ANY(sqlc.arg(scope_category_ids)::uuid[])
-            OR (rt.type_id = ANY(sqlc.arg(scope_type_ids)::uuid[])
-                AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest(sqlc.arg(scope_type_category_ids)::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest(sqlc.arg(scope_type_ids)::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-          )
-        )
-      )
-    ORDER BY r.created_at DESC, r.id
-    LIMIT sqlc.arg(reply_cap)
-  ) m
-),
--- One set of ids for each way a ticket can match, so each is read through its
--- own index: the number (trigram, or the covering number index under three
--- characters), the ticket's own text (search_vector) and its replies. As arms
--- of one OR none of those indexes could be used (#1163). Each arm carries the
--- visibility rule too, so a caller who sees few tickets drives from theirs.
-search_hits AS (
-  SELECT t.id FROM tickets t
-  WHERE t.tracking_number ILIKE sqlc.arg(tracking_pattern)::text
-  AND
-  -- visibility: begin
-  (
-    sqlc.arg(unrestricted)::bool
-    OR (
-      sqlc.arg(reporter_only)::bool
-      AND (
-        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
-        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
-      )
-    )
-    OR (
-      NOT sqlc.arg(unrestricted)::bool
-      AND NOT sqlc.arg(reporter_only)::bool
-      AND (
-        t.reporter_user_id = sqlc.arg(actor_id)::uuid
-        OR t.assignee_user_id = sqlc.arg(actor_id)::uuid
-        -- The caller's groups and the categories and types those groups cover
-        -- arrive as plain arrays, read by the store just before this runs, for
-        -- the reason given at mine_group_ids below. As subqueries the planner
-        -- could not tell a staff member in no group from one in every group,
-        -- assumed most tickets match, and walked the whole of tickets_created_at_idx
-        -- discarding every row that did not: 1M tickets read 205k buffers and took
-        -- 0.9 s for a staff member with 10 assignments, and the cost grew with the
-        -- table. As arrays an empty set folds away and each arm that remains can
-        -- use an index (reporter, assignee, group, category).
-        -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
-        -- over every kind of scope.
-        OR t.assignee_group_id = ANY(sqlc.arg(scope_group_ids)::uuid[])
-        OR t.category_id = ANY(sqlc.arg(scope_category_ids)::uuid[])
-        -- One type of a category: the type conjunct is what lets an index
-        -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
-        -- The conjunct is implied by the pair, so it never changes the answer.
-        -- A ticket with no type never matches the row comparison, as it never
-        -- matched gs.type_id = t.type_id.
-        OR (t.type_id = ANY(sqlc.arg(scope_type_ids)::uuid[])
-            AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest(sqlc.arg(scope_type_category_ids)::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest(sqlc.arg(scope_type_ids)::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-      )
-    )
-  )
-  -- visibility: end
-  UNION
-  SELECT t.id FROM tickets t
-  WHERE sqlc.arg(search_query)::text <> ''
-    AND t.search_vector @@ to_tsquery('english', sqlc.arg(search_query)::text)
-  AND
-  -- visibility: begin
-  (
-    sqlc.arg(unrestricted)::bool
-    OR (
-      sqlc.arg(reporter_only)::bool
-      AND (
-        (NOT sqlc.arg(exclude_reported)::bool AND t.reporter_user_id = sqlc.arg(actor_id)::uuid)
-        OR t.id = ANY(sqlc.arg(copied_ticket_ids)::uuid[])
-      )
-    )
-    OR (
-      NOT sqlc.arg(unrestricted)::bool
-      AND NOT sqlc.arg(reporter_only)::bool
-      AND (
-        t.reporter_user_id = sqlc.arg(actor_id)::uuid
-        OR t.assignee_user_id = sqlc.arg(actor_id)::uuid
-        -- The caller's groups and the categories and types those groups cover
-        -- arrive as plain arrays, read by the store just before this runs, for
-        -- the reason given at mine_group_ids below. As subqueries the planner
-        -- could not tell a staff member in no group from one in every group,
-        -- assumed most tickets match, and walked the whole of tickets_created_at_idx
-        -- discarding every row that did not: 1M tickets read 205k buffers and took
-        -- 0.9 s for a staff member with 10 assignments, and the cost grew with the
-        -- table. As arrays an empty set folds away and each arm that remains can
-        -- use an index (reporter, assignee, group, category).
-        -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
-        -- over every kind of scope.
-        OR t.assignee_group_id = ANY(sqlc.arg(scope_group_ids)::uuid[])
-        OR t.category_id = ANY(sqlc.arg(scope_category_ids)::uuid[])
-        -- One type of a category: the type conjunct is what lets an index
-        -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
-        -- The conjunct is implied by the pair, so it never changes the answer.
-        -- A ticket with no type never matches the row comparison, as it never
-        -- matched gs.type_id = t.type_id.
-        OR (t.type_id = ANY(sqlc.arg(scope_type_ids)::uuid[])
-            AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest(sqlc.arg(scope_type_category_ids)::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest(sqlc.arg(scope_type_ids)::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-      )
-    )
-  )
-  -- visibility: end
-  UNION
-  SELECT ticket_id FROM reply_hits
-)
+-- The reply arms read tickets.reply_tsv_public and reply_tsv_internal
+-- (migration 000104), which hold every word of the ticket's replies. The store
+-- sets search_replies false until they are filled and indexed
+-- (ReplySearchReady). include_internal comes from the actor's role and nothing
+-- else (the list door decides it, viewer.IsStaff); for a requester it is false
+-- and an internal note is then never read, so it cannot decide which tickets
+-- match. The snippet read (ReplyMatchesForTickets) applies the same condition.
 SELECT t.id, t.tracking_number, t.subject, t.description, t.category_id, t.type_id, t.item_id, t.priority, t.status_id, t.assignee_user_id, t.assignee_group_id, t.reporter_user_id, t.guest_email, t.resolution_notes, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.guest_name, t.guest_phone, t.pending_since, t.sla_paused_seconds, t.reopen_count, t.last_reopened_at, t.paused_seconds_at_last_reopen, t.description_format, t.source_channel
-FROM search_hits h
-JOIN tickets t ON t.id = h.id
-LEFT JOIN LATERAL (
-  SELECT CASE
-           WHEN e.response   >= make_interval(mins => p.response_target_min)
-             OR e.resolution >= make_interval(mins => p.resolution_target_min) THEN 0
-           WHEN e.response   >= make_interval(secs => (p.response_target_min::bigint   * 48)::double precision)
-             OR e.resolution >= make_interval(secs => (p.resolution_target_min::bigint * 48)::double precision) THEN 1
-           ELSE 2
-         END AS bucket
-  FROM sla_records r
-  JOIN sla_policies p ON p.id = r.policy_id
-  CROSS JOIN LATERAL (
-    SELECT
-      CASE WHEN r.first_response_at IS NOT NULL AND r.response_elapsed_at_met_seconds IS NOT NULL
-           THEN make_interval(secs => r.response_elapsed_at_met_seconds::double precision)
-           ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.first_response_at, sqlc.arg(now)::timestamptz)),
-                      COALESCE(r.first_response_at, sqlc.arg(now)::timestamptz))
-                - (COALESCE(r.started_at, t.created_at)
-                   + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
-      END AS response,
-      CASE WHEN r.resolved_at IS NOT NULL AND r.resolution_elapsed_at_met_seconds IS NOT NULL
-           THEN make_interval(secs => r.resolution_elapsed_at_met_seconds::double precision)
-           ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.resolved_at, sqlc.arg(now)::timestamptz)),
-                      COALESCE(r.resolved_at, sqlc.arg(now)::timestamptz))
-                - (COALESCE(r.started_at, t.created_at)
-                   + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
-      END AS resolution
-  ) e
-  WHERE (sqlc.arg(sla)::text <> '' OR sqlc.arg(sort_key)::text = 'sla')
-    AND r.ticket_id = t.id
-    AND r.superseded_at IS NULL
-) sb ON TRUE
-WHERE
+FROM (
+  SELECT t.id,
+    CASE WHEN sqlc.arg(sort_key)::text = 'relevance' AND sqlc.arg(search_query)::text <> ''
+       THEN ts_rank(t.search_vector, to_tsquery('english', sqlc.arg(search_query)::text)) END AS by_relevance,
+    CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.tracking_number END AS by_number_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.tracking_number END AS by_number_desc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'subject' AND sqlc.arg(sort_dir)::text = 'asc' THEN lower(t.subject) END AS by_subject_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'subject' AND sqlc.arg(sort_dir)::text = 'desc' THEN lower(t.subject) END AS by_subject_desc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'status'
+       THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
+            * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END AS by_status,
+    CASE WHEN sqlc.arg(sort_key)::text = 'priority'
+       THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
+            * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END AS by_priority,
+    CASE WHEN sqlc.arg(sort_key)::text = 'sla'
+       THEN COALESCE(sb.bucket, 2) * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END AS by_sla,
+    CASE WHEN sqlc.arg(sort_key)::text = 'created' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.created_at END AS by_created_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'created' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.created_at END AS by_created_desc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'updated' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.updated_at END AS by_updated_asc,
+    CASE WHEN sqlc.arg(sort_key)::text = 'updated' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.updated_at END AS by_updated_desc,
+    t.created_at AS newest
+  FROM tickets t
+  LEFT JOIN LATERAL (
+    SELECT CASE
+             WHEN e.response   >= make_interval(mins => p.response_target_min)
+               OR e.resolution >= make_interval(mins => p.resolution_target_min) THEN 0
+             WHEN e.response   >= make_interval(secs => (p.response_target_min::bigint   * 48)::double precision)
+               OR e.resolution >= make_interval(secs => (p.resolution_target_min::bigint * 48)::double precision) THEN 1
+             ELSE 2
+           END AS bucket
+    FROM sla_records r
+    JOIN sla_policies p ON p.id = r.policy_id
+    CROSS JOIN LATERAL (
+      SELECT
+        CASE WHEN r.first_response_at IS NOT NULL AND r.response_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.response_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.first_response_at, sqlc.arg(now)::timestamptz)),
+                        COALESCE(r.first_response_at, sqlc.arg(now)::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS response,
+        CASE WHEN r.resolved_at IS NOT NULL AND r.resolution_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.resolution_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.resolved_at, sqlc.arg(now)::timestamptz)),
+                        COALESCE(r.resolved_at, sqlc.arg(now)::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS resolution
+    ) e
+    WHERE (sqlc.arg(sla)::text <> '' OR sqlc.arg(sort_key)::text = 'sla')
+      AND r.ticket_id = t.id
+      AND r.superseded_at IS NULL
+  ) sb ON TRUE
+  WHERE
+  -- search: begin
+  (
+    t.tracking_number ILIKE sqlc.arg(tracking_pattern)::text
+    OR (sqlc.arg(search_query)::text <> ''
+        AND t.search_vector @@ to_tsquery('english', sqlc.arg(search_query)::text))
+    OR (sqlc.arg(search_replies)::bool
+        AND sqlc.arg(search_query)::text <> ''
+        AND t.reply_tsv_public @@ (regexp_replace(to_tsquery('english', sqlc.arg(search_query)::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', sqlc.arg(search_query)::text)::text ~ '[&<]'
+                   OR t.reply_tsv_public @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND NOT r.internal
+                                AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+    OR (sqlc.arg(include_internal)::bool
+        AND sqlc.arg(search_replies)::bool
+        AND sqlc.arg(search_query)::text <> ''
+        AND t.reply_tsv_internal @@ (regexp_replace(to_tsquery('english', sqlc.arg(search_query)::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', sqlc.arg(search_query)::text)::text ~ '[&<]'
+                   OR t.reply_tsv_internal @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND r.internal
+                                AND r.body_tsv @@ to_tsquery('english', sqlc.arg(search_query)::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+  )
+  AND
+  -- search: end
   -- visibility: begin
   (
     sqlc.arg(unrestricted)::bool
@@ -847,37 +754,11 @@ WHERE
   AND (sqlc.arg(sla)::text = ''
        OR (sqlc.arg(sla)::text = 'breached' AND sb.bucket = 0)
        OR (sqlc.arg(sla)::text = 'at_risk' AND sb.bucket = 1))
--- sort_key and sort_dir come from Filter.ResolvedSort, already validated. Each
--- CASE is NULL for every row unless it is the chosen column, so exactly one of
--- them orders the result; with the parameters known the planner folds the rest
--- away. Integer ranks take their direction from a sign instead of a second term.
--- Every sort ends with created_at DESC, id, so equal rows keep a stable order
--- across pages.
-ORDER BY
-  CASE WHEN sqlc.arg(sort_key)::text = 'relevance' AND sqlc.arg(search_query)::text <> ''
-       THEN ts_rank(t.search_vector, to_tsquery('english', sqlc.arg(search_query)::text)) END DESC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.tracking_number END ASC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'number' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.tracking_number END DESC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'subject' AND sqlc.arg(sort_dir)::text = 'asc' THEN lower(t.subject) END ASC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'subject' AND sqlc.arg(sort_dir)::text = 'desc' THEN lower(t.subject) END DESC,
-  -- Status order is each status's place in (sort_order, name), looked up in an
-  -- array built once per query. A join or a subquery per ticket cost 85 to
-  -- 684 ms at 200k when sorting by status, and a join cost every other list too.
-  CASE WHEN sqlc.arg(sort_key)::text = 'status'
-       THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
-            * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'priority'
-       THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
-            * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'sla'
-       THEN COALESCE(sb.bucket, 2) * CASE WHEN sqlc.arg(sort_dir)::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'created' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.created_at END ASC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'created' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.created_at END DESC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'updated' AND sqlc.arg(sort_dir)::text = 'asc' THEN t.updated_at END ASC,
-  CASE WHEN sqlc.arg(sort_key)::text = 'updated' AND sqlc.arg(sort_dir)::text = 'desc' THEN t.updated_at END DESC,
-  t.created_at DESC,
-  t.id
-LIMIT sqlc.arg(result_limit) OFFSET sqlc.arg(result_offset);
+  ORDER BY by_relevance DESC, by_number_asc ASC, by_number_desc DESC, by_subject_asc ASC, by_subject_desc DESC, by_status ASC, by_priority ASC, by_sla ASC, by_created_asc ASC, by_created_desc DESC, by_updated_asc ASC, by_updated_desc DESC, newest DESC, t.id
+  LIMIT sqlc.arg(result_limit) OFFSET sqlc.arg(result_offset)
+) page
+JOIN tickets t ON t.id = page.id
+ORDER BY page.by_relevance DESC, page.by_number_asc ASC, page.by_number_desc DESC, page.by_subject_asc ASC, page.by_subject_desc DESC, page.by_status ASC, page.by_priority ASC, page.by_sla ASC, page.by_created_asc ASC, page.by_created_desc DESC, page.by_updated_asc ASC, page.by_updated_desc DESC, page.newest DESC, page.id;
 
 -- name: ForceCustomPlan :exec
 -- For the rest of the current transaction, plan each prepared statement for

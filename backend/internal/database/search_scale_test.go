@@ -117,7 +117,7 @@ func TestSearchScale(t *testing.T) {
 		defer func() { _ = tx.Rollback() }()
 		rec := &planRecorder{DBTX: tx, tx: tx, explain: "EXPLAIN (ANALYZE, BUFFERS) "}
 		explained := ticketstore.New(dbgen.New(rec)).
-			WithReplyLimits(ticketstore.DefaultReplyCap, 2*time.Minute).WithListTimeout(2 * time.Minute)
+			WithReplyTimeout(2 * time.Minute).WithListTimeout(2 * time.Minute)
 		_, err = explained.ListFilteredWithMeta(ctx, f)
 		return rec, err
 	}
@@ -208,7 +208,7 @@ func TestSearchScale(t *testing.T) {
 								if term.target == targetRare && planBigSeqScan.MatchString(rec.plans[i]) {
 									badPlans = append(badPlans, "sequential scan for a rare word: "+where)
 								}
-								if !c.internal && len(scansReadingInternal(rec.plans[i])) > 0 {
+								if !c.internal && (len(scansReadingInternal(rec.plans[i])) > 0 || strings.Contains(rec.plans[i], "reply_tsv_internal")) {
 									badPlans = append(badPlans, "requester plan reads internal notes: "+where)
 								}
 								fmt.Fprintf(plans, "=== %s replies=%v %s\n%s\n", c.name, withReplies, label, rec.plans[i])

@@ -54,7 +54,7 @@ func TestSearch_Plans(t *testing.T) {
 	require.NoError(t, err)
 	rec := &planRecorder{DBTX: tx, tx: tx, explain: "EXPLAIN (ANALYZE, BUFFERS) "}
 	ts := ticketstore.New(dbgen.New(rec)).
-		WithReplyLimits(ticketstore.DefaultReplyCap, time.Minute).WithListTimeout(time.Minute)
+		WithReplyTimeout(time.Minute).WithListTimeout(time.Minute)
 	for _, c := range benchCallers {
 		for _, term := range benchTerms {
 			for _, replies := range []bool{false, true} {
@@ -75,6 +75,7 @@ func TestSearch_Plans(t *testing.T) {
 					}
 					if !c.internal {
 						assert.Empty(t, scansReadingInternal(rec.plans[i]), "%s %s:\n%s", c.name, term.name, rec.plans[i])
+						assert.NotContains(t, rec.plans[i], "reply_tsv_internal", "%s %s", c.name, term.name)
 						if replies {
 							assert.Regexp(t, planReplyScan, rec.plans[i], "the check needs a reply scan to look at")
 						}

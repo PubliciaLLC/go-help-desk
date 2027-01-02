@@ -38,13 +38,16 @@ func hasColumnAndTrigger(t *testing.T, db *sql.DB) (column, trigger bool) {
 }
 
 // dropReplySearch puts the database back as 1.2.0 left it, as far as this
-// feature goes: the down file of migration 000062, and the version left alone.
+// feature goes: the down files of migrations 000104 and 000062, and the version
+// left alone.
 func dropReplySearch(t *testing.T, db *sql.DB) {
 	t.Helper()
-	down, err := os.ReadFile("../migrations/000062_reply_search.down.sql")
-	require.NoError(t, err)
-	_, err = db.Exec(string(down))
-	require.NoError(t, err)
+	for _, name := range []string{"000104_reply_search_document", "000062_reply_search"} {
+		down, err := os.ReadFile("../migrations/" + name + ".down.sql")
+		require.NoError(t, err)
+		_, err = db.Exec(string(down))
+		require.NoError(t, err)
+	}
 }
 
 func TestEnsureSchema_AppliesTheDDLAndLeavesTheMigrationVersionAlone(t *testing.T) {

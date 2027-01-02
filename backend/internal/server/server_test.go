@@ -340,7 +340,7 @@ func newHarnessMode(t *testing.T, openDB func(*testing.T) (*testutil.DB, func())
 		// As production: the store begins its own transactions.
 		uStore = userstore.NewWithDB(q, adminDB).WithKey(harnessAtRestKey(t))
 	}
-	tStore := ticketstore.New(q).WithReplyLimits(ticketstore.DefaultReplyCap, harnessReplyTimeout)
+	tStore := ticketstore.New(q).WithReplyTimeout(harnessReplyTimeout)
 	cStore := categorystore.New(q)
 	gStore := groupstore.New(q)
 	aStore := adminstore.NewWithDB(q, adminDB).WithKey(harnessAtRestKey(t))

@@ -1,24 +1,24 @@
-// Package replyindex gets ticket search ready on a database that already holds
-// tickets and replies, while the server is running: reply search, and the
-// indexes a migration cannot build without blocking writes.
+// Package replyindex gets reply search ready on a database that already holds
+// tickets and replies, while the server is running: the parts a migration
+// cannot do without blocking writes.
 //
-// Migration 000062 adds ticket_replies.body_tsv and a trigger that fills it for
-// every new or edited reply, and nothing else, so it is instant at any size.
-// This package does the rest, in the background:
+// Migration 000062 adds ticket_replies.body_tsv and 000104 the words of a
+// ticket's replies on the ticket (reply_tsv_public, reply_tsv_internal), each
+// with a trigger that keeps them for every new reply, and nothing else, so both
+// are instant at any size. This package does the rest, in the background:
 //
-//  1. fill body_tsv for the replies written before the migration, in small
-//     batches (a transaction each, with a pause between), so reads and writes
-//     carry on and no lock is held for long;
-//  2. build the two indexes the search needs with CREATE INDEX CONCURRENTLY,
+//  1. fill body_tsv for the replies written before 000062, in small batches (a
+//     transaction each, with a pause between), so reads and writes carry on and
+//     no lock is held for long;
+//  2. gather each ticket's reply words into its two columns, in batches of
+//     tickets;
+//  3. build the two indexes the search needs with CREATE INDEX CONCURRENTLY,
 //     which blocks no write. golang-migrate cannot run it: a migration file is
 //     one transaction, and CONCURRENTLY is refused inside one.
 //
-// It also builds the covering index on ticket numbers, which search works
-// without (only slower), so nothing waits for it.
-//
-// Until both reply indexes are valid, reply search is off and the ticket list says so
-// (dbgen ReplySearchReady). The indexes are built last, so a valid index means
-// the column is complete.
+// Until both indexes are valid, reply search is off and the ticket list says so
+// (dbgen ReplySearchReady). The indexes are built last, so an index that exists
+// means the columns are complete.
 //
 // One runner at a time across replicas, by an advisory lock held for the whole
 // pass: an index that is still being built is INVALID, and a second runner
@@ -44,33 +44,28 @@ import (
 const LockKey int64 = 0x47484452504C59 // "GHDRPLY"
 
 const (
-	// ContentIndex is the GIN index the match query uses.
-	ContentIndex = "ticket_replies_body_tsv_idx"
-	// RecencyIndex lets the match query walk replies newest first and stop once
-	// it has enough: for a word in a quarter of all replies that is a few
-	// thousand rows, where the content index would hand back hundreds of
-	// thousands to be sorted.
-	RecencyIndex = "ticket_replies_created_at_idx"
-	// NumberIndex serves a search for part of a ticket number too short for the
-	// trigram index (under three characters): the whole of it is read, which,
-	// holding only the number and the id, is far less than the table.
-	NumberIndex = "tickets_tracking_number_id_idx"
+	// PublicIndex and InternalIndex are the GIN indexes on the words of a
+	// ticket's public replies and of its internal notes.
+	PublicIndex   = "tickets_reply_tsv_public_idx"
+	InternalIndex = "tickets_reply_tsv_internal_idx"
 )
 
-// indexes in the order they are built. The recency index is a plain btree and
-// quick; the GIN index is the long one. Reply search waits for those two only.
+// indexes in the order they are built.
 var indexes = []struct{ name, create string }{
-	{RecencyIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + RecencyIndex + ` ON ticket_replies (created_at DESC)`},
-	{ContentIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + ContentIndex + ` ON ticket_replies USING gin (body_tsv)`},
-	{NumberIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + NumberIndex + ` ON tickets (tracking_number) INCLUDE (id)`},
+	{PublicIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + PublicIndex + ` ON tickets USING gin (reply_tsv_public)`},
+	{InternalIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + InternalIndex + ` ON tickets USING gin (reply_tsv_internal)`},
 }
 
-// Preparer fills ticket_replies.body_tsv and builds its indexes.
+// Preparer fills the reply search columns and builds their indexes.
 type Preparer struct {
 	DB  *sql.DB
 	Log *slog.Logger
 
-	// BatchSize is the rows filled in one transaction. Parsing a reply of about
+	// docsAfter is the last ticket whose columns were filled, so a retry after a
+	// failure carries on. A restart begins again, which only repeats work.
+	docsAfter string
+
+	// BatchSize is the rows filled in one transaction (replies, then tickets). Parsing a reply of about
 	// 1.2 KB takes about a millisecond, so a batch holds its row locks and one
 	// transaction open for about a second.
 	BatchSize int
@@ -148,6 +143,7 @@ type Result struct {
 	// Locked: another runner holds the lock; nothing was done.
 	Locked  bool
 	Filled  int64 // rows given a body_tsv by this pass
+	Tickets int64 // tickets given their reply words by this pass
 	Built   bool  // this pass built at least one index
 	Batches int
 }
@@ -185,15 +181,8 @@ func (p *Preparer) prepare(ctx context.Context, ddl string) (Result, error) {
 		return res, err
 	}
 	if ready {
-		var number sql.NullBool
-		err := p.DB.QueryRowContext(ctx, `SELECT (SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1))`, NumberIndex).Scan(&number)
-		if err != nil {
-			return res, fmt.Errorf("search: checking %s: %w", NumberIndex, err)
-		}
-		if number.Bool {
-			res.Done = true
-			return res, nil
-		}
+		res.Done = true
+		return res, nil
 	}
 
 	conn, err := p.DB.Conn(ctx)
@@ -219,10 +208,11 @@ func (p *Preparer) prepare(ctx context.Context, ddl string) (Result, error) {
 			return res, err
 		}
 	}
-	if !ready { // a ready database has every reply filled: the trigger keeps it so
-		if err := p.fill(ctx, &res); err != nil {
-			return res, err
-		}
+	if err := p.fill(ctx, &res); err != nil {
+		return res, err
+	}
+	if err := p.fillTickets(ctx, &res); err != nil {
+		return res, err
 	}
 	built, err := p.buildIndexes(ctx)
 	if err != nil {
@@ -230,9 +220,9 @@ func (p *Preparer) prepare(ctx context.Context, ddl string) (Result, error) {
 	}
 	res.Done = true
 	res.Built = built
-	if res.Filled > 0 || built {
-		p.Log.InfoContext(ctx, "search indexes are ready",
-			"replies_filled", res.Filled, "took", time.Since(start).Round(time.Second).String())
+	if res.Filled > 0 || res.Tickets > 0 || built {
+		p.Log.InfoContext(ctx, "reply search is ready",
+			"replies_filled", res.Filled, "tickets_filled", res.Tickets, "took", time.Since(start).Round(time.Second).String())
 	}
 	return res, nil
 }
@@ -424,6 +414,94 @@ func (p *Preparer) fillRowsOneByOne(ctx context.Context, after, before string, r
 	return nil
 }
 
+// nextTickets is the next batch of tickets that have replies, as a list and its
+// last id, read off the index on ticket_replies.ticket_id.
+const nextTickets = `
+SELECT COALESCE(string_agg(id, ','), ''), COALESCE(max(id), '') FROM (
+    SELECT DISTINCT ticket_id, ticket_id::text AS id FROM ticket_replies
+    WHERE ticket_id > $1::uuid ORDER BY ticket_id LIMIT $2
+) b`
+
+// fillTickets gives every ticket with replies the words of them. The tickets'
+// rows are locked before their replies are read: a reply committed before is
+// then read here, and one still being written waits for the lock and adds its
+// words to what this wrote (the trigger of 000104).
+//
+// It is skipped once either index exists, valid or not: the indexes are built
+// only after it has finished.
+func (p *Preparer) fillTickets(ctx context.Context, res *Result) error {
+	var built bool
+	if err := p.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL OR to_regclass($2) IS NOT NULL`,
+		PublicIndex, InternalIndex).Scan(&built); err != nil {
+		return fmt.Errorf("reply search: checking for the indexes: %w", err)
+	}
+	if built {
+		return nil
+	}
+	p.Log.InfoContext(ctx, "reply search: gathering the words of each ticket's replies", "batch", p.BatchSize)
+	if p.docsAfter == "" {
+		p.docsAfter = "00000000-0000-0000-0000-000000000000"
+	}
+	lastLog := time.Now()
+	for {
+		var ids, last string
+		if err := p.DB.QueryRowContext(ctx, nextTickets, p.docsAfter, p.BatchSize).Scan(&ids, &last); err != nil {
+			return fmt.Errorf("reply search: finding tickets with replies: %w", err)
+		}
+		if ids == "" {
+			break
+		}
+		n, err := p.fillTicketBatch(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("reply search: filling a batch of tickets: %w", err)
+		}
+		p.docsAfter = last
+		res.Tickets += n
+		if p.ProgressEvery > 0 && time.Since(lastLog) >= p.ProgressEvery {
+			lastLog = time.Now()
+			p.Log.InfoContext(ctx, "reply search: gathering", "tickets", res.Tickets)
+		}
+		if err := p.wait(ctx, p.Pause); err != nil {
+			return err
+		}
+	}
+	// The planner chooses a search's plan from these columns' statistics, and
+	// autovacuum may not have looked yet when the search is switched on.
+	if res.Tickets > 0 {
+		if _, err := p.DB.ExecContext(ctx, `ANALYZE tickets`); err != nil {
+			return fmt.Errorf("reply search: analysing tickets: %w", err)
+		}
+	}
+	return nil
+}
+
+func (p *Preparer) fillTicketBatch(ctx context.Context, ids string) (int64, error) {
+	tx, err := p.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM tickets WHERE id = ANY (string_to_array($1, ',')::uuid[]) ORDER BY id FOR NO KEY UPDATE`, ids); err != nil {
+		return 0, err
+	}
+	r, err := tx.ExecContext(ctx, `
+		UPDATE tickets t SET reply_tsv_public = d.public, reply_tsv_internal = d.internal
+		FROM (SELECT ticket_id,
+		             ticket_reply_doc_agg(body_tsv) FILTER (WHERE NOT internal) AS public,
+		             ticket_reply_doc_agg(body_tsv) FILTER (WHERE internal) AS internal
+		      FROM ticket_replies WHERE ticket_id = ANY (string_to_array($1, ',')::uuid[])
+		      GROUP BY ticket_id) d
+		WHERE t.id = d.ticket_id`, ids)
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
 // buildIndexes builds each missing index without blocking writes, and replaces
 // one a failed earlier build left INVALID: IF NOT EXISTS would skip it without a
 // word, and search would never switch on.
@@ -548,13 +626,13 @@ func NextRetry(cur, max time.Duration) time.Duration {
 	return cur
 }
 
-// EnsureSchema applies ddl (the SQL of migration 000062, see
+// EnsureSchema applies ddl (the SQL of migrations 000062 and 000104, see
 // database.ReplySearchSchemaSQL) without recording the migration. It is for the
 // pre-build command: run against a database that 1.2 is still serving, 1.2 must
 // not see a migration version it has no file for (it would refuse to start), and
 // the DDL itself is idempotent, so 1.3.0's own migration runs over it later.
 //
-// The DDL needs brief ACCESS EXCLUSIVE locks on ticket_replies, and a lock
+// The DDL needs brief ACCESS EXCLUSIVE locks on ticket_replies and tickets, and a lock
 // request queues behind every open transaction on the table and blocks every
 // reply behind it. So each attempt runs in a transaction with a short
 // lock_timeout (SET LOCAL: it ends with the transaction and cannot leak onto a
@@ -582,7 +660,7 @@ func (p *Preparer) EnsureSchema(ctx context.Context, ddl string) error {
 			return fmt.Errorf("reply search: adding the column and trigger: %w", err)
 		}
 		last = err
-		p.Log.InfoContext(ctx, "reply search: ticket_replies is busy (a backup or another long transaction is holding it); trying again after a pause",
+		p.Log.InfoContext(ctx, "reply search: ticket_replies or tickets is busy (a backup or another long transaction is holding it); trying again after a pause",
 			"attempt", attempt, "of", p.LockAttempts, "pause", p.LockPause.String())
 		if p.OnSchemaRetry != nil {
 			p.OnSchemaRetry(attempt)
@@ -591,7 +669,7 @@ func (p *Preparer) EnsureSchema(ctx context.Context, ddl string) error {
 			return err
 		}
 	}
-	return fmt.Errorf("reply search: gave up adding the column and trigger to ticket_replies after %d attempts, a long transaction is holding the table: %w", p.LockAttempts, last)
+	return fmt.Errorf("reply search: gave up adding the columns and triggers to ticket_replies and tickets after %d attempts, a long transaction is holding the table: %w", p.LockAttempts, last)
 }
 
 // schemaPresent says whether the column, the trigger function (with the 50,000
@@ -602,7 +680,9 @@ func (p *Preparer) schemaPresent(ctx context.Context) (bool, error) {
 	err := p.DB.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('ticket_replies') AND attname = 'body_tsv' AND NOT attisdropped)
 		AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('ticket_replies') AND tgname = 'ticket_replies_body_tsv_trg' AND NOT tgisinternal)
-		AND EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'ticket_replies_body_tsv' AND prosrc LIKE '%left(NEW.body, 50000)%')`).Scan(&ok)
+		AND EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'ticket_replies_body_tsv' AND prosrc LIKE '%left(NEW.body, 50000)%')
+		AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('tickets') AND attname = 'reply_tsv_internal' AND NOT attisdropped)
+		AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('ticket_replies') AND tgname = 'ticket_replies_ticket_doc_trg' AND NOT tgisinternal)`).Scan(&ok)
 	return ok, err
 }
 

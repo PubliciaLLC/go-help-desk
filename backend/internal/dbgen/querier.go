@@ -1527,7 +1527,7 @@ type Querier interface {
 	ReorderCustomFieldDefs(ctx context.Context, ids []uuid.UUID) error
 	ReplayedCodeGrant(ctx context.Context, codeHash sql.NullString) (uuid.NullUUID, error)
 	// One snippet per ticket: its newest matching reply the viewer may read. The
-	// second half of reply search; the first is the reply_hits CTE in
+	// second half of reply search; the first is the reply arms of
 	// SearchTickets, and both take the same include_internal.
 	//
 	// Run only for the tickets on the page (at most 200). ts_headline parses the
@@ -1545,12 +1545,11 @@ type Querier interface {
 	//
 	// Matched words are wrapped in U+0002 and U+0003, not HTML. No author is read.
 	ReplyMatchesForTickets(ctx context.Context, arg ReplyMatchesForTicketsParams) ([]ReplyMatchesForTicketsRow, error)
-	// Whether reply search may run: both indexes it needs exist and are valid.
-	// The server builds them in the background after the migration, and only once
-	// every existing reply has its body_tsv (internal/database/replyindex), so a
-	// valid index means the column is complete: a reply written since the
-	// migration is filled by the trigger, an older one by the background fill.
-	// Until then a search skips replies and says so.
+	// Whether reply search may run: both indexes on the tickets' reply columns
+	// exist and are valid. The server builds them after it has filled the columns
+	// (internal/database/replyindex), so a valid index means they are complete: a
+	// reply written since the migration is added by the trigger, an older one by
+	// the background fill. Until then a search skips replies and says so.
 	//
 	// indisvalid is false for the index a failed CREATE INDEX CONCURRENTLY leaves
 	// behind, which still exists under its name and must not count.
@@ -1614,52 +1613,29 @@ type Querier interface {
 	// comes first and the same entry appears twice, or not at all.
 	SearchAuditLogText(ctx context.Context, arg SearchAuditLogTextParams) ([]AuditLog, error)
 	// ListTicketsFiltered for a request with search text: the same columns,
-	// visibility, filters and sort, over the tickets that match, with relevance as
-	// a sort. The text is ListTicketsFiltered's except for the id sets, the join to
-	// them and the relevance term, and TestSQL_DashboardQueriesShareTheListRule
-	// holds it to that: change one, copy the change to the other. Run with a custom
-	// plan (ForceCustomPlan): how many tickets a word matches decides the plan, and
-	// a generic plan cannot know it.
+	// visibility, filters and sort, plus the search condition and relevance as a
+	// sort. TestSQL_DashboardQueriesShareTheListRule holds it to the list: change
+	// one, copy the change to the other.
 	//
-	// A ticket matches by number, by its own text, or by one reply. A search that
+	// The inner select orders and pages on ids and sort keys only; whole rows are
+	// read for the page alone, so a word on a quarter of the tickets does not carry
+	// every column of each through the sort (#1163).
+	//
+	// A ticket matches by number, by its own text, or by one reply. Every arm is a
+	// condition on the ticket's own row, so Postgres chooses from how common the
+	// words are: it reads the indexes for a rare word and walks the sort order,
+	// stopping at a full page, for a common one. That choice needs the values, so
+	// the statement runs with a custom plan (ForceCustomPlan). A search that
 	// tokenises to nothing ("???") has search_query '' and matches on the number or
 	// not at all.
 	//
-	// reply_hits is reply-text search (advanced search, section 2.5). It is empty
-	// unless search_replies is set and the search has words. A ticket matches when
-	// ONE reply holds every word, so a public reply and an internal note cannot
-	// combine. include_internal comes from the actor's role and nothing else
-	// (the list door decides it, viewer.IsStaff); for a requester it is false, and an internal note
-	// is then never read, so it cannot decide which tickets match. The snippet read
-	// (ReplyMatchesForTickets) applies the same condition.
-	//
-	// It matches ticket_replies.body_tsv, a stored column the migration adds and a
-	// trigger keeps current. The store sets search_replies false until the
-	// background fill and the two indexes are done (ReplySearchReady), so this arm
-	// never runs against a half-filled column.
-	//
-	// It looks at only the reply_cap NEWEST matching replies of the tickets the
-	// viewer may see, so a word in a quarter of all replies is not matched, joined
-	// and deduplicated a million times over. The recency index lets the planner
-	// walk replies newest first and stop; the content index serves the rare words.
-	// The cap is applied AFTER the viewer's visibility, with the same predicate as
-	// the main query below (rt is that ticket): applied before it, a requester's
-	// own matches would be crowded out by everyone else's, and a ticket the viewer
-	// may see could be missed because newer matches elsewhere used up the cap. The
-	// main query still applies visibility and every filter itself, so this can
-	// only narrow what it returns. Keep the two predicates in step: a store test
-	// searches as a scoped member of staff and a requester with a cap of one.
-	// One set of ids for each way a ticket can match, so each is read through its
-	// own index: the number (trigram, or the covering number index under three
-	// characters), the ticket's own text (search_vector) and its replies. As arms
-	// of one OR none of those indexes could be used (#1163). Each arm carries the
-	// visibility rule too, so a caller who sees few tickets drives from theirs.
-	// sort_key and sort_dir come from Filter.ResolvedSort, already validated. Each
-	// CASE is NULL for every row unless it is the chosen column, so exactly one of
-	// them orders the result; with the parameters known the planner folds the rest
-	// away. Integer ranks take their direction from a sign instead of a second term.
-	// Every sort ends with created_at DESC, id, so equal rows keep a stable order
-	// across pages.
+	// The reply arms read tickets.reply_tsv_public and reply_tsv_internal
+	// (migration 000104), which hold every word of the ticket's replies. The store
+	// sets search_replies false until they are filled and indexed
+	// (ReplySearchReady). include_internal comes from the actor's role and nothing
+	// else (the list door decides it, viewer.IsStaff); for a requester it is false
+	// and an internal note is then never read, so it cannot decide which tickets
+	// match. The snippet read (ReplyMatchesForTickets) applies the same condition.
 	SearchTickets(ctx context.Context, arg SearchTicketsParams) ([]SearchTicketsRow, error)
 	// The paged admin list (#449). role = '' means any role; q is already
 	// LIKE-escaped by the caller (backslash is the escape character), and an empty

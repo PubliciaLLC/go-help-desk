@@ -2448,192 +2448,116 @@ func (q *Queries) NextTicketSeq(ctx context.Context) (int64, error) {
 }
 
 const searchTickets = `-- name: SearchTickets :many
-WITH reply_hits AS (
-  SELECT DISTINCT m.ticket_id FROM (
-    SELECT r.ticket_id
-    FROM ticket_replies r
-    JOIN tickets rt ON rt.id = r.ticket_id
-    WHERE $37::bool
-      AND $33::text <> ''
-      AND r.body_tsv @@ to_tsquery('english', $33::text)
-      AND ($38::bool OR NOT r.internal)
-      AND (
-        $4::bool
-        OR (
-          $5::bool
-          AND (
-            (NOT $6::bool AND rt.reporter_user_id = $7::uuid)
-            OR rt.id = ANY($8::uuid[])
-          )
-        )
-        OR (
-          NOT $4::bool
-          AND NOT $5::bool
-          AND (
-            rt.reporter_user_id = $7::uuid
-            OR rt.assignee_user_id = $7::uuid
-            -- The same arrays as the main query's scope below, for the same reason
-            -- given there, and the same rule.
-            OR rt.assignee_group_id = ANY($9::uuid[])
-            OR rt.category_id = ANY($10::uuid[])
-            OR (rt.type_id = ANY($11::uuid[])
-                AND (rt.category_id, rt.type_id) IN (SELECT c.id, ty.id
-                    FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
-                    JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-          )
-        )
-      )
-    ORDER BY r.created_at DESC, r.id
-    LIMIT $39
-  ) m
-),
-search_hits AS (
-  SELECT t.id FROM tickets t
-  WHERE t.tracking_number ILIKE $40::text
-  AND
-  -- visibility: begin
-  (
-    $4::bool
-    OR (
-      $5::bool
-      AND (
-        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
-        OR t.id = ANY($8::uuid[])
-      )
-    )
-    OR (
-      NOT $4::bool
-      AND NOT $5::bool
-      AND (
-        t.reporter_user_id = $7::uuid
-        OR t.assignee_user_id = $7::uuid
-        -- The caller's groups and the categories and types those groups cover
-        -- arrive as plain arrays, read by the store just before this runs, for
-        -- the reason given at mine_group_ids below. As subqueries the planner
-        -- could not tell a staff member in no group from one in every group,
-        -- assumed most tickets match, and walked the whole of tickets_created_at_idx
-        -- discarding every row that did not: 1M tickets read 205k buffers and took
-        -- 0.9 s for a staff member with 10 assignments, and the cost grew with the
-        -- table. As arrays an empty set folds away and each arm that remains can
-        -- use an index (reporter, assignee, group, category).
-        -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
-        -- over every kind of scope.
-        OR t.assignee_group_id = ANY($9::uuid[])
-        OR t.category_id = ANY($10::uuid[])
-        -- One type of a category: the type conjunct is what lets an index
-        -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
-        -- The conjunct is implied by the pair, so it never changes the answer.
-        -- A ticket with no type never matches the row comparison, as it never
-        -- matched gs.type_id = t.type_id.
-        OR (t.type_id = ANY($11::uuid[])
-            AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-      )
-    )
-  )
-  -- visibility: end
-  UNION
-  SELECT t.id FROM tickets t
-  WHERE $33::text <> ''
-    AND t.search_vector @@ to_tsquery('english', $33::text)
-  AND
-  -- visibility: begin
-  (
-    $4::bool
-    OR (
-      $5::bool
-      AND (
-        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
-        OR t.id = ANY($8::uuid[])
-      )
-    )
-    OR (
-      NOT $4::bool
-      AND NOT $5::bool
-      AND (
-        t.reporter_user_id = $7::uuid
-        OR t.assignee_user_id = $7::uuid
-        -- The caller's groups and the categories and types those groups cover
-        -- arrive as plain arrays, read by the store just before this runs, for
-        -- the reason given at mine_group_ids below. As subqueries the planner
-        -- could not tell a staff member in no group from one in every group,
-        -- assumed most tickets match, and walked the whole of tickets_created_at_idx
-        -- discarding every row that did not: 1M tickets read 205k buffers and took
-        -- 0.9 s for a staff member with 10 assignments, and the cost grew with the
-        -- table. As arrays an empty set folds away and each arm that remains can
-        -- use an index (reporter, assignee, group, category).
-        -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
-        -- over every kind of scope.
-        OR t.assignee_group_id = ANY($9::uuid[])
-        OR t.category_id = ANY($10::uuid[])
-        -- One type of a category: the type conjunct is what lets an index
-        -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
-        -- The conjunct is implied by the pair, so it never changes the answer.
-        -- A ticket with no type never matches the row comparison, as it never
-        -- matched gs.type_id = t.type_id.
-        OR (t.type_id = ANY($11::uuid[])
-            AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
-      )
-    )
-  )
-  -- visibility: end
-  UNION
-  SELECT ticket_id FROM reply_hits
-)
 SELECT t.id, t.tracking_number, t.subject, t.description, t.category_id, t.type_id, t.item_id, t.priority, t.status_id, t.assignee_user_id, t.assignee_group_id, t.reporter_user_id, t.guest_email, t.resolution_notes, t.resolved_at, t.closed_at, t.created_at, t.updated_at, t.guest_name, t.guest_phone, t.pending_since, t.sla_paused_seconds, t.reopen_count, t.last_reopened_at, t.paused_seconds_at_last_reopen, t.description_format, t.source_channel
-FROM search_hits h
-JOIN tickets t ON t.id = h.id
-LEFT JOIN LATERAL (
-  SELECT CASE
-           WHEN e.response   >= make_interval(mins => p.response_target_min)
-             OR e.resolution >= make_interval(mins => p.resolution_target_min) THEN 0
-           WHEN e.response   >= make_interval(secs => (p.response_target_min::bigint   * 48)::double precision)
-             OR e.resolution >= make_interval(secs => (p.resolution_target_min::bigint * 48)::double precision) THEN 1
-           ELSE 2
-         END AS bucket
-  FROM sla_records r
-  JOIN sla_policies p ON p.id = r.policy_id
-  CROSS JOIN LATERAL (
-    SELECT
-      CASE WHEN r.first_response_at IS NOT NULL AND r.response_elapsed_at_met_seconds IS NOT NULL
-           THEN make_interval(secs => r.response_elapsed_at_met_seconds::double precision)
-           ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.first_response_at, $1::timestamptz)),
-                      COALESCE(r.first_response_at, $1::timestamptz))
-                - (COALESCE(r.started_at, t.created_at)
-                   + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
-      END AS response,
-      CASE WHEN r.resolved_at IS NOT NULL AND r.resolution_elapsed_at_met_seconds IS NOT NULL
-           THEN make_interval(secs => r.resolution_elapsed_at_met_seconds::double precision)
-           ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.resolved_at, $1::timestamptz)),
-                      COALESCE(r.resolved_at, $1::timestamptz))
-                - (COALESCE(r.started_at, t.created_at)
-                   + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
-      END AS resolution
-  ) e
-  WHERE ($2::text <> '' OR $3::text = 'sla')
-    AND r.ticket_id = t.id
-    AND r.superseded_at IS NULL
-) sb ON TRUE
-WHERE
+FROM (
+  SELECT t.id,
+    CASE WHEN $1::text = 'relevance' AND $2::text <> ''
+       THEN ts_rank(t.search_vector, to_tsquery('english', $2::text)) END AS by_relevance,
+    CASE WHEN $1::text = 'number' AND $3::text = 'asc' THEN t.tracking_number END AS by_number_asc,
+    CASE WHEN $1::text = 'number' AND $3::text = 'desc' THEN t.tracking_number END AS by_number_desc,
+    CASE WHEN $1::text = 'subject' AND $3::text = 'asc' THEN lower(t.subject) END AS by_subject_asc,
+    CASE WHEN $1::text = 'subject' AND $3::text = 'desc' THEN lower(t.subject) END AS by_subject_desc,
+    CASE WHEN $1::text = 'status'
+       THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
+            * CASE WHEN $3::text = 'asc' THEN 1 ELSE -1 END END AS by_status,
+    CASE WHEN $1::text = 'priority'
+       THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
+            * CASE WHEN $3::text = 'asc' THEN 1 ELSE -1 END END AS by_priority,
+    CASE WHEN $1::text = 'sla'
+       THEN COALESCE(sb.bucket, 2) * CASE WHEN $3::text = 'asc' THEN 1 ELSE -1 END END AS by_sla,
+    CASE WHEN $1::text = 'created' AND $3::text = 'asc' THEN t.created_at END AS by_created_asc,
+    CASE WHEN $1::text = 'created' AND $3::text = 'desc' THEN t.created_at END AS by_created_desc,
+    CASE WHEN $1::text = 'updated' AND $3::text = 'asc' THEN t.updated_at END AS by_updated_asc,
+    CASE WHEN $1::text = 'updated' AND $3::text = 'desc' THEN t.updated_at END AS by_updated_desc,
+    t.created_at AS newest
+  FROM tickets t
+  LEFT JOIN LATERAL (
+    SELECT CASE
+             WHEN e.response   >= make_interval(mins => p.response_target_min)
+               OR e.resolution >= make_interval(mins => p.resolution_target_min) THEN 0
+             WHEN e.response   >= make_interval(secs => (p.response_target_min::bigint   * 48)::double precision)
+               OR e.resolution >= make_interval(secs => (p.resolution_target_min::bigint * 48)::double precision) THEN 1
+             ELSE 2
+           END AS bucket
+    FROM sla_records r
+    JOIN sla_policies p ON p.id = r.policy_id
+    CROSS JOIN LATERAL (
+      SELECT
+        CASE WHEN r.first_response_at IS NOT NULL AND r.response_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.response_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.first_response_at, $4::timestamptz)),
+                        COALESCE(r.first_response_at, $4::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS response,
+        CASE WHEN r.resolved_at IS NOT NULL AND r.resolution_elapsed_at_met_seconds IS NOT NULL
+             THEN make_interval(secs => r.resolution_elapsed_at_met_seconds::double precision)
+             ELSE LEAST(COALESCE(t.pending_since, COALESCE(r.resolved_at, $4::timestamptz)),
+                        COALESCE(r.resolved_at, $4::timestamptz))
+                  - (COALESCE(r.started_at, t.created_at)
+                     + make_interval(secs => (t.sla_paused_seconds - r.paused_seconds_at_start)::double precision))
+        END AS resolution
+    ) e
+    WHERE ($5::text <> '' OR $1::text = 'sla')
+      AND r.ticket_id = t.id
+      AND r.superseded_at IS NULL
+  ) sb ON TRUE
+  WHERE
+  -- search: begin
+  (
+    t.tracking_number ILIKE $6::text
+    OR ($2::text <> ''
+        AND t.search_vector @@ to_tsquery('english', $2::text))
+    OR ($7::bool
+        AND $2::text <> ''
+        AND t.reply_tsv_public @@ (regexp_replace(to_tsquery('english', $2::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', $2::text)::text ~ '[&<]'
+                   OR t.reply_tsv_public @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND NOT r.internal
+                                AND r.body_tsv @@ to_tsquery('english', $2::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+    OR ($8::bool
+        AND $7::bool
+        AND $2::text <> ''
+        AND t.reply_tsv_internal @@ (regexp_replace(to_tsquery('english', $2::text)::text, '<[-0-9]+>', '&', 'g')::tsquery
+                                 || ''' overflow'''::tsquery)
+        -- One word in the column is one word in some reply. Several have to be
+        -- in the same reply, and so does anything on an overflowed column.
+        AND CASE WHEN to_tsquery('english', $2::text)::text ~ '[&<]'
+                   OR t.reply_tsv_internal @@ ''' overflow'''::tsquery
+                 THEN EXISTS (SELECT 1 FROM ticket_replies r
+                              WHERE r.ticket_id = t.id AND r.internal
+                                AND r.body_tsv @@ to_tsquery('english', $2::text)
+                              -- Keeps it a probe per ticket: Postgres may otherwise
+                              -- read every matching reply first.
+                              OFFSET 0)
+                 ELSE TRUE END)
+  )
+  AND
+  -- search: end
   -- visibility: begin
   (
-    $4::bool
+    $9::bool
     OR (
-      $5::bool
+      $10::bool
       AND (
-        (NOT $6::bool AND t.reporter_user_id = $7::uuid)
-        OR t.id = ANY($8::uuid[])
+        (NOT $11::bool AND t.reporter_user_id = $12::uuid)
+        OR t.id = ANY($13::uuid[])
       )
     )
     OR (
-      NOT $4::bool
-      AND NOT $5::bool
+      NOT $9::bool
+      AND NOT $10::bool
       AND (
-        t.reporter_user_id = $7::uuid
-        OR t.assignee_user_id = $7::uuid
+        t.reporter_user_id = $12::uuid
+        OR t.assignee_user_id = $12::uuid
         -- The caller's groups and the categories and types those groups cover
         -- arrive as plain arrays, read by the store just before this runs, for
         -- the reason given at mine_group_ids below. As subqueries the planner
@@ -2645,17 +2569,17 @@ WHERE
         -- use an index (reporter, assignee, group, category).
         -- TestListFiltered_ScopedVisibility holds the rule to a hand-derived answer
         -- over every kind of scope.
-        OR t.assignee_group_id = ANY($9::uuid[])
-        OR t.category_id = ANY($10::uuid[])
+        OR t.assignee_group_id = ANY($14::uuid[])
+        OR t.category_id = ANY($15::uuid[])
         -- One type of a category: the type conjunct is what lets an index
         -- (tickets_type_id_idx) serve the arm, and the pair test is the rule.
         -- The conjunct is implied by the pair, so it never changes the answer.
         -- A ticket with no type never matches the row comparison, as it never
         -- matched gs.type_id = t.type_id.
-        OR (t.type_id = ANY($11::uuid[])
+        OR (t.type_id = ANY($16::uuid[])
             AND (t.category_id, t.type_id) IN (SELECT c.id, ty.id
-                FROM unnest($12::uuid[]) WITH ORDINALITY AS c(id, n)
-                JOIN unnest($11::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
+                FROM unnest($17::uuid[]) WITH ORDINALITY AS c(id, n)
+                JOIN unnest($16::uuid[]) WITH ORDINALITY AS ty(id, n) ON ty.n = c.n))
       )
     )
   )
@@ -2664,13 +2588,13 @@ WHERE
   -- the handler, never the caller. (#676: assigned_to_me and my_groups are the two
   -- halves of mine; held_by below splits my_groups three ways.)
   AND (
-    $13::text = 'any'
-    OR ($13::text = 'unassigned'
+    $18::text = 'any'
+    OR ($18::text = 'unassigned'
         AND t.assignee_user_id IS NULL AND t.assignee_group_id IS NULL)
-    OR ($13::text = 'assigned_to_me'
-        AND t.assignee_user_id = $7::uuid)
-    OR ($13::text = 'my_groups'
-        AND t.assignee_group_id = ANY($14::uuid[]))
+    OR ($18::text = 'assigned_to_me'
+        AND t.assignee_user_id = $12::uuid)
+    OR ($18::text = 'my_groups'
+        AND t.assignee_group_id = ANY($19::uuid[]))
     -- mine_group_ids is the caller's groups, read by the store just before this
     -- runs and passed as a plain array. That is deliberate: the planner cannot
     -- know how many groups a subquery will return, assumes a lot, and then walks
@@ -2678,28 +2602,28 @@ WHERE
     -- assignments does not have (83-95 ms at 200k tickets for an administrator).
     -- Given the array itself it sees an empty or two-element list, and drives the
     -- queue from the two assignee indexes instead (0.8 ms).
-    OR ($13::text = 'mine' AND (
-        t.assignee_user_id = $7::uuid
-        OR t.assignee_group_id = ANY($14::uuid[])))
+    OR ($18::text = 'mine' AND (
+        t.assignee_user_id = $12::uuid
+        OR t.assignee_group_id = ANY($19::uuid[])))
   )
-  AND (cardinality($15::uuid[]) = 0 OR t.status_id = ANY($15::uuid[]))
+  AND (cardinality($20::uuid[]) = 0 OR t.status_id = ANY($20::uuid[]))
   -- IS DISTINCT FROM, not <>: if the Closed status were ever missing the
   -- subquery is NULL, and <> would then exclude every ticket.
-  AND (NOT $16::bool
+  AND (NOT $21::bool
        OR t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed' AND s.kind = 'system'))
-  AND (cardinality($17::text[]) = 0 OR t.priority = ANY($17::text[]))
-  AND ($18::uuid IS NULL OR t.category_id = $18::uuid)
-  AND ($19::uuid IS NULL OR t.type_id = $19::uuid)
-  AND ($20::uuid IS NULL OR t.item_id = $20::uuid)
-  AND ($21::uuid IS NULL OR t.assignee_user_id = $21::uuid)
-  AND ($22::uuid IS NULL OR t.assignee_group_id = $22::uuid)
+  AND (cardinality($22::text[]) = 0 OR t.priority = ANY($22::text[]))
+  AND ($23::uuid IS NULL OR t.category_id = $23::uuid)
+  AND ($24::uuid IS NULL OR t.type_id = $24::uuid)
+  AND ($25::uuid IS NULL OR t.item_id = $25::uuid)
+  AND ($26::uuid IS NULL OR t.assignee_user_id = $26::uuid)
+  AND ($27::uuid IS NULL OR t.assignee_group_id = $27::uuid)
   -- held_by (#676): who personally holds the ticket, relative to the caller.
   -- '' is no restriction. Only the assignee user is read, never the group.
-  AND ($23::text = ''
-       OR ($23::text = 'nobody' AND t.assignee_user_id IS NULL)
-       OR ($23::text = 'me' AND t.assignee_user_id = $7::uuid)
-       OR ($23::text = 'others' AND t.assignee_user_id IS NOT NULL
-           AND t.assignee_user_id <> $7::uuid))
+  AND ($28::text = ''
+       OR ($28::text = 'nobody' AND t.assignee_user_id IS NULL)
+       OR ($28::text = 'me' AND t.assignee_user_id = $12::uuid)
+       OR ($28::text = 'others' AND t.assignee_user_id IS NOT NULL
+           AND t.assignee_user_id <> $12::uuid))
   -- awaiting_reply (#675): not Resolved or Closed, and the newest public reply
   -- is not the help desk's (no reply, a guest reply with no author, or an
   -- author who is a requester, all wait for staff). The author's role is read
@@ -2707,7 +2631,7 @@ WHERE
   -- A copy recipient's reply (by_cc) is the requester's side whatever the
   -- author's role. Internal notes are never read. Staff and administrators
   -- only: the gate is Filter.AllowedFor, not this clause.
-  AND (NOT $24::bool OR (
+  AND (NOT $29::bool OR (
     t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Closed'   AND s.kind = 'system')
     AND t.status_id IS DISTINCT FROM (SELECT s.id FROM statuses s WHERE s.name = 'Resolved' AND s.kind = 'system')
     AND NOT COALESCE((SELECT NOT r.by_cc AND u.role IN ('admin', 'staff')
@@ -2716,59 +2640,44 @@ WHERE
                       ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)))
   -- reopened_after (#675): server-set, the dashboard's recently reopened
   -- window. NULL is not filtered, and a never-reopened ticket has no instant.
-  AND ($25::timestamptz IS NULL OR t.last_reopened_at >= $25::timestamptz)
-  AND ($26::uuid IS NULL OR t.reporter_user_id = $26::uuid)
+  AND ($30::timestamptz IS NULL OR t.last_reopened_at >= $30::timestamptz)
+  AND ($31::uuid IS NULL OR t.reporter_user_id = $31::uuid)
   -- requester_pattern is '%' || LIKE-escaped text || '%', built in the store.
   -- It matches the ticket's guest fields and the reporting account's name and
   -- email. Deleted and disabled accounts are included on purpose: their tickets
   -- still exist and the ticket page still names them.
-  AND ($27::text IS NULL
-       OR t.guest_name ILIKE $27::text
-       OR t.guest_email ILIKE $27::text
+  AND ($32::text IS NULL
+       OR t.guest_name ILIKE $32::text
+       OR t.guest_email ILIKE $32::text
        -- ARRAY(subquery), not IN (subquery), so all three arms can be indexes
        -- feeding one BitmapOr (see the queue arm above for the same reason).
        OR t.reporter_user_id = ANY(ARRAY(SELECT u.id FROM users u
-                                         WHERE u.display_name ILIKE $27::text
-                                            OR u.email ILIKE $27::text)))
-  AND ($28::timestamptz IS NULL OR t.created_at >= $28::timestamptz)
-  AND ($29::timestamptz IS NULL OR t.created_at < $29::timestamptz)
-  AND ($30::timestamptz IS NULL OR t.updated_at >= $30::timestamptz)
-  AND ($31::timestamptz IS NULL OR t.updated_at < $31::timestamptz)
-  AND (cardinality($32::text[]) = 0 OR t.source_channel = ANY($32::text[]))
-  AND ($2::text = ''
-       OR ($2::text = 'breached' AND sb.bucket = 0)
-       OR ($2::text = 'at_risk' AND sb.bucket = 1))
-ORDER BY
-  CASE WHEN $3::text = 'relevance' AND $33::text <> ''
-       THEN ts_rank(t.search_vector, to_tsquery('english', $33::text)) END DESC,
-  CASE WHEN $3::text = 'number' AND $34::text = 'asc' THEN t.tracking_number END ASC,
-  CASE WHEN $3::text = 'number' AND $34::text = 'desc' THEN t.tracking_number END DESC,
-  CASE WHEN $3::text = 'subject' AND $34::text = 'asc' THEN lower(t.subject) END ASC,
-  CASE WHEN $3::text = 'subject' AND $34::text = 'desc' THEN lower(t.subject) END DESC,
-  -- Status order is each status's place in (sort_order, name), looked up in an
-  -- array built once per query. A join or a subquery per ticket cost 85 to
-  -- 684 ms at 200k when sorting by status, and a join cost every other list too.
-  CASE WHEN $3::text = 'status'
-       THEN array_position((SELECT array_agg(s.id ORDER BY s.sort_order, s.name) FROM statuses s), t.status_id)
-            * CASE WHEN $34::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN $3::text = 'priority'
-       THEN (CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END)
-            * CASE WHEN $34::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN $3::text = 'sla'
-       THEN COALESCE(sb.bucket, 2) * CASE WHEN $34::text = 'asc' THEN 1 ELSE -1 END END ASC,
-  CASE WHEN $3::text = 'created' AND $34::text = 'asc' THEN t.created_at END ASC,
-  CASE WHEN $3::text = 'created' AND $34::text = 'desc' THEN t.created_at END DESC,
-  CASE WHEN $3::text = 'updated' AND $34::text = 'asc' THEN t.updated_at END ASC,
-  CASE WHEN $3::text = 'updated' AND $34::text = 'desc' THEN t.updated_at END DESC,
-  t.created_at DESC,
-  t.id
-LIMIT $36 OFFSET $35
+                                         WHERE u.display_name ILIKE $32::text
+                                            OR u.email ILIKE $32::text)))
+  AND ($33::timestamptz IS NULL OR t.created_at >= $33::timestamptz)
+  AND ($34::timestamptz IS NULL OR t.created_at < $34::timestamptz)
+  AND ($35::timestamptz IS NULL OR t.updated_at >= $35::timestamptz)
+  AND ($36::timestamptz IS NULL OR t.updated_at < $36::timestamptz)
+  AND (cardinality($37::text[]) = 0 OR t.source_channel = ANY($37::text[]))
+  AND ($5::text = ''
+       OR ($5::text = 'breached' AND sb.bucket = 0)
+       OR ($5::text = 'at_risk' AND sb.bucket = 1))
+  ORDER BY by_relevance DESC, by_number_asc ASC, by_number_desc DESC, by_subject_asc ASC, by_subject_desc DESC, by_status ASC, by_priority ASC, by_sla ASC, by_created_asc ASC, by_created_desc DESC, by_updated_asc ASC, by_updated_desc DESC, newest DESC, t.id
+  LIMIT $39 OFFSET $38
+) page
+JOIN tickets t ON t.id = page.id
+ORDER BY page.by_relevance DESC, page.by_number_asc ASC, page.by_number_desc DESC, page.by_subject_asc ASC, page.by_subject_desc DESC, page.by_status ASC, page.by_priority ASC, page.by_sla ASC, page.by_created_asc ASC, page.by_created_desc DESC, page.by_updated_asc ASC, page.by_updated_desc DESC, page.newest DESC, page.id
 `
 
 type SearchTicketsParams struct {
+	SortKey              string         `json:"sort_key"`
+	SearchQuery          string         `json:"search_query"`
+	SortDir              string         `json:"sort_dir"`
 	Now                  time.Time      `json:"now"`
 	Sla                  string         `json:"sla"`
-	SortKey              string         `json:"sort_key"`
+	TrackingPattern      string         `json:"tracking_pattern"`
+	SearchReplies        bool           `json:"search_replies"`
+	IncludeInternal      bool           `json:"include_internal"`
 	Unrestricted         bool           `json:"unrestricted"`
 	ReporterOnly         bool           `json:"reporter_only"`
 	ExcludeReported      bool           `json:"exclude_reported"`
@@ -2798,14 +2707,8 @@ type SearchTicketsParams struct {
 	UpdatedAfter         sql.NullTime   `json:"updated_after"`
 	UpdatedBefore        sql.NullTime   `json:"updated_before"`
 	SourceChannels       []string       `json:"source_channels"`
-	SearchQuery          string         `json:"search_query"`
-	SortDir              string         `json:"sort_dir"`
 	ResultOffset         int32          `json:"result_offset"`
 	ResultLimit          int32          `json:"result_limit"`
-	SearchReplies        bool           `json:"search_replies"`
-	IncludeInternal      bool           `json:"include_internal"`
-	ReplyCap             int32          `json:"reply_cap"`
-	TrackingPattern      string         `json:"tracking_pattern"`
 }
 
 type SearchTicketsRow struct {
@@ -2839,57 +2742,39 @@ type SearchTicketsRow struct {
 }
 
 // ListTicketsFiltered for a request with search text: the same columns,
-// visibility, filters and sort, over the tickets that match, with relevance as
-// a sort. The text is ListTicketsFiltered's except for the id sets, the join to
-// them and the relevance term, and TestSQL_DashboardQueriesShareTheListRule
-// holds it to that: change one, copy the change to the other. Run with a custom
-// plan (ForceCustomPlan): how many tickets a word matches decides the plan, and
-// a generic plan cannot know it.
+// visibility, filters and sort, plus the search condition and relevance as a
+// sort. TestSQL_DashboardQueriesShareTheListRule holds it to the list: change
+// one, copy the change to the other.
 //
-// A ticket matches by number, by its own text, or by one reply. A search that
+// The inner select orders and pages on ids and sort keys only; whole rows are
+// read for the page alone, so a word on a quarter of the tickets does not carry
+// every column of each through the sort (#1163).
+//
+// A ticket matches by number, by its own text, or by one reply. Every arm is a
+// condition on the ticket's own row, so Postgres chooses from how common the
+// words are: it reads the indexes for a rare word and walks the sort order,
+// stopping at a full page, for a common one. That choice needs the values, so
+// the statement runs with a custom plan (ForceCustomPlan). A search that
 // tokenises to nothing ("???") has search_query ” and matches on the number or
 // not at all.
 //
-// reply_hits is reply-text search (advanced search, section 2.5). It is empty
-// unless search_replies is set and the search has words. A ticket matches when
-// ONE reply holds every word, so a public reply and an internal note cannot
-// combine. include_internal comes from the actor's role and nothing else
-// (the list door decides it, viewer.IsStaff); for a requester it is false, and an internal note
-// is then never read, so it cannot decide which tickets match. The snippet read
-// (ReplyMatchesForTickets) applies the same condition.
-//
-// It matches ticket_replies.body_tsv, a stored column the migration adds and a
-// trigger keeps current. The store sets search_replies false until the
-// background fill and the two indexes are done (ReplySearchReady), so this arm
-// never runs against a half-filled column.
-//
-// It looks at only the reply_cap NEWEST matching replies of the tickets the
-// viewer may see, so a word in a quarter of all replies is not matched, joined
-// and deduplicated a million times over. The recency index lets the planner
-// walk replies newest first and stop; the content index serves the rare words.
-// The cap is applied AFTER the viewer's visibility, with the same predicate as
-// the main query below (rt is that ticket): applied before it, a requester's
-// own matches would be crowded out by everyone else's, and a ticket the viewer
-// may see could be missed because newer matches elsewhere used up the cap. The
-// main query still applies visibility and every filter itself, so this can
-// only narrow what it returns. Keep the two predicates in step: a store test
-// searches as a scoped member of staff and a requester with a cap of one.
-// One set of ids for each way a ticket can match, so each is read through its
-// own index: the number (trigram, or the covering number index under three
-// characters), the ticket's own text (search_vector) and its replies. As arms
-// of one OR none of those indexes could be used (#1163). Each arm carries the
-// visibility rule too, so a caller who sees few tickets drives from theirs.
-// sort_key and sort_dir come from Filter.ResolvedSort, already validated. Each
-// CASE is NULL for every row unless it is the chosen column, so exactly one of
-// them orders the result; with the parameters known the planner folds the rest
-// away. Integer ranks take their direction from a sign instead of a second term.
-// Every sort ends with created_at DESC, id, so equal rows keep a stable order
-// across pages.
+// The reply arms read tickets.reply_tsv_public and reply_tsv_internal
+// (migration 000104), which hold every word of the ticket's replies. The store
+// sets search_replies false until they are filled and indexed
+// (ReplySearchReady). include_internal comes from the actor's role and nothing
+// else (the list door decides it, viewer.IsStaff); for a requester it is false
+// and an internal note is then never read, so it cannot decide which tickets
+// match. The snippet read (ReplyMatchesForTickets) applies the same condition.
 func (q *Queries) SearchTickets(ctx context.Context, arg SearchTicketsParams) ([]SearchTicketsRow, error) {
 	rows, err := q.db.QueryContext(ctx, searchTickets,
+		arg.SortKey,
+		arg.SearchQuery,
+		arg.SortDir,
 		arg.Now,
 		arg.Sla,
-		arg.SortKey,
+		arg.TrackingPattern,
+		arg.SearchReplies,
+		arg.IncludeInternal,
 		arg.Unrestricted,
 		arg.ReporterOnly,
 		arg.ExcludeReported,
@@ -2919,14 +2804,8 @@ func (q *Queries) SearchTickets(ctx context.Context, arg SearchTicketsParams) ([
 		arg.UpdatedAfter,
 		arg.UpdatedBefore,
 		pq.Array(arg.SourceChannels),
-		arg.SearchQuery,
-		arg.SortDir,
 		arg.ResultOffset,
 		arg.ResultLimit,
-		arg.SearchReplies,
-		arg.IncludeInternal,
-		arg.ReplyCap,
-		arg.TrackingPattern,
 	)
 	if err != nil {
 		return nil, err
