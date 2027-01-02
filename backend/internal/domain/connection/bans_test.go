@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -44,6 +45,62 @@ func mustBan(t testing.TB, kind MatchKind, value string) Ban {
 		t.Fatalf("NewBan(%s, %q): %v", kind, value, err)
 	}
 	return b
+}
+
+// blockedBy is whether an app with these redirect URIs is blocked by these bans,
+// through the keys: LookupBans on the addresses, then BanSet.Blocks.
+func blockedBy(bans []Ban, uris ...string) (bool, error) {
+	l, err := LookupBans(uris...)
+	if err != nil {
+		return false, err
+	}
+	return NewBanSet(bans...).Blocks(l), nil
+}
+
+// bansOf is every ban the addresses offer, grouped by matcher (domain, host, path,
+// uri) and in the order of the addresses, without repeats. It is built from Offers
+// and ChooseBan, so the cases that pinned the old offer list pin the new API.
+func bansOf(uris ...string) ([]Ban, error) {
+	offers, err := Offers(uris...)
+	if err != nil {
+		return nil, err
+	}
+	var out []Ban
+	seen := map[Ban]bool{}
+	for _, kind := range []MatchKind{MatchDomain, MatchHost, MatchPath, MatchURI} {
+		for _, o := range offers {
+			var depths []int
+			switch kind {
+			case MatchDomain:
+				if o.Domain != "" {
+					depths = []int{0}
+				}
+			case MatchHost:
+				if o.Host != "" {
+					depths = []int{0}
+				}
+			case MatchPath:
+				for d := 1; d <= len(o.Path); d++ {
+					depths = append(depths, d)
+				}
+			case MatchURI:
+				if o.URI != "" {
+					depths = []int{0}
+				}
+			}
+			for _, d := range depths {
+				b, err := ChooseBan(o.RedirectURI, kind, d)
+				if err != nil {
+					return nil, err
+				}
+				if !seen[b] {
+					seen[b] = true
+					out = append(out, b)
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func TestNewBan(t *testing.T) {
@@ -139,7 +196,7 @@ func TestNewBan(t *testing.T) {
 	}
 }
 
-func TestBanValues(t *testing.T) {
+func TestOffers(t *testing.T) {
 	cases := []struct {
 		name string
 		uris []string
@@ -278,19 +335,19 @@ func TestBanValues(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := BanValues(tc.uris...)
+			got, err := bansOf(tc.uris...)
 			if err != nil {
-				t.Fatalf("BanValues: %v", err)
+				t.Fatalf("bansOf: %v", err)
 			}
 			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("BanValues = %+v, want %+v", got, tc.want)
+				t.Errorf("bansOf = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestBanValuesRefusesBadURI(t *testing.T) {
-	_, err := BanValues("https://app.example/x#secret-token")
+func TestOffersRefusesBadURI(t *testing.T) {
+	_, err := bansOf("https://app.example/x#secret-token")
 	if !errors.Is(err, ErrInvalidRedirect) {
 		t.Fatalf("err = %v, want ErrInvalidRedirect", err)
 	}
@@ -318,7 +375,7 @@ func TestPathBypassesAreBanned(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.uri, func(t *testing.T) {
-			got, err := Blocked(BanList{mustBan(t, MatchPath, tc.ban)}, tc.uri)
+			got, err := blockedBy([]Ban{mustBan(t, MatchPath, tc.ban)}, tc.uri)
 			if err != nil || !got {
 				t.Errorf("Blocked = %v, %v; want true, nil", got, err)
 			}
@@ -352,7 +409,7 @@ func TestBanMatch(t *testing.T) {
 		// domain: the registrable domain and every host under it.
 		{"domain itself", mustBan(t, MatchDomain, "example.com"), "https://example.com/", true},
 		{"domain subdomain", mustBan(t, MatchDomain, "example.com"), "https://api.example.com/", true},
-		{"domain deep subdomain", mustBan(t, MatchDomain, "example.com"), "https://a.b.c.example.com/", true},
+		{"domain deep subdomain", mustBan(t, MatchDomain, "example.com"), "https://a.b.c.d.e.f.g.h.i.j.example.com/", true},
 		{"domain any port and path", mustBan(t, MatchDomain, "example.com"), "https://example.com:8443/a/b?c=1", true},
 		{"domain upper case presented", mustBan(t, MatchDomain, "example.com"), "https://API.EXAMPLE.COM/", true},
 		{"domain lookalike suffix", mustBan(t, MatchDomain, "example.com"), "https://evilexample.com/", false},
@@ -486,12 +543,12 @@ func TestBanMatch(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Blocked(BanList{tc.ban}, tc.uri)
+			got, err := blockedBy([]Ban{tc.ban}, tc.uri)
 			if err != nil {
-				t.Fatalf("Blocked(%+v, %q): %v", tc.ban, tc.uri, err)
+				t.Fatalf("blockedBy(%+v, %q): %v", tc.ban, tc.uri, err)
 			}
 			if got != tc.want {
-				t.Errorf("Blocked(%+v, %q) = %v, want %v", tc.ban, tc.uri, got, tc.want)
+				t.Errorf("blockedBy(%+v, %q) = %v, want %v", tc.ban, tc.uri, got, tc.want)
 			}
 		})
 	}
@@ -500,10 +557,10 @@ func TestBanMatch(t *testing.T) {
 // TestBlockedAnyURIAnyBan: an app is blocked when ANY registered address is
 // blocked by ANY ban, and a list with no ban blocks nothing.
 func TestBlockedAnyURIAnyBan(t *testing.T) {
-	bans := BanList{mustBan(t, MatchDomain, "evil.example"), mustBan(t, MatchPath, "claude.ai/api")}
+	bans := []Ban{mustBan(t, MatchDomain, "evil.example"), mustBan(t, MatchPath, "claude.ai/api")}
 	cases := []struct {
 		name string
-		list BanList
+		list []Ban
 		uris []string
 		want bool
 	}{
@@ -516,7 +573,7 @@ func TestBlockedAnyURIAnyBan(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Blocked(tc.list, tc.uris...)
+			got, err := blockedBy(tc.list, tc.uris...)
 			if err != nil {
 				t.Fatalf("Blocked: %v", err)
 			}
@@ -531,7 +588,7 @@ func TestBlockedAnyURIAnyBan(t *testing.T) {
 // valid redirect is an error, never a quiet "not blocked", and the error does
 // not repeat the address.
 func TestBlockedRefusesWhatCannotBeCompared(t *testing.T) {
-	bans := BanList{mustBan(t, MatchDomain, "example.com")}
+	bans := []Ban{mustBan(t, MatchDomain, "example.com")}
 	cases := []string{
 		"https://user@app.example/cb",
 		"https://app.example./cb",
@@ -557,7 +614,7 @@ func TestBlockedRefusesWhatCannotBeCompared(t *testing.T) {
 	}
 	for _, raw := range cases {
 		t.Run(raw, func(t *testing.T) {
-			got, err := Blocked(bans, raw)
+			got, err := blockedBy(bans, raw)
 			if !errors.Is(err, ErrInvalidRedirect) {
 				t.Fatalf("err = %v, want ErrInvalidRedirect", err)
 			}
@@ -687,12 +744,6 @@ func TestCanonicalURI(t *testing.T) {
 	}
 }
 
-func TestMaxBans(t *testing.T) {
-	if MaxBans != 200 {
-		t.Errorf("MaxBans = %d, want 200 (#886 Q6)", MaxBans)
-	}
-}
-
 func TestBlockedSentences(t *testing.T) {
 	if ErrAppBlocked.Error() != "this app is blocked by the administrator of this help desk" {
 		t.Errorf("ErrAppBlocked = %q", ErrAppBlocked)
@@ -723,13 +774,13 @@ func FuzzBlocked(f *testing.F) {
 	} {
 		f.Add(s)
 	}
-	bans := BanList{
+	bans := []Ban{
 		mustBan(f, MatchDomain, "example.com"), mustBan(f, MatchHost, "1.2.3.4"),
 		mustBan(f, MatchPath, "a.example/x"), mustBan(f, MatchPath, "app.example/oauth"),
 		mustBan(f, MatchURI, "http://localhost/cb"),
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
-		got, err := Blocked(bans, raw)
+		got, err := blockedBy(bans, raw)
 		if err != nil {
 			if got {
 				t.Fatalf("blocked with an error for %q", raw)
@@ -748,30 +799,30 @@ func FuzzBlocked(f *testing.F) {
 				}
 			}
 		}
-		own, err := BanValues(raw)
+		own, err := bansOf(raw)
 		if err != nil {
-			t.Fatalf("BanValues(%q): %v", raw, err)
+			t.Fatalf("bansOf(%q): %v", raw, err)
 		}
 		for _, b := range own {
 			if again, err := NewBan(b.Kind, b.Value); err != nil || again != b {
 				t.Fatalf("offered ban %+v for %q is not a fixed point: %+v, %v", b, raw, again, err)
 			}
 		}
-		if blocked, err := Blocked(BanList(own), raw); err != nil || !blocked {
+		if blocked, err := blockedBy(own, raw); err != nil || !blocked {
 			t.Fatalf("address %q is not blocked by its own offered bans: %v, %v", raw, blocked, err)
 		}
 		// A uri ban is byte-exact, so only the other kinds must survive a respelling.
-		var spelled BanList
+		var spelled []Ban
 		for _, b := range bans {
 			if b.Kind != MatchURI {
 				spelled = append(spelled, b)
 			}
 		}
-		if hit, _ := Blocked(spelled, raw); !hit {
+		if hit, _ := blockedBy(spelled, raw); !hit {
 			return
 		}
 		for _, m := range spellingMutations(raw) {
-			if got, err := Blocked(spelled, m); err != nil || !got {
+			if got, err := blockedBy(spelled, m); err != nil || !got {
 				t.Fatalf("%q is blocked, but its spelling %q is not (%v)", raw, m, err)
 			}
 		}
@@ -804,7 +855,7 @@ func FuzzNewBan(f *testing.F) {
 		if err != nil || again != b {
 			t.Fatalf("NewBan(%q, %q) = %+v, but its value re-vets as %+v (%v)", kind, value, b, again, err)
 		}
-		if _, err := Blocked(BanList{b}, "https://app.example/x"); err != nil {
+		if _, err := blockedBy([]Ban{b}, "https://app.example/x"); err != nil {
 			t.Fatalf("NewBan(%q, %q) accepted a ban that Blocked refuses: %v", kind, value, err)
 		}
 		if b.Kind != MatchURI && isLoopback(hostOfBan(b)) {
@@ -857,29 +908,29 @@ func TestBanLengthAndFixedPoint(t *testing.T) {
 			if err != nil || again != b {
 				t.Fatalf("stored ban %+v does not re-vet to itself: %+v, %v", b, again, err)
 			}
-			if got, err := Blocked(BanList{b}, tc.uri); err != nil || !got {
+			if got, err := blockedBy([]Ban{b}, tc.uri); err != nil || !got {
 				t.Errorf("Blocked = %v, %v; want true, nil", got, err)
 			}
 		})
 	}
 }
 
-// TestBanValuesAreFixedPoints: every ban offered is one NewBan accepts unchanged.
-func TestBanValuesAreFixedPoints(t *testing.T) {
+// TestOffersAreFixedPoints: every ban offered is one NewBan accepts unchanged.
+func TestOffersAreFixedPoints(t *testing.T) {
 	for _, uri := range []string{
 		"https://app.example/x%2fy/../%61pi/cb",
 		"https://a.evil.github.io:8443/x/../cb?&",
 		"https://[::ffff:127.0.0.1]:5000/x/..;/cb?",
 		"https://0x7f.1/a/%2e%2E/b?q&",
 	} {
-		vals, err := BanValues(uri)
+		vals, err := bansOf(uri)
 		if err != nil {
-			t.Fatalf("BanValues(%q): %v", uri, err)
+			t.Fatalf("bansOf(%q): %v", uri, err)
 		}
 		for _, b := range vals {
 			again, err := NewBan(b.Kind, b.Value)
 			if err != nil || again != b {
-				t.Errorf("BanValues(%q) offered %+v; NewBan gives %+v, %v", uri, b, again, err)
+				t.Errorf("bansOf(%q) offered %+v; NewBan gives %+v, %v", uri, b, again, err)
 			}
 		}
 	}
@@ -941,7 +992,7 @@ func TestBlockedChecksFormNotPolicy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Blocked(BanList{tc.ban}, tc.uri)
+			got, err := blockedBy([]Ban{tc.ban}, tc.uri)
 			if err != nil || got != tc.want {
 				t.Errorf("Blocked = %v, %v; want %v, nil", got, err, tc.want)
 			}
@@ -952,41 +1003,32 @@ func TestBlockedChecksFormNotPolicy(t *testing.T) {
 // TestPathBanForOtherHostIsNotAffected: a path ban reads only its own host; a
 // path on another host that is not plain is not that ban's business.
 func TestPathBanForOtherHostIsNotAffected(t *testing.T) {
-	bans := BanList{mustBan(t, MatchPath, "app.example/oauth")}
-	got, err := Blocked(bans, "https://other.example/%6fauth", "https://other.example/x//..;/oauth")
+	bans := []Ban{mustBan(t, MatchPath, "app.example/oauth")}
+	got, err := blockedBy(bans, "https://other.example/%6fauth", "https://other.example/x//..;/oauth")
 	if err != nil || got {
 		t.Errorf("Blocked = %v, %v; want false, nil", got, err)
 	}
 }
 
-// TestBanValuesOffersNoPathForNonPlain: a path that is not plain offers no path ban.
-func TestBanValuesOffersNoPathForNonPlain(t *testing.T) {
+// TestOffersNoPathForNonPlain: a path that is not plain offers no path ban.
+func TestOffersNoPathForNonPlain(t *testing.T) {
 	for _, uri := range []string{"https://app.example//oauth", "https://app.example/oauth/..", "https://app.example/oauth%20x", "https://app.example/oauth;x", "https://app.example/%2e/oauth"} {
-		vals, err := BanValues(uri)
+		vals, err := bansOf(uri)
 		if err != nil {
-			t.Fatalf("BanValues(%q): %v", uri, err)
+			t.Fatalf("bansOf(%q): %v", uri, err)
 		}
 		for _, b := range vals {
 			if b.Kind == MatchPath {
-				t.Errorf("BanValues(%q) offers path ban %+v", uri, b)
+				t.Errorf("bansOf(%q) offers path ban %+v", uri, b)
 			}
 		}
-	}
-}
-
-// TestBlockedEmptyListParsesNothing: with no ban in force nothing is read, so a
-// malformed address is not an error and the answer is false.
-func TestBlockedEmptyListParsesNothing(t *testing.T) {
-	got, err := Blocked(nil, "ftp://x/y", "https://a b/")
-	if err != nil || got {
-		t.Errorf("Blocked = %v, %v; want false, nil", got, err)
 	}
 }
 
 // TestBlockedVetsEveryAddressFirst: an invalid address anywhere in the list is an
 // error even when an earlier one would be banned, and nothing is matched.
 func TestBlockedVetsEveryAddressFirst(t *testing.T) {
-	got, err := Blocked(BanList{mustBan(t, MatchHost, "app.example")}, "https://app.example/x", "ftp://a.example/x")
+	got, err := blockedBy([]Ban{mustBan(t, MatchHost, "app.example")}, "https://app.example/x", "ftp://a.example/x")
 	if !errors.Is(err, ErrInvalidRedirect) || got {
 		t.Errorf("Blocked = %v, %v; want false and ErrInvalidRedirect", got, err)
 	}
@@ -1026,66 +1068,8 @@ func TestSingleDotEscapeIsDropped(t *testing.T) {
 	}
 }
 
-// TestBanValuesCapsPathDepths: a path offers its first eight depths and its full
-// path, not one value per segment.
-func TestBanValuesCapsPathDepths(t *testing.T) {
-	var segs []string
-	for i := 1; i <= 20; i++ {
-		segs = append(segs, fmt.Sprintf("s%d", i))
-	}
-	vals, err := BanValues("https://app.example/" + strings.Join(segs, "/"))
-	if err != nil {
-		t.Fatalf("BanValues: %v", err)
-	}
-	var paths []string
-	for _, b := range vals {
-		if b.Kind == MatchPath {
-			paths = append(paths, b.Value)
-		}
-	}
-	want := 9
-	if len(paths) != want {
-		t.Fatalf("%d path bans, want %d: %v", len(paths), want, paths)
-	}
-	if paths[7] != "app.example/s1/s2/s3/s4/s5/s6/s7/s8" || paths[8] != "app.example/"+strings.Join(segs, "/") {
-		t.Errorf("path bans = %v", paths)
-	}
-}
-
-// TestBlockedRefusesNonCanonicalBan: a ban that NewBan would not have produced
-// is an error, not a match and not a quiet false. Such a ban can only come from
-// a store that did not go through NewBan, and it must fail closed.
-func TestBlockedRefusesNonCanonicalBan(t *testing.T) {
-	cases := []struct {
-		name string
-		ban  Ban
-	}{
-		{"domain upper case", Ban{MatchDomain, "Example.com"}},
-		{"domain trailing dot", Ban{MatchDomain, "example.com."}},
-		{"host upper case", Ban{MatchHost, "APP.example"}},
-		{"host numeric", Ban{MatchHost, "0x01020304"}},
-		{"path trailing slash", Ban{MatchPath, "app.example/oauth/"}},
-		{"path dot segment", Ban{MatchPath, "app.example/x/../oauth"}},
-		{"uri trailing question mark", Ban{MatchURI, "https://app.example/cb?"}},
-		{"uri default port", Ban{MatchURI, "https://app.example:443/cb"}},
-		{"loopback host", Ban{MatchHost, "localhost"}},
-		{"unknown kind", Ban{MatchKind("regex"), ".*"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := Blocked(BanList{tc.ban}, "https://app.example/oauth/cb")
-			if !errors.Is(err, ErrInvalidBan) {
-				t.Fatalf("err = %v, want ErrInvalidBan", err)
-			}
-			if got {
-				t.Errorf("Blocked = true alongside an error")
-			}
-		})
-	}
-}
-
 // TestLoopbackNeverMatchesOtherKinds: NewBan refuses a loopback name for any
-// kind but uri, so these bans are built by hand, to pin the matcher's own guard.
+// kind but uri, so these bans are built by hand, to pin the lookup's own guard.
 func TestLoopbackNeverMatchesOtherKinds(t *testing.T) {
 	cases := []struct {
 		name string
@@ -1099,13 +1083,333 @@ func TestLoopbackNeverMatchesOtherKinds(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a, err := parseAddress(tc.uri)
-			if err != nil {
-				t.Fatalf("parseAddress(%q): %v", tc.uri, err)
-			}
-			if matches(tc.ban, a) {
-				t.Errorf("matches(%+v, %q) = true, want false", tc.ban, tc.uri)
+			got, err := blockedBy([]Ban{tc.ban}, tc.uri)
+			if err != nil || got {
+				t.Errorf("blockedBy(%+v, %q) = %v, %v; want false, nil", tc.ban, tc.uri, got, err)
 			}
 		})
 	}
+}
+
+// keysOf is the keys of these bans, in order.
+func keysOf(bans []Ban) []BanKey {
+	var out []BanKey
+	for _, b := range bans {
+		out = append(out, b.Key())
+	}
+	return out
+}
+
+// TestBanKey_Golden pins the key form. oauth_app_bans.match_key is the same rule
+// in SQL (PR 2), so changing the form needs a data migration. The values are
+// SHA-256 of kind, a zero byte, and the canonical value.
+func TestBanKey_Golden(t *testing.T) {
+	cases := []struct {
+		name string
+		ban  Ban
+		want string
+	}{
+		{"domain", Ban{MatchDomain, "example.com"}, "05d504ff83cf98ff7d8bb10b50ef552f84855ac3dcb47fb6f0aed65f7a51becf"},
+		{"host", Ban{MatchHost, "app.example"}, "f34428d8e4f6900f1fe9806797bc29a0a531422b7694f669e2ea0c1900edd3cb"},
+		{"path", Ban{MatchPath, "app.example/oauth"}, "d77b2d9cb86515a1dba91548046652317d5ad7e65c3d0b53d02910b6840d31e7"},
+		{"uri", Ban{MatchURI, "https://app.example/cb"}, "d64a5c4a7518ea75816db6e6eecd222f999b727009f2d4c689d1cbb105c3dc32"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			k := tc.ban.Key()
+			if got := hex.EncodeToString(k[:]); got != tc.want {
+				t.Errorf("Key(%+v) = %s, want %s", tc.ban, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLookupBans_Keys: the exact keys of an address, in the order uri, host,
+// domain (the host and each parent), then path depths; and the hosts of a path
+// that is not plain.
+func TestLookupBans_Keys(t *testing.T) {
+	cases := []struct {
+		name  string
+		uri   string
+		want  []Ban
+		hosts []string
+	}{
+		{
+			name: "web address, three labels, two segments",
+			uri:  "https://app.example.com/x/y",
+			want: []Ban{
+				{MatchURI, "https://app.example.com/x/y"},
+				{MatchHost, "app.example.com"},
+				{MatchDomain, "app.example.com"}, {MatchDomain, "example.com"}, {MatchDomain, "com"},
+				{MatchPath, "app.example.com/x"}, {MatchPath, "app.example.com/x/y"},
+			},
+		},
+		{
+			name: "ipv4 address",
+			uri:  "https://1.2.3.4/cb",
+			want: []Ban{
+				{MatchURI, "https://1.2.3.4/cb"},
+				{MatchHost, "1.2.3.4"},
+				{MatchDomain, "1.2.3.4"}, {MatchDomain, "2.3.4"}, {MatchDomain, "3.4"}, {MatchDomain, "4"},
+				{MatchPath, "1.2.3.4/cb"},
+			},
+		},
+		{
+			name: "ipv6 address, root path",
+			uri:  "https://[2001:db8::1]/",
+			want: []Ban{
+				{MatchURI, "https://[2001:db8::1]/"},
+				{MatchHost, "2001:db8::1"},
+				{MatchDomain, "2001:db8::1"},
+			},
+		},
+		{
+			name: "root path has no path keys",
+			uri:  "https://app.example/",
+			want: []Ban{
+				{MatchURI, "https://app.example/"},
+				{MatchHost, "app.example"},
+				{MatchDomain, "app.example"}, {MatchDomain, "example"},
+			},
+		},
+		{
+			name: "loopback: uri only",
+			uri:  "http://127.0.0.1:6274/oauth/callback",
+			want: []Ban{{MatchURI, "http://localhost/oauth/callback"}},
+		},
+		{
+			name: "path that is not plain: no path key, host in Hosts",
+			uri:  "https://app.example/x;y/cb",
+			want: []Ban{
+				{MatchURI, "https://app.example/x;y/cb"},
+				{MatchHost, "app.example"},
+				{MatchDomain, "app.example"}, {MatchDomain, "example"},
+			},
+			hosts: []string{"app.example"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, err := LookupBans(tc.uri)
+			if err != nil {
+				t.Fatalf("LookupBans(%q): %v", tc.uri, err)
+			}
+			if want := keysOf(tc.want); !reflect.DeepEqual(l.Keys, want) {
+				t.Errorf("Keys = %x, want %x", l.Keys, want)
+			}
+			if !reflect.DeepEqual(l.Hosts, tc.hosts) {
+				t.Errorf("Hosts = %v, want %v", l.Hosts, tc.hosts)
+			}
+		})
+	}
+}
+
+// TestLookupBans_PathKeyEqualsBanKey: at every depth, the key the lookup builds
+// with its running hash is the key of the ban ChooseBan gives.
+func TestLookupBans_PathKeyEqualsBanKey(t *testing.T) {
+	uri := "https://app.example.com/a/b/c" + strings.Repeat("/s", 297)
+	l, err := LookupBans(uri)
+	if err != nil {
+		t.Fatalf("LookupBans: %v", err)
+	}
+	have := map[BanKey]bool{}
+	for _, k := range l.Keys {
+		have[k] = true
+	}
+	for d := 1; d <= 300; d++ {
+		b, err := ChooseBan(uri, MatchPath, d)
+		if err != nil {
+			t.Fatalf("ChooseBan depth %d: %v", d, err)
+		}
+		if !have[b.Key()] {
+			t.Errorf("depth %d: key of %+v is not among the lookup keys", d, b)
+		}
+	}
+}
+
+// TestLookupBans_LinearKeys: ten addresses of 2,000 bytes give exactly one key
+// per segment, one per label, and two more (uri and host) each.
+func TestLookupBans_LinearKeys(t *testing.T) {
+	var uris []string
+	bound := 0
+	for i := 0; i < 10; i++ {
+		raw := fmt.Sprintf("https://h%d.example.com/", i) + strings.Repeat("ab/", 600)
+		if len(raw) > maxRedirectBytes {
+			t.Fatalf("test bug: %d bytes", len(raw))
+		}
+		uris = append(uris, raw)
+		bound += 600 + 3 + 2
+	}
+	l, err := LookupBans(uris...)
+	if err != nil {
+		t.Fatalf("LookupBans: %v", err)
+	}
+	if len(l.Keys) != bound {
+		t.Errorf("%d keys, want %d", len(l.Keys), bound)
+	}
+}
+
+// TestOffers_PathOnceAsSegments: a path is offered once, as its segments, and the
+// worst legal registration offers at most four times its own bytes.
+func TestOffers_PathOnceAsSegments(t *testing.T) {
+	var segs []string
+	for i := 1; i <= 20; i++ {
+		segs = append(segs, fmt.Sprintf("s%d", i))
+	}
+	offers, err := Offers("https://app.example/" + strings.Join(segs, "/"))
+	if err != nil {
+		t.Fatalf("Offers: %v", err)
+	}
+	if len(offers) != 1 || len(offers[0].Path) != 20 {
+		t.Fatalf("offers = %+v, want one offer with 20 segments", offers)
+	}
+
+	in, out := 0, 0
+	for _, raw := range worstRegistration() {
+		in += len(raw)
+		offers, err := Offers(raw)
+		if err != nil {
+			t.Fatalf("Offers: %v", err)
+		}
+		o := offers[0]
+		out += len(o.URI) + len(o.Host) + len(o.Domain)
+		for _, s := range o.Path {
+			out += len(s) + 1
+		}
+	}
+	if out > 4*in {
+		t.Errorf("offers are %d bytes for %d bytes presented, want at most 4x", out, in)
+	}
+}
+
+// TestChooseBan: each kind, each depth position, and every refusal.
+func TestChooseBan(t *testing.T) {
+	cases := []struct {
+		name  string
+		uri   string
+		kind  MatchKind
+		depth int
+		want  Ban
+		err   error
+	}{
+		{"domain", "https://app.example.com/x", MatchDomain, 0, Ban{MatchDomain, "example.com"}, nil},
+		{"host", "https://app.example.com/x", MatchHost, 0, Ban{MatchHost, "app.example.com"}, nil},
+		{"uri", "https://app.example.com/x", MatchURI, 0, Ban{MatchURI, "https://app.example.com/x"}, nil},
+		{"path depth first", "https://app.example.com/a/b/c", MatchPath, 1, Ban{MatchPath, "app.example.com/a"}, nil},
+		{"path depth middle", "https://app.example.com/a/b/c", MatchPath, 2, Ban{MatchPath, "app.example.com/a/b"}, nil},
+		{"path depth last", "https://app.example.com/a/b/c", MatchPath, 3, Ban{MatchPath, "app.example.com/a/b/c"}, nil},
+		{"path depth zero", "https://app.example.com/a/b/c", MatchPath, 0, Ban{}, ErrInvalidBan},
+		{"path depth negative", "https://app.example.com/a/b/c", MatchPath, -1, Ban{}, ErrInvalidBan},
+		{"path depth past the end", "https://app.example.com/a/b/c", MatchPath, 4, Ban{}, ErrInvalidBan},
+		{"domain with a depth", "https://app.example.com/x", MatchDomain, 1, Ban{}, ErrInvalidBan},
+		{"uri with a depth", "https://app.example.com/x", MatchURI, 1, Ban{}, ErrInvalidBan},
+		{"path on a path that is not plain", "https://app.example.com/x;y", MatchPath, 1, Ban{}, ErrInvalidBan},
+		{"path on the root", "https://app.example.com/", MatchPath, 1, Ban{}, ErrInvalidBan},
+		{"path on loopback", "http://127.0.0.1/x", MatchPath, 1, Ban{}, ErrLoopbackMatcher},
+		{"host on loopback", "http://127.0.0.1/x", MatchHost, 0, Ban{}, ErrLoopbackMatcher},
+		{"domain on shared hosting", "https://x.glitch.me/cb", MatchDomain, 0, Ban{}, ErrInvalidBan},
+		{"host on shared hosting", "https://x.glitch.me/cb", MatchHost, 0, Ban{MatchHost, "x.glitch.me"}, nil},
+		{"address that does not parse", "ftp://x.example.com/", MatchHost, 0, Ban{}, ErrInvalidRedirect},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ChooseBan(tc.uri, tc.kind, tc.depth)
+			if tc.err != nil {
+				if !errors.Is(err, tc.err) {
+					t.Fatalf("err = %v, want %v", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("ChooseBan = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBanSet_ManyBans: with 10,000 bans, the first, the last and a near miss of
+// each kind answer correctly.
+func TestBanSet_ManyBans(t *testing.T) {
+	var bans []Ban
+	for i := 0; i < 2500; i++ {
+		bans = append(bans,
+			mustBan(t, MatchDomain, fmt.Sprintf("site%d.example", i)),
+			mustBan(t, MatchHost, fmt.Sprintf("h%d.example", i)),
+			mustBan(t, MatchPath, fmt.Sprintf("p%d.example/x", i)),
+			mustBan(t, MatchURI, fmt.Sprintf("https://u%d.example/cb", i)))
+	}
+	set := NewBanSet(bans...)
+	check := func(uri string, want bool) {
+		t.Helper()
+		l, err := LookupBans(uri)
+		if err != nil {
+			t.Fatalf("LookupBans(%q): %v", uri, err)
+		}
+		if got := set.Blocks(l); got != want {
+			t.Errorf("Blocks(%q) = %v, want %v", uri, got, want)
+		}
+	}
+	check("https://site0.example/", true)
+	check("https://a.site2499.example/", true)
+	check("https://xsite0.example/", false)
+	check("https://h0.example/x", true)
+	check("https://h2499.example:8443/", true)
+	check("https://sh0.example/", false)
+	check("https://p0.example/x/y", true)
+	check("https://p2499.example/x", true)
+	check("https://p0.example/xy", false)
+	check("https://p0.example/", false)
+	check("https://u0.example/cb", true)
+	check("https://u2499.example/cb", true)
+	check("https://u0.example/cbx", false)
+}
+
+// worstRegistration is ten addresses of just under 2,000 bytes, each a long path.
+func worstRegistration() []string {
+	var uris []string
+	for i := 0; i < 10; i++ {
+		uris = append(uris, fmt.Sprintf("https://h%d.example.com/", i)+strings.Repeat("ab/", 650))
+	}
+	return uris
+}
+
+func BenchmarkLookupBans(b *testing.B) {
+	typical := "https://app.example.com/oauth/callback"
+	worst := worstRegistration()
+	b.Run("typical", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := LookupBans(typical); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("worst", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := LookupBans(worst...); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+func BenchmarkOffers(b *testing.B) {
+	typical := "https://app.example.com/oauth/callback"
+	worst := worstRegistration()
+	b.Run("typical", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := Offers(typical); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("worst", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := Offers(worst...); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

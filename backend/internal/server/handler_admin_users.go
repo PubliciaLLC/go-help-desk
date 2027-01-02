@@ -56,6 +56,9 @@ type adminUserSummary struct {
 type adminUserDetail struct {
 	adminUserSummary
 	HasPassword bool `json:"has_password"`
+	// FirstPasswordPending: an imported account whose holder has not chosen a
+	// password yet; Forgot password will mail them a link (#876).
+	FirstPasswordPending bool `json:"first_password_pending"`
 	// PasskeyCount lets the page tell "has a second factor" from "has TOTP":
 	// MFAEnabled is the TOTP flag only, so a passkey-only account read as
 	// having nothing to reset (#307).
@@ -277,6 +280,8 @@ func (s *Server) adminUserDetailFor(ctx context.Context, u user.User) (adminUser
 		HasPassword:      u.PasswordHash != "",
 		PasskeyCount:     int(passkeys),
 		Groups:           groups,
+
+		FirstPasswordPending: u.FirstPasswordAllowed,
 	}, nil
 }
 

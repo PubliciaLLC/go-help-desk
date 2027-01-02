@@ -8536,7 +8536,7 @@ GET /api/v1/admin/users	staff_key:requester_search:read	base	403:forbidden	error
 GET /api/v1/admin/users	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/users	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 GET /api/v1/admin/users	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-GET /api/v1/admin/users/{id}	admin	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
+GET /api/v1/admin/users/{id}	admin	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,first_password_pending,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
 GET /api/v1/admin/users/{id}	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/users/{id}	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/users/{id}	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
@@ -8557,10 +8557,10 @@ GET /api/v1/admin/users/{id}	admin_key:tags:read	base	403:insufficient_scope	err
 GET /api/v1/admin/users/{id}	admin_key:tags:write	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/users/{id}	admin_key:tickets:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/users/{id}	admin_key:tickets:write	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/users/{id}	admin_key:users:read	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
+GET /api/v1/admin/users/{id}	admin_key:users:read	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,first_password_pending,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
 GET /api/v1/admin/users/{id}	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 GET /api/v1/admin/users/{id}	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-GET /api/v1/admin/users/{id}	admin_stale	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
+GET /api/v1/admin/users/{id}	admin_stale	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,first_password_pending,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
 GET /api/v1/admin/users/{id}	anon	audit_mask_admin_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/users/{id}	anon	audit_mask_ticket_log	401:unauthorized	error,error.code,error.message
 GET /api/v1/admin/users/{id}	anon	available_staff	401:unauthorized	error,error.code,error.message
@@ -20406,7 +20406,7 @@ PATCH /api/v1/admin/statuses/{id}	staff_key:requester_search:read	base	403:forbi
 PATCH /api/v1/admin/statuses/{id}	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 PATCH /api/v1/admin/statuses/{id}	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 PATCH /api/v1/admin/statuses/{id}	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-PATCH /api/v1/admin/users/{id}	admin	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
+PATCH /api/v1/admin/users/{id}	admin	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,first_password_pending,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
 PATCH /api/v1/admin/users/{id}	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 PATCH /api/v1/admin/users/{id}	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 PATCH /api/v1/admin/users/{id}	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message
@@ -20430,7 +20430,7 @@ PATCH /api/v1/admin/users/{id}	admin_key:tickets:write	base	403:insufficient_sco
 PATCH /api/v1/admin/users/{id}	admin_key:users:read	base	403:insufficient_scope	error,error.code,error.message
 PATCH /api/v1/admin/users/{id}	admin_key:webhooks:read	base	403:insufficient_scope	error,error.code,error.message
 PATCH /api/v1/admin/users/{id}	admin_key:webhooks:write	base	403:insufficient_scope	error,error.code,error.message
-PATCH /api/v1/admin/users/{id}	admin_stale	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
+PATCH /api/v1/admin/users/{id}	admin_stale	base	2xx	auth_type,created_at,disabled,display_name,domain_exempt,email,first_password_pending,groups,has_password,id,mfa_enabled,passkey_count,role,service_account,updated_at
 PATCH /api/v1/admin/users/{id}	anon	base	401:unauthorized	error,error.code,error.message
 PATCH /api/v1/admin/users/{id}	cc	base	403:forbidden	error,error.code,error.message
 PATCH /api/v1/admin/users/{id}	cc_link	base	401:unauthorized	error,error.code,error.message

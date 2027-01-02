@@ -836,7 +836,8 @@ paths:
         account. Whether anything is mailed is decided when the mail would be sent,
         off the request. Nothing is sent for an address with no account, a disabled
         or deleted account, an account with no password (an identity-provider account, or a local account
-        created without one), or an account that cannot use a password because
+        created without one; an account imported from CSV in generate mode that has not chosen its first
+        password yet does get a link), or an account that cannot use a password because
         saml_enabled limits password sign-in to administrators; and an account is
         mailed at most once per five minutes however many requests arrive. A string
         that is not an email address is answered 202 and queues nothing. The link
@@ -12433,6 +12434,9 @@ paths:
                 password_mode:
                   type: string
                   enum: [generate, none]
+                  description: >-
+                    Neither mode stores a password. generate lets the person choose their first one
+                    through forgot-password; none leaves the account to single sign-on.
                 notify:
                   type: boolean
                   description: Mail each created account that it exists.
@@ -19592,11 +19596,16 @@ components:
       allOf:
         - $ref: '#/components/schemas/AdminUserSummary'
         - type: object
-          required: [has_password, passkey_count, groups]
+          required: [has_password, first_password_pending, passkey_count, groups]
           properties:
             has_password:
               type: boolean
               description: True when a local password is set.
+            first_password_pending:
+              type: boolean
+              description: >-
+                True for an account imported from CSV whose holder has not chosen a password yet;
+                forgot-password mails them a link. has_password is false then.
             passkey_count:
               type: integer
               minimum: 0

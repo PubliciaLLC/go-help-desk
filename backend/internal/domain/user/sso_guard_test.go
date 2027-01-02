@@ -197,3 +197,14 @@ func TestStrandedAdmins_ALinkBelongsToItsProvider(t *testing.T) {
 		})
 	}
 }
+
+// An administrator who may still choose a first password cannot sign in yet:
+// that needs a mailed link, which the guards do not count on.
+func TestStrandedAdmins_APendingFirstPasswordIsNotAWayIn(t *testing.T) {
+	pending := admin("", "", "")
+	pending.FirstPasswordAllowed = true
+	got := user.StrandedAdmins([]user.User{pending}, user.SSOProviders{}, nil)
+	if len(got) != 1 {
+		t.Fatalf("stranded = %d, want 1", len(got))
+	}
+}
