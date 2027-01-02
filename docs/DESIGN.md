@@ -7363,8 +7363,8 @@ random nonce would break the SQL match on `url`); and the staged values in
   snapshot, so a fix made through the API shows after the next restart. Secrets stay write-only: no response carries a secret or a ciphertext.
 - **Maintenance mode.** A start that cannot open the stored secrets does not
   exit. It listens on `HTTP_PORT` and serves only the maintenance answer, polls the
-  guard every 5 seconds (backing off to 60 seconds while the database fails, with
-  the error class logged and never the driver's text), and goes on with the same
+  guard every 5 seconds (a failing database is retried at the same 5-second
+  interval, with the error class logged and never the driver's text), and goes on with the same
   listener once the secrets open (after `rotate-secrets` or `adopt-secrets-key`),
   without a restart. A stop (SIGTERM or SIGINT) while it waits exits 0, with one INFO line. Until then no
   store, worker, scheduler, mail or webhook starts, and no route of the application
@@ -7382,8 +7382,10 @@ random nonce would break the SQL match on `url`); and the staged values in
   token in memory (the guest ticket, verify email, reset password), which keeps its
   page. The screen's "Check again" button reloads, and a pending "Confirm it's you"
   is refused so it does not sit over the screen: the app enters maintenance on a
-  503 `maintenance`, polls `/health` every 15 seconds (backing off to 60), and
-  reloads once it says ok. It never sends the person to sign in; the first call
+  503 `maintenance`, polls `/health` every 15 seconds for as long as it is open, and
+  reloads once it says ok. The server's own page does the same: it polls every 15
+  seconds, and a check that has not answered within 5 seconds is aborted and the
+  next one scheduled, so one hung request cannot stop the polling. It never sends the person to sign in; the first call
   after the reload does, once.
 - **Commands.** All three refuse while another connection named `go-help-desk` is
   open to the database (the fence), so stop every running replica first. Waiting
