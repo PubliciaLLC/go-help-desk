@@ -809,8 +809,12 @@ func startWorkers(ctx context.Context, cfg *config.Config, svc *services) (stopS
 			outboxStore, func() { outboxWorker.Wake() },
 			userSvc, groupSvc, tStore, adminSvc.StaffEmailOverrides, slog.Default()),
 		webhookDisp,
-		verificationChannel(mailConfig, registrationSvc.SendVerification, srv.SendPasswordReset,
-			notify.AccountCreatedStep(userSvc, emailDisp.SendAccountCreatedEmail)),
+		verificationChannel(mailConfig, registrationSvc.SendVerification, srv.SendPasswordReset),
+		welcomeChannel(notify.AccountCreatedStep(userSvc, emailDisp.SendAccountCreatedEmail, notify.TemporaryPasswords{
+			SAMLRequired: adminSvc.ReadSAMLEnabled,
+			Issue:        userSvc.IssueTemporaryPassword,
+			Send:         emailDisp.SendAccountPasswordEmail,
+		})),
 		slaRetry{admin: adminSvc, ensure: ticketSvc.EnsureSLARecord},
 	)
 	if err := checkOutboxWiring(dispatcher.Channels(), outboxSenders); err != nil {

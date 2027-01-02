@@ -129,6 +129,12 @@ func (s *Service) compareAgainstDummyHash(plain string) {
 // period has ended (#453). The caller tells the person to reset their password.
 var ErrPasswordResetRequired = errors.New("password reset required")
 
+// ErrTemporaryPasswordExpired is what VerifyPasswordForSignIn returns for a
+// correct emailed password after its expiry (#876). The caller tells the person
+// to reset their password. Administrators are not exempt: the server console's
+// unlock is how one gets back in.
+var ErrTemporaryPasswordExpired = errors.New("temporary password expired")
+
 // ErrLocalAuthNotAllowed is what VerifyPasswordForSignIn returns for a correct
 // password on an account that must sign in by SAML (saml_enabled, not an
 // administrator). The caller answers it exactly as a wrong password: a right
@@ -609,6 +615,13 @@ func (s *Service) verifyPassword(ctx context.Context, turns *checkTurns, from Si
 		// person proving their password is not an anonymous sign-in.
 		s.burnCostDifference(u.PasswordHash, plain)
 		return u, ErrLocalAuthNotAllowed
+	}
+	if enforceExpiry && u.TemporaryPasswordExpiresAt != nil && !time.Now().Before(*u.TemporaryPasswordExpiresAt) {
+		// As for an old hash below: only reached with the right password, at
+		// the cost of a wrong one. Sign-in only: someone who signed in before
+		// the expiry can still prove this password to replace it.
+		s.burnCostDifference(u.PasswordHash, plain)
+		return u, ErrTemporaryPasswordExpired
 	}
 	if enforceExpiry && s.resetRequired(ctx, u) {
 		// Only reached with the right password, so it tells nobody anything

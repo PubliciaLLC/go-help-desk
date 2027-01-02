@@ -193,6 +193,7 @@ everything from `000022` is 1.3.0 (`git ls-tree` of the release tags).
 | 000097 | Two CHECKs: a SAML or OIDC subject has a provider. A link found without one is named `unrecorded` | Drops the CHECKs |
 | 000099 | `users.first_password_allowed` (`boolean`, NOT NULL, default `false`) and CHECK `users_first_password_allowed_check` (#876). No data step | Drops the CHECK and the column |
 | 000100 | Unseal marker (#secrets fence): the two column CHECKs of `secret_key_check` (`secret_key_check_key_id_check`, `secret_key_check_canary_check`) become one row CHECK, `secret_key_check_key_or_unsealed`, that admits a named key or the marker (key id and canary both empty). No data step | Deletes the marker row (`key_id = ''`) and restores the two CHECKs |
+| 000102 | `users.temporary_password_expires_at` (`timestamptz`, NULL) and CHECK `users_temporary_password_check` (#876). No data step | Drops the CHECK and the column |
 
 Sources: each row is the corresponding file in `backend/internal/database/migrations/`; the
 `down` column is the `.down.sql` file. (src: backend/internal/database/migrations/000001_init.up.sql:10)

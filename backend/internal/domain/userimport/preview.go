@@ -17,6 +17,7 @@ type ModeStatus struct {
 type Options struct {
 	Choose       ModeStatus
 	None         ModeStatus
+	Generate     ModeStatus
 	EmailEnabled bool
 }
 
@@ -37,6 +38,7 @@ func (s *Service) Options(ctx context.Context) (Options, error) {
 	}
 	o.Choose.Available, o.Choose.Why = ChooseAvailable(saml)
 	o.None.Available, o.None.Why = NoneAvailable(sso)
+	o.Generate.Available, o.Generate.Why = GenerateAvailable(saml, o.EmailEnabled)
 	return o, nil
 }
 

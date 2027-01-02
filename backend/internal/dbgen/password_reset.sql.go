@@ -91,7 +91,7 @@ WITH spent AS (
               password_reset_tokens.account_epoch
 ), changed AS (
     UPDATE users
-    SET password_hash = $2, first_password_allowed = false, must_change_password = false, session_epoch = users.session_epoch + 1, updated_at = now()
+    SET password_hash = $2, first_password_allowed = false, must_change_password = false, temporary_password_expires_at = NULL, session_epoch = users.session_epoch + 1, updated_at = now()
     FROM spent
     WHERE users.id = spent.user_id
       AND users.deleted_at IS NULL

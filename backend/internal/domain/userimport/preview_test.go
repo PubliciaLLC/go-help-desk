@@ -77,7 +77,7 @@ func TestOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Choose.Available || o.Choose.Why == "" || !o.None.Available || o.None.Why != "" || !o.EmailEnabled {
+	if o.Choose.Available || o.Choose.Why == "" || o.Generate.Available || o.Generate.Why == "" || !o.None.Available || o.None.Why != "" || !o.EmailEnabled {
 		t.Fatalf("options = %+v", o)
 	}
 

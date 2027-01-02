@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 )
 
 // ErrNotFound is the sentinel every Store wraps when a lookup finds no row.
@@ -241,6 +243,11 @@ type Store interface {
 	// the api_keys_revoked entry: the reset and the revocation are all or
 	// nothing.
 	AdminSetPassword(ctx context.Context, id uuid.UUID, hash string, actorID *uuid.UUID, revokeKeys bool) error
+	// SetTemporaryPassword stores an emailed password's hash with its expiry,
+	// marked to be changed, and entry, in one transaction. It writes only while
+	// the account is live, enabled, still waiting for its first password and
+	// still at sentTo, the address the password went to; false means it did not.
+	SetTemporaryPassword(ctx context.Context, id uuid.UUID, sentTo, hash string, expiresAt time.Time, entry audit.Entry) (bool, error)
 	// RemovePasskey is an administrator removing one of a person's passkeys, a
 	// recovery: it ends every session the person holds and every MCP
 	// connection with its unspent approvals, moves the account's security epoch

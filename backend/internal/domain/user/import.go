@@ -14,15 +14,18 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
-// PasswordMode is how an imported account gets its credential (#876). Neither
-// mode stores a password. Choose lets the person choose a first one through
-// Forgot password (User.FirstPasswordAllowed). None does not: the account signs
-// in through single sign-on, which links it at the first sign-in.
+// PasswordMode is how an imported account gets its credential (#876). No mode
+// stores a password at import. Choose lets the person choose a first one through
+// Forgot password (User.FirstPasswordAllowed). Generate does the same and also
+// queues a mail that gives them a temporary one (IssueTemporaryPassword). None
+// does neither: the account signs in through single sign-on, which links it at
+// the first sign-in.
 type PasswordMode string
 
 const (
-	PasswordChoose PasswordMode = "choose"
-	PasswordNone   PasswordMode = "none"
+	PasswordChoose   PasswordMode = "choose"
+	PasswordNone     PasswordMode = "none"
+	PasswordGenerate PasswordMode = "generate"
 )
 
 // ImportRow is one account an import creates. Role is requester (user) or
@@ -109,7 +112,11 @@ func (s *Service) ImportHolders(ctx context.Context, emails []string) (map[strin
 // way, through the unique index. A row the database refuses is ImportRejected and
 // the rest are created. Any other failure creates nothing.
 func (s *Service) Import(ctx context.Context, b ImportBatch) ([]Imported, error) {
-	if b.Mode != PasswordChoose && b.Mode != PasswordNone {
+	switch b.Mode {
+	case PasswordChoose, PasswordNone:
+	case PasswordGenerate:
+		b.Notify = true // the mail is the only way the password reaches anyone
+	default:
 		return nil, ErrImportPasswordMode
 	}
 	users := make([]User, len(b.Rows))
@@ -121,7 +128,7 @@ func (s *Service) Import(ctx context.Context, b ImportBatch) ([]Imported, error)
 		if err != nil {
 			return nil, err
 		}
-		u.FirstPasswordAllowed = b.Mode == PasswordChoose
+		u.FirstPasswordAllowed = b.Mode != PasswordNone
 		users[i] = u
 	}
 	// In address order, so that two imports of overlapping files take their locks
@@ -153,7 +160,7 @@ func (s *Service) Import(ctx context.Context, b ImportBatch) ([]Imported, error)
 			}
 			u := sorted[k]
 			if b.Notify {
-				row, err := accountCreatedRow(u.ID, b.Mode == PasswordNone)
+				row, err := accountCreatedRow(u.ID, b.Mode)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -178,12 +185,17 @@ func (s *Service) Import(ctx context.Context, b ImportBatch) ([]Imported, error)
 }
 
 // accountCreatedRow is the outbox row for a new account's mail. It names the
-// account by id; sso picks which of the two mails is sent.
-func accountCreatedRow(id uuid.UUID, sso bool) (notification.NewRow, error) {
+// account by id and says which mail is sent: never a password, which is made
+// when the mail goes.
+func accountCreatedRow(id uuid.UUID, mode PasswordMode) (notification.NewRow, error) {
+	payload := map[string]any{"user_id": id.String(), "sso": mode == PasswordNone}
+	if mode == PasswordGenerate {
+		payload["temporary_password"] = true
+	}
 	body, err := notification.EncodeEvent(notification.Event{
 		Type:       notification.EventAccountCreated,
 		OccurredAt: time.Now(),
-		Payload:    map[string]any{"user_id": id.String(), "sso": sso},
+		Payload:    payload,
 	})
 	if err != nil {
 		return notification.NewRow{}, fmt.Errorf("encoding the account-created event: %w", err)

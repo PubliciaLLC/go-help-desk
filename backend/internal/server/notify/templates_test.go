@@ -225,7 +225,7 @@ func TestValidate_TheSubjectFollowsTheSameRules(t *testing.T) {
 
 // ── the registry ─────────────────────────────────────────────────────────────
 
-func TestRegistry_HasThirtyContentTemplatesAndTwoShells(t *testing.T) {
+func TestRegistry_HasThirtyOneContentTemplatesAndTwoShells(t *testing.T) {
 	var content, shells []string
 	for _, d := range Templates() {
 		if d.Shell {
@@ -234,7 +234,7 @@ func TestRegistry_HasThirtyContentTemplatesAndTwoShells(t *testing.T) {
 			content = append(content, d.Name)
 		}
 	}
-	require.Len(t, content, 30, "25 mail templates, the three copy mails (#696), and the two account-created mails (#876)")
+	require.Len(t, content, 31, "25 mail templates, the three copy mails (#696), and the three account-created mails (#876)")
 	require.Equal(t, []string{"_header", "_footer"}, shells)
 }
 
@@ -285,8 +285,11 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		"password_reset":      {"ResetURL"},
 		"account_created":     {"SignInURL"},
 		"account_created_sso": {"SignInURL"},
-		"_header":             {"SiteName"},
-		"_footer":             {"SiteName"},
+		// The one mail that carries a credential (#876): the password it exists
+		// to deliver, and when it stops working.
+		"account_created_password": {"ExpiresAt", "Password", "SignInURL"},
+		"_header":                  {"SiteName"},
+		"_footer":                  {"SiteName"},
 	}
 	for _, n := range []string{
 		"ticket_created", "ticket_follow_up_created", "ticket_replied", "ticket_status_changed", "ticket_resolved", "ticket_reopened", "guest_link",
@@ -310,7 +313,7 @@ func TestRegistry_VariableSetsArePinned(t *testing.T) {
 		sort.Strings(got)
 		require.Equal(t, want[def.Name], got, def.Name)
 	}
-	require.Len(t, want, 32)
+	require.Len(t, want, 33)
 }
 
 // The data the dispatcher actually hands a template has exactly the variables
@@ -335,26 +338,33 @@ func TestRegistry_TheViewBuiltPerEventHasExactlyTheAllowedKeys(t *testing.T) {
 	}
 }
 
-// A template whose link is dropped is refused, for every content template and
-// whichever link it is, and a link that only appears under an if does not count.
-func TestRegistry_EveryContentTemplateRequiresItsLink(t *testing.T) {
+// A template that drops any of its required variables is refused, for every
+// content template, and one that only appears under an if does not count.
+func TestRegistry_EveryContentTemplateRequiresItsVariables(t *testing.T) {
 	for _, def := range Templates() {
 		if def.Shell {
 			continue
 		}
 		t.Run(def.Name, func(t *testing.T) {
 			require.NotEmpty(t, def.Required)
-			require.Contains(t, def.VarNames(), def.Required)
+			for _, required := range def.Required {
+				require.Contains(t, def.VarNames(), required)
 
-			noLink := strings.ReplaceAll(def.DefaultBody, "{{."+def.Required+"}}", "")
-			errs := ValidateTemplate(def, def.DefaultSubject, noLink)
-			require.Len(t, errs, 1)
-			require.Contains(t, errs[0].Message, def.Required)
+				without := strings.ReplaceAll(def.DefaultBody, "{{."+required+"}}", "")
+				errs := ValidateTemplate(def, def.DefaultSubject, without)
+				require.Len(t, errs, 1)
+				require.Contains(t, errs[0].Message, required)
 
-			inIf := "{{if ." + def.VarNames()[0] + "}}{{." + def.Required + "}}{{end}}"
-			errs = ValidateTemplate(def, def.DefaultSubject, inIf)
-			require.Len(t, errs, 1, "a link under an if is not always there")
-			require.Contains(t, errs[0].Message, def.Required)
+				html := "<p>" + strings.ReplaceAll(without, "\n", " ") + "</p>"
+				herrs := ValidateHTML(def, html)
+				require.Len(t, herrs, 1)
+				require.Contains(t, herrs[0].Message, required)
+
+				inIf := without + "{{if ." + def.VarNames()[0] + "}}{{." + required + "}}{{end}}"
+				errs = ValidateTemplate(def, def.DefaultSubject, inIf)
+				require.Len(t, errs, 1, "a variable under an if is not always there")
+				require.Contains(t, errs[0].Message, required)
+			}
 		})
 	}
 }
@@ -362,12 +372,13 @@ func TestRegistry_EveryContentTemplateRequiresItsLink(t *testing.T) {
 // The guest's rotated link: the mails that carry it must keep TicketURL.
 func TestRegistry_GuestMailRequiresTicketURL(t *testing.T) {
 	for _, n := range []string{"guest_link", "ticket_status_changed", "ticket_resolved", "ticket_reopened"} {
-		require.Equal(t, "TicketURL", mustDef(t, n).Required, n)
+		require.Equal(t, []string{"TicketURL"}, mustDef(t, n).Required, n)
 	}
-	require.Equal(t, "VerifyURL", mustDef(t, "email_verification").Required)
-	require.Equal(t, "ResetURL", mustDef(t, "password_reset").Required)
-	require.Equal(t, "SignInURL", mustDef(t, "account_created").Required)
-	require.Equal(t, "SignInURL", mustDef(t, "account_created_sso").Required)
+	require.Equal(t, []string{"VerifyURL"}, mustDef(t, "email_verification").Required)
+	require.Equal(t, []string{"ResetURL"}, mustDef(t, "password_reset").Required)
+	require.Equal(t, []string{"SignInURL"}, mustDef(t, "account_created").Required)
+	require.Equal(t, []string{"SignInURL"}, mustDef(t, "account_created_sso").Required)
+	require.Equal(t, []string{"SignInURL", "Password", "ExpiresAt"}, mustDef(t, "account_created_password").Required)
 }
 
 // ── the shared header and footer ─────────────────────────────────────────────
@@ -427,6 +438,10 @@ func TestSampleVars_AreSafeToMail(t *testing.T) {
 		SampleVars(mustDef(t, "account_created"), "https://help.example.com", "GHD")["SignInURL"])
 	require.Equal(t, "https://help.example.com/login",
 		SampleVars(mustDef(t, "account_created_sso"), "https://help.example.com", "GHD")["SignInURL"])
+	sample := SampleVars(mustDef(t, "account_created_password"), "https://help.example.com", "GHD")
+	require.Equal(t, "https://help.example.com/login", sample["SignInURL"])
+	require.Equal(t, "sample-not-a-real-password", sample["Password"])
+	require.Regexp(t, `^\d{1,2} [A-Z][a-z]+ \d{4} at \d{2}:\d{2} UTC$`, sample["ExpiresAt"])
 	v := SampleVars(mustDef(t, "password_reset"), "https://help.example.com/", "GHD")
 	require.Equal(t, "https://help.example.com/reset-password#token=sample-not-a-real-link", v["ResetURL"])
 	v = SampleVars(mustDef(t, "email_verification"), "https://help.example.com", "GHD")

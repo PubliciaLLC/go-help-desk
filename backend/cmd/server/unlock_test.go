@@ -112,11 +112,17 @@ func TestUnlock_AppliesEveryEffectInOneGo(t *testing.T) {
 		ID: otherSID, UserID: database.NullUUID(&other.ID), Data: []byte("{}"), LifetimeSeconds: 3600,
 	}))
 
+	// An expired emailed password (#876), which the console must get past.
+	_, err := f.sqlDB.ExecContext(ctx,
+		`UPDATE users SET must_change_password = true, temporary_password_expires_at = now() - interval '1 day' WHERE id = $1`, u.ID)
+	require.NoError(t, err)
+
 	var out bytes.Buffer
 	require.NoError(t, unlock(ctx, u.Email, &out))
 
 	after, err := f.users.GetByIDAdmin(ctx, u.ID)
 	require.NoError(t, err)
+	require.Nil(t, after.TemporaryPasswordExpiresAt, "the expiry survived")
 	require.False(t, after.MFAEnabled, "the authenticator survived")
 	require.Empty(t, after.MFASecret)
 	n, err := webauthnstore.New(f.q).CountForUser(ctx, u.ID)

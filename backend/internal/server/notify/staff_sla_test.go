@@ -437,7 +437,7 @@ func TestRegistry_SLATemplates(t *testing.T) {
 		def := mustDef(t, n)
 		require.Equal(t, GroupStaff, def.Group, n)
 		require.False(t, def.Shell, n)
-		require.Equal(t, "TicketURL", def.Required, n)
+		require.Equal(t, []string{"TicketURL"}, def.Required, n)
 		require.ElementsMatch(t, []string{"TrackingNumber", "TicketURL", "SLAStatus"}, def.VarNames(), n)
 		require.NotEmpty(t, def.Label, n)
 		require.Empty(t, ValidateTemplate(def, def.DefaultSubject, def.DefaultBody), n)

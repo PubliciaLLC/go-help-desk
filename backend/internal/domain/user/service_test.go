@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/webauthn"
 	"github.com/stretchr/testify/require"
@@ -71,6 +72,9 @@ type fakeUserStore struct {
 	actors      []*uuid.UUID // the actor each guarded write was handed
 
 	exemptionCalls []exemptionCall // what SetDomainExemption was asked, in order
+
+	// issued is the audit entry of each temporary password stored (#876).
+	issued []audit.Entry
 
 	// Rehash injection, for the sign-in upgrade tests.
 	rehashCalls       int
@@ -154,6 +158,18 @@ func (f *fakeUserStore) LinkSAMLSubject(context.Context, uuid.UUID, string, stri
 
 func (f *fakeUserStore) HoldersByEmail(context.Context, []string) (map[string]user.Holder, error) {
 	return nil, errors.New("the import is not what these tests are about")
+}
+
+// SetTemporaryPassword mirrors the statement's conditions.
+func (f *fakeUserStore) SetTemporaryPassword(_ context.Context, id uuid.UUID, sentTo, hash string, expiresAt time.Time, e audit.Entry) (bool, error) {
+	u, ok := f.byID[id]
+	if !ok || !u.FirstPasswordAllowed || u.Disabled || u.DeletedAt != nil || u.Email != sentTo {
+		return false, nil
+	}
+	u.PasswordHash, u.MustChangePassword, u.FirstPasswordAllowed, u.TemporaryPasswordExpiresAt = hash, true, false, &expiresAt
+	f.seed(u)
+	f.issued = append(f.issued, e)
+	return true, nil
 }
 
 func (f *fakeUserStore) ImportUsers(context.Context, []user.User, user.ImportFinish) ([]user.Imported, error) {

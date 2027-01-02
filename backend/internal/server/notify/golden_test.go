@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -91,6 +92,10 @@ func goldenCases() []goldenCase {
 		}},
 		{"account_created_sso", func(d *EmailDispatcher) error {
 			return d.SendAccountCreatedEmail(context.Background(), "to@example.com", true)
+		}},
+		{"account_created_password", func(d *EmailDispatcher) error {
+			return d.SendAccountPasswordEmail(context.Background(), "to@example.com", "sample-temporary-password",
+				time.Date(2027, 1, 15, 14, 5, 0, 0, time.UTC))
 		}},
 	}
 	for _, ev := range []struct {
@@ -186,7 +191,7 @@ func TestGolden_EveryMailIsByteIdenticalWithNoOverride(t *testing.T) {
 	}
 }
 
-// The 30 templates are all reached by the cases above.
+// The 31 templates are all reached by the cases above.
 func TestGolden_CoversEveryTemplate(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range goldenCases() {
@@ -195,7 +200,7 @@ func TestGolden_CoversEveryTemplate(t *testing.T) {
 	}
 	files, err := templateFS.ReadDir("templates")
 	require.NoError(t, err)
-	require.Len(t, files, 30)
+	require.Len(t, files, 31)
 	for _, f := range files {
 		name := strings.TrimSuffix(f.Name(), ".tmpl")
 		require.True(t, seen[name], "no golden case for %s", name)

@@ -397,6 +397,32 @@ func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string,
 	return n == 1, nil
 }
 
+// SetTemporaryPassword stores an emailed password and its audit entry together:
+// see user.Store. A write that fails leaves the password unusable, and the
+// caller mails another, so nothing is in force without its entry.
+func (s *Store) SetTemporaryPassword(ctx context.Context, id uuid.UUID, sentTo, hash string, expiresAt time.Time, entry audit.Entry) (bool, error) {
+	var stored bool
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		n, err := q.SetTemporaryPassword(ctx, dbgen.SetTemporaryPasswordParams{
+			ID: id, SentTo: sentTo, PasswordHash: hash, ExpiresAt: expiresAt,
+		})
+		if err != nil {
+			return err
+		}
+		if stored = n == 1; !stored {
+			return nil
+		}
+		if err := auditstore.New(q).Create(ctx, entry); err != nil {
+			return fmt.Errorf("writing the audit entry: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("setting a temporary password for user %s: %w", id, inertViolation(err))
+	}
+	return stored, nil
+}
+
 // AdminSetPassword stores hash and, in the same transaction, ends the account's
 // MCP connections with their connections_revoked entry. With revokeKeys every
 // API key the account owns goes too, after the statement holds the account's
@@ -1073,6 +1099,8 @@ func convertRow(k *atrest.Key, r dbgen.User) user.User {
 		DomainExempt: r.DomainExempt,
 
 		FirstPasswordAllowed: r.FirstPasswordAllowed,
+
+		TemporaryPasswordExpiresAt: database.TimePtr(r.TemporaryPasswordExpiresAt),
 	}
 }
 

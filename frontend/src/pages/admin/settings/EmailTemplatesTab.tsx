@@ -185,12 +185,16 @@ const FOOTER_STARTER = `
 `
 // theme-ok-end
 
+// Variables as a template prints them, for a hint.
+const printed = (names: string[]) => names.map((n) => `{{.${n}}}`).join(', ')
+
 // The template's own text as paragraphs, with its link made clickable.
 function contentStarter(detail: EmailTemplateDetail, text: string): string {
   const paras = text.trim().split(/\n\s*\n/).map((p) => `<p>${escapeText(p.trim()).replace(/\n/g, '<br>\n')}</p>`)
   let out = paras.join('\n')
-  if (detail.required) {
-    const v = `{{.${detail.required}}}`
+  const link = detail.required[0]
+  if (link) {
+    const v = `{{.${link}}}`
     out = out.split(v).join(`<a href="${v}">${v}</a>`)
     if (!out.includes(`href="${v}"`)) out += `\n<p><a href="${v}">${v}</a></p>`
   }
@@ -373,8 +377,8 @@ function EditorForm({ detail }: { detail: EmailTemplateDetail }) {
         label="Body"
         problems={forField('body')}
         hint={
-          detail.required
-            ? `Must include {{.${detail.required}}} outside any {{if}}: without it the person cannot reach the link. ${byteLength(body)} of ${detail.max_body_bytes} bytes.`
+          detail.required.length
+            ? `Must include ${printed(detail.required)} outside any {{if}}: without ${detail.required.length > 1 ? 'them the mail does not work' : 'it the person cannot reach the link'}. ${byteLength(body)} of ${detail.max_body_bytes} bytes.`
             : `${byteLength(body)} of ${detail.max_body_bytes} bytes.`
         }
       >
@@ -401,7 +405,7 @@ function EditorForm({ detail }: { detail: EmailTemplateDetail }) {
           (detail.shell
             ? 'Saving an HTML header or footer gives every email an HTML part: a template with no HTML of its own has its text shown as paragraphs, with its links made clickable, between them. A header or footer that has only text is carried into the HTML part as paragraphs. '
             : 'Leave empty to turn the text above into the HTML part, as paragraphs, when the header or footer has HTML. With no HTML in the header, the footer or here, the mail is plain text. The text above is always what plain-text readers get. ') +
-          (detail.required ? `Needs {{.${detail.required}}} outside any {{if}}, as text or as the whole href of a link. ` : '') +
+          (detail.required.length ? `Needs ${printed(detail.required)} outside any {{if}}, as text or as the whole href of a link. ` : '') +
           `${byteLength(html)} of ${detail.max_html_bytes ?? 65536} bytes.`
         }
       >

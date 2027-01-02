@@ -1735,6 +1735,12 @@ type Querier interface {
 	// The row lock on the conflicting row is the gate: a second writer waits for
 	// the first to commit and then finds the value filled, so it affects no row.
 	SetSettingIfEmpty(ctx context.Context, arg SetSettingIfEmptyParams) (int64, error)
+	// The emailed password of a generate import (#876), written after the mail has
+	// gone. Only while the account is still waiting for its first password, is live
+	// and enabled, and still has the address the mail went to: anything else means
+	// somebody has acted since, and theirs wins. The epoch does not move: there was
+	// no password, so nothing to end.
+	SetTemporaryPassword(ctx context.Context, arg SetTemporaryPasswordParams) (int64, error)
 	// The person's staff-email switches (#441, and the SLA-alerts switch of #670),
 	// each changed only when given.
 	// Narrow for the reason UpdateUserProfile is: a whole-row write carries an

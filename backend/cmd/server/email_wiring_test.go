@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -95,30 +96,21 @@ func TestVerificationChannel_GatedWhileOff(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var steps int
 			ch := verificationChannel(fixedMail(tc.eff),
-				func(context.Context, uuid.UUID) error { steps++; return nil }, nil, nil)
+				func(context.Context, uuid.UUID) error { steps++; return nil }, nil)
 			require.NoError(t, ch.Dispatch(context.Background(), ev))
 			require.Equal(t, tc.want, steps)
 		})
 	}
 }
 
-// #876: the account-created step is wired behind the same gate, so a row queued
-// while mail was on is dropped, unsent, once it is off.
-func TestVerificationChannel_AccountCreatedIsGated(t *testing.T) {
+// #876: the account-created step is not behind the off gate, which would drop
+// its row. It runs with mail off and fails there, and the row is kept.
+func TestWelcomeChannel_RunsItsStepAndKeepsTheFailure(t *testing.T) {
 	ev := notification.Event{Type: notification.EventAccountCreated,
 		Payload: map[string]any{"user_id": uuid.NewString(), "sso": false}}
-	for name, tc := range map[string]struct {
-		eff  admin.EffectiveEmail
-		want int
-	}{"off": {switchedOff(), 0}, "on": {switchedOn(), 1}} {
-		t.Run(name, func(t *testing.T) {
-			var steps int
-			ch := verificationChannel(fixedMail(tc.eff), nil, nil,
-				func(context.Context, notification.Event) error { steps++; return nil })
-			require.NoError(t, ch.Dispatch(context.Background(), ev))
-			require.Equal(t, tc.want, steps)
-		})
-	}
+	boom := errors.New("email is off")
+	ch := welcomeChannel(func(context.Context, notification.Event) error { return boom })
+	require.ErrorIs(t, ch.Dispatch(context.Background(), ev), boom)
 }
 
 // captureMail is a minimal SMTP server: it accepts one message and reports it.
@@ -183,7 +175,7 @@ func TestVerificationMail_ArrivesWhenSwitchedOn(t *testing.T) {
 	require.NoError(t, err)
 	ch := verificationChannel(src, func(ctx context.Context, _ uuid.UUID) error {
 		return disp.SendVerificationEmail(ctx, "to@example.com", "tok", cfg.BaseURL)
-	}, nil, nil)
+	}, nil)
 	ev := notification.Event{Type: notification.EventRegistrationVerify,
 		Payload: map[string]any{"pending_id": uuid.NewString()}}
 	require.NoError(t, ch.Dispatch(context.Background(), ev))

@@ -64,7 +64,7 @@ func TestAccountCreatedStep_ReadsTheAccountAtSendTime(t *testing.T) {
 				}
 				sent = append(sent, s)
 				return nil
-			})
+			}, TemporaryPasswords{})
 			require.NoError(t, step(context.Background(), accountEvent(id, tc.sso)))
 			require.Equal(t, tc.want, sent)
 		})
@@ -76,10 +76,10 @@ func TestAccountCreatedStep_Failures(t *testing.T) {
 	send := func(context.Context, string, bool) error { return boom }
 	id := uuid.New()
 	live := []user.User{{ID: id, Email: "ada@example.com"}}
-	require.ErrorIs(t, AccountCreatedStep(liveUsers{err: boom}, send)(context.Background(), accountEvent(id, false)), boom, "a failed read is retried")
-	require.ErrorIs(t, AccountCreatedStep(liveUsers{users: live}, send)(context.Background(), accountEvent(id, false)), boom, "a failed send is retried")
+	require.ErrorIs(t, AccountCreatedStep(liveUsers{err: boom}, send, TemporaryPasswords{})(context.Background(), accountEvent(id, false)), boom, "a failed read is retried")
+	require.ErrorIs(t, AccountCreatedStep(liveUsers{users: live}, send, TemporaryPasswords{})(context.Background(), accountEvent(id, false)), boom, "a failed send is retried")
 	bad := notification.Event{Type: notification.EventAccountCreated, Payload: map[string]any{"user_id": "nonsense"}}
-	require.ErrorIs(t, AccountCreatedStep(liveUsers{}, send)(context.Background(), bad), ErrPermanent)
+	require.ErrorIs(t, AccountCreatedStep(liveUsers{}, send, TemporaryPasswords{})(context.Background(), bad), ErrPermanent)
 }
 
 func TestVerificationDispatcher_AccountCreated(t *testing.T) {
@@ -119,10 +119,96 @@ func TestSendAccountCreatedEmail_ContentFreeAndLinksFromConfig(t *testing.T) {
 	}
 }
 
-func TestSendAccountCreatedEmail_SendsNothingWhenEmailIsOff(t *testing.T) {
+// With email off the row must not be settled as sent: it fails and is kept, for
+// Send again (#876).
+func TestAccountMail_IsAnErrorWhenEmailIsOff(t *testing.T) {
 	d := brokenDispatcher()
 	d.src = fixedSource(offEffective())
-	require.NoError(t, d.SendAccountCreatedEmail(context.Background(), "to@example.com", false))
+	require.ErrorIs(t, d.SendAccountCreatedEmail(context.Background(), "to@example.com", false), ErrPermanent)
+	require.ErrorIs(t, d.SendAccountPasswordEmail(context.Background(), "to@example.com", "pw", time.Now()), ErrPermanent)
+}
+
+func TestSendAccountPasswordEmail(t *testing.T) {
+	addr, received := captureSMTP(t)
+	d := dispatcherFor(t, addr)
+	d.cfg.BaseURL = "https://help.example.com/"
+	expires := time.Date(2027, 1, 15, 14, 5, 0, 0, time.UTC)
+	require.NoError(t, d.SendAccountPasswordEmail(context.Background(), "ada.lovelace@example.com", "Secret23456", expires))
+
+	raw := strings.ReplaceAll(<-received, "=\r\n", "")
+	require.Contains(t, raw, "Subject: Your account has been created")
+	require.Contains(t, raw, "Secret23456")
+	require.Contains(t, raw, "https://help.example.com/login")
+	require.Contains(t, raw, "stops working on 15 January 2027 at 14:05 UTC.")
+	require.Contains(t, raw, "Forgot password")
+	require.Contains(t, raw, "use the newest")
+	require.Equal(t, 1, strings.Count(raw, "ada.lovelace"), "the address is only in the To header")
+}
+
+func temporaryEvent(id uuid.UUID) notification.Event {
+	ev := accountEvent(id, false)
+	ev.Payload["temporary_password"] = true
+	return ev
+}
+
+// A generate row is decided when it is sent.
+func TestAccountCreatedStep_TemporaryPassword(t *testing.T) {
+	id := uuid.New()
+	pending := user.User{ID: id, Email: "ada@example.com", Role: user.RoleUser, FirstPasswordAllowed: true}
+	chosen, disabled, admin := pending, pending, pending
+	chosen.FirstPasswordAllowed = false
+	disabled.Disabled = true
+	admin.Role = user.RoleAdmin
+	for _, tc := range []struct {
+		name  string
+		users []user.User
+		saml  bool
+		want  []string
+	}{
+		{name: "pending", users: []user.User{pending}, want: []string{"password ada@example.com"}},
+		{name: "has chosen a password since", users: []user.User{chosen}},
+		{name: "disabled", users: []user.User{disabled}},
+		{name: "deleted"},
+		{name: "SAML now required", users: []user.User{pending}, saml: true, want: []string{"sso ada@example.com"}},
+		{name: "SAML required but an administrator", users: []user.User{admin}, saml: true, want: []string{"password ada@example.com"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []string
+			step := AccountCreatedStep(liveUsers{users: tc.users},
+				func(_ context.Context, to string, sso bool) error {
+					require.True(t, sso)
+					sent = append(sent, "sso "+to)
+					return nil
+				},
+				TemporaryPasswords{
+					SAMLRequired: func(context.Context) (bool, error) { return tc.saml, nil },
+					Issue: func(ctx context.Context, u user.User, send func(context.Context, string, time.Time) error) error {
+						return send(ctx, "pw", time.Now())
+					},
+					Send: func(_ context.Context, to, _ string, _ time.Time) error {
+						sent = append(sent, "password "+to)
+						return nil
+					},
+				})
+			require.NoError(t, step(context.Background(), temporaryEvent(id)))
+			require.Equal(t, tc.want, sent)
+		})
+	}
+}
+
+func TestAccountCreatedStep_TemporaryPasswordFailuresAreRetried(t *testing.T) {
+	boom := errors.New("boom")
+	id := uuid.New()
+	users := liveUsers{users: []user.User{{ID: id, Email: "ada@example.com", FirstPasswordAllowed: true}}}
+	step := AccountCreatedStep(users, nil, TemporaryPasswords{
+		SAMLRequired: func(context.Context) (bool, error) { return false, boom },
+	})
+	require.ErrorIs(t, step(context.Background(), temporaryEvent(id)), boom)
+	step = AccountCreatedStep(users, nil, TemporaryPasswords{
+		SAMLRequired: func(context.Context) (bool, error) { return false, nil },
+		Issue:        func(context.Context, user.User, func(context.Context, string, time.Time) error) error { return boom },
+	})
+	require.ErrorIs(t, step(context.Background(), temporaryEvent(id)), boom)
 }
 
 // A welcome backlog, even one stuck in a send, holds up no reset or signup
