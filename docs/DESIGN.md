@@ -11907,8 +11907,7 @@ on the existing webhook feature instead of as plugins.
   claims due rows (`FOR UPDATE SKIP LOCKED`, so replicas never share one, with
   a ten-minute lease that returns a row whose worker died; a claim takes at
   most as many rows as can each run to their full time inside the
-  lease — a minute for the database work, plus the 40 seconds the email
-  channel's own SMTP limits allow — so rows are not reclaimed while still
+  lease — a minute for each send, the email channel's 20-second SMTP budget lying inside it — so rows are not reclaimed while still
   waiting their turn), sends, and deletes
   on success. A failed send is retried after 30 seconds, doubling to at most an
   hour: 31 attempts for the `email` and `welcome` channels (about 24 hours, so ticket mail
