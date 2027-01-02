@@ -274,7 +274,7 @@ Build:
    Build the collector now. The outbox rows it feeds come in M7; the runner's own tests build
    it with no channels.
 5. Auto-close of Resolved tickets past the reopen window, run by the scheduler every 5
-   minutes, in pages of 500 tickets. (src: backend/internal/domain/ticket/service.go#Service.AutoClose) (src: backend/cmd/server/main.go#run) (src: backend/cmd/server/main.go#autoCloseBatch)
+   minutes, every eligible ticket in one tick (read 500 at a time, by cursor). (src: backend/internal/domain/ticket/service.go#Service.AutoClose) (src: backend/cmd/server/main.go#run)
 6. Replies, follow-ups and links, followers, tags, list views and filters, full-text search,
    and the requester's view of a ticket, each from its chapter above.
 7. The `Idempotency-Key` of a ticket create and a reply (REST and MCP): a key is 1 to 128 visible

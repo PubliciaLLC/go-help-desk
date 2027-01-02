@@ -198,11 +198,8 @@ func schedulerContext(ctx context.Context) (context.Context, context.CancelFunc)
 	return context.WithCancel(audit.WithProvenance(ctx, audit.Provenance{Via: audit.ViaSystem}))
 }
 
-// autoCloseBatch is the page size for the auto-close sweep. Resolved tickets
-// past the reopen window flip to Closed on each tick.
-const autoCloseBatch = 500
-
-// autoCloseTick closes one page of Resolved tickets past the reopen window. The
+// autoCloseTick closes every Resolved ticket past the reopen window, however
+// many there are: a backlog is worked off in one tick, not a page at a time. The
 // window is read here, every tick, never cached: it is "as configured at the
 // time the sweep runs". When it cannot be read nothing is closed, because Closed
 // is terminal and a guess could close tickets still inside the window.
@@ -210,14 +207,14 @@ func autoCloseTick(
 	ctx context.Context,
 	log *slog.Logger,
 	window func(ctx context.Context) (int, error),
-	autoClose func(ctx context.Context, reopenWindowDays, limit int) (int, error),
+	autoClose func(ctx context.Context, reopenWindowDays int) (int, error),
 ) {
 	days, err := window(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "reading the reopen window failed; skipping this auto-close tick", "error", err)
 		return
 	}
-	n, err := autoClose(ctx, days, autoCloseBatch)
+	n, err := autoClose(ctx, days)
 	if err != nil {
 		log.WarnContext(ctx, "auto-closing resolved tickets failed", "closed", n, "error", err)
 	}

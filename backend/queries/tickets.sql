@@ -180,9 +180,14 @@ RETURNING id;
 -- resolved_at, or a Closed ticket with a stale resolved_at) is listed on
 -- every sweep, locked, skipped by stillEligible, and listed again forever —
 -- see #191.
+-- A page, not the work: the caller reads one after another until a page comes
+-- back short, each after the last row of the one before, so a backlog of any
+-- size is walked once. (resolved_at, id) is the position; the zero time and the
+-- nil id are the start, before every row.
 SELECT id, tracking_number, subject, description, category_id, type_id, item_id, priority, status_id, assignee_user_id, assignee_group_id, reporter_user_id, guest_email, resolution_notes, resolved_at, closed_at, created_at, updated_at, guest_name, guest_phone, pending_since, sla_paused_seconds, reopen_count, last_reopened_at, paused_seconds_at_last_reopen, description_format, source_channel FROM tickets
 WHERE resolved_at IS NOT NULL AND resolved_at < $1 AND status_id = $2 AND closed_at IS NULL
-ORDER BY resolved_at ASC
+  AND (resolved_at, id) > (sqlc.arg(after_resolved_at)::timestamptz, sqlc.arg(after_id)::uuid)
+ORDER BY resolved_at ASC, id ASC
 LIMIT $3;
 
 -- name: CreateReply :exec

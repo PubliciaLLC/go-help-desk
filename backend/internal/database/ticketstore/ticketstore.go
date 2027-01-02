@@ -225,11 +225,13 @@ func buildSearchTSQuery(q string) string {
 	return strings.Join(tokens, " & ")
 }
 
-func (s *Store) ListResolvedBefore(ctx context.Context, before time.Time, resolvedStatusID uuid.UUID, limit int) ([]ticket.Ticket, error) {
+func (s *Store) ListResolvedBefore(ctx context.Context, before time.Time, resolvedStatusID uuid.UUID, after ticket.ResolvedCursor, limit int) ([]ticket.Ticket, error) {
 	rows, err := s.q.ListResolvedTicketsBefore(ctx, dbgen.ListResolvedTicketsBeforeParams{
-		ResolvedAt: sql.NullTime{Time: before, Valid: true},
-		StatusID:   resolvedStatusID,
-		Limit:      database.PageInt32(limit),
+		ResolvedAt:      sql.NullTime{Time: before, Valid: true},
+		StatusID:        resolvedStatusID,
+		Limit:           database.PageInt32(limit),
+		AfterResolvedAt: after.ResolvedAt,
+		AfterID:         after.ID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing resolved tickets before %v: %w", before, err)

@@ -1912,14 +1912,17 @@ func (q *Queries) ListReplies(ctx context.Context, ticketID uuid.UUID) ([]ListRe
 const listResolvedTicketsBefore = `-- name: ListResolvedTicketsBefore :many
 SELECT id, tracking_number, subject, description, category_id, type_id, item_id, priority, status_id, assignee_user_id, assignee_group_id, reporter_user_id, guest_email, resolution_notes, resolved_at, closed_at, created_at, updated_at, guest_name, guest_phone, pending_since, sla_paused_seconds, reopen_count, last_reopened_at, paused_seconds_at_last_reopen, description_format, source_channel FROM tickets
 WHERE resolved_at IS NOT NULL AND resolved_at < $1 AND status_id = $2 AND closed_at IS NULL
-ORDER BY resolved_at ASC
+  AND (resolved_at, id) > ($4::timestamptz, $5::uuid)
+ORDER BY resolved_at ASC, id ASC
 LIMIT $3
 `
 
 type ListResolvedTicketsBeforeParams struct {
-	ResolvedAt sql.NullTime `json:"resolved_at"`
-	StatusID   uuid.UUID    `json:"status_id"`
-	Limit      int32        `json:"limit"`
+	ResolvedAt      sql.NullTime `json:"resolved_at"`
+	StatusID        uuid.UUID    `json:"status_id"`
+	Limit           int32        `json:"limit"`
+	AfterResolvedAt time.Time    `json:"after_resolved_at"`
+	AfterID         uuid.UUID    `json:"after_id"`
 }
 
 type ListResolvedTicketsBeforeRow struct {
@@ -1958,8 +1961,18 @@ type ListResolvedTicketsBeforeRow struct {
 // resolved_at, or a Closed ticket with a stale resolved_at) is listed on
 // every sweep, locked, skipped by stillEligible, and listed again forever —
 // see #191.
+// A page, not the work: the caller reads one after another until a page comes
+// back short, each after the last row of the one before, so a backlog of any
+// size is walked once. (resolved_at, id) is the position; the zero time and the
+// nil id are the start, before every row.
 func (q *Queries) ListResolvedTicketsBefore(ctx context.Context, arg ListResolvedTicketsBeforeParams) ([]ListResolvedTicketsBeforeRow, error) {
-	rows, err := q.db.QueryContext(ctx, listResolvedTicketsBefore, arg.ResolvedAt, arg.StatusID, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listResolvedTicketsBefore,
+		arg.ResolvedAt,
+		arg.StatusID,
+		arg.Limit,
+		arg.AfterResolvedAt,
+		arg.AfterID,
+	)
 	if err != nil {
 		return nil, err
 	}
