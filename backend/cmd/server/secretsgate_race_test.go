@@ -348,3 +348,55 @@ func TestServerAppName_IsWhatTheRealPoolSends(t *testing.T) {
 		`SELECT application_name FROM pg_stat_activity WHERE pid = pg_backend_pid()`).Scan(&name))
 	require.Equal(t, atreststore.ServerAppName, name)
 }
+
+// TestStart_UnsealBetweenVerdictAndOpenWaits: the verdict said Ready under the
+// start's key, and before the open `unseal-secrets` wrote the values back as
+// plaintext and left the unseal marker. The open refuses and the start waits
+// instead of sealing the plaintext again. Adoption releases it.
+func TestStart_UnsealBetweenVerdictAndOpenWaits(t *testing.T) {
+	dsn := startDSN(t)
+	db := openSQL(t, dsn)
+	keyA := gateKey(t, gateSecretA)
+	_, err := atreststore.Open(context.Background(), db, keyA)
+	require.NoError(t, err)
+	sealSetting(t, db, keyA, "client-secret")
+	port := freePort(t)
+
+	var logs lockedBuffer
+	var raced atomic.Bool
+	o := fastGate(slog.New(slog.NewJSONHandler(&logs, nil)))
+	o.beforeOpen = func() {
+		if !raced.CompareAndSwap(false, true) {
+			return
+		}
+		if _, err := atreststore.Unseal(context.Background(), db, keyA, true); err != nil {
+			panic(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := startGate(ctx, dsn, port, keyA, o)
+
+	waitForStatus(t, port, "/health", 503, 15*time.Second)
+	select {
+	case r := <-done:
+		t.Fatalf("the start left maintenance on an unsealed database: %v", r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.True(t, raced.Load(), "the race was not staged")
+	require.Contains(t, logs.String(), "unsealed for a rollback")
+	var stored string
+	require.NoError(t, db.QueryRow(`SELECT value #>> '{}' FROM settings WHERE key = 'oidc_client_secret'`).Scan(&stored))
+	require.Equal(t, "client-secret", stored, "the plaintext was sealed again")
+
+	_, err = atreststore.Adopt(context.Background(), db, keyA, true)
+	require.NoError(t, err)
+	select {
+	case r := <-done:
+		require.NoError(t, r.err)
+		r.gate.pool.Close()
+		r.gate.front.srv.Close()
+	case <-time.After(15 * time.Second):
+		t.Fatal("the start did not leave maintenance after the adoption")
+	}
+}

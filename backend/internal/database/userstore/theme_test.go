@@ -18,7 +18,8 @@ import (
 func TestTheme_DefaultsToDevice(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 
@@ -33,7 +34,8 @@ func TestTheme_DefaultsToDevice(t *testing.T) {
 func TestTheme_SetWritesOnlyTheTheme(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()
@@ -57,7 +59,8 @@ func TestTheme_SetWritesOnlyTheTheme(t *testing.T) {
 func TestTheme_DatabaseRefusesAnUnknownValue(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 
@@ -71,6 +74,7 @@ func TestTheme_SetOnAMissingAccountIsNotFound(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()

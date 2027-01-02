@@ -19,6 +19,7 @@ func TestGetByIDs(t *testing.T) {
 	// Rolled back, so the users made here are not left for the setup tests,
 	// which need an empty users table.
 	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	store := userstore.New(q).WithKey(testAtRestKey())
 	ctx := context.Background()

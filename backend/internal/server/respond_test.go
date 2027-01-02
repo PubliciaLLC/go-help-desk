@@ -10,6 +10,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/userstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/cannedresponse"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/category"
@@ -191,6 +192,7 @@ func TestHandleError_KnownErrors(t *testing.T) {
 		{customfield.ErrNotFound, 404, "not_found", ""},
 		{sla.ErrNotFound, 404, "not_found", ""},
 		{errSessionEnded, 401, "session_ended", ended},
+		{fmt.Errorf("sealing setting: %w", admin.ErrSecretKeyChanged), 503, "secret_key_changed", "This server is running with an out-of-date SESSION_SECRET, so it cannot save secrets. An administrator must restart it with the current one."},
 		{user.ErrSessionStale, 401, "session_ended", ended},
 		{webauthn.ErrSessionStale, 401, "session_ended", ended},
 		{user.ErrOwnAccount, 409, "own_account", "Another administrator must change this on your account."},

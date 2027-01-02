@@ -152,6 +152,7 @@ func TestGetWithUser_RevealsTheAccountsSecretUnderItsKey(t *testing.T) {
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`, c.ID, c.ClientID, c.HashedSecret, c.Name, "{tickets:read}", c.CreatedAt, holder.ID)
 	require.NoError(t, err)
 
+	testutil.UseSecretsKey(t, db.SQL, key)
 	keyed := authstore.NewWithDB(dbgen.New(db.SQL), db.SQL).WithKey(key)
 	_, got, err := keyed.GetWithUser(ctx, c.ClientID)
 	require.NoError(t, err)

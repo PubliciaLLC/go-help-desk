@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"net/url"
 	"strings"
@@ -44,6 +45,7 @@ func TestResetFactors_ClearsEveryFactorAndNothingElse(t *testing.T) {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
+	testutil.UseSecretsKey(t, sqlDB, testAtRestKey())
 	users := userstore.New(q).WithKey(testAtRestKey())
 	passkeys := webauthnstore.New(q)
 
@@ -110,6 +112,7 @@ func TestResetFactors_RevokesTheSessionsOpenedUnderTheOldFactor(t *testing.T) {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
+	testutil.UseSecretsKey(t, sqlDB, testAtRestKey())
 	users := userstore.New(q).WithKey(testAtRestKey())
 
 	email := "stolen-cookie-" + uuid.NewString() + "@test.local"
@@ -179,6 +182,7 @@ func TestResetFactors_WritesAnAuditEntryWithNoActorButNamingTheProcess(t *testin
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	defer sqlDB.Close()
 	q := dbgen.New(sqlDB)
+	testutil.UseSecretsKey(t, sqlDB, testAtRestKey())
 	users := userstore.New(q).WithKey(testAtRestKey())
 	auStore := auditstore.New(q)
 

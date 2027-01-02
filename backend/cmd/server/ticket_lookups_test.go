@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 	"io"
 	"log/slog"
 	"net/http"
@@ -154,6 +155,7 @@ func TestTicketTransactions_NeverWaitForTheirOwnPool(t *testing.T) {
 	t.Cleanup(closeLookups)
 
 	au, ts := auditstore.New(q), ticketstore.NewWithDB(q, one)
+	testutil.UseSecretsKey(t, db, key)
 	adminSvc := admin.NewService(adminstore.NewWithDB(q, one).WithKey(key))
 	users := user.NewService(userstore.NewWithDB(q, one).WithKey(key), auth.KeyCeiling)
 	groups := group.NewService(groupstore.NewWithDB(q, one))

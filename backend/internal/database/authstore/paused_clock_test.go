@@ -21,7 +21,8 @@ import (
 func TestPausedWebhooks_AgreeWithAuthenticationAboutWhenAKeyIsDead(t *testing.T) {
 	db, closeDB := testutil.NewDB(t)
 	defer closeDB()
-	q, rollback := testutil.TxQueries(t, db)
+	q, tx, rollback := testutil.TxQueriesTx(t, db)
+	testutil.UseSecretsKey(t, tx, testAtRestKey())
 	defer rollback()
 	ctx := context.Background()
 	s := New(q).WithKey(testAtRestKey())

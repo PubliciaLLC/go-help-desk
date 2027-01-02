@@ -48,6 +48,7 @@ func newUnlockFixture(t *testing.T) *unlockFixture {
 	sqlDB := stdlib.OpenDBFromPool(pool)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	q := dbgen.New(sqlDB)
+	testutil.UseSecretsKey(t, sqlDB, testAtRestKey())
 	return &unlockFixture{sqlDB: sqlDB, q: q, users: userstore.New(q).WithKey(testAtRestKey())}
 }
 

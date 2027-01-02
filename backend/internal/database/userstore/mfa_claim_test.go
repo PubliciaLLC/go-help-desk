@@ -33,6 +33,7 @@ import (
 // Sent in parallel deliberately. One at a time, the old code passed.
 func TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
@@ -90,6 +91,7 @@ func TestClaimMFAAttempt_HoldsTheBudgetUnderConcurrentAttempts(t *testing.T) {
 // trying — a denial of service built out of the control meant to prevent one.
 func TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
@@ -133,6 +135,7 @@ func TestClaimMFAAttempt_TheLockExpiresAndDoesNotSlideAway(t *testing.T) {
 // count starts it over.
 func TestClaimMFAAttempt_EachLockIsLongerUpToTheLimit(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
+	testutil.UseSecretsKey(t, db.SQL, testAtRestKey())
 	defer closeDB()
 
 	store := userstore.New(dbgen.New(db.SQL)).WithKey(testAtRestKey())
