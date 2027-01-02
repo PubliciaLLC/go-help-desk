@@ -413,3 +413,11 @@ describe('the new user form', () => {
     expect(email.getAttribute('data-form-type')).toBe('other')
   })
 })
+
+describe('importing', () => {
+  it('offers Import users beside Add User (#876)', () => {
+    mockServer()
+    renderWithQuery(<UsersPage />)
+    expect(screen.getByRole('button', { name: 'Import users' })).toBeTruthy()
+  })
+})

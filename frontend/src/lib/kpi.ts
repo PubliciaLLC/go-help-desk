@@ -284,7 +284,7 @@ const BUCKET_LABEL: Record<string, string> = {
 // where a spreadsheet set to another separator starts a new cell. Spaces and
 // quotes in between do not count: a spreadsheet may drop them. Numbers never go
 // through this, so a negative change stays a number.
-function formulaSafe(s: string): string {
+export function formulaSafe(s: string): string {
   const safe = s.replace(/([;\t\r\n][\s"]*)([=+\-@])/g, "$1'$2")
   return /^(?:[\t\r]|[\s"]*[=+\-@])/.test(safe) ? `'${safe}` : safe
 }

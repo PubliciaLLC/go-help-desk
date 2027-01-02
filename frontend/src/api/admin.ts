@@ -1342,3 +1342,59 @@ export function emailTemplateProblems(err: unknown): EmailTemplateProblem[] {
   const data = (err as { response?: { data?: { error?: { code?: string; errors?: EmailTemplateProblem[] } } } })?.response?.data
   return data?.error?.code === 'invalid_template' ? (data.error.errors ?? []) : []
 }
+
+// ── CSV user import (#876) ───────────────────────────────────────────────────
+
+export type ImportRole = 'user' | 'staff'
+export type ImportMode = 'generate' | 'none'
+export type ImportResult = 'created' | 'exists' | 'error'
+
+/** The most rows the server takes in one confirm call. */
+export const IMPORT_CHUNK_ROWS = 25
+
+export interface ImportPreviewRow {
+  line: number
+  email: string
+  display_name: string
+  /** Empty when the row's role is refused. */
+  role: ImportRole | ''
+  result: ImportResult
+  reason_code: string
+  reason: string
+  replaces_deleted: boolean
+}
+
+export interface ImportPreview {
+  import_id: string
+  rows: ImportPreviewRow[]
+  password_modes: Record<ImportMode, { available: boolean; why: string }>
+  email_enabled: boolean
+}
+
+export interface ImportConfirm {
+  import_id: string
+  password_mode: ImportMode
+  notify: boolean
+  rows: { line: number; email: string; display_name: string; role: string }[]
+}
+
+/** One entry per row that ran. A row that was sent and is not here was not attempted. */
+export interface ImportConfirmRow {
+  line: number
+  result: ImportResult
+  reason: string
+  replaces_deleted: boolean
+}
+
+export async function previewUserImport(file: File, defaultRole: ImportRole): Promise<ImportPreview> {
+  const res = await api.post<ImportPreview>('/admin/users/import/preview', file, {
+    params: { default_role: defaultRole },
+    headers: { 'Content-Type': 'text/csv' },
+  })
+  return res.data
+}
+
+export async function confirmUserImport(body: ImportConfirm): Promise<ImportConfirmRow[]> {
+  const res = await api.post<{ rows: ImportConfirmRow[] }>('/admin/users/import', body)
+  return res.data.rows
+}
