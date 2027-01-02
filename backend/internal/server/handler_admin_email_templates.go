@@ -84,7 +84,7 @@ type templateDetail struct {
 	// HTML is the optional HTML part; empty means the mail is plain text. There
 	// is no default HTML, so there is no default_html.
 	HTML      string             `json:"html"`
-	Required  string             `json:"required"`
+	Required  []string           `json:"required"`
 	Variables []templateVariable `json:"variables"`
 	// BrokenReason is why the saved version cannot be sent, when Broken.
 	BrokenReason   string `json:"broken_reason,omitempty"`
@@ -212,7 +212,7 @@ func (s *Server) templateDetail(ctx context.Context, def notify.TemplateDef) (te
 		templateSummary: s.summarise(ctx, def, ov, broken),
 		Subject:         def.DefaultSubject, Body: def.DefaultBody,
 		DefaultSubject: def.DefaultSubject, DefaultBody: def.DefaultBody,
-		Required: def.Required, Variables: []templateVariable{},
+		Required: append([]string{}, def.Required...), Variables: []templateVariable{},
 		MaxBodyBytes: notify.MaxBodyBytes, MaxSubjectByte: notify.MaxSubjectBytes, MaxHTMLBytes: notify.MaxHTMLBytes,
 	}
 	for _, v := range def.Vars {

@@ -184,7 +184,7 @@ func TestUserImport_PreviewRefusals(t *testing.T) {
 		{"json", "", "application/json", "{}", http.StatusUnsupportedMediaType, "unsupported_media_type"},
 		{"no content type", "", "", file, http.StatusUnsupportedMediaType, "unsupported_media_type"},
 		{"administrator as the default", "?default_role=admin", "text/csv", file, http.StatusBadRequest, "bad_request"},
-		{"the mode's old name", "?password_mode=generate", "text/csv", file, http.StatusBadRequest, "bad_request"},
+		{"an unknown mode", "?password_mode=invent", "text/csv", file, http.StatusBadRequest, "bad_request"},
 		{"not UTF-8", "", "text/csv", "email,display_name\n\xff\xfe,A\n", http.StatusBadRequest, "invalid_file"},
 	}
 	for _, tc := range cases {
@@ -253,7 +253,9 @@ func TestUserImport_ConfirmRefusals(t *testing.T) {
 		code                           string
 	}{
 		{"no mode", "", "text/csv", file, 400, "bad_request"},
-		{"the mode's old name", "?password_mode=generate", "text/csv", file, 400, "bad_request"},
+		{"an unknown mode", "?password_mode=invent", "text/csv", file, 400, "bad_request"},
+		{"generate while email is off", "?password_mode=generate", "text/csv", file, 409, "password_mode_unavailable"},
+		{"generate without notify", "?password_mode=generate&notify=false", "text/csv", file, 400, "bad_request"},
 		{"notify that is not a boolean", "?password_mode=choose&notify=yes", "text/csv", file, 400, "bad_request"},
 		{"administrator as the default", "?password_mode=choose&default_role=admin", "text/csv", file, 400, "bad_request"},
 		{"json", "?password_mode=choose", "application/json", `{"rows":[]}`, 415, "unsupported_media_type"},

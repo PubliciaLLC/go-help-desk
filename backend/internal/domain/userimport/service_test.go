@@ -124,11 +124,14 @@ func TestConfirm_Refusals(t *testing.T) {
 	}{
 		{name: "choose with SAML required", mode: user.PasswordChoose, actor: true, saml: true, sso: true, wantErr: ErrModeUnavailable},
 		{name: "none with no SSO", mode: user.PasswordNone, actor: true, wantErr: ErrModeUnavailable},
-		{name: "an unknown mode", mode: "generate", actor: true, sso: true, wantErr: user.ErrImportPasswordMode},
+		{name: "an unknown mode", mode: "bogus", actor: true, sso: true, wantErr: user.ErrImportPasswordMode},
 		{name: "no administrator", mode: user.PasswordNone, sso: true, wantErr: ErrMissingActor},
 		{name: "notify with email off", mode: user.PasswordNone, actor: true, sso: true, notify: true, wantErr: ErrEmailDisabled},
 		{name: "choose with no SSO", mode: user.PasswordChoose, actor: true},
 		{name: "none with SAML required and SSO", mode: user.PasswordNone, actor: true, saml: true, sso: true},
+		{name: "generate with SAML required", mode: user.PasswordGenerate, actor: true, saml: true, emailOn: true, notify: true, wantErr: ErrModeUnavailable},
+		{name: "generate with email off", mode: user.PasswordGenerate, actor: true, notify: true, wantErr: ErrModeUnavailable},
+		{name: "generate with email on", mode: user.PasswordGenerate, actor: true, notify: true, emailOn: true},
 		{name: "notify with email on", mode: user.PasswordNone, actor: true, sso: true, notify: true, emailOn: true},
 	}
 	for _, tc := range cases {
@@ -286,10 +289,31 @@ func TestModePredicates_Reasons(t *testing.T) {
 	if ok, _ := ChooseAvailable(false); !ok {
 		t.Fatal("ChooseAvailable without SAML required must be offered")
 	}
+	for _, tc := range []struct{ saml, mail, ok bool }{{false, true, true}, {true, true, false}, {false, false, false}, {true, false, false}} {
+		if ok, why := GenerateAvailable(tc.saml, tc.mail); ok != tc.ok || (why == "") != tc.ok {
+			t.Fatalf("GenerateAvailable(%v, %v) = %v, %q", tc.saml, tc.mail, ok, why)
+		}
+	}
 	if ok, why := NoneAvailable(false); ok || why == "" {
 		t.Fatalf("NoneAvailable(no SSO) = %v, %q", ok, why)
 	}
 	if ok, _ := NoneAvailable(true); !ok {
 		t.Fatal("NoneAvailable with SSO must be offered")
+	}
+}
+
+// Generate always notifies, and the summary says so.
+func TestConfirm_GenerateNotifiesWhateverTheCallerSaid(t *testing.T) {
+	f := newFixture()
+	f.emailOn = true
+	if _, err := f.service().Confirm(context.Background(), confirm(user.PasswordGenerate, file(t, "a@example.com,A"))); err != nil {
+		t.Fatal(err)
+	}
+	if !f.accounts.batches[0].Notify {
+		t.Fatal("generate imported without mail")
+	}
+	shown := shownSummary(t, f.accounts.summary.After)
+	if shown["credential_mode"] != "generate" || shown["notify"] != true {
+		t.Fatalf("summary = %v", shown)
 	}
 }

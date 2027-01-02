@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -166,8 +167,8 @@ func TestImport_MailAndEntriesForCreatedAccountsOnly(t *testing.T) {
 	}
 }
 
-// Neither mode stores a password. Choose grants the permission to choose a first
-// one; None (single sign-on) does not. Nothing is hashed or compared: a cost
+// No mode stores a password. Choose and Generate grant the permission to choose
+// a first one; None (single sign-on) does not. Nothing is hashed or compared: a cost
 // bcrypt refuses makes any hash an error.
 func TestImport_PasswordModes(t *testing.T) {
 	for _, tc := range []struct {
@@ -177,6 +178,7 @@ func TestImport_PasswordModes(t *testing.T) {
 	}{
 		{PasswordNone, false, "none"},
 		{PasswordChoose, true, "local"},
+		{PasswordGenerate, true, "local"},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			st := &impStore{}
@@ -190,8 +192,10 @@ func TestImport_PasswordModes(t *testing.T) {
 			if st.got[0].PasswordHash != "" || st.got[0].FirstPasswordAllowed != tc.wantPending {
 				t.Fatalf("stored = %+v", st.got[0])
 			}
-			if len(st.mail) != 0 {
-				t.Fatal("queued mail without notify")
+			// Generate's password only reaches the person by mail, so it is
+			// queued whatever the batch says.
+			if wantMail := tc.mode == PasswordGenerate; (len(st.mail) != 0) != wantMail {
+				t.Fatalf("mail = %d rows", len(st.mail))
 			}
 			shown := shownAfter(t, st.entries[0].After)
 			want := map[string]any{"role": "staff", "auth": tc.wantAuth, "import_id": b.ImportID.String()}
@@ -212,7 +216,7 @@ func TestImport_Refusals(t *testing.T) {
 	}{
 		{"an administrator", impBatch(PasswordNone, impRow("a@example.com", RoleAdmin)), nil, ErrValidation},
 		{"an unknown role", impBatch(PasswordNone, impRow("a@example.com", "boss")), nil, ErrValidation},
-		{"an unknown mode", impBatch("generate", impRow("a@example.com", RoleUser)), nil, ErrImportPasswordMode},
+		{"an unknown mode", impBatch("bogus", impRow("a@example.com", RoleUser)), nil, ErrImportPasswordMode},
 		{"not an address", impBatch(PasswordNone, impRow("nobody", RoleUser)), nil, ErrValidation},
 		{"a store failure", impBatch(PasswordNone, impRow("a@example.com", RoleUser)), boom, boom},
 	} {
@@ -226,5 +230,24 @@ func TestImport_Refusals(t *testing.T) {
 				t.Fatal("a refused batch reached the store")
 			}
 		})
+	}
+}
+
+// Generate's queued mail says to issue a password, and holds no secret.
+func TestImport_GenerateQueuesATemporaryPasswordMail(t *testing.T) {
+	st := &impStore{}
+	if _, err := impService(st).Import(context.Background(), impBatch(PasswordGenerate, impRow("p@example.com", RoleUser))); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.mail) != 1 {
+		t.Fatalf("mail = %d rows", len(st.mail))
+	}
+	ev, err := notification.DecodeEvent(st.mail[0].Event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"user_id": st.got[0].ID.String(), "sso": false, "temporary_password": true}
+	if !maps.Equal(ev.Payload, want) {
+		t.Fatalf("payload = %v, want %v", ev.Payload, want)
 	}
 }

@@ -1598,6 +1598,13 @@ type Querier interface {
 	RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIKeysOutsideScopesParams) (int64, error)
 	// A converted row's own links die: the account reads the ticket by its session.
 	RevokeCCGuestTokens(ctx context.Context, ccID uuid.NullUUID) error
+	// A new address takes away an emailed temporary password not yet changed
+	// (#876), with the account's sessions: it went to the old address. An account
+	// with no single sign-on link goes back to waiting for its first password. Run
+	// before the address is written, in the same transaction, after
+	// LockUserForConnectionEnd: without the lock a password being stored at that
+	// moment would not be seen. Returns no row when there was nothing to revoke.
+	RevokeTemporaryPassword(ctx context.Context, arg RevokeTemporaryPasswordParams) (bool, error)
 	// Replaces a row's event. The webhook dispatcher clears the content of a row
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
@@ -1726,6 +1733,12 @@ type Querier interface {
 	// The row lock on the conflicting row is the gate: a second writer waits for
 	// the first to commit and then finds the value filled, so it affects no row.
 	SetSettingIfEmpty(ctx context.Context, arg SetSettingIfEmptyParams) (int64, error)
+	// The emailed password of a generate import (#876), written after the mail has
+	// gone. Only while the account is still waiting for its first password, is live
+	// and enabled, and still has the address the mail went to: anything else means
+	// somebody has acted since, and theirs wins. The epoch does not move: there was
+	// no password, so nothing to end.
+	SetTemporaryPassword(ctx context.Context, arg SetTemporaryPasswordParams) (int64, error)
 	// The person's staff-email switches (#441, and the SLA-alerts switch of #670),
 	// each changed only when given.
 	// Narrow for the reason UpdateUserProfile is: a whole-row write carries an

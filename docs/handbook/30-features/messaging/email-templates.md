@@ -27,7 +27,7 @@ aliases: [mail templates, email editor]
 ---
 # Email templates
 
-An administrator edits the wording of the help desk's mail under **Admin → System → Email → Templates**. The editor holds 30 content templates, plus a shared header and footer that wrap every mail. Each template can also have an HTML part. A template gets no ticket content: its variables are a tracking number, server-built links, a fixed SLA status phrase, and the site name. Edits are checked on save, and a stored edit that stops working fails the mail that needs it rather than falling back silently.
+An administrator edits the wording of the help desk's mail under **Admin → System → Email → Templates**. The editor holds 31 content templates, plus a shared header and footer that wrap every mail. Each template can also have an HTML part. A template gets no ticket content: its variables are a tracking number, server-built links, a fixed SLA status phrase, and the site name. Edits are checked on save, and a stored edit that stops working fails the mail that needs it rather than falling back silently.
 
 **Spec:** `DESIGN.md`, section "Notifications (v1)", under "Editable email templates" and "The HTML part" (#158). This note maps the spec to the code and states what a rebuilder needs. DESIGN.md wins on conflict. The rules for when each mail is sent and to whom are in [[notifications-and-email]]. The copy-recipient mails and their notice are in [[copy-recipients]]. The text of the three copy templates and the notice that follows them are described here only as far as the editor and the size check touch them.
 
@@ -39,11 +39,11 @@ Out: when a mail is sent and to whom ([[notifications-and-email]]), the SLA aler
 
 ## Concepts
 
-- **Content template**: one of the 28 mails, each with a subject and a body. The subject is itself a template.
+- **Content template**: one of the 31 mails, each with a subject and a body. The subject is itself a template.
 - **Shell**: the header or footer. It has no subject and no required link. Its one variable is the site name. Its default is empty.
 - **Override**: an edited row in `email_template_overrides`. With no row, the shipped text is used.
 - **Shipped text**: the default subject (a string in the registry) and the default body (the embedded file of the same name).
-- **Required link**: the variable the mail exists to deliver. It must be printed at the top level of the body, not inside an `{{if}}`.
+- **Required variables**: what the mail exists to deliver, the link first. Each must be printed at the top level of the body, not inside an `{{if}}`. Every content template requires its link; `account_created_password` also requires `Password` and `ExpiresAt`.
 - **Broken template**: a stored override that no longer validates, or whose header, body and footer together are too large for the HTML part.
 - **Copy notice**: the fixed paragraph a copy recipient's mail ends with. It is built in code and is not a template.
 
@@ -62,7 +62,7 @@ A row whose name is no longer in the registry is never read by a send, is left o
 
 The registry
 
-The 30 editable content templates and the two shells, by row name (the registry key, the route parameter and, for a content template, the embedded file name `templates/<name>.tmpl`). The registry lists them in this order, which is the order the editor shows them within a group. Every content template's default subject is one of three shapes: a lead phrase that ends on `subjectRef` (`{{if .TrackingNumber}}[{{.TrackingNumber}}]{{else}}your ticket{{end}}`), `slaSubject` (`SLA alert on a ticket <who>: {{.SLAStatus}}` with ` [TrackingNumber]` appended when there is one), or a literal. The required link is `TicketURL` for the ticket mails; the account rows require their own link. Labels are the editor's list labels (src: backend/internal/server/notify/templates.go#contentDefs).
+The 31 editable content templates and the two shells, by row name (the registry key, the route parameter and, for a content template, the embedded file name `templates/<name>.tmpl`). The registry lists them in this order, which is the order the editor shows them within a group. Every content template's default subject is one of three shapes: a lead phrase that ends on `subjectRef` (`{{if .TrackingNumber}}[{{.TrackingNumber}}]{{else}}your ticket{{end}}`), `slaSubject` (`SLA alert on a ticket <who>: {{.SLAStatus}}` with ` [TrackingNumber]` appended when there is one), or a literal. The required link is `TicketURL` for the ticket mails; the account rows require their own link. Labels are the editor's list labels (src: backend/internal/server/notify/templates.go#contentDefs).
 
 | # | Name | Label | Group | Default subject | Variables it may print |
 |---|---|---|---|---|---|
@@ -96,12 +96,13 @@ The 30 editable content templates and the two shells, by row name (the registry 
 | 28 | `password_reset` | Reset your password | account | literal: `Reset your password` | `ResetURL` |
 | 29 | `account_created` | Account created (password) | account | literal: `Your account has been created` | `SignInURL` |
 | 30 | `account_created_sso` | Account created (single sign-on) | account | literal: `Your account has been created` | `SignInURL` |
+| 31 | `account_created_password` | Account created (temporary password) | account | literal: `Your account has been created` | `SignInURL`, `Password`, `ExpiresAt` |
 | shell | `_header` | Header | shared | none (a shell has no subject) | `SiteName` |
 | shell | `_footer` | Footer | shared | none (a shell has no subject) | `SiteName` |
 
-The required link of rows 1 to 26 is `TicketURL`; row 27 requires `VerifyURL`, row 28 requires `ResetURL` and rows 29 and 30 require `SignInURL`. The 30 content templates are rows 1 to 30: 11 requester, 15 staff (9 ticket mails and 6 SLA alerts), 4 account. The two shells are the last two rows. The shipped default body of every content template is listed under "Shipped default bodies" below.
+The required link of rows 1 to 26 is `TicketURL`; row 27 requires `VerifyURL`, row 28 requires `ResetURL` rows 29 and 30 require `SignInURL`, and row 31 requires `SignInURL`, `Password` and `ExpiresAt`. The 31 content templates are rows 1 to 31: 11 requester, 15 staff (9 ticket mails and 6 SLA alerts), 5 account. The two shells are the last two rows. The shipped default body of every content template is listed under "Shipped default bodies" below.
 
-1. The registry holds 30 content templates and two shells, the header and the footer, so the editor's list has 32 entries. The embedded files and the registry match one to one, and a registry entry with no embedded file stops the build of the registry with a panic. (src: backend/internal/server/notify/templates.go#Templates) (test: backend/internal/server/notify/templates_test.go#TestRegistry_HasTwentySevenContentTemplatesAndTwoShells) (test: backend/internal/server/notify/templates_test.go#TestRegistry_MatchesTheEmbeddedFiles) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups) (the two tests are now named TestRegistry_HasThirtyContentTemplatesAndTwoShells and TestEmailTemplates_ListHasAllThirtyTwoInGroups; the citations keep the names they had at verified_at)
+1. The registry holds 31 content templates and two shells, the header and the footer, so the editor's list has 33 entries. The embedded files and the registry match one to one, and a registry entry with no embedded file stops the build of the registry with a panic. (src: backend/internal/server/notify/templates.go#Templates) (test: backend/internal/server/notify/templates_test.go#TestRegistry_HasTwentySevenContentTemplatesAndTwoShells) (test: backend/internal/server/notify/templates_test.go#TestRegistry_MatchesTheEmbeddedFiles) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups) (the two tests are now named TestRegistry_HasThirtyContentTemplatesAndTwoShells and TestEmailTemplates_ListHasAllThirtyTwoInGroups; the citations keep the names they had at verified_at)
 2. The groups are requester (11 templates), staff (15: nine ticket mails and six SLA alerts), account (4: verification, password reset and the two account-created mails of the CSV import), and shared (the header and footer), in that order in the editor. (src: backend/internal/server/notify/templates.go#contentDefs) (test: backend/internal/server/handler_admin_email_templates_test.go#TestEmailTemplates_ListHasAllTwentyNineInGroups) (test: backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned)
 3. A template may print only the variables its registry entry lists. Requester and staff ticket mails may print `TrackingNumber` and `TicketURL`. SLA mails add `SLAStatus`. Verification prints `VerifyURL`, reset prints `ResetURL`, account created prints `SignInURL`, and the shells print `SiteName`. The registry and a test pin the sets; a template's data is a string-only map, so no ticket field can reach it. (src: backend/internal/server/notify/templates.go#Variable) (src: backend/internal/server/notify/templates.go#TemplateDef) (test: backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned) (test: backend/internal/server/notify/templates_test.go#TestRegistry_TheViewBuiltPerEventHasExactlyTheAllowedKeys)
 4. The editor shows each variable with the description below, and the live check, the preview and the test send use the sample value below. The save-time check uses base `https://help.example.com` and prefix `GHD`; the preview and the test send use `BASE_URL` and the configured ticket prefix. A sample link carries no live credential, so a test mail cannot be a way in. (src: backend/internal/server/notify/templates.go#SampleVars) (src: backend/internal/server/notify/templates.go#varTicket) (test: backend/internal/server/notify/templates_test.go#TestSampleVars_AreSafeToMail) (test: backend/internal/server/notify/staff_sla_test.go#TestSampleVars_SLAStatusIsOneOfTheEight)
@@ -159,7 +160,7 @@ Which mail uses which template, and what it is given
     | `staff.assigned`, `staff.requester_replied`, `staff.reopened`, `staff.sla_breached`, `staff.sla_at_risk` | `staff_assigned`, `staff_requester_replied`, `staff_reopened`, `staff_sla_breached`, `staff_sla_at_risk`, with `_group` added when the staff reason is the group switch and `_follow` when it is the follow switch |
     | a signup (`SendVerificationEmail`) | `email_verification` |
     | a password-reset request (`SendPasswordResetEmail`) | `password_reset` |
-    | `account.created` (`SendAccountCreatedEmail`, #876) | `account_created`, whose `SignInURL` is `BASE_URL` plus `/forgot-password`, or `account_created_sso` for a single sign-on account, whose `SignInURL` is `BASE_URL` plus `/login` |
+    | `account.created` (`SendAccountCreatedEmail`, #876) | `account_created`, whose `SignInURL` is `BASE_URL` plus `/forgot-password`, or `account_created_sso` for a single sign-on account, or `account_created_password` for a temporary password (`SendAccountPasswordEmail`), the `SignInURL` of both being `BASE_URL` plus `/login`. With email off these fail and are kept, not dropped |
 13. The data a ticket mail is given is two strings built from the event, never from its payload: `TrackingNumber` (the persisted ticket's number, possibly empty) and `TicketURL`, which is `BASE_URL` without a trailing slash plus a path. The path is `/tickets/<ticket id>`; or `/g#<token>` when the event carries a guest token and the mail is not a staff mail (the token rides in the URL fragment, which no server receives, and a staff mail never carries a guest credential); or `/track` for the copy notice to a guest requester, which asks for a fresh link and so does not rotate the one the guest holds. An SLA mail adds `SLAStatus`. (src: backend/internal/server/notify/email.go#EmailDispatcher.eventToEmail) (src: backend/internal/server/notify/email.go#isStaffMail) (test: backend/internal/server/notify/email_injection_test.go#TestEmail_WithoutATokenTheLinkIsTheTicketID) (test: backend/internal/server/notify/cc_mail_test.go#TestCCNotice_GuestRequesterIsSentTheRequestPage) (test: backend/internal/server/notify/email_test.go#TestEventToEmail_UsesTheEventFieldsNotThePayload)
 14. The signup and reset mails are given one link each: `VerifyURL` is the caller's base URL plus `/verify-email#token=<token>`, and `ResetURL` is the base URL plus `/reset-password#token=<token>`. The base URL is the `BASE_URL` the registration and password-reset services are wired with, not a value from a request. (src: backend/internal/server/notify/email.go#EmailDispatcher.SendVerificationEmail) (src: backend/internal/server/notify/email.go#EmailDispatcher.SendPasswordResetEmail) (test: backend/internal/server/notify/password_reset_test.go#TestSendPasswordResetEmail_LinkComesFromConfigNotTheRequest) (test: backend/internal/server/notify/email_injection_test.go#TestEmail_VerificationLinkComesFromConfigNotTheRequest)
 15. An event with no recipient sends nothing, and the address is never taken from the payload. A missing tracking number costs the subject its reference (`your ticket`, or no bracket in the follow-up subject), not the mail. A mail is also not sent when email is off (`SMTP_HOST` and `SMTP_FROM` unset: `Dispatch` returns nil). (src: backend/internal/server/notify/email.go#EmailDispatcher.Dispatch) (src: backend/internal/server/notify/email.go#EmailDispatcher.sendAccountMail) (test: backend/internal/server/notify/email_test.go#TestEventToEmail_WithoutARecipientSendsNothing) (test: backend/internal/server/notify/email_test.go#TestEventToEmail_WithoutATrackingNumberStillSends)
@@ -345,7 +346,7 @@ Response shapes (JSON, snake_case):
 
 | Route | Success | Fields |
 |---|---|---|
-| list | `200`, an array of 30 | `name`, `label`, `group`, `shell`, `customised`, `has_html`, `broken`, `updated_at` (null when there is no row), `updated_by_name` (empty when there is no row or the account cannot be looked up) |
+| list | `200`, an array of 33 | `name`, `label`, `group`, `shell`, `customised`, `has_html`, `broken`, `updated_at` (null when there is no row), `updated_by_name` (empty when there is no row or the account cannot be looked up) |
 | get and save | `200`, one object | the list fields plus `subject`, `body`, `default_subject`, `default_body`, `html`, `required`, `variables` (each `name` and `description`), `broken_reason` (omitted unless broken), `max_body_bytes` (8192), `max_subject_bytes` (200), `max_html_bytes` (65536). With no row, `subject` and `body` equal the defaults and `html` is empty. There is no `default_html`. |
 | revert | `204`, no body | |
 | preview | `200` | `valid`, `errors` (each `field`, `line`, `col`, `message`), and `subject`, `body`, `html` when valid, or `preview_error` (rule 27) |
@@ -775,6 +776,20 @@ An account has been created for you. Sign in with your organisation's single sig
 If you were not expecting this, you can ignore this email.
 ```
 
+`account_created_password`
+
+```text
+An account has been created for you. Sign in at the link below with this email address and this temporary password. You will be asked to choose your own password.
+
+{{.Password}}
+
+{{.SignInURL}}
+
+This temporary password stops working on {{.ExpiresAt}}. After that, choose Forgot password on the sign-in page and we will email you a link to choose a new one.
+
+If you receive more than one of these emails, use the newest. If you were not expecting this, you can ignore this email.
+```
+
 ## Tests that pin it
 
 - `backend/internal/server/notify/golden_test.go#TestGolden_EveryMailIsByteIdenticalWithNoOverride`: with nothing edited, every mail is byte-identical.
@@ -786,7 +801,7 @@ If you were not expecting this, you can ignore this email.
 - `backend/internal/server/notify/html_validate_test.go#TestValidateHTML_Table`: the HTML allow list.
 - `backend/internal/server/notify/email_html_test.go#TestHTML_TheMailIsMultipartAlternativeTextFirst`: the part order.
 - `backend/internal/server/notify/cc_mail_test.go#TestCCMail_EveryCopyMailEndsWithTheNotice`: the copy notice on every copy mail.
-- `backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned`: the variables of all 30 entries.
+- `backend/internal/server/notify/templates_test.go#TestRegistry_VariableSetsArePinned`: the variables of all 33 entries.
 
 ## Rebuild checklist
 
@@ -801,7 +816,7 @@ If you were not expecting this, you can ignore this email.
 - [ ] C9 related ADRs: [[adr-0019-settings-one-table]] for where settings live; the template rows are not settings.
 - [ ] C10 open questions flagged below.
 - [ ] C11 every fact a rebuilder needs is stated above, including the template table above Rule 1 (variables, default subjects and groups), the shipped default bodies, the refusal messages (rule 9), the HTML allow lists (rules 45 to 47) and the size measure (rule 51).
-- [ ] Feature-specific: template variables list (the template table above Rule 1 and rule 4); the 30 content templates (the template table above Rule 1); the preview and test-send behaviour (Rules 27 to 31, 66 and 67); the copy templates and notice (Rules 57 to 63, and [[copy-recipients]]).
+- [ ] Feature-specific: template variables list (the template table above Rule 1 and rule 4); the 31 content templates (the template table above Rule 1); the preview and test-send behaviour (Rules 27 to 31, 66 and 67); the copy templates and notice (Rules 57 to 63, and [[copy-recipients]]).
 
 ## Open questions
 

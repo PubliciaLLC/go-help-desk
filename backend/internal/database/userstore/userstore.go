@@ -18,6 +18,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/connection"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -395,6 +396,32 @@ func (s *Store) AcceptTOTPStep(ctx context.Context, id uuid.UUID, secret string,
 		return false, fmt.Errorf("accepting TOTP step: %w", err)
 	}
 	return n == 1, nil
+}
+
+// SetTemporaryPassword stores an emailed password and its audit entry together:
+// see user.Store. A write that fails leaves the password unusable, and the
+// caller mails another, so nothing is in force without its entry.
+func (s *Store) SetTemporaryPassword(ctx context.Context, id uuid.UUID, sentTo, hash string, expiresAt time.Time, entry audit.Entry) (bool, error) {
+	var stored bool
+	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		n, err := q.SetTemporaryPassword(ctx, dbgen.SetTemporaryPasswordParams{
+			ID: id, SentTo: sentTo, PasswordHash: hash, ExpiresAt: expiresAt,
+		})
+		if err != nil {
+			return err
+		}
+		if stored = n == 1; !stored {
+			return nil
+		}
+		if err := auditstore.New(q).Create(ctx, entry); err != nil {
+			return fmt.Errorf("writing the audit entry: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("setting a temporary password for user %s: %w", id, inertViolation(err))
+	}
+	return stored, nil
 }
 
 // AdminSetPassword stores hash and, in the same transaction, ends the account's
@@ -878,8 +905,10 @@ func (s *Store) FactorHoldersByRole(ctx context.Context) (map[user.Role]int, err
 }
 
 func (s *Store) SyncFederated(ctx context.Context, id uuid.UUID, email, displayName string) error {
-	err := s.q.SyncFederatedUser(ctx, dbgen.SyncFederatedUserParams{
-		ID: id, Email: email, DisplayName: displayName,
+	err := s.writeAddress(ctx, id, email, func(q *dbgen.Queries) error {
+		return q.SyncFederatedUser(ctx, dbgen.SyncFederatedUserParams{
+			ID: id, Email: email, DisplayName: displayName,
+		})
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -973,10 +1002,43 @@ func (s *Store) SetTheme(ctx context.Context, id uuid.UUID, t user.Theme) error 
 	return nil
 }
 
+// writeAddress runs a write of users.email. Every one goes through it: a
+// temporary password mailed to the old address is revoked in the same
+// transaction, and a new account mail is queued for the new address. The worker
+// keeps that mail if it cannot send it.
+func (s *Store) writeAddress(ctx context.Context, id uuid.UUID, email string, write func(*dbgen.Queries) error) error {
+	return database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		if err := q.LockUserForConnectionEnd(ctx, id); err != nil {
+			return fmt.Errorf("locking the account: %w", err)
+		}
+		localAccount, err := q.RevokeTemporaryPassword(ctx, dbgen.RevokeTemporaryPasswordParams{ID: id, NewEmail: email})
+		revoked := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("revoking the temporary password: %w", err)
+		}
+		if err := write(q); err != nil {
+			return err
+		}
+		if !revoked {
+			return nil
+		}
+		row, err := user.AddressChangedRow(id, !localAccount)
+		if err != nil {
+			return err
+		}
+		return enqueueAll(ctx, q, []notification.NewRow{row})
+	})
+}
+
 // UpdateProfile writes only the address and the name.
 func (s *Store) UpdateProfile(ctx context.Context, id uuid.UUID, email, displayName string) error {
-	n, err := s.q.UpdateUserProfile(ctx, dbgen.UpdateUserProfileParams{
-		ID: id, Email: email, DisplayName: displayName,
+	var n int64
+	err := s.writeAddress(ctx, id, email, func(q *dbgen.Queries) error {
+		var err error
+		n, err = q.UpdateUserProfile(ctx, dbgen.UpdateUserProfileParams{
+			ID: id, Email: email, DisplayName: displayName,
+		})
+		return err
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -1073,6 +1135,8 @@ func convertRow(k *atrest.Key, r dbgen.User) user.User {
 		DomainExempt: r.DomainExempt,
 
 		FirstPasswordAllowed: r.FirstPasswordAllowed,
+
+		TemporaryPasswordExpiresAt: database.TimePtr(r.TemporaryPasswordExpiresAt),
 	}
 }
 

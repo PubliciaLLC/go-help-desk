@@ -54,7 +54,8 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.users.VerifyPasswordForSignIn(r.Context(), s.signInClient(r), body.Email, body.Password, samlOn)
-	if errors.Is(err, user.ErrPasswordResetRequired) {
+	expired := errors.Is(err, user.ErrTemporaryPasswordExpired)
+	if expired || errors.Is(err, user.ErrPasswordResetRequired) {
 		// The password was right: not counted, and the counter is not reset (same cost as
 		// a wrong one). If email is on, queue the reset link the "Forgot password" page
 		// would (#451; #453, Erik 2026-10-19), under its per-address budget. Only reachable
@@ -64,7 +65,11 @@ func (s *Server) handleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		resetByEmail := s.passwordResetAvailable(r.Context())
 		queued := resetByEmail && allowQuietly(r.Context(), s.loginLimiter, forgotPasswordKey(r)) &&
 			s.requestPasswordReset(r.Context(), u.Email)
-		Error(w, http.StatusForbidden, "password_reset_required", passwordResetRequiredMessage(resetByEmail, queued))
+		message := passwordResetRequiredMessage(resetByEmail, queued)
+		if expired {
+			message = temporaryPasswordExpiredMessage(resetByEmail, queued)
+		}
+		Error(w, http.StatusForbidden, "password_reset_required", message)
 		return
 	}
 	if errors.Is(err, user.ErrLocalAuthNotAllowed) {
@@ -265,6 +270,19 @@ func sqlStateOf(err error) string {
 		return st.SQLState()
 	}
 	return "none"
+}
+
+// temporaryPasswordExpiredMessage is passwordResetRequiredMessage for an
+// emailed password past its expiry (#876).
+func temporaryPasswordExpiredMessage(resetByEmail, queued bool) string {
+	const head = "Your temporary password has expired. "
+	switch {
+	case !resetByEmail:
+		return head + "Ask an administrator to set a new one."
+	case !queued:
+		return head + "We could not send a reset link just now. Try again in a minute, or ask an administrator."
+	}
+	return head + "We have emailed you a link to choose a new password."
 }
 
 // passwordResetRequiredMessage is what a person whose password hash is too old

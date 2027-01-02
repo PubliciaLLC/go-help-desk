@@ -1269,8 +1269,8 @@ export interface EmailTemplateDetail extends EmailTemplateSummary {
   default_body: string
   /** The optional HTML part; empty means the mail is plain text. There is no default HTML. */
   html?: string
-  /** The variable that must be printed outside any {{if}}; empty for the header and footer. */
-  required: string
+  /** Each must be printed outside any if; the link comes first. */
+  required: string[]
   variables: { name: string; description: string }[]
   /** Why the saved version cannot be sent, when `broken`. */
   broken_reason?: string

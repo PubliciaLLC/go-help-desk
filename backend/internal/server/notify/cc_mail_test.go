@@ -156,7 +156,7 @@ func TestCCMail_GoldensExistingUnchanged(t *testing.T) {
 	for _, d := range Templates() {
 		names[d.Name] = true
 	}
-	require.Len(t, Templates(), 32, "25 mail templates, the three copy mails, the two account-created mails (#876), and two shells")
+	require.Len(t, Templates(), 33, "25 mail templates, the three copy mails, the three account-created mails (#876), and two shells")
 	require.True(t, names["ticket_cc_added"])
 	require.True(t, names["ticket_cc_added_notice"])
 	require.True(t, names["ticket_replied"], "the existing copy of each kind is reused for a copy")

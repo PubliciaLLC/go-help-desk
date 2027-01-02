@@ -70,10 +70,16 @@ type User struct {
 	// MustChangePassword is set by the server console's unlock command and by
 	// an administrator's password reset, and cleared when the account holder
 	// changes the password (#497).
-	MustChangePassword bool       `json:"must_change_password"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
-	DeletedAt          *time.Time `json:"-"`
+	MustChangePassword bool `json:"must_change_password"`
+	// TemporaryPasswordExpiresAt is set while the password is one the server
+	// generated and mailed (#876): sign-in refuses it from then. The database
+	// allows it only beside a password that must be changed
+	// (users_temporary_password_check), so every statement that replaces or
+	// removes that password clears it.
+	TemporaryPasswordExpiresAt *time.Time `json:"-"`
+	CreatedAt                  time.Time  `json:"created_at"`
+	UpdatedAt                  time.Time  `json:"updated_at"`
+	DeletedAt                  *time.Time `json:"-"`
 
 	// The person's own staff-email switches (#441, and SLA alerts from #670);
 	// see notification.StaffPrefs for what each means and how an administrator's

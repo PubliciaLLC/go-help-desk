@@ -18,6 +18,7 @@ import (
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/emailtemplate"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // Editable email templates (#158).
@@ -74,9 +75,10 @@ type TemplateDef struct {
 	Group string
 	// Vars is the whole of what the template can see.
 	Vars []Variable
-	// Required is a variable that must be printed at the top level of the body,
-	// not under an if: the link the mail exists to deliver. Empty for a shell.
-	Required string
+	// Required are the variables that must each be printed at the top level of
+	// the body, not under an if: what the mail exists to deliver, the link
+	// first. Empty for a shell.
+	Required []string
 	// Shell marks the shared header and footer: body only, no subject, no
 	// required link, default empty.
 	Shell          bool
@@ -110,7 +112,10 @@ var (
 	// One name, two pages: signInPath says which.
 	varChoose = Variable{"SignInURL", "The link to the Forgot password page, where the person chooses a password."}
 	varSignIn = Variable{"SignInURL", "The link to the sign-in page."}
-	varSite   = Variable{"SiteName", "The help desk's name from System → Branding."}
+	// The temporary password mail (#876): the one template given a credential.
+	varPassword  = Variable{"Password", "The temporary password. The person must change it when they sign in."}
+	varExpiresAt = Variable{"ExpiresAt", "When the temporary password stops working, such as 15 January 2027 at 14:05 UTC."}
+	varSite      = Variable{"SiteName", "The help desk's name from System → Branding."}
 	// varSLAStatus is one of eight fixed phrases the server builds from which
 	// targets breached and which are at risk (slaStatus), never ticket text.
 	varSLAStatus = Variable{"SLAStatus", "Which SLA targets breached or are at risk, in words, such as: Response breached; resolution at risk."}
@@ -139,53 +144,56 @@ const subjectRef = "{{if .TrackingNumber}}[{{.TrackingNumber}}]{{else}}your tick
 var contentDefs = []struct {
 	name, label, group, subject string
 	vars                        []Variable
-	required                    string
+	required                    []string
 }{
-	{"ticket_created", "Ticket received", GroupRequester, "We have received " + subjectRef, nil, ""},
+	{"ticket_created", "Ticket received", GroupRequester, "We have received " + subjectRef, nil, nil},
 	// A follow-up of a closed ticket (#625). The subject has no "your ticket"
 	// fallback like subjectRef: the ticket is new, so "We have opened a
 	// follow-up ticket your ticket" would say the wrong thing.
 	{"ticket_follow_up_created", "Follow-up ticket opened", GroupRequester,
-		"We have opened a follow-up ticket{{if .TrackingNumber}} [{{.TrackingNumber}}]{{end}}", nil, ""},
-	{"ticket_replied", "New reply on a ticket", GroupRequester, "There is a new reply on " + subjectRef, nil, ""},
-	{"ticket_status_changed", "Ticket update (guest)", GroupRequester, "There is an update on " + subjectRef, nil, ""},
-	{"ticket_resolved", "Ticket resolved (guest)", GroupRequester, "We have resolved " + subjectRef, nil, ""},
-	{"ticket_reopened", "Ticket reopened (guest)", GroupRequester, "We have reopened " + subjectRef, nil, ""},
-	{"guest_link", "New guest link", GroupRequester, "Your link to " + subjectRef, nil, ""},
+		"We have opened a follow-up ticket{{if .TrackingNumber}} [{{.TrackingNumber}}]{{end}}", nil, nil},
+	{"ticket_replied", "New reply on a ticket", GroupRequester, "There is a new reply on " + subjectRef, nil, nil},
+	{"ticket_status_changed", "Ticket update (guest)", GroupRequester, "There is an update on " + subjectRef, nil, nil},
+	{"ticket_resolved", "Ticket resolved (guest)", GroupRequester, "We have resolved " + subjectRef, nil, nil},
+	{"ticket_reopened", "Ticket reopened (guest)", GroupRequester, "We have reopened " + subjectRef, nil, nil},
+	{"guest_link", "New guest link", GroupRequester, "Your link to " + subjectRef, nil, nil},
 	// The new requester of a ticket (#1124): tracking number and link only. No
 	// subject and no name: see "No ticket content, ever" in DESIGN.md.
-	{"ticket_requester_changed", "Ticket moved to you", GroupRequester, "A ticket has been moved to you{{if .TrackingNumber}} [{{.TrackingNumber}}]{{end}}", nil, ""},
+	{"ticket_requester_changed", "Ticket moved to you", GroupRequester, "A ticket has been moved to you{{if .TrackingNumber}} [{{.TrackingNumber}}]{{end}}", nil, nil},
 
 	// Copy recipients (#696): the mail a copy is sent when it is added, and the
 	// notice the requester gets when staff or a copy adds one for them. A copy's
 	// mail about a change reuses the change's own template.
-	{"ticket_cc_added", "Copied on a ticket", GroupRequester, "You have been copied on " + subjectRef, nil, ""},
-	{"ticket_cc_added_notice", "Copy recipient added", GroupRequester, "A copy recipient was added to " + subjectRef, nil, ""},
-	{"ticket_cc_added_notice_guest", "Copy recipient added (guest)", GroupRequester, "A copy recipient was added to " + subjectRef, nil, ""},
+	{"ticket_cc_added", "Copied on a ticket", GroupRequester, "You have been copied on " + subjectRef, nil, nil},
+	{"ticket_cc_added_notice", "Copy recipient added", GroupRequester, "A copy recipient was added to " + subjectRef, nil, nil},
+	{"ticket_cc_added_notice_guest", "Copy recipient added (guest)", GroupRequester, "A copy recipient was added to " + subjectRef, nil, nil},
 
-	{"staff_assigned", "Assigned to you", GroupStaff, "A ticket is assigned to you: " + subjectRef, nil, ""},
-	{"staff_assigned_group", "Assigned to your group", GroupStaff, "A ticket is assigned to your group: " + subjectRef, nil, ""},
-	{"staff_assigned_follow", "Assigned, a ticket you follow", GroupStaff, "A ticket you follow is assigned: " + subjectRef, nil, ""},
-	{"staff_requester_replied", "Requester replied", GroupStaff, "The requester replied on " + subjectRef, nil, ""},
-	{"staff_requester_replied_group", "Requester replied, your group", GroupStaff, "The requester replied on a ticket assigned to your group: " + subjectRef, nil, ""},
-	{"staff_requester_replied_follow", "Requester replied, a ticket you follow", GroupStaff, "The requester replied on a ticket you follow: " + subjectRef, nil, ""},
-	{"staff_reopened", "Reopened, assigned to you", GroupStaff, "A ticket assigned to you was reopened: " + subjectRef, nil, ""},
-	{"staff_reopened_group", "Reopened, your group", GroupStaff, "A ticket assigned to your group was reopened: " + subjectRef, nil, ""},
-	{"staff_reopened_follow", "Reopened, a ticket you follow", GroupStaff, "A ticket you follow was reopened: " + subjectRef, nil, ""},
+	{"staff_assigned", "Assigned to you", GroupStaff, "A ticket is assigned to you: " + subjectRef, nil, nil},
+	{"staff_assigned_group", "Assigned to your group", GroupStaff, "A ticket is assigned to your group: " + subjectRef, nil, nil},
+	{"staff_assigned_follow", "Assigned, a ticket you follow", GroupStaff, "A ticket you follow is assigned: " + subjectRef, nil, nil},
+	{"staff_requester_replied", "Requester replied", GroupStaff, "The requester replied on " + subjectRef, nil, nil},
+	{"staff_requester_replied_group", "Requester replied, your group", GroupStaff, "The requester replied on a ticket assigned to your group: " + subjectRef, nil, nil},
+	{"staff_requester_replied_follow", "Requester replied, a ticket you follow", GroupStaff, "The requester replied on a ticket you follow: " + subjectRef, nil, nil},
+	{"staff_reopened", "Reopened, assigned to you", GroupStaff, "A ticket assigned to you was reopened: " + subjectRef, nil, nil},
+	{"staff_reopened_group", "Reopened, your group", GroupStaff, "A ticket assigned to your group was reopened: " + subjectRef, nil, nil},
+	{"staff_reopened_follow", "Reopened, a ticket you follow", GroupStaff, "A ticket you follow was reopened: " + subjectRef, nil, nil},
 
 	// SLA alerts (#670).
-	{"staff_sla_breached", "SLA breached, assigned to you", GroupStaff, slaSubject("assigned to you"), slaVars, "TicketURL"},
-	{"staff_sla_breached_group", "SLA breached, your group", GroupStaff, slaSubject("assigned to your group"), slaVars, "TicketURL"},
-	{"staff_sla_breached_follow", "SLA breached, a ticket you follow", GroupStaff, slaSubject("you follow"), slaVars, "TicketURL"},
-	{"staff_sla_at_risk", "SLA at risk, assigned to you", GroupStaff, slaSubject("assigned to you"), slaVars, "TicketURL"},
-	{"staff_sla_at_risk_group", "SLA at risk, your group", GroupStaff, slaSubject("assigned to your group"), slaVars, "TicketURL"},
-	{"staff_sla_at_risk_follow", "SLA at risk, a ticket you follow", GroupStaff, slaSubject("you follow"), slaVars, "TicketURL"},
+	{"staff_sla_breached", "SLA breached, assigned to you", GroupStaff, slaSubject("assigned to you"), slaVars, []string{"TicketURL"}},
+	{"staff_sla_breached_group", "SLA breached, your group", GroupStaff, slaSubject("assigned to your group"), slaVars, []string{"TicketURL"}},
+	{"staff_sla_breached_follow", "SLA breached, a ticket you follow", GroupStaff, slaSubject("you follow"), slaVars, []string{"TicketURL"}},
+	{"staff_sla_at_risk", "SLA at risk, assigned to you", GroupStaff, slaSubject("assigned to you"), slaVars, []string{"TicketURL"}},
+	{"staff_sla_at_risk_group", "SLA at risk, your group", GroupStaff, slaSubject("assigned to your group"), slaVars, []string{"TicketURL"}},
+	{"staff_sla_at_risk_follow", "SLA at risk, a ticket you follow", GroupStaff, slaSubject("you follow"), slaVars, []string{"TicketURL"}},
 
-	{"email_verification", "Verify your email address", GroupAccount, "Verify your email address", []Variable{varVerify}, "VerifyURL"},
-	{"password_reset", "Reset your password", GroupAccount, "Reset your password", []Variable{varReset}, "ResetURL"},
-	// The CSV import's mails (#876): no name, address or credential.
-	{"account_created", "Account created (password)", GroupAccount, "Your account has been created", []Variable{varChoose}, "SignInURL"},
-	{"account_created_sso", "Account created (single sign-on)", GroupAccount, "Your account has been created", []Variable{varSignIn}, "SignInURL"},
+	{"email_verification", "Verify your email address", GroupAccount, "Verify your email address", []Variable{varVerify}, []string{"VerifyURL"}},
+	{"password_reset", "Reset your password", GroupAccount, "Reset your password", []Variable{varReset}, []string{"ResetURL"}},
+	// The CSV import's mails (#876): no name or address, and no credential but
+	// the temporary password of the last one.
+	{"account_created", "Account created (password)", GroupAccount, "Your account has been created", []Variable{varChoose}, []string{"SignInURL"}},
+	{"account_created_sso", "Account created (single sign-on)", GroupAccount, "Your account has been created", []Variable{varSignIn}, []string{"SignInURL"}},
+	{"account_created_password", "Account created (temporary password)", GroupAccount, "Your account has been created",
+		[]Variable{varSignIn, varPassword, varExpiresAt}, []string{"SignInURL", "Password", "ExpiresAt"}},
 }
 
 // Templates returns every editable template: the content templates, then
@@ -205,7 +213,7 @@ var allTemplates = sync.OnceValue(func() []TemplateDef {
 		}
 		vars, required := c.vars, c.required
 		if vars == nil {
-			vars, required = []Variable{varTracking, varTicket}, "TicketURL"
+			vars, required = []Variable{varTracking, varTicket}, []string{"TicketURL"}
 		}
 		out = append(out, TemplateDef{
 			Name: c.name, Label: c.label, Group: c.group, Vars: vars, Required: required,
@@ -249,6 +257,10 @@ func SampleVars(def TemplateDef, baseURL, trackingPrefix string) map[string]stri
 			out[v.Name] = base + "/reset-password#token=sample-not-a-real-link"
 		case "SignInURL":
 			out[v.Name] = base + signInPath(def.Name)
+		case "Password":
+			out[v.Name] = "sample-not-a-real-password"
+		case "ExpiresAt":
+			out[v.Name] = expiryText(time.Now().Add(user.TemporaryPasswordLifetime))
 		case "SiteName":
 			out[v.Name] = "Go Help Desk"
 		case "SLAStatus":
@@ -341,8 +353,8 @@ func checkText(def TemplateDef, field, text string, maxBytes int, wantLink bool)
 		return te
 	}
 	// 5. The link the mail exists to deliver is always there.
-	if wantLink && !w.foundRequired {
-		return fail(1, 1, "must include {{.%s}} outside any {{if}}; without it the person cannot reach the link", def.Required)
+	if msg := w.missing(); wantLink && msg != "" {
+		return fail(1, 1, "%s", msg)
 	}
 
 	// 6. It runs against sample data.
@@ -370,7 +382,7 @@ func parseAndWalk(def TemplateDef, field, text string) (*parse.Tree, *walker, *T
 		line, col := findKeyword(text, "define", "block")
 		return nil, nil, &TemplateError{Field: field, Line: line, Col: col, Message: "{{define}} and {{block}} are not allowed"}
 	}
-	w := &walker{def: def, text: text, field: field}
+	w := &walker{def: def, text: text, field: field, found: map[string]bool{}}
 	w.list(trees[def.Name].Root, true)
 	if w.err != nil {
 		return nil, nil, w.err
@@ -379,10 +391,27 @@ func parseAndWalk(def TemplateDef, field, text string) (*parse.Tree, *walker, *T
 }
 
 type walker struct {
-	def           TemplateDef
-	text, field   string
-	err           *TemplateError
-	foundRequired bool
+	def         TemplateDef
+	text, field string
+	err         *TemplateError
+	// found are the variables printed at the top level.
+	found map[string]bool
+}
+
+// missing says which required variable is not printed at the top level, the
+// first in the template's own order, or "" when all are.
+func (w *walker) missing() string {
+	for i, name := range w.def.Required {
+		if w.found[name] {
+			continue
+		}
+		why := "the mail is not complete without it"
+		if i == 0 {
+			why = "without it the person cannot reach the link"
+		}
+		return fmt.Sprintf("must include {{.%s}} outside any {{if}}; %s", name, why)
+	}
+	return ""
 }
 
 func (w *walker) refuse(pos parse.Pos, format string, a ...any) {
@@ -413,8 +442,8 @@ func (w *walker) list(l *parse.ListNode, top bool) {
 		switch n := n.(type) {
 		case *parse.TextNode, *parse.CommentNode:
 		case *parse.ActionNode:
-			if f := w.pipe(n.Pipe); f != "" && top && f == w.def.Required {
-				w.foundRequired = true
+			if f := w.pipe(n.Pipe); f != "" && top {
+				w.found[f] = true
 			}
 		case *parse.IfNode:
 			w.pipe(n.Pipe)

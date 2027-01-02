@@ -203,9 +203,10 @@ func (s *Service) syncKnownIdentity(ctx context.Context, u User, email, displayN
 	if !u.IsActive() {
 		return User{}, ErrUserDisabled
 	}
+	moved := false
 	if email != "" {
 		if addr, err := ValidateEmail(email); err == nil && addr != u.Email {
-			u.Email = addr
+			u.Email, moved = addr, true
 		}
 	}
 	if !AdmitsDomain(u, u.Email, allowedDomains) {
@@ -217,6 +218,11 @@ func (s *Service) syncKnownIdentity(ctx context.Context, u User, email, displayN
 	u.UpdatedAt = time.Now()
 	if err := s.store.SyncFederated(ctx, u.ID, u.Email, u.DisplayName); err != nil {
 		return User{}, err
+	}
+	// A new address can revoke a temporary password, which moves the epoch the
+	// session about to start must carry.
+	if moved {
+		return s.store.GetByID(ctx, u.ID)
 	}
 	return u, nil
 }

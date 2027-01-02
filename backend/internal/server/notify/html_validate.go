@@ -210,8 +210,8 @@ func checkHTML(def TemplateDef, src string) *TemplateError {
 	if c.err != nil {
 		return c.err
 	}
-	if !def.Shell && !w.foundRequired {
-		return fail(1, 1, "must include {{.%s}} outside any {{if}}; without it the person cannot reach the link", def.Required)
+	if msg := w.missing(); !def.Shell && msg != "" {
+		return fail(1, 1, "%s", msg)
 	}
 	out, err := executeHTML(def, src, SampleVars(def, "https://help.example.com", "GHD"))
 	if err != nil {

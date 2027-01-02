@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"os"
 	osuser "os/user"
 	"slices"
@@ -28,15 +26,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
-
-// unlockPasswordLength is well past the minimum (user.MinPasswordLength) and
-// well under the bcrypt limit (user.MaxPasswordLength). 24 characters from a
-// 57-character alphabet is about 140 bits.
-const unlockPasswordLength = 24
-
-// unlockAlphabet leaves out 0 O 1 l I: the password is read off a terminal and
-// typed once, and a character that can be misread is a lockout all over again.
-const unlockAlphabet = "23456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ"
 
 // unlock is reset-factors plus everything else that keeps somebody out: a
 // disabled account, a spent MFA budget, a password they cannot use. It puts
@@ -102,7 +91,7 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 	// everything else.
 	localAllowed := user.IsLocalAuthAllowed(u, admin.NewService(adminstore.New(base)).SAMLEnabled(ctx))
 
-	password, err := generatePassword()
+	password, err := user.GeneratePassword()
 	if err != nil {
 		return err
 	}
@@ -255,20 +244,4 @@ func dropAdminPasskeyRequirement(ctx context.Context, settings *adminstore.Store
 		return none, fmt.Errorf("replacing %s: %w", admin.KeyPasskeyRequiredRoles, err)
 	}
 	return passkeyChange{from: string(raw), to: string(value), unreadable: unreadable}, nil
-}
-
-// generatePassword draws unlockPasswordLength characters from unlockAlphabet
-// with crypto/rand. big.Int rather than a modulo of random bytes, which would
-// favour the first few letters.
-func generatePassword() (string, error) {
-	limit := big.NewInt(int64(len(unlockAlphabet)))
-	b := make([]byte, unlockPasswordLength)
-	for i := range b {
-		n, err := rand.Int(rand.Reader, limit)
-		if err != nil {
-			return "", fmt.Errorf("generating a password: %w", err)
-		}
-		b[i] = unlockAlphabet[n.Int64()]
-	}
-	return string(b), nil
 }

@@ -22,7 +22,7 @@ const DETAIL = {
   body: 'We have received your ticket.\n\nOpen it:\n{{.TicketURL}}\n',
   default_subject: 'We have received {{if .TrackingNumber}}[{{.TrackingNumber}}]{{else}}your ticket{{end}}',
   default_body: 'We have received your ticket.\n\nOpen it:\n{{.TicketURL}}\n',
-  required: 'TicketURL',
+  required: ['TicketURL'],
   variables: [
     { name: 'TrackingNumber', description: 'The ticket tracking number, such as GHD-2026-000042. It can be empty.' },
     { name: 'TicketURL', description: 'The link to the ticket. For a guest it is their own link, and it replaces any earlier one.' },

@@ -39,7 +39,7 @@ const DETAIL = {
   body: 'We have received your ticket.\n\nOpen it:\n{{.TicketURL}}\n',
   default_subject: 'We have received {{if .TrackingNumber}}[{{.TrackingNumber}}]{{else}}your ticket{{end}}',
   default_body: 'We have received your ticket.\n\nOpen it:\n{{.TicketURL}}\n',
-  required: 'TicketURL',
+  required: ['TicketURL'],
   variables: [
     { name: 'TrackingNumber', description: 'The ticket tracking number.' },
     { name: 'TicketURL', description: 'The link to the ticket.' },
@@ -49,13 +49,13 @@ const DETAIL = {
 }
 
 const SHELL = {
-  ...LIST[4], subject: '', body: '', default_subject: '', default_body: '', required: '',
+  ...LIST[4], subject: '', body: '', default_subject: '', default_body: '', required: [],
   variables: [{ name: 'SiteName', description: 'The help desk name.' }], max_body_bytes: 8192, max_subject_bytes: 200,
 }
 
 const BROKEN = {
   ...LIST[3], subject: 'Reset', body: 'no link here', default_subject: 'Reset your password', default_body: 'Click {{.ResetURL}}\n',
-  required: 'ResetURL', variables: [{ name: 'ResetURL', description: 'The reset link.' }], max_body_bytes: 8192, max_subject_bytes: 200,
+  required: ['ResetURL'], variables: [{ name: 'ResetURL', description: 'The reset link.' }], max_body_bytes: 8192, max_subject_bytes: 200,
   broken_reason: 'body: must include {{.ResetURL}} outside any {{if}}',
 }
 

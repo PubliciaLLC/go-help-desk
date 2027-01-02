@@ -62,7 +62,8 @@ func (*stubDispatcher) Dispatch(context.Context, notification.Event) error { ret
 // senders. This pins both against outboxChannels.
 func TestOutboxSenderMap(t *testing.T) {
 	guest, hook, verify := &stubDispatcher{"guest-link"}, &stubDispatcher{"webhook"}, &stubDispatcher{"verification"}
-	got := outboxSenderMap(guest, hook, verify)
+	welcome := &stubDispatcher{"welcome"}
+	got := outboxSenderMap(guest, hook, verify, welcome)
 
 	var keys []string
 	for ch := range got {
@@ -72,5 +73,5 @@ func TestOutboxSenderMap(t *testing.T) {
 	require.Same(t, guest, got["email"])
 	require.Same(t, hook, got["webhook"])
 	require.Same(t, verify, got["verification"])
-	require.Same(t, verify, got["welcome"], "the account-created mail is sent by the account mail's dispatcher (#876)")
+	require.Same(t, welcome, got["welcome"])
 }

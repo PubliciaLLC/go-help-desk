@@ -36,8 +36,15 @@ func emailChannel(mail notify.EmailConfig, send notification.Dispatcher, users n
 // verificationChannel is the verification channel behind the same gate: with
 // mail off no token is made for a mail that will not be sent.
 func verificationChannel(mail notify.EmailConfig, verify func(context.Context, uuid.UUID) error,
-	reset, created func(context.Context, notification.Event) error) notification.Dispatcher {
-	return notify.NewEmailOffGate(notify.NewVerificationDispatcher(verify).WithPasswordReset(reset).WithAccountCreated(created), mail)
+	reset func(context.Context, notification.Event) error) notification.Dispatcher {
+	return notify.NewEmailOffGate(notify.NewVerificationDispatcher(verify).WithPasswordReset(reset), mail)
+}
+
+// welcomeChannel sends the account-created mail (#876). Not behind the off
+// gate, which drops a row: with email off the send fails and the row is kept
+// for "Send again".
+func welcomeChannel(created func(context.Context, notification.Event) error) notification.Dispatcher {
+	return notify.NewVerificationDispatcher(nil).WithAccountCreated(created)
 }
 
 // outboxChannels are the channels requests queue notifications for (#164).
@@ -53,13 +60,13 @@ func outboxChannels() []string {
 // The keys must be exactly outboxChannels (TestOutboxSenderMap). The
 // arguments share one type, so swapping two at the call site compiles and no
 // unit test sees it; only a nil is refused, at startup, by checkOutboxWiring.
-func outboxSenderMap(guestLink, webhook, verification notification.Dispatcher) map[string]notification.Dispatcher {
+func outboxSenderMap(guestLink, webhook, verification, welcome notification.Dispatcher) map[string]notification.Dispatcher {
 	return map[string]notification.Dispatcher{
 		"email":        guestLink,
 		"webhook":      webhook,
 		"verification": verification,
-		// The same dispatcher, behind the same off gate, on its own loop.
-		notification.ChannelWelcome: verification,
+		// On its own loop, so a large import delays no reset or signup mail.
+		notification.ChannelWelcome: welcome,
 	}
 }
 

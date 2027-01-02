@@ -43,6 +43,19 @@ func ChooseAvailable(samlRequired bool) (bool, string) {
 	return true, ""
 }
 
+// GenerateAvailable says whether the Generate password mode can be offered, and
+// why not: its password is no use under required SAML, and reaches the person
+// only by mail.
+func GenerateAvailable(samlRequired, emailOn bool) (bool, string) {
+	if ok, why := ChooseAvailable(samlRequired); !ok {
+		return false, why
+	}
+	if !emailOn {
+		return false, "Email is off, so a generated password could not be sent"
+	}
+	return true, ""
+}
+
 // NoneAvailable says whether the No password mode can be offered, and why not.
 // An account without a password signs in only through single sign-on.
 func NoneAvailable(ssoAvailable bool) (bool, string) {
@@ -130,6 +143,9 @@ type Outcome struct {
 func (s *Service) Confirm(ctx context.Context, in Input) (Outcome, error) {
 	if in.ActorID == uuid.Nil {
 		return Outcome{}, ErrMissingActor
+	}
+	if in.Mode == user.PasswordGenerate {
+		in.Notify = true // see user.Service.Import; the summary says what was done
 	}
 	if err := s.check(ctx, in); err != nil {
 		return Outcome{}, err
@@ -227,6 +243,18 @@ func (s *Service) checkMode(ctx context.Context, mode user.PasswordMode) error {
 			return fmt.Errorf("reading the SAML setting: %w", err)
 		}
 		if ok, why := ChooseAvailable(saml); !ok {
+			return fmt.Errorf("%w: %s", ErrModeUnavailable, why)
+		}
+	case user.PasswordGenerate:
+		saml, err := s.d.SAMLRequired(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the SAML setting: %w", err)
+		}
+		on, err := s.d.EmailOn(ctx)
+		if err != nil {
+			return fmt.Errorf("reading the email setting: %w", err)
+		}
+		if ok, why := GenerateAvailable(saml, on); !ok {
 			return fmt.Errorf("%w: %s", ErrModeUnavailable, why)
 		}
 	case user.PasswordNone:

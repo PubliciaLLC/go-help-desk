@@ -26,16 +26,16 @@ import (
 const tmplPath = "/api/v1/admin/email-templates"
 
 type tmplDetail struct {
-	Name           string `json:"name"`
-	Label          string `json:"label"`
-	Group          string `json:"group"`
-	Shell          bool   `json:"shell"`
-	Subject        string `json:"subject"`
-	Body           string `json:"body"`
-	DefaultSubject string `json:"default_subject"`
-	DefaultBody    string `json:"default_body"`
-	Customised     bool   `json:"customised"`
-	Required       string `json:"required"`
+	Name           string   `json:"name"`
+	Label          string   `json:"label"`
+	Group          string   `json:"group"`
+	Shell          bool     `json:"shell"`
+	Subject        string   `json:"subject"`
+	Body           string   `json:"body"`
+	DefaultSubject string   `json:"default_subject"`
+	DefaultBody    string   `json:"default_body"`
+	Customised     bool     `json:"customised"`
+	Required       []string `json:"required"`
 	Variables      []struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
@@ -139,14 +139,14 @@ func TestEmailTemplates_ListHasAllThirtyTwoInGroups(t *testing.T) {
 		Broken     bool   `json:"broken"`
 	}
 	require.NoError(t, json.Unmarshal(b, &list))
-	require.Len(t, list, 32, "the 25 mail templates, the three copy mails (#696), the two account-created mails (#876), and the two shells")
+	require.Len(t, list, 33, "the 25 mail templates, the three copy mails (#696), the three account-created mails (#876), and the two shells")
 	groups := map[string]int{}
 	for _, e := range list {
 		groups[e.Group]++
 		require.False(t, e.Customised, e.Name)
 		require.False(t, e.Broken, e.Name)
 	}
-	require.Equal(t, map[string]int{"requester": 11, "staff": 15, "account": 4, "shared": 2}, groups)
+	require.Equal(t, map[string]int{"requester": 11, "staff": 15, "account": 5, "shared": 2}, groups)
 }
 
 func TestEmailTemplates_DetailCarriesTheDefaultTheVariablesAndTheRequiredLink(t *testing.T) {
@@ -154,7 +154,7 @@ func TestEmailTemplates_DetailCarriesTheDefaultTheVariablesAndTheRequiredLink(t 
 	defer cleanup()
 	d := h.getTemplate(t, "password_reset")
 	require.Equal(t, "account", d.Group)
-	require.Equal(t, "ResetURL", d.Required)
+	require.Equal(t, []string{"ResetURL"}, d.Required)
 	require.Equal(t, d.DefaultBody, d.Body)
 	require.Equal(t, "Reset your password", d.Subject)
 	require.False(t, d.Customised)

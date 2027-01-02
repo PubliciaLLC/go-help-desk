@@ -70,7 +70,7 @@ SELECT * FROM users WHERE deleted_at IS NULL AND disabled = FALSE AND NOT servic
 WITH upd AS (
     UPDATE users
     SET password_hash = sqlc.arg(password_hash), must_change_password = false,
-        first_password_allowed = false,
+        first_password_allowed = false, temporary_password_expires_at = NULL,
         session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = sqlc.arg(id) AND users.deleted_at IS NULL
       AND users.password_hash = sqlc.arg(verified_hash)
@@ -92,6 +92,22 @@ WITH upd AS (
 )
 SELECT upd.id, upd.session_epoch, (SELECT count(*) FROM connections)::bigint AS connections_revoked FROM upd;
 
+-- name: SetTemporaryPassword :execrows
+-- The emailed password of a generate import (#876), written after the mail has
+-- gone. Only while the account is still waiting for its first password, is live
+-- and enabled, and still has the address the mail went to: anything else means
+-- somebody has acted since, and theirs wins. The epoch does not move: there was
+-- no password, so nothing to end.
+UPDATE users
+SET password_hash = sqlc.arg(password_hash), must_change_password = true,
+    first_password_allowed = false,
+    temporary_password_expires_at = sqlc.arg(expires_at)::timestamptz, updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND first_password_allowed
+  AND NOT disabled
+  AND deleted_at IS NULL
+  AND email = lower(sqlc.arg(sent_to));
+
 -- name: UnlockUser :one
 -- The account half of /app/server unlock (#497), in ClearFactors' transaction:
 -- re-enable, clear the TOTP lockout, install the generated password and require
@@ -105,6 +121,7 @@ WITH upd AS (
         mfa_lock_count = 0,
         password_hash = $2,
         first_password_allowed = false,
+        temporary_password_expires_at = NULL,
         must_change_password = true,
         session_epoch = session_epoch + 1,
         updated_at = now()
@@ -170,6 +187,25 @@ WHERE id = $1 AND mfa_secret <> '';
 UPDATE users
 SET email = $2, display_name = $3, updated_at = now()
 WHERE id = $1 AND deleted_at IS NULL;
+
+-- name: RevokeTemporaryPassword :one
+-- A new address takes away an emailed temporary password not yet changed
+-- (#876), with the account's sessions: it went to the old address. An account
+-- with no single sign-on link goes back to waiting for its first password. Run
+-- before the address is written, in the same transaction, after
+-- LockUserForConnectionEnd: without the lock a password being stored at that
+-- moment would not be seen. Returns no row when there was nothing to revoke.
+WITH revoked AS (
+    UPDATE users SET password_hash = '', temporary_password_expires_at = NULL, must_change_password = false,
+        first_password_allowed = (saml_subject = '' AND oidc_subject = '' AND NOT service_account),
+        session_epoch = session_epoch + 1
+    WHERE users.id = sqlc.arg(id) AND users.deleted_at IS NULL
+      AND users.temporary_password_expires_at IS NOT NULL AND users.email <> lower(sqlc.arg(new_email))
+    RETURNING users.id, users.first_password_allowed
+), ended AS (
+    DELETE FROM sessions s USING revoked WHERE s.user_id = revoked.id RETURNING s.id
+)
+SELECT revoked.first_password_allowed FROM revoked;
 
 -- name: UpdateUserProfile :execrows
 -- Only the address and name an administrator edits. A whole-row write from an
@@ -558,7 +594,7 @@ SELECT
 -- Sets must_change_password: a password an administrator chose is known to the
 -- administrator, so the account must change it at its next sign-in.
 WITH upd AS (
-    UPDATE users SET password_hash = $2, first_password_allowed = false, must_change_password = true, session_epoch = session_epoch + 1, updated_at = now()
+    UPDATE users SET password_hash = $2, first_password_allowed = false, temporary_password_expires_at = NULL, must_change_password = true, session_epoch = session_epoch + 1, updated_at = now()
     WHERE users.id = $1 AND users.deleted_at IS NULL
     RETURNING users.id
 ), ended AS (

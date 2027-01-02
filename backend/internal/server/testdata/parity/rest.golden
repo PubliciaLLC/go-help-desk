@@ -23185,7 +23185,7 @@ POST /api/v1/admin/users/import	staff_key:requester_search:read	base	403:forbidd
 POST /api/v1/admin/users/import	staff_key:tickets:read	base	403:forbidden	error,error.code,error.message
 POST /api/v1/admin/users/import	staff_key:tickets:write	base	403:forbidden	error,error.code,error.message
 POST /api/v1/admin/users/import	staff_key:wildcard	base	403:forbidden	error,error.code,error.message
-POST /api/v1/admin/users/import/preview	admin	base	2xx	counts,counts.by_role,counts.created,counts.error,counts.exists,delimiter,email_enabled,header,password_modes,password_modes.choose,password_modes.none,rows,rows[].display_name,rows[].email,rows[].line,rows[].reason,rows[].reason_code,rows[].replaces_deleted,rows[].result,rows[].role
+POST /api/v1/admin/users/import/preview	admin	base	2xx	counts,counts.by_role,counts.created,counts.error,counts.exists,delimiter,email_enabled,header,password_modes,password_modes.choose,password_modes.generate,password_modes.none,rows,rows[].display_name,rows[].email,rows[].line,rows[].reason,rows[].reason_code,rows[].replaces_deleted,rows[].result,rows[].role
 POST /api/v1/admin/users/import/preview	admin_key:audit:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/users/import/preview	admin_key:canned_responses:read	base	403:insufficient_scope	error,error.code,error.message
 POST /api/v1/admin/users/import/preview	admin_key:canned_responses:write	base	403:insufficient_scope	error,error.code,error.message

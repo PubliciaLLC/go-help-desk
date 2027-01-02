@@ -344,7 +344,7 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - An empty body is `400 bad_request` ("a JSON body is required") except on three routes that read it as `{}`: `PATCH /tickets/{id}`, `POST /tickets/{id}/resolve` and `POST /guest/resend`. Duplicate keys are not detected (the last wins), and keys match declared fields without regard to case; the settings and custom-field-values maps keep their keys exact.
 - **Not done, deliberately:** no `ETag`/`If-Match` on `PATCH`. The idempotency key on creates is done for ticket create and reply: see *Safe retries*, below.
 
-#### Migrations in this release (000072 to 000101)
+#### Migrations in this release (000072 to 000102)
 
 - **000072 `api_keys_owner_cleanup`**: deletes keys of deleted, disabled and requester owners and writes the audit rows (above). **Irreversible**; the `down` does nothing.
 - **000073 `pending_registration_token_hash`**: signup links are hashed. The up adds `token_hash` and relaxes the old `token` column. **The down deletes every pending signup made since the upgrade** (the old column cannot hold them), so those people sign up again; accounts already verified are not affected. **Stop every 1.2 replica before migrating:** a 1.2 process cannot read a pending signup written by 1.3.0 (its `token` is NULL) and its links do not open 1.3.0 rows.
@@ -385,8 +385,9 @@ Because the decoder refuses unknown fields, the ones below are listed so a scrip
 - **000099 `first_password_allowed`**: adds `users.first_password_allowed` (`boolean`, default `false`) with a CHECK that only an account with no password, no single sign-on link and not a service account can hold it. No existing account gets it. The CSV user import sets it on the accounts it creates in **choose** mode: they are stored with no password, and the person chooses a first one through **Forgot password** (which needs email). The down drops the column; see *Rolling Back to 1.2.0*.
 - **000100 `secret_key_unsealed`**: adds the unseal marker to the CHECK constraints on `secret_key_check`: a row with no key id and no canary (both empty), which `unseal-secrets` writes in place of deleting the row. A row that names a key still needs a canary under it. Nothing is rewritten. The down deletes the marker row and restores the old constraints, so run it only after the marker is gone (see *Secrets at rest* and *Rolling Back to 1.2.0*). Migration 000099 is not this one: that number is `first_password_allowed`.
 - **000101 `drop_sla_outbox_rows`** (beta installs only): deletes the queued `sla` rows in `notification_outbox`. An earlier 1.3.0 beta retried a new ticket's SLA record from that queue; the record is now written in the ticket's own transaction. A ticket whose record write had failed and was still being retried at the upgrade gets no SLA record. The down does nothing.
+- **000102 `temporary_password`**: adds `users.temporary_password_expires_at` (NULL on every existing account) with a CHECK that it is only set beside a password that must be changed. A CSV import in **generate** mode sets it when it emails a temporary password, which stops working 14 days later. The down drops the column; a temporary password not yet changed then never expires, and still has to be changed at sign-in.
 
-**The newest migration in 1.3.0 is 000101** (the startup log says `database migrated from 21 to 101`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
+**The newest migration in 1.3.0 is 000102** (the startup log says `database migrated from 21 to 102`). 000086 is intentionally unused: the webhook message layouts migration was first numbered 000086 and was renumbered to 000088 when the idempotency keys migration took 000087 first (as 000048 is absent for the same kind of reason). See *Migrations* below. If you ran a beta whose migrations numbered differently, rebuild or restore that database: the runner never applies a version below the one a database is already at.
 
 ### One set of rules for the web, the API and MCP
 
@@ -1110,6 +1111,10 @@ A correct authenticator code is now accepted once per account. Migration 000077 
 What you will notice: a code used once cannot be used again within its 30-second window, so signing in on two browsers at the same moment, or confirming an enrolment and then signing in with the same code, asks for the next code. Reset MFA clears the recorded step. The down migration drops the column, after which a code accepted just before the rollback can be used once more inside its window.
 
 ## New features
+
+### Import Users From a CSV File (#876)
+
+Administrators can create accounts from a CSV file. Each account either chooses its first password through **Forgot password**, signs in only through single sign-on, or (**generate**, which needs email on and Require SAML off) is emailed a temporary password that must be changed at the first sign-in and stops working after 14 days. After that a correct temporary password is answered with `403 password_reset_required` and, where email is on, a reset link; `unlock` on the server console gets an administrator back in. Account mail that cannot be sent because email is off is kept as failed mail, to be sent again.
 
 ### Change a Ticket's Requester (#857)
 
@@ -2339,6 +2344,8 @@ The ones these notes describe: 000038 (webhook ticket filter column), 000039 (re
 **Migration 000101 `drop_sla_outbox_rows`** has a down that does nothing: the rows it deleted stay deleted.
 
 **Migration 000099 `first_password_allowed`** drops the CHECK and the column. An imported account that had not yet chosen a password keeps an empty one and reads as a single sign-on account, so Forgot password mails it nothing: an administrator sets a password for it.
+
+**Migration 000102 `temporary_password`** drops the CHECK and the column. A temporary password not yet changed then never expires; it still has to be changed at the next sign-in.
 
 **Migration 000098 `audit_actor_role`** drops its two insert triggers, its four checks, the five stamp columns (`audit_log.actor_role`, `audit_log.named_roles`, `audit_log.role_stamped`, `ticket_status_history.changed_by_role`, `ticket_status_history.role_stamped`), the function `audit_role_read` and the table `audit_role_snapshot`. **Four functions stay**: `audit_named_user_ids`, `audit_named_roles`, `audit_log_stamp_roles` and `ticket_status_history_stamp_role`. Nothing calls them once the triggers are gone, and up replaces them. **The role stamps and the snapshot are lost**: every other field of the entries and status rows stays. A later up takes a new snapshot of the roles held at that time, and the entries written before it then read that snapshot.
 

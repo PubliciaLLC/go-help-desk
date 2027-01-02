@@ -134,8 +134,12 @@ func TestHTML_EveryTemplateCanCarryAnHTMLPart(t *testing.T) {
 				if def.Shell {
 					continue
 				}
-				link := "{{." + def.Required + "}}"
-				rows = append(rows, emailtemplate.Override{Name: def.Name, Subject: def.DefaultSubject, Body: def.DefaultBody, HTML: `<p><a href="` + link + `">go</a> ` + link + `</p>`})
+				link := "{{." + def.Required[0] + "}}"
+				rest := ""
+				for _, v := range def.Required[1:] {
+					rest += " {{." + v + "}}"
+				}
+				rows = append(rows, emailtemplate.Override{Name: def.Name, Subject: def.DefaultSubject, Body: def.DefaultBody, HTML: `<p><a href="` + link + `">go</a> ` + link + rest + `</p>`})
 			}
 			_, _, _, ps := readMessage(t, captureMessage(t, c.send, with(overrides(rows...))))
 			require.Len(t, ps, 2)

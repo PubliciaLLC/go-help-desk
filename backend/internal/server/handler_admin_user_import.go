@@ -46,6 +46,8 @@ func (s *Server) importSSOAvailable(ctx context.Context) (bool, error) {
 	return s.samlReachableNow() || (!required && s.oidcReachableNow()), nil
 }
 
+const badPasswordMode = "password_mode must be choose, none or generate"
+
 type importModeJSON struct {
 	Available bool   `json:"available"`
 	Why       string `json:"why"`
@@ -127,9 +129,9 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 	// The mode changes nothing in a preview, which is what tells the screen the
 	// modes it can offer; only a value that is not a mode is refused.
 	switch user.PasswordMode(r.URL.Query().Get("password_mode")) {
-	case "", user.PasswordChoose, user.PasswordNone:
+	case "", user.PasswordChoose, user.PasswordNone, user.PasswordGenerate:
 	default:
-		Error(w, http.StatusBadRequest, "bad_request", "password_mode must be choose or none")
+		Error(w, http.StatusBadRequest, "bad_request", badPasswordMode)
 		return
 	}
 	parsed, ok := s.readImportFile(w, r)
@@ -161,8 +163,9 @@ func (s *Server) handleImportPreview(w http.ResponseWriter, r *http.Request) {
 		"rows":      rows,
 		"counts":    toImportCounts(preview.Counts),
 		"password_modes": map[user.PasswordMode]importModeJSON{
-			user.PasswordChoose: {opts.Choose.Available, opts.Choose.Why},
-			user.PasswordNone:   {opts.None.Available, opts.None.Why},
+			user.PasswordChoose:   {opts.Choose.Available, opts.Choose.Why},
+			user.PasswordNone:     {opts.None.Available, opts.None.Why},
+			user.PasswordGenerate: {opts.Generate.Available, opts.Generate.Why},
 		},
 		"email_enabled": opts.EmailEnabled,
 	})
@@ -183,13 +186,19 @@ type importRowJSON struct {
 func (s *Server) handleImportConfirm(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	mode := user.PasswordMode(q.Get("password_mode"))
-	if mode != user.PasswordChoose && mode != user.PasswordNone {
-		Error(w, http.StatusBadRequest, "bad_request", "password_mode must be choose or none")
+	if mode != user.PasswordChoose && mode != user.PasswordNone && mode != user.PasswordGenerate {
+		Error(w, http.StatusBadRequest, "bad_request", badPasswordMode)
 		return
 	}
-	var notify bool
+	// A generated password reaches the person only by mail.
+	notify := mode == user.PasswordGenerate
 	switch q.Get("notify") {
-	case "", "false":
+	case "":
+	case "false":
+		if notify {
+			Error(w, http.StatusBadRequest, "bad_request", "password_mode generate emails each password, so notify cannot be false")
+			return
+		}
 	case "true":
 		notify = true
 	default:
