@@ -256,7 +256,7 @@ func TestResolveGate_CloseAndAutoCloseAreNotGated(t *testing.T) {
 		h := newHarness(t)
 		asked := gate(h, true)
 		h.seedResolved(uuid.New())
-		n, err := h.svc.AutoClose(ctx, 0, 10)
+		n, err := h.svc.AutoClose(ctx, 0)
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
 		require.Empty(t, *asked)

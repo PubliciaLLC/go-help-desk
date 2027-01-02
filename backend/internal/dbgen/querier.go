@@ -1118,6 +1118,10 @@ type Querier interface {
 	// resolved_at, or a Closed ticket with a stale resolved_at) is listed on
 	// every sweep, locked, skipped by stillEligible, and listed again forever —
 	// see #191.
+	// A page, not the work: the caller reads one after another until a page comes
+	// back short, each after the last row of the one before, so a backlog of any
+	// size is walked once. (resolved_at, id) is the position; the zero time and the
+	// nil id are the start, before every row.
 	ListResolvedTicketsBefore(ctx context.Context, arg ListResolvedTicketsBeforeParams) ([]ListResolvedTicketsBeforeRow, error)
 	// Whom ClearSAMLLinks leaves.
 	ListSAMLLinkedWithoutPassword(ctx context.Context, provider string) ([]User, error)

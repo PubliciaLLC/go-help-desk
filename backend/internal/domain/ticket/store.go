@@ -45,6 +45,13 @@ type Atomic interface {
 var ErrCommitUnknown = errors.New("the commit outcome is unknown")
 
 // Store is the persistence interface for tickets and their sub-resources.
+// ResolvedCursor is a position in the order ListResolvedBefore returns rows in:
+// resolved_at, then id. The zero value is before every row.
+type ResolvedCursor struct {
+	ResolvedAt time.Time
+	ID         uuid.UUID
+}
+
 type Store interface {
 	// Ticket CRUD
 	Create(ctx context.Context, t Ticket) error
@@ -90,11 +97,13 @@ type Store interface {
 	// checked. It is how "nobody newly picks an archived node" is decided.
 	ArchivedCTINode(ctx context.Context, categoryID, typeID, itemID *uuid.UUID) (string, error)
 	IsAssignableGroup(ctx context.Context, groupID uuid.UUID) (bool, error)
-	// ListResolvedBefore lists tickets resolved before the given time.
-	// resolvedStatusID must be the Resolved status's id: without it, a row
-	// whose resolved_at predates the cutoff but whose status has since moved
-	// on (or never was Resolved) would be listed forever. See #191.
-	ListResolvedBefore(ctx context.Context, before time.Time, resolvedStatusID uuid.UUID, limit int) ([]Ticket, error)
+	// ListResolvedBefore lists one page of the tickets resolved before the
+	// given time: oldest first, ties by id, starting after the cursor. A page
+	// shorter than limit is the last. resolvedStatusID must be the Resolved
+	// status's id: without it, a row whose resolved_at predates the cutoff but
+	// whose status has since moved on (or never was Resolved) would be listed
+	// forever. See #191.
+	ListResolvedBefore(ctx context.Context, before time.Time, resolvedStatusID uuid.UUID, after ResolvedCursor, limit int) ([]Ticket, error)
 
 	// Guest access tokens.
 	//

@@ -229,7 +229,7 @@ func TestGuestToken_AutoCloseKeepsTheLinkForReading(t *testing.T) {
 	require.NotEqual(t, token, resolved)
 
 	// Window 0 days: the next sweep closes it.
-	n, err := h.svc.AutoClose(ctx, 0, 10)
+	n, err := h.svc.AutoClose(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 

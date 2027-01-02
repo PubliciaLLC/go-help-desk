@@ -1,6 +1,7 @@
 package ticket_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -618,9 +619,10 @@ func (f *fakeStore) UnassignForUser(_ context.Context, userID uuid.UUID) ([]uuid
 	return moved, nil
 }
 
-func (f *fakeStore) ListResolvedBefore(_ context.Context, before time.Time, resolvedStatusID uuid.UUID, limit int) ([]ticket.Ticket, error) {
-	// Filter: ResolvedAt != nil && ResolvedAt < before && StatusID == resolvedStatusID && ClosedAt == nil
-	// Sort by ResolvedAt ascending, apply limit.
+func (f *fakeStore) ListResolvedBefore(_ context.Context, before time.Time, resolvedStatusID uuid.UUID, after ticket.ResolvedCursor, limit int) ([]ticket.Ticket, error) {
+	// Filter: ResolvedAt != nil && ResolvedAt < before && StatusID == resolvedStatusID && ClosedAt == nil,
+	// and after the cursor in (ResolvedAt, ID) order.
+	// Sort by ResolvedAt ascending, then ID, apply limit.
 	//
 	// StatusID is checked here to mirror the real query's `status_id = $2`
 	// (#191): a row with a stale resolved_at that has since moved to a
@@ -628,22 +630,31 @@ func (f *fakeStore) ListResolvedBefore(_ context.Context, before time.Time, reso
 	// it forever instead of it simply falling out of the candidate set.
 	var candidates []ticket.Ticket
 	for _, t := range f.tickets {
-		if t.ResolvedAt != nil && t.ResolvedAt.Before(before) && t.StatusID == resolvedStatusID && t.ClosedAt == nil {
+		if t.ResolvedAt != nil && t.ResolvedAt.Before(before) && t.StatusID == resolvedStatusID && t.ClosedAt == nil &&
+			resolvedAfter(t, after) {
 			candidates = append(candidates, t)
 		}
 	}
-	// Sort by ResolvedAt ascending (earliest first).
-	for i := 0; i < len(candidates)-1; i++ {
-		for j := i + 1; j < len(candidates); j++ {
-			if candidates[j].ResolvedAt.Before(*candidates[i].ResolvedAt) {
-				candidates[i], candidates[j] = candidates[j], candidates[i]
-			}
+	// Sort by ResolvedAt ascending (earliest first), ties by ID.
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if !a.ResolvedAt.Equal(*b.ResolvedAt) {
+			return a.ResolvedAt.Before(*b.ResolvedAt)
 		}
-	}
+		return bytes.Compare(a.ID[:], b.ID[:]) < 0
+	})
 	if limit > 0 && len(candidates) > limit {
 		candidates = candidates[:limit]
 	}
 	return candidates, nil
+}
+
+// resolvedAfter is the real query's (resolved_at, id) > (cursor) comparison.
+func resolvedAfter(t ticket.Ticket, c ticket.ResolvedCursor) bool {
+	if t.ResolvedAt.After(c.ResolvedAt) {
+		return true
+	}
+	return t.ResolvedAt.Equal(c.ResolvedAt) && bytes.Compare(t.ID[:], c.ID[:]) > 0
 }
 
 // Scope-aware listing is exercised against real Postgres in the server suite,

@@ -1073,7 +1073,7 @@ func TestAutoClose_ResolvedPastWindowCloses(t *testing.T) {
 	h.store.seed(tt)
 
 	// AutoClose with 7-day window; ticket is past it.
-	closed, err := h.svc.AutoClose(ctx, 7, 100)
+	closed, err := h.svc.AutoClose(ctx, 7)
 
 	require.NoError(t, err)
 	require.Equal(t, 1, closed)
@@ -1118,7 +1118,7 @@ func TestAutoClose_ResolvedWithinWindowStaysResolved(t *testing.T) {
 	h.store.seed(tt)
 
 	// AutoClose with 7-day window; ticket is within it.
-	closed, err := h.svc.AutoClose(ctx, 7, 100)
+	closed, err := h.svc.AutoClose(ctx, 7)
 
 	require.NoError(t, err)
 	require.Equal(t, 0, closed)
@@ -1155,7 +1155,7 @@ func TestAutoClose_WindowOfZeroClosesOnFirstSweep(t *testing.T) {
 	h.store.seed(tt)
 
 	// AutoClose with 0-day window.
-	closed, err := h.svc.AutoClose(ctx, 0, 100)
+	closed, err := h.svc.AutoClose(ctx, 0)
 
 	require.NoError(t, err)
 	require.Equal(t, 1, closed)
@@ -1186,7 +1186,7 @@ func TestAutoClose_NegativeWindowBehavesAsZero(t *testing.T) {
 	h.store.seed(tt)
 
 	// AutoClose with -3-day window.
-	closed, err := h.svc.AutoClose(ctx, -3, 100)
+	closed, err := h.svc.AutoClose(ctx, -3)
 
 	require.NoError(t, err)
 	require.Equal(t, 1, closed)
@@ -1216,7 +1216,7 @@ func TestAutoClose_ResolvedWithNoTimestampIsInvisible(t *testing.T) {
 	h.store.seed(tt)
 
 	// AutoClose with 0-day window.
-	closed, err := h.svc.AutoClose(ctx, 0, 100)
+	closed, err := h.svc.AutoClose(ctx, 0)
 
 	require.NoError(t, err)
 	require.Equal(t, 0, closed)
@@ -1245,7 +1245,7 @@ func TestAutoClose_AttributedToSystem(t *testing.T) {
 	}
 	h.store.seed(tt)
 
-	closed, err := h.svc.AutoClose(ctx, 7, 100)
+	closed, err := h.svc.AutoClose(ctx, 7)
 
 	require.NoError(t, err)
 	require.Equal(t, 1, closed)
@@ -1283,7 +1283,7 @@ func TestAutoClose_SecondSweepLeavesClosedTicketAlone(t *testing.T) {
 	h.store.seed(tt)
 
 	// First sweep.
-	closed1, err := h.svc.AutoClose(ctx, 0, 100)
+	closed1, err := h.svc.AutoClose(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, 1, closed1)
 
@@ -1295,7 +1295,7 @@ func TestAutoClose_SecondSweepLeavesClosedTicketAlone(t *testing.T) {
 	firstUpdateCount := h.store.updates
 
 	// Second sweep.
-	closed2, err := h.svc.AutoClose(ctx, 0, 100)
+	closed2, err := h.svc.AutoClose(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, 0, closed2)
 
@@ -1337,7 +1337,7 @@ func TestAutoClose_SkipsTicketReopenedAfterListing(t *testing.T) {
 		return t
 	}
 
-	closed, err := h.svc.AutoClose(ctx, 7, 100)
+	closed, err := h.svc.AutoClose(ctx, 7)
 
 	require.NoError(t, err)
 	require.Equal(t, 0, closed)
@@ -1376,7 +1376,7 @@ func TestAutoClose_ErrorsAreAccumulated(t *testing.T) {
 	// Simulate a transient error when getting the ticket under lock.
 	h.store.errGetByID = errors.New("connection error")
 
-	closed, err := h.svc.AutoClose(ctx, 7, 100)
+	closed, err := h.svc.AutoClose(ctx, 7)
 
 	require.Error(t, err)
 	require.Equal(t, 0, closed)
@@ -1387,48 +1387,6 @@ func TestAutoClose_ErrorsAreAccumulated(t *testing.T) {
 	stored := h.store.tickets[tt.ID]
 	require.Equal(t, h.resolvedStatus.ID, stored.StatusID)
 	require.Nil(t, stored.ClosedAt)
-}
-
-// TestAutoClose_HonoursLimit verifies that AutoClose respects the limit
-// parameter and returns exactly that many closed tickets.
-func TestAutoClose_HonoursLimit(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-
-	// Seed three eligible tickets.
-	resolvedAt := time.Now().Add(-10 * 24 * time.Hour)
-	for i := 0; i < 3; i++ {
-		tt := ticket.Ticket{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
-			ID:             uuid.New(),
-			TrackingNumber: ticket.TrackingNumber("HD-00000" + string('1'+rune(i))),
-			Subject:        "Issue",
-			StatusID:       h.resolvedStatus.ID,
-			ResolvedAt:     &resolvedAt,
-			CreatedAt:      time.Now().Add(-15 * 24 * time.Hour),
-			UpdatedAt:      resolvedAt,
-		}
-		h.store.seed(tt)
-	}
-
-	// Close with limit 2.
-	closed, err := h.svc.AutoClose(ctx, 7, 2)
-
-	require.NoError(t, err)
-	require.Equal(t, 2, closed)
-
-	// Count closed tickets.
-	closedCount := 0
-	for _, t := range h.store.tickets {
-		if t.StatusID == h.closedStatus.ID {
-			closedCount++
-		}
-	}
-	require.Equal(t, 2, closedCount)
-
-	// A second call should close the third.
-	closed2, err := h.svc.AutoClose(ctx, 7, 2)
-	require.NoError(t, err)
-	require.Equal(t, 1, closed2)
 }
 
 // TestAutoClose_LegacyRowWithWrongStatusNeverListed pins #191: a row whose
@@ -1471,14 +1429,14 @@ func TestAutoClose_LegacyRowWithWrongStatusNeverListed(t *testing.T) {
 
 	// Directly pins the listing contract, not just AutoClose's behaviour on
 	// top of it.
-	candidates, err := h.store.ListResolvedBefore(ctx, time.Now(), h.resolvedStatus.ID, 100)
+	candidates, err := h.store.ListResolvedBefore(ctx, time.Now(), h.resolvedStatus.ID, ticket.ResolvedCursor{}, 100)
 	require.NoError(t, err)
 	for _, c := range candidates {
 		require.NotEqual(t, legacyOpen.ID, c.ID, "a row not in Resolved must never be listed as a candidate")
 		require.NotEqual(t, legacyClosed.ID, c.ID, "a row not in Resolved must never be listed as a candidate")
 	}
 
-	closed, err := h.svc.AutoClose(ctx, 7, 100)
+	closed, err := h.svc.AutoClose(ctx, 7)
 	require.NoError(t, err)
 	require.Equal(t, 0, closed, "neither legacy row is a Resolved ticket, so AutoClose must close nothing")
 

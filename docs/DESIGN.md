@@ -531,13 +531,15 @@ admins, or staff and admins, to force-reopen; requesters never can.
   is immaterial against a window denominated in days. The sweep runs every
   five minutes from a goroutine started in `cmd/server/main.go`, alongside the
   session-expiry sweep. Each tick reads the reopen-window setting afresh and
-  calls `ticket.Service.AutoClose`, which lists up to 500 candidates
-  (`ListResolvedBefore`) and closes each through the same code path as
-  `Close`. Under the row lock it re-checks that the ticket is still Resolved
+  calls `ticket.Service.AutoClose`, which reads the candidates
+  (`ListResolvedBefore`) a page at a time, each page after the last row of
+  the one before, until they are used up, and closes each through the same
+  code path as `Close`. Under the row lock it re-checks that the ticket is still Resolved
   and still past the cutoff, so a ticket reopened between the query and the
-  lock is left untouched: no write, no history row, no notification. Eligible
-  tickets beyond the 500 are picked up on the next tick, and a failure closing
-  one ticket is logged without stopping the rest. (Originally tracked as
+  lock is left untouched: no write, no history row, no notification. A backlog
+  of any size is closed in one tick, not a page of it per tick, and a failure
+  closing one ticket is logged without stopping the rest: the listing moves
+  past a ticket that stays Resolved, so it is not listed again. (Originally tracked as
   [#184](https://github.com/PubliciaLLC/go-help-desk/issues/184).) Auto-close
   **does not revoke the guest's link**: see below.
 #### Closed is terminal and read-only

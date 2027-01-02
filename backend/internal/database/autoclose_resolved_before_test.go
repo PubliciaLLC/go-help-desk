@@ -88,7 +88,7 @@ func TestTicketStore_ListResolvedBefore_ExcludesWrongStatus(t *testing.T) {
 	// Legacy row: resolved_at stale, ticket already Closed.
 	legacyClosed := mk("RB legacy closed", closedSt.ID, &old)
 
-	got, err := ts.ListResolvedBefore(ctx, time.Now(), resolvedSt.ID, 500)
+	got, err := ts.ListResolvedBefore(ctx, time.Now(), resolvedSt.ID, ticket.ResolvedCursor{}, 500)
 	require.NoError(t, err)
 
 	ids := map[uuid.UUID]bool{}
@@ -98,6 +98,81 @@ func TestTicketStore_ListResolvedBefore_ExcludesWrongStatus(t *testing.T) {
 	require.True(t, ids[eligible.ID], "a ticket genuinely in Resolved past the cutoff must be listed")
 	require.False(t, ids[legacyOpen.ID], "a row not in Resolved must never be listed, even with a stale resolved_at")
 	require.False(t, ids[legacyClosed.ID], "a Closed ticket with a stale resolved_at must never be listed")
+}
+
+// The paging is in the SQL: (resolved_at, id) > cursor, ordered the same way.
+// Tickets that share one resolved_at (a bulk resolve stamps one instant) must
+// each be listed once across pages that split them, in order, with none skipped.
+func TestTicketStore_ListResolvedBefore_PagesThroughTiesByCursor(t *testing.T) {
+	db, closeDB := testutil.NewDB(t)
+	defer closeDB()
+	q, rollback := testutil.TxQueries(t, db)
+	defer rollback()
+	ctx := context.Background()
+
+	us := userstore.New(q)
+	cs := categorystore.New(q)
+	ts := ticketstore.New(q)
+
+	reporter := user.User{
+		ID: uuid.New(), Email: "resolved-page-" + uuid.NewString() + "@test.local",
+		DisplayName: "Reporter", Role: user.RoleUser,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	require.NoError(t, us.Create(ctx, reporter))
+	cat := category.Category{ID: uuid.New(), Name: "RP " + uuid.NewString()[:8], SortOrder: 1, Active: true}
+	require.NoError(t, cs.CreateCategory(ctx, cat))
+	resolvedSt, err := ts.GetStatusByName(ctx, ticket.StatusNameResolved)
+	require.NoError(t, err)
+
+	base := time.Now().UTC().Add(-10 * 24 * time.Hour).Truncate(time.Millisecond)
+	want := map[uuid.UUID]bool{}
+	for i := 0; i < 17; i++ {
+		resolvedAt := base.Add(time.Duration(i/4) * time.Second) // four tickets to an instant
+		tk := ticket.Ticket{DescriptionFormat: ticket.TextFormatPlain, SourceChannel: ticket.ChannelWeb,
+			ID:             uuid.New(),
+			TrackingNumber: ticket.TrackingNumber("RP-" + uuid.NewString()[:8]),
+			Subject:        "RP",
+			Description:    "RP",
+			CategoryID:     cat.ID,
+			Priority:       ticket.PriorityMedium,
+			StatusID:       resolvedSt.ID,
+			ReporterUserID: &reporter.ID,
+			ResolvedAt:     &resolvedAt,
+			CreatedAt:      base.Add(-24 * time.Hour),
+			UpdatedAt:      base,
+		}
+		require.NoError(t, ts.Create(ctx, tk))
+		require.NoError(t, ts.Update(ctx, tk))
+		want[tk.ID] = true
+	}
+
+	var listed []ticket.Ticket
+	var cur ticket.ResolvedCursor
+	for pages := 0; ; pages++ {
+		require.Less(t, pages, 20, "the cursor never moved")
+		page, err := ts.ListResolvedBefore(ctx, time.Now(), resolvedSt.ID, cur, 5)
+		require.NoError(t, err)
+		listed = append(listed, page...)
+		if len(page) < 5 {
+			break
+		}
+		last := page[len(page)-1]
+		cur = ticket.ResolvedCursor{ResolvedAt: *last.ResolvedAt, ID: last.ID}
+	}
+
+	require.Len(t, listed, len(want), "every ticket exactly once")
+	for i, tk := range listed {
+		require.True(t, want[tk.ID], "a ticket that was not seeded")
+		delete(want, tk.ID)
+		if i > 0 {
+			prev := listed[i-1]
+			inOrder := tk.ResolvedAt.After(*prev.ResolvedAt) ||
+				(tk.ResolvedAt.Equal(*prev.ResolvedAt) && tk.ID.String() > prev.ID.String())
+			require.True(t, inOrder, "row %d is out of (resolved_at, id) order", i)
+		}
+	}
+	require.Empty(t, want, "a ticket was skipped")
 }
 
 // seedTicketState directly overwrites the fields a real status transition

@@ -496,31 +496,51 @@ func (s *Service) CloseAs(ctx context.Context, ticketID uuid.UUID, actor Actor) 
 	return s.Close(ctx, ticketID, actor)
 }
 
+// autoClosePage is how many candidates are read at a time. It bounds what is
+// held in memory, not what is closed: AutoClose reads page after page until the
+// candidates are used up.
+const autoClosePage = 500
+
 // AutoClose closes every ticket whose Resolved state has outlived the reopen
-// window, attributed to SystemActor. One page per call; rows that close or
-// are reopened both fall out of the query, so the next call continues.
+// window, attributed to SystemActor, however many there are. The candidates are
+// read a page at a time, each page after the last row of the one before, so a
+// ticket that cannot be closed (and so stays Resolved) is passed once and not
+// listed again. Each ticket closes in a transaction of its own.
 // Returns the number closed and the joined per-ticket errors; a failure on
-// one ticket does not stop the others.
-func (s *Service) AutoClose(ctx context.Context, reopenWindowDays, limit int) (int, error) {
+// one ticket does not stop the others. A cancelled context ends the sweep at the
+// next ticket.
+func (s *Service) AutoClose(ctx context.Context, reopenWindowDays int) (int, error) {
 	cutoff := time.Now().AddDate(0, 0, -reopenWindowDays)
-	candidates, err := s.store.ListResolvedBefore(ctx, cutoff, s.sys.resolvedID, limit)
-	if err != nil {
-		return 0, fmt.Errorf("listing tickets to auto-close: %w", err)
-	}
 	stillEligible := func(t Ticket) bool {
 		return t.StatusID == s.sys.resolvedID && t.ResolvedAt != nil && t.ResolvedAt.Before(cutoff)
 	}
 	var closed int
 	var errs []error
-	for _, c := range candidates {
-		n, err := s.close(ctx, c.ID, SystemActor, stillEligible)
+	var after ResolvedCursor
+	for {
+		candidates, err := s.store.ListResolvedBefore(ctx, cutoff, s.sys.resolvedID, after, autoClosePage)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("auto-closing %s: %w", c.TrackingNumber, err))
-			continue
+			errs = append(errs, fmt.Errorf("listing tickets to auto-close: %w", err))
+			return closed, errors.Join(errs...)
 		}
-		closed += n
+		for _, c := range candidates {
+			if err := ctx.Err(); err != nil {
+				errs = append(errs, err)
+				return closed, errors.Join(errs...)
+			}
+			n, err := s.close(ctx, c.ID, SystemActor, stillEligible)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("auto-closing %s: %w", c.TrackingNumber, err))
+				continue
+			}
+			closed += n
+		}
+		if len(candidates) < autoClosePage {
+			return closed, errors.Join(errs...)
+		}
+		last := candidates[len(candidates)-1]
+		after = ResolvedCursor{ResolvedAt: *last.ResolvedAt, ID: last.ID}
 	}
-	return closed, errors.Join(errs...)
 }
 
 // close is Close's body. eligible, when non-nil, is re-evaluated on the row

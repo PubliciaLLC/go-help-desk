@@ -16,7 +16,7 @@ func TestAutoCloseTick_AnUnreadableWindowClosesNothing(t *testing.T) {
 	var logs bytes.Buffer
 	autoCloseTick(context.Background(), slog.New(slog.NewTextHandler(&logs, nil)),
 		func(context.Context) (int, error) { return 0, errors.New("connection reset") },
-		func(context.Context, int, int) (int, error) {
+		func(context.Context, int) (int, error) {
 			t.Fatal("the sweep ran without a window")
 			return 0, nil
 		})
@@ -25,13 +25,12 @@ func TestAutoCloseTick_AnUnreadableWindowClosesNothing(t *testing.T) {
 }
 
 func TestAutoCloseTick_ClosesWithTheWindowReadNow(t *testing.T) {
-	var gotDays, gotLimit int
+	var gotDays int
 	autoCloseTick(context.Background(), discardLogger(),
 		func(context.Context) (int, error) { return 30, nil },
-		func(_ context.Context, days, limit int) (int, error) {
-			gotDays, gotLimit = days, limit
+		func(_ context.Context, days int) (int, error) {
+			gotDays = days
 			return 0, nil
 		})
 	require.Equal(t, 30, gotDays)
-	require.Equal(t, autoCloseBatch, gotLimit)
 }
