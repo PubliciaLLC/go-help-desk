@@ -654,7 +654,7 @@ var mcpClassRules = func() []struct {
 		{"invalid_argument", regexp.MustCompile(`^[a-z_]+ must be an id; to take the ticket off whoever has it, pass clear_assignee: true$`)},
 		{"invalid_argument", regexp.MustCompile(`^(clear_assignee cannot be combined with an assignee id|give assignee_user_id or assignee_group_id, or clear_assignee: true to take the ticket off whoever has it)$`)},
 		{"invalid_argument", regexp.MustCompile(`^(limit|offset) must be a whole number from [01]$`)},
-		{"invalid_argument", regexp.MustCompile(`^(unknown scope|SLA tracking is off|requester must be 2 to 254 characters|q must be valid UTF-8 with no NUL character|requester must be valid UTF-8 with no NUL character|too many [a-z_]+ values \(max \d+\)|[a-z_]+ must be before [a-z_]+)$`)},
+		{"invalid_argument", regexp.MustCompile(`^(unknown scope|SLA tracking is off|requester must be 2 to 254 characters|q must be valid UTF-8 with no NUL character|q must be more than a single letter|requester must be valid UTF-8 with no NUL character|too many [a-z_]+ values \(max \d+\)|[a-z_]+ must be before [a-z_]+)$`)},
 	}
 }()
 
@@ -1017,6 +1017,7 @@ func TestMCPRefusalClass(t *testing.T) {
 		{"SLA tracking is off", "invalid_argument"},
 		{"created_after must be before created_before", "invalid_argument"},
 		{"requester must be 2 to 254 characters", "invalid_argument"},
+		{"q must be more than a single letter", "invalid_argument"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.msg, func(t *testing.T) {
