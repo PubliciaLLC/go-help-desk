@@ -1,9 +1,10 @@
 -- Removes what up added, and the stamps with it. They are lost: a later up stamps
 -- again, from a new snapshot of the roles held at that time. See the upgrade notes.
 --
--- Dropped here: the two insert triggers, the four CHECKs, the three audit_log
--- columns and changed_by_role, and the tables audit_role_fill and
--- audit_role_snapshot (which the fill normally drops itself when it is done).
+-- Dropped here: the two insert triggers, the four CHECKs, the audit_log columns
+-- actor_role, named_roles and roles_filled, the ticket_status_history columns
+-- changed_by_role and roles_filled, the function audit_role_read, and the table
+-- audit_role_snapshot.
 --
 -- Kept, and not dropped: the four functions audit_named_user_ids,
 -- audit_named_roles, audit_log_stamp_roles and ticket_status_history_stamp_role.
@@ -23,7 +24,8 @@ ALTER TABLE audit_log
 ALTER TABLE ticket_status_history
     DROP CONSTRAINT IF EXISTS ticket_status_history_changed_by_role_present,
     DROP CONSTRAINT IF EXISTS ticket_status_history_changed_by_role_check,
+    DROP COLUMN IF EXISTS roles_filled,
     DROP COLUMN IF EXISTS changed_by_role;
 
-DROP TABLE IF EXISTS audit_role_fill;
+DROP FUNCTION IF EXISTS audit_role_read(TEXT, UUID);
 DROP TABLE IF EXISTS audit_role_snapshot;
