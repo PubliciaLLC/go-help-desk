@@ -436,24 +436,15 @@ func TestGuestLinkDispatcher(t *testing.T) {
 // defaults must leave room, and a configuration that does not is reduced.
 func TestWorker_ABatchFitsInsideItsLease(t *testing.T) {
 	w := NewWorker(newFakeOutbox(), nil, quietLog())
-	perSend := w.SendTimeout + w.ChannelOverrun
-	require.Greater(t, w.Lease, time.Duration(w.Batch)*perSend,
+	require.Greater(t, w.Lease, time.Duration(w.Batch)*w.SendTimeout,
 		"the default batch can outlast its lease")
-	// The email channel keeps its own SMTP limits (20 s to dial, 20 s on the
-	// connection) and ignores the context, so the overrun must cover them.
-	require.GreaterOrEqual(t, w.ChannelOverrun, 40*time.Second)
 	require.Equal(t, w.Batch, w.safeBatch())
 
-	w.Batch, w.Lease, w.SendTimeout, w.ChannelOverrun = 20, 5*time.Minute, time.Minute, 0
+	w.Batch, w.Lease, w.SendTimeout = 20, 5*time.Minute, time.Minute
+	require.Equal(t, 4, w.safeBatch(), "5 minutes / 1 minute, less one row of room")
 	require.LessOrEqual(t, time.Duration(w.safeBatch())*w.SendTimeout, w.Lease-w.SendTimeout)
 	w.Lease = 30 * time.Second
 	require.Equal(t, 1, w.safeBatch(), "never below one row")
-
-	// The overrun counts: 5 minutes / (1 m + 40 s) leaves room for 2 rows,
-	// where SendTimeout alone would allow 4 (#351). With the defaults both
-	// arithmetics give 4, so only a case like this shows the difference.
-	w.Batch, w.Lease, w.SendTimeout, w.ChannelOverrun = 20, 5*time.Minute, time.Minute, 40*time.Second
-	require.Equal(t, 2, w.safeBatch(), "the channel overrun was left out of each send's time")
 }
 
 // Run's hourly cleanup is the only reader of KeepFailed and cannot be reached
@@ -528,7 +519,7 @@ func TestWorker_RunDrainsWakesAndStops(t *testing.T) {
 	}
 	w := newTestWorker(store, map[string]notification.Dispatcher{"email": email})
 	w.Poll = time.Hour // only a wake or the first pass may deliver
-	w.Batch, w.Lease, w.SendTimeout, w.ChannelOverrun = 50, time.Minute, 10*time.Second, 0
+	w.Batch, w.Lease, w.SendTimeout = 50, time.Minute, 10*time.Second
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -581,7 +572,7 @@ func TestWorker_ShutdownMidDrainLogsNoClaimError(t *testing.T) {
 	w := NewWorker(store, map[string]notification.Dispatcher{"email": cancelOnSend{cancel}},
 		slog.New(slog.NewTextHandler(&logged, nil)))
 	// A full batch, so Run claims again after it, on the now-cancelled context.
-	w.Batch, w.Lease, w.SendTimeout, w.ChannelOverrun = 1, time.Hour, time.Minute, 0
+	w.Batch, w.Lease, w.SendTimeout = 1, time.Hour, time.Minute
 
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()

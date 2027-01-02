@@ -1134,7 +1134,6 @@ var (
 	errSMTPNoName      = errors.New("The name does not resolve.")
 	errSMTPAddress     = errors.New("the SMTP server address is not a host and a port")
 	errSMTPRefused     = errors.New("the SMTP server address is not allowed: it is link-local, a cloud metadata address, unspecified or multicast")
-	errSMTPDeadline    = errors.New("could not set the SMTP deadline")
 	errSMTPStopped     = errors.New("the SMTP delivery did not finish: it timed out or was stopped")
 	errSMTPGreeting    = errors.New("SMTP greeting failed")
 	errSMTPNoSTARTTLS  = errors.New("SMTP server does not offer STARTTLS, which this configuration requires")
@@ -1180,17 +1179,14 @@ func refuseControl(_, address string, _ syscall.RawConn) error {
 // dialSMTP connects to the server, within ctx: the delivery's one budget and its
 // cancellation both bound the connect. The dialer's Control is the guard before
 // the connect; the caller still checks the peer reached (the second line).
-func dialSMTP(ctx context.Context, o smtpOptions) (net.Conn, error) {
+func dialSMTP(ctx context.Context, o smtpOptions, host, port string) (net.Conn, error) {
+	addr := net.JoinHostPort(host, port)
 	if o.dial != nil {
-		return o.dial(ctx, "tcp", o.Addr)
+		return o.dial(ctx, "tcp", addr)
 	}
 	d := net.Dialer{Control: refuseControl}
 	if o.lookup == nil {
-		return d.DialContext(ctx, "tcp", o.Addr)
-	}
-	host, port, err := net.SplitHostPort(o.Addr)
-	if err != nil {
-		return nil, errSMTPAddress
+		return d.DialContext(ctx, "tcp", addr)
 	}
 	ips, err := o.lookup(host)
 	if err != nil {
@@ -1278,16 +1274,25 @@ func stageErr(stage string, err error) error {
 // The certificate is always verified against the system roots (or the test's
 // pool), and the peer address is refused before anything is said to it when it
 // is one no SMTP server lives on.
+// sendMail runs one delivery under one budget: o.Timeout from here, covering the
+// dial and the whole exchange. Cancellation comes from ctx alone. The outbox
+// worker passes a context that ignores cancellation (its settle and send
+// contexts are detached), so a shutdown does not stop a queued send; only the
+// two admin test sends, whose contexts are the request's, stop when the request
+// goes away. Either way the budget ends the send, and the connection is closed
+// when ctx ends, which wakes a read or write in progress.
 func sendMail(ctx context.Context, o smtpOptions, from, to string, msg []byte) error {
-	// One budget for the whole delivery: the dial and the exchange both run under
-	// it, and ctx (shutdown, a request that has gone) stops it at once.
+	host, port, err := net.SplitHostPort(o.Addr)
+	if err != nil {
+		return errSMTPAddress
+	}
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
-	conn, err := connect(ctx, o)
+	conn, err := connect(ctx, o, host, port)
 	if err != nil {
 		return err
 	}
-	err = converse(ctx, o, conn, from, to, msg)
+	err = converse(ctx, o, conn, host, from, to, msg)
 	if err != nil && ctx.Err() != nil {
 		return errSMTPStopped
 	}
@@ -1296,12 +1301,9 @@ func sendMail(ctx context.Context, o smtpOptions, from, to string, msg []byte) e
 
 // connect dials the server under ctx and applies the peer guard. Its failures
 // name the connect, so a dial that ran out of budget is still "could not connect".
-func connect(ctx context.Context, o smtpOptions) (net.Conn, error) {
-	if _, _, err := net.SplitHostPort(o.Addr); err != nil {
-		return nil, errSMTPAddress
-	}
+func connect(ctx context.Context, o smtpOptions, host, port string) (net.Conn, error) {
 	o.at("connect")
-	conn, err := dialSMTP(ctx, o)
+	conn, err := dialSMTP(ctx, o, host, port)
 	if err != nil {
 		return nil, dialError(err)
 	}
@@ -1313,20 +1315,9 @@ func connect(ctx context.Context, o smtpOptions) (net.Conn, error) {
 }
 
 // converse is the conversation on an open connection, under the budget ctx
-// carries. The deadline is the budget's, so a relay that answers the dial and
-// then stalls cannot hold the goroutine; the connection is closed when ctx ends,
-// which wakes a read or write in progress.
-func converse(ctx context.Context, o smtpOptions, conn net.Conn, from, to string, msg []byte) error {
-	host, _, err := net.SplitHostPort(o.Addr)
-	if err != nil {
-		_ = conn.Close()
-		return errSMTPAddress
-	}
-	deadline, _ := ctx.Deadline()
-	if err := conn.SetDeadline(deadline); err != nil {
-		_ = conn.Close()
-		return errSMTPDeadline
-	}
+// carries. There is no separate connection deadline: closing the connection when
+// ctx ends is the only stop, so the budget and the stop cannot disagree.
+func converse(ctx context.Context, o smtpOptions, conn net.Conn, host, from, to string, msg []byte) error {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 

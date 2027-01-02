@@ -36,23 +36,27 @@ func stallingSMTP(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// A stalled relay is given up at the one budget, not twice it: the send
-// answers in about one Timeout, and says it was stopped.
+// A stalled relay is given up at the one budget, not at that budget after the
+// dial: the dial takes 400 ms of a 500 ms budget, so the send must end by about
+// 500 ms. A separate deadline for the exchange would let it run to 900 ms.
 func TestSendMail_StalledRelayIsBoundedByOneBudget(t *testing.T) {
 	addr := stallingSMTP(t)
-	// The dial takes 250 ms of the 300 ms budget. A separate deadline for the
-	// exchange would let the stall run to 250 ms + 300 ms.
-	o := smtpOptions{Addr: addr, Timeout: 300 * time.Millisecond,
-		dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			time.Sleep(250 * time.Millisecond)
-			var d net.Dialer
-			return d.DialContext(ctx, network, addr)
-		}}
+	o := smtpOptions{Addr: addr, Timeout: 500 * time.Millisecond,
+		dial: slowDial(addr, 400*time.Millisecond)}
 	start := time.Now()
 	err := sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg)
 	elapsed := time.Since(start)
 	require.ErrorIs(t, err, errSMTPStopped)
-	require.Less(t, elapsed, 450*time.Millisecond, "the dial and the exchange share one budget")
+	require.Less(t, elapsed, 800*time.Millisecond, "the dial and the exchange share one budget")
+}
+
+// slowDial is a dial hook that takes d before it connects to addr.
+func slowDial(addr string, d time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, _ string) (net.Conn, error) {
+		time.Sleep(d)
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, network, addr)
+	}
 }
 
 // Cancelling the context stops a send in progress, long before its budget.
@@ -66,14 +70,19 @@ func TestSendMail_CancelStopsAStalledSend(t *testing.T) {
 	require.Less(t, time.Since(start), 5*time.Second)
 }
 
-// The SMTP test send runs the same delivery under its own budget.
+// The SMTP test send runs the same delivery under its own budget, and says
+// that the delivery did not finish.
 func TestSMTPTestSend_StalledRelayAnswersWithinItsBudget(t *testing.T) {
 	c := admin.SMTPConfig{Host: "127.0.0.1", Port: 25, Security: admin.SecurityNone}
 	o := smtpOptionsFor(c)
-	o.Addr = stallingSMTP(t)
-	o.Timeout = 300 * time.Millisecond
+	addr := stallingSMTP(t)
+	o.Addr = addr
+	o.Timeout = 500 * time.Millisecond
+	o.dial = slowDial(addr, 400*time.Millisecond)
 	start := time.Now()
 	got := smtpTestSend(context.Background(), o, "help@example.test", "someone@example.test", "[Test] s", "b")
-	require.Less(t, time.Since(start), 600*time.Millisecond)
+	require.Less(t, time.Since(start), 800*time.Millisecond)
 	require.False(t, got.OK)
+	require.Equal(t, "connect", got.Stage)
+	require.Equal(t, errSMTPStopped.Error(), got.Message)
 }
