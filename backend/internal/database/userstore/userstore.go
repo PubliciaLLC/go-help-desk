@@ -82,8 +82,7 @@ func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, scope u
 			return err
 		}
 		for _, r := range queue {
-			if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: r.ID, Channel: r.Channel, Event: r.Event,
-				DelaySeconds: int32(notification.QueueDelay(r.Channel) / time.Second)}); err != nil {
+			if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: r.ID, Channel: r.Channel, Event: r.Event}); err != nil {
 				return fmt.Errorf("queueing %s notification: %w", r.Channel, err)
 			}
 		}

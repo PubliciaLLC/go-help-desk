@@ -13,9 +13,9 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
 )
 
-// The four ticket.Store methods a priority change's SLA re-match runs on
-// (#443b). They live on the ticket store, not the SLA store, because the
-// re-match runs inside the ticket's transaction and ticket.Atomic hands out
+// The ticket.Store methods that write SLA records (#443b, #1163). They live on
+// the ticket store, not the SLA store, because they run inside the ticket's
+// transaction and ticket.Atomic hands out
 // only a ticket.Store and an audit.Store. They share the SLA queries.
 
 // CurrentSLARecordForUpdate returns the ticket's current SLA record, locked
@@ -143,14 +143,50 @@ func (s *Store) StampSLACrossings(ctx context.Context, recordID uuid.UUID, stamp
 	}, nil
 }
 
-// FirstStaffReplyAt is when staff first replied publicly, at or after since.
-func (s *Store) FirstStaffReplyAt(ctx context.Context, ticketID uuid.UUID, since time.Time) (*time.Time, error) {
-	at, err := s.q.FirstStaffReplyAt(ctx, dbgen.FirstStaffReplyAtParams{TicketID: ticketID, Since: since})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+// SLAPolicyTargets returns a policy's targets, in minutes.
+func (s *Store) SLAPolicyTargets(ctx context.Context, policyID uuid.UUID) (int, int, error) {
+	p, err := s.q.GetSLAPolicy(ctx, policyID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the first staff reply: %w", err)
+		return 0, 0, fmt.Errorf("getting SLA policy %s: %w", policyID, err)
 	}
-	return &at, nil
+	return int(p.ResponseTargetMin), int(p.ResolutionTargetMin), nil
+}
+
+// The two record writes are addressed by record id and report a record that is
+// no longer current as ticket.ErrSLARecordSuperseded (#623). A record that is
+// current but already holds the fact is not that error: the statement matches
+// it and changes nothing.
+
+func (s *Store) SetSLAFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, responseTargetSeconds int64) error {
+	n, err := s.q.SetSLAFirstResponse(ctx, dbgen.SetSLAFirstResponseParams{
+		ID:                    recordID,
+		At:                    at,
+		ElapsedSeconds:        elapsedSeconds,
+		ResponseTargetSeconds: responseTargetSeconds,
+	})
+	return slaRecordWrite(n, err, "setting SLA first response", recordID)
+}
+
+func (s *Store) SetSLAResolvedAndFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds, responseTargetSeconds int64) error {
+	n, err := s.q.SetSLAResolvedAndFirstResponse(ctx, dbgen.SetSLAResolvedAndFirstResponseParams{
+		ID:                      recordID,
+		At:                      at,
+		ElapsedSeconds:          elapsedSeconds,
+		ResolutionTargetSeconds: resolutionTargetSeconds,
+		ResponseTargetSeconds:   responseTargetSeconds,
+	})
+	return slaRecordWrite(n, err, "recording SLA resolution and first response", recordID)
+}
+
+// slaRecordWrite turns the outcome of a record-addressed write into its error.
+// Zero rows means the record is not the ticket's current one (or is gone with
+// its ticket).
+func slaRecordWrite(rows int64, err error, what string, recordID uuid.UUID) error {
+	if err != nil {
+		return fmt.Errorf("%s for record %s: %w", what, recordID, err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("%s for record %s: %w", what, recordID, ticket.ErrSLARecordSuperseded)
+	}
+	return nil
 }

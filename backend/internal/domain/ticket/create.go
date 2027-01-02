@@ -715,6 +715,13 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 				return err
 			}
 		}
+		// The SLA record is part of the ticket: no ticket exists without the
+		// record its policy gives it (#1163).
+		if s.sla != nil {
+			if err := s.sla.AttachPolicy(ctx, st, t); err != nil {
+				return fmt.Errorf("attaching SLA policy: %w", err)
+			}
+		}
 		raiseCreated(ctx, st, ch, t, actor, now, filedFor, followUpOf, ccAdded, routed)
 		return nil
 	}); err != nil {
@@ -727,9 +734,6 @@ func (s *Service) create(ctx context.Context, in CreateInput, actor Actor, follo
 		}
 		return Ticket{}, err
 	}
-
-	// Everything below runs only after the commit.
-	s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.AttachPolicy(ctx, t) })
 
 	return t, nil
 }

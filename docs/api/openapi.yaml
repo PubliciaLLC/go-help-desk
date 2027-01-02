@@ -55,9 +55,9 @@ info:
       repeating it. On `POST /tickets` and `POST /tickets/{id}/replies`, send an
       `Idempotency-Key` instead, and a retry with the same key is safe: it
       returns what the first request made, or makes it once. A ticket that a
-      retry returns after `outcome_unknown` may lack the custom field values and
-      the SLA clock the first request would have added after saving it: check it
-      (see the parameter).
+      retry returns after `outcome_unknown` may lack the custom field values the
+      first request would have added after saving it: check it (see the
+      parameter).
     - An unknown path is 404 no_such_route ("no such route"; not_found is
       reserved for a thing that was named and is not there), and a known path
       with the wrong method is 405 method_not_allowed, but only for a caller
@@ -16976,7 +16976,7 @@ components:
         and after a 500 outcome_unknown the same request with the same key either
         returns what was saved or saves it once. What was saved is the ticket or
         reply and nothing that is written after the save: the custom field values
-        and the SLA clock of a ticket are, so a ticket returned by such a retry
+        of a ticket are, so a ticket returned by such a retry
         (or by one after a connection was lost between the two) can lack them,
         and the answer does not say so; open the ticket and check. A malformed key is 400
         invalid_idempotency_key, before the body is read. The key belongs to the
