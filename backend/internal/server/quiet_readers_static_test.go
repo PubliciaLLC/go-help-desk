@@ -22,7 +22,6 @@ import (
 // ReadAPIKeyMaxLifetimeYears, ReadAttachmentScanAddress, ReadAttachmentScanPolicy).
 var quietReaders = map[string]bool{
 	"SAMLEnabled":            true,
-	"AllowedEmailDomains":    true,
 	"MFAEnabled":             true,
 	"PasskeyRequiredRoles":   true,
 	"APIKeyMaxLifetimeYears": true,

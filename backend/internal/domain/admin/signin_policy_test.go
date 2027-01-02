@@ -52,8 +52,8 @@ func seed(t *testing.T, f *fakeAdminStore, kv map[string]any) {
 
 // The sign-in policy readers that decide a sign-in answer an error when a read
 // fails, and never "off" or "no roles": an unreadable restriction must not
-// become no restriction. No row is the default, and a damaged row reads as it
-// always has (off, no roles).
+// become no restriction. No row is the default, and a damaged switch reads as it
+// always has (off). Damaged role lists are in unreadable_list_test.go.
 func TestSignInPolicyReaders_AFailedReadIsAnError(t *testing.T) {
 	ctx := context.Background()
 	fault := errors.New("connection refused")
@@ -71,7 +71,7 @@ func TestSignInPolicyReaders_AFailedReadIsAnError(t *testing.T) {
 		require.False(t, saml)
 	})
 
-	t.Run("a damaged row reads as before", func(t *testing.T) {
+	t.Run("a damaged switch reads as before", func(t *testing.T) {
 		f := newFakeAdminStore()
 		seed(t, f, map[string]any{
 			admin.KeyMFAEnabled: "not json", admin.KeyMFAEnforcedRoles: "not json",

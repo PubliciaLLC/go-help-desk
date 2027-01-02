@@ -1716,6 +1716,10 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 ## Changed behaviour
 
+### A Stored List That Cannot Be Read Refuses
+
+If the stored allowed email domain list cannot be read, sign-up and single sign-on are refused. Password sign-in is not affected. If a stored list of roles for multi-factor authentication or passkeys cannot be read while multi-factor authentication is on, every role is asked for a second factor. An administrator who signs in with a password can repair a list by saving it again.
+
 ### Status Colors and the Site Name Are Checked
 
 A status color must be empty, `#rgb` or `#rrggbb` when you set or change it (`400 bad_request`); a color saved before stays until you change it. The site name can no longer hold control, zero-width or text-direction characters (`400 invalid_site_name`). A stored name with one keeps working until the settings that include it are saved.

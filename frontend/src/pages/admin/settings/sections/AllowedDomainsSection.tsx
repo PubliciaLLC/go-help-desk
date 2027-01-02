@@ -10,6 +10,10 @@ export function AllowedDomainsSection({ draft }: { draft: SettingsDraft }) {
   const domainsFromParent = strArr('allowed_email_domains').join('\n')
   const [domainsText, setDomainsText] = useState(domainsFromParent)
   useEffect(() => { setDomainsText(domainsFromParent) }, [domainsFromParent])
+  // The server refuses on a stored value that is not a list of text, and the box
+  // alone cannot save over it: an unreadable value can look like the empty list.
+  const stored = draft.stored?.allowed_email_domains
+  const unreadable = stored != null && !(Array.isArray(stored) && stored.every((d) => typeof d === 'string'))
 
   return (
     <Section title="Allowed email domains">
@@ -18,6 +22,14 @@ export function AllowedDomainsSection({ draft }: { draft: SettingsDraft }) {
         <div className="text-sm text-fg-faint">
           Who may register when self-service sign-up is on, and who may sign in through SAML or OIDC. One domain per line (e.g. <span className="font-mono">company.com</span>). Leave it empty to allow any address (for self-service sign-up, open registration must also be on). Administrators marked exempt on their user page are not limited by this list.
         </div>
+        {unreadable && (
+          <div role="alert" className="text-sm text-danger-fg">
+            The stored list cannot be read, so sign-up and single sign-on are refused until it is saved again.{' '}
+            <button type="button" className="underline" onClick={() => setStrArr('allowed_email_domains', domainsText.split('\n').map((s) => s.trim()).filter(Boolean))}>
+              Use the list shown below
+            </button>, then save.
+          </div>
+        )}
         <textarea
           aria-label="Allowed email domains"
           rows={3}

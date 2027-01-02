@@ -681,7 +681,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		// tick and cannot remove one it does not know, so refusing it would
 		// block every later MFA change.
 		stored, err := s.adminSvc.ReadMFAEnforcedRoles(r.Context())
-		if err != nil {
+		// An unreadable stored list must not block the save that replaces it.
+		if err != nil && !errors.Is(err, admin.ErrSettingUnreadable) {
 			handleError(w, err)
 			return
 		}
@@ -1036,18 +1037,21 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 	}
 
 	// The allowed-domain list applies to every SSO sign-in, so a save of it is
-	// guarded here too: the list the body carries, or the stored one.
-	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
-	if err != nil {
-		return "", err
-	}
-	savesDomains := false
-	if raw, ok := body[admin.KeyAllowedEmailDomains]; ok {
-		var candidate []string
-		if err := unmarshalSetting(raw, admin.KeyAllowedEmailDomains, &candidate); err != nil {
+	// guarded here too: the list the body carries, or the stored one. The stored
+	// one is read only when needed, so that an unreadable list cannot block the
+	// save that replaces it, or saves that have nothing to do with it.
+	var domains []string
+	raw, savesDomains := body[admin.KeyAllowedEmailDomains]
+	switch {
+	case savesDomains:
+		if err := unmarshalSetting(raw, admin.KeyAllowedEmailDomains, &domains); err != nil {
 			return "", err
 		}
-		domains, savesDomains = candidate, true
+	case touchesSAML(body) || touchesOIDC:
+		var err error
+		if domains, err = s.adminSvc.ReadAllowedEmailDomains(ctx); err != nil {
+			return "", err
+		}
 	}
 
 	if !touchesSAML(body) && !touchesOIDC {

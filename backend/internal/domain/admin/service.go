@@ -175,9 +175,10 @@ func (s *Service) SetSAMLSignedRequired(ctx context.Context, actor uuid.UUID, ro
 }
 
 // readFlag and readList read a setting that a sign-in decides on. No row is
-// the default (off, none). A stored value that does not parse reads as it
-// always has (off, none). A read that FAILS is an error, never "off": an
-// unreadable restriction must not become no restriction.
+// the default (off, none). A read that FAILS is an error, never "off": an
+// unreadable restriction must not become no restriction. A stored switch that
+// does not parse reads as off; a stored list that does not parse is
+// ErrSettingUnreadable, not an empty list.
 func (s *Service) readFlag(ctx context.Context, key string) (bool, error) {
 	raw, err := s.get(ctx, key)
 	if errors.Is(err, ErrSettingNotFound) {
@@ -203,7 +204,7 @@ func (s *Service) readList(ctx context.Context, key string) ([]string, error) {
 	}
 	var list []string
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("reading %s: %w: %w", key, ErrSettingUnreadable, err)
 	}
 	return list, nil
 }
@@ -1048,13 +1049,18 @@ func (s *Service) PasskeyRequiredRoles(ctx context.Context) []string {
 // PasskeyRequiredFor returns true when MFA is globally enabled AND the role is
 // in the passkey-required list. Like the enforced list it is inert while
 // mfa_enabled is off. It does not know whether passkeys can be used on this
-// server (#494); the caller combines the two.
+// server (#494); the caller combines the two. An unreadable list demands no
+// passkey of anyone, since that would strand everyone without one;
+// MFARequiredFor still demands a factor.
 func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) (bool, error) {
 	on, err := s.readFlag(ctx, KeyMFAEnabled)
 	if err != nil || !on {
 		return false, err
 	}
 	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
+	if errors.Is(err, ErrSettingUnreadable) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -1066,20 +1072,26 @@ func (s *Service) PasskeyRequiredFor(ctx context.Context, role string) (bool, er
 // use a passkey is a role whose MFA is enforced, and that is decided here, when
 // the settings are read, rather than by writing one list on behalf of the
 // other.
+//
+// If either list is unreadable, every role is required. Refusing the sign-in
+// instead would lock out the administrators who have to save the list again.
 func (s *Service) MFARequiredFor(ctx context.Context, role string) (bool, error) {
 	on, err := s.readFlag(ctx, KeyMFAEnabled)
 	if err != nil || !on {
 		return false, err
 	}
-	enforced, err := s.readList(ctx, KeyMFAEnforcedRoles)
-	if err != nil {
-		return false, err
+	required := false
+	for _, key := range []string{KeyMFAEnforcedRoles, KeyPasskeyRequiredRoles} {
+		roles, err := s.readList(ctx, key)
+		if errors.Is(err, ErrSettingUnreadable) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		required = required || slices.Contains(roles, role)
 	}
-	passkey, err := s.readList(ctx, KeyPasskeyRequiredRoles)
-	if err != nil {
-		return false, err
-	}
-	return slices.Contains(enforced, role) || slices.Contains(passkey, role), nil
+	return required, nil
 }
 
 // ReopenTargetStatusName returns the name of the status tickets are moved to
@@ -1142,6 +1154,10 @@ const DefaultSiteName = "Go Help Desk"
 // ErrSettingNotFound is what a Store's Get wraps when the key has no row: the
 // setting is unset, which is not a fault. Any other error from Get is.
 var ErrSettingNotFound = errors.New("setting not set")
+
+// ErrSettingUnreadable is a stored value that does not decode. Saving the
+// setting again repairs it.
+var ErrSettingUnreadable = errors.New("stored setting cannot be read")
 
 // ErrSecretUnreadable is what a Store's Get wraps when a secret setting is
 // stored but does not open: the value was damaged, moved, or sealed under
@@ -1242,16 +1258,9 @@ func (s *Service) SiteLogoURL(ctx context.Context) string {
 	return v
 }
 
-// AllowedEmailDomains returns the list of permitted email domains, for display
-// (signup status). Empty means unrestricted. A decision reads
-// ReadAllowedEmailDomains, which answers an error for a read that fails.
-func (s *Service) AllowedEmailDomains(ctx context.Context) []string {
-	domains, _ := s.ReadAllowedEmailDomains(ctx)
-	return domains
-}
-
-// ReadAllowedEmailDomains is AllowedEmailDomains for a decision: a read that
-// fails is an error, never "unrestricted".
+// ReadAllowedEmailDomains returns the permitted email domains; empty means
+// unrestricted. A read that fails, or a stored value that does not decode, is
+// an error, never "unrestricted".
 func (s *Service) ReadAllowedEmailDomains(ctx context.Context) ([]string, error) {
 	return s.readList(ctx, KeyAllowedEmailDomains)
 }
