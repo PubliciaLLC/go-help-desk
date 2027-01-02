@@ -310,6 +310,13 @@ type Querier interface {
 	// A copy recipient's upload names its copy row (cc_id) and carries that row's
 	// address for staff (cc_email), read from the row in the same statement (WP-20).
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
+	// CreateAuditEntry for many entries of one write, so one provenance and one
+	// time. The arrays are parallel; an empty actor_id, before or after is NULL.
+	// An empty actor_role is joined from users here, once for the whole batch, so
+	// the stamp trigger (migration 000098) does not look it up row by row: its
+	// cached plan can be a scan of a users table that this transaction has since
+	// filled (#876).
+	CreateAuditEntries(ctx context.Context, arg CreateAuditEntriesParams) error
 	// via, credential_kind and credential_id are where the write came from (see
 	// audit.Provenance). All NULL when the write carried none, and NULL together or
 	// not at all for the credential (audit_log_credential_pair_check).
@@ -327,6 +334,9 @@ type Querier interface {
 	CreateCustomFieldDef(ctx context.Context, arg CreateCustomFieldDefParams) (CustomFieldDef, error)
 	CreateGroup(ctx context.Context, arg CreateGroupParams) error
 	CreateGuestAccessToken(ctx context.Context, arg CreateGuestAccessTokenParams) error
+	// The accounts of a CSV import (#876): no credential of any kind. The arrays are
+	// parallel. A taken address is skipped; the ids returned are the accounts made.
+	CreateImportedUsers(ctx context.Context, arg CreateImportedUsersParams) ([]uuid.UUID, error)
 	CreateItem(ctx context.Context, arg CreateItemParams) error
 	// Creates the client AND its service user (#420) as one statement, so a
 	// failure on either leaves neither: a client with no user cannot act, and a
@@ -577,6 +587,9 @@ type Querier interface {
 	// from the fan-out row, can be re-run after a crash without queueing a hook
 	// twice (#448).
 	EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error
+	// EnqueueNotification for many rows of one channel at once; the arrays are
+	// parallel.
+	EnqueueNotifications(ctx context.Context, arg EnqueueNotificationsParams) error
 	// Makes room: deletes the oldest never-used clients (never approved, no
 	// connection, no live request) until fewer than max_unused remain, so the cap
 	// is a row bound and not a lock-out. A client someone is authorizing is kept.
@@ -994,6 +1007,9 @@ type Querier interface {
 	// settings change, not just how many there are. See handler_admin_sso_guard.go.
 	ListActiveAdmins(ctx context.Context) ([]User, error)
 	ListActiveTags(ctx context.Context) ([]Tag, error)
+	// Which of these (lower-case) addresses are held, and by a deleted row or a live
+	// one: the CSV import's preview (#876).
+	ListAddressHolders(ctx context.Context, emails []string) ([]ListAddressHoldersRow, error)
 	ListAllTags(ctx context.Context) ([]Tag, error)
 	// The staff directory: id, name and whether work can be given to them (a flag, so a
 	// disabled colleague is still named). Staff and admins, plus anyone who currently
@@ -1478,6 +1494,11 @@ type Querier interface {
 	// (an empty subject frees none). Every id returns for audit
 	// (TestAdminCreate_OverDeletedRowReleasesTheAddress).
 	ReleaseDeletedUserEmail(ctx context.Context, arg ReleaseDeletedUserEmailParams) ([]uuid.UUID, error)
+	// ReleaseDeletedUserEmail for every address of an import at once. The rows are
+	// locked in address order, so that two imports releasing the same ones wait
+	// for each other. Returns the address each row gave up.
+	ReleaseDeletedUserEmails(ctx context.Context, emails []string) ([]ReleaseDeletedUserEmailsRow, error)
+	ReleaseImportGroup(ctx context.Context) error
 	// Replaces the SAML subject of a SAML-created account on a new NameID. Conditions
 	// are re-asked at the write, and only the provider that holds the link may. Writes
 	// subject and name only; an empty name keeps the stored one
@@ -1585,9 +1606,12 @@ type Querier interface {
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
 	RewriteNotificationEvent(ctx context.Context, arg RewriteNotificationEventParams) error
+	RollbackImportGroup(ctx context.Context) error
 	// The canary under the new key, and the time of the rotation. Only a rotation
 	// sets rotated_at; an adoption rekeys with RekeySecretKeyCheck.
 	RotateSecretKeyCheck(ctx context.Context, arg RotateSecretKeyCheckParams) error
+	// One group of the CSV import's accounts (userstore.importGroup).
+	SavepointImport(ctx context.Context) error
 	SearchActiveTags(ctx context.Context, name string) ([]Tag, error)
 	// The admin-wide audit view (#129), administrators only. Every filter is
 	// optional; see audit.Filter.

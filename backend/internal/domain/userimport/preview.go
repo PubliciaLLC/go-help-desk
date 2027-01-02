@@ -15,7 +15,7 @@ type ModeStatus struct {
 
 // Options is what the import screen can offer on this instance now.
 type Options struct {
-	Generate     ModeStatus
+	Choose       ModeStatus
 	None         ModeStatus
 	EmailEnabled bool
 }
@@ -35,7 +35,7 @@ func (s *Service) Options(ctx context.Context) (Options, error) {
 	if o.EmailEnabled, err = s.d.EmailOn(ctx); err != nil {
 		return o, fmt.Errorf("reading the email setting: %w", err)
 	}
-	o.Generate.Available, o.Generate.Why = GenerateAvailable(saml)
+	o.Choose.Available, o.Choose.Why = ChooseAvailable(saml)
 	o.None.Available, o.None.Why = NoneAvailable(sso)
 	return o, nil
 }
@@ -55,22 +55,31 @@ type Preview struct {
 	Counts Counts
 }
 
-// Preview looks up every row that parsed cleanly. It writes nothing and is
-// advisory: Chunk applies the rules again.
+// Preview looks up every address that parsed cleanly, in one query. It writes
+// nothing and is advisory: Confirm asks again.
 //
 // A lookup that fails refuses the whole preview. The returned error names the
-// line and the SQLSTATE only, and does not wrap the store's error, whose text
-// quotes the address; it is safe to log.
+// SQLSTATE only, and does not wrap the store's error, whose text can quote an
+// address; it is safe to log.
 func (s *Service) Preview(ctx context.Context, p Parsed) (Preview, error) {
+	var emails []string
+	for _, row := range p.Rows {
+		if row.Result == ResultCreated {
+			emails = append(emails, row.Email)
+		}
+	}
+	var holders map[string]user.Holder
+	if len(emails) > 0 {
+		var err error
+		if holders, err = s.d.Accounts.ImportHolders(ctx, emails); err != nil {
+			return Preview{}, storeError("looking up the file's addresses", err)
+		}
+	}
 	out := Preview{Rows: make([]PreviewRow, 0, len(p.Rows)), Counts: Counts{ByRole: map[user.Role]int{}}}
 	for _, row := range p.Rows {
 		pr := PreviewRow{Row: row}
 		if row.Result == ResultCreated {
-			holder, err := s.d.Accounts.ImportClassify(ctx, row.Email)
-			if err != nil {
-				return Preview{}, fmt.Errorf("looking up line %d: SQLSTATE %s", row.Line, sqlState(err))
-			}
-			switch holder {
+			switch holders[row.Email] {
 			case user.HolderLive:
 				pr.Result, pr.Reason = ResultExists, "an account with this address already exists"
 			case user.HolderDeleted:
