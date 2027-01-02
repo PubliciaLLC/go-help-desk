@@ -41,6 +41,7 @@ code_sources:
   - backend/internal/server/notify/html_validate.go
   - backend/internal/server/notify/html_joined.go
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
   - backend/internal/server/credentials_audit.go
 design_sections:
   - Notifications (v1)

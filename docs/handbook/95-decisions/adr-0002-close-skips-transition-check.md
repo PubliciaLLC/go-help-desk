@@ -8,6 +8,8 @@ verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/status.go
+  - backend/internal/domain/ticket/update.go
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/server/handler_tickets.go
 design_sections: []

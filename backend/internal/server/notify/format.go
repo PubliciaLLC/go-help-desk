@@ -115,7 +115,7 @@ type summary struct {
 // The internal-note rule is enforced here, once: Payload["ReplyBody"] is
 // read only when Payload["internal"] is not true. AddReply already omits
 // ReplyBody from the event for an internal note (see
-// internal/domain/ticket/service.go), so this is belt-and-braces — a
+// internal/domain/ticket/reply.go), so this is belt-and-braces — a
 // renderer cannot emit body content the summary does not hold, and the
 // summary will not hold one for an internal note even if some future caller
 // puts it in the payload anyway.

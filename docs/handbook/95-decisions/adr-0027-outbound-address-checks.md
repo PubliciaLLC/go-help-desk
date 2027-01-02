@@ -10,6 +10,7 @@ code_sources:
   - backend/internal/safehttp/safehttp.go
   - backend/internal/server/notify/webhook.go
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
   - backend/internal/domain/auth/oidc.go
   - backend/internal/domain/auth/idpfetch.go
   - backend/internal/domain/auth/saml.go

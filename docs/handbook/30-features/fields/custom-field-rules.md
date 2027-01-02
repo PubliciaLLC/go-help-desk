@@ -12,6 +12,8 @@ code_sources:
   - backend/internal/domain/customfield/service.go
   - backend/internal/domain/customfield/audit.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/status.go
+  - backend/internal/domain/ticket/update.go
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/server/handler_custom_fields.go
   - backend/internal/server/server.go

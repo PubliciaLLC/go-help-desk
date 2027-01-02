@@ -47,6 +47,12 @@ code_sources:
   - backend/internal/database/tagstore/tagstore.go
   - backend/internal/database/replyindex/replyindex.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/reply.go
+  - backend/internal/domain/ticket/status.go
+  - backend/internal/domain/ticket/links.go
+  - backend/internal/domain/ticket/statuses.go
+  - backend/internal/domain/ticket/update.go
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/actor.go
   - backend/internal/domain/ticket/visibility.go

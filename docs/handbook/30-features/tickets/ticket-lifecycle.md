@@ -8,6 +8,12 @@ verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/reply.go
+  - backend/internal/domain/ticket/status.go
+  - backend/internal/domain/ticket/links.go
+  - backend/internal/domain/ticket/attachments.go
+  - backend/internal/domain/ticket/update.go
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/events.go
   - backend/internal/domain/ticket/sla_rematch.go

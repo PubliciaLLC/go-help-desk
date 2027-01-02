@@ -9,6 +9,8 @@ reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/create_rules.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/update.go
   - backend/internal/domain/ticket/requester_view.go
   - backend/internal/server/handler_tickets.go
   - backend/internal/server/handler_ccs.go

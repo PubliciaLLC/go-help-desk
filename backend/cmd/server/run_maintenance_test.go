@@ -135,6 +135,10 @@ func TestRun_NothingStartsBeforeTheSecretsGate(t *testing.T) {
 			if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "openSecrets" && gate == token.NoPos {
 				gate = x.Pos()
 			}
+			// The goroutines of the background jobs are in startWorkers.
+			if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "startWorkers" {
+				starts = append(starts, x.Pos())
+			}
 			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "ListenAndServe" || sel.Sel.Name == "Serve") {
 				starts = append(starts, x.Pos())
 			}

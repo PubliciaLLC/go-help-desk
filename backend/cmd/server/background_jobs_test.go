@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestRun_StartsEveryBackgroundJob holds the lines of run() that start the
-// background work. Each job's own code has its tests; without this one, deleting
+// TestRun_StartsEveryBackgroundJob holds the lines of startWorkers() that start
+// the background work, and the line of run() that calls it. Each job's own code has its tests; without this one, deleting
 // the line that starts it, or putting it behind a setting, failed nothing.
 //
 // It reads main.go because the shortest of these timers is a minute and the
@@ -45,8 +45,17 @@ func TestRun_StartsEveryBackgroundJob(t *testing.T) {
 		return ok && fd.Recv == nil && fd.Name.Name == "run"
 	})
 	require.GreaterOrEqual(t, i, 0, "main.go has no run()")
+	w := slices.IndexFunc(file.Decls, func(d ast.Decl) bool {
+		fd, ok := d.(*ast.FuncDecl)
+		return ok && fd.Recv == nil && fd.Name.Name == "startWorkers"
+	})
+	require.GreaterOrEqual(t, w, 0, "main.go has no startWorkers()")
+	require.True(t, slices.ContainsFunc(file.Decls[i].(*ast.FuncDecl).Body.List, func(st ast.Stmt) bool {
+		as, ok := st.(*ast.AssignStmt)
+		return ok && len(as.Rhs) == 1 && nameOf(as.Rhs[0]) == "startWorkers()"
+	}), "run() must call startWorkers, and not behind an if")
 
-	// Only the statements of run() itself: a go statement inside an if is a job
+	// Only the statements of startWorkers() itself: a go statement inside an if is a job
 	// that some setting can keep from starting. Whether a job has anything to do
 	// is decided on each tick, so that a setting needs no restart.
 	type started struct {
@@ -54,7 +63,7 @@ func TestRun_StartsEveryBackgroundJob(t *testing.T) {
 		every string
 	}
 	var goroutines []started
-	for _, st := range file.Decls[i].(*ast.FuncDecl).Body.List {
+	for _, st := range file.Decls[w].(*ast.FuncDecl).Body.List {
 		g, ok := st.(*ast.GoStmt)
 		if !ok {
 			continue
@@ -95,7 +104,7 @@ func TestRun_StartsEveryBackgroundJob(t *testing.T) {
 					in = append(in, g)
 				}
 			}
-			require.Len(t, in, 1, "run() must start %s once, and not behind an if", j.call)
+			require.Len(t, in, 1, "startWorkers() must start %s once, and not behind an if", j.call)
 			require.Equal(t, j.every, in[0].every, "how often %s runs", j.call)
 		})
 	}

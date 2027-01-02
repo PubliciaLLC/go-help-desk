@@ -11,6 +11,7 @@ code_sources:
   - backend/internal/server/security_headers.go
   - backend/internal/server/routes.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/attachments.go
   - frontend/src/pages/attachments-download-only.test.tsx
   - frontend/src/api/tickets.ts
 design_sections:

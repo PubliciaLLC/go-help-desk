@@ -11,8 +11,9 @@ import (
 
 // TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot holds the wiring that
 // TestAuditProvenance_SchedulerIsSystem cannot see: that helper proves
-// schedulerContext stamps "system", not that run() uses it. Reading main.go:
-// the scheduler root is made once, from run()'s ctx, by schedulerContext, and
+// schedulerContext stamps "system", not that startWorkers() (which run() calls;
+// TestRun_StartsEveryBackgroundJob holds that) uses it. Reading main.go:
+// the scheduler root is made once, from startWorkers()'s ctx, by schedulerContext, and
 // no goroutine started after it touches ctx except to wait on it (ctx.Done,
 // ctx.Err). A job started on ctx would write NULL provenance, and one started
 // on a plain context.WithCancel(ctx) would lose "system" quietly.
@@ -23,11 +24,11 @@ func TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot(t *testing.T) {
 
 	var run *ast.FuncDecl
 	for _, d := range file.Decls {
-		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "run" {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "startWorkers" {
 			run = fd
 		}
 	}
-	require.NotNil(t, run, "main.go has no run()")
+	require.NotNil(t, run, "main.go has no startWorkers()")
 
 	isIdent := func(e ast.Expr, name string) bool {
 		id, ok := e.(*ast.Ident)
@@ -56,9 +57,9 @@ func TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot(t *testing.T) {
 	})
 	require.Len(t, roots, 1, "the scheduler root is made once")
 	root := roots[0]
-	require.True(t, root.Pos() >= run.Pos() && root.End() <= run.End(), "and inside run()")
+	require.True(t, root.Pos() >= run.Pos() && root.End() <= run.End(), "and inside startWorkers()")
 	require.Len(t, root.Args, 1)
-	require.True(t, isIdent(root.Args[0], "ctx"), "from run()'s ctx")
+	require.True(t, isIdent(root.Args[0], "ctx"), "from startWorkers()'s ctx")
 
 	// Every goroutine started after it uses ctx only to wait on it.
 	jobs := 0
@@ -75,7 +76,7 @@ func TestAuditProvenance_SchedulerJobsRunOnTheSchedulerRoot(t *testing.T) {
 				return true
 			}
 			if fl, ok := m.(*ast.FuncLit); ok && declares(fl.Type.Params, "ctx") {
-				return false // its own ctx parameter shadows run()'s
+				return false // its own ctx parameter shadows startWorkers()'s
 			}
 			if id, ok := m.(*ast.Ident); ok && id.Name == "ctx" {
 				waits := false
