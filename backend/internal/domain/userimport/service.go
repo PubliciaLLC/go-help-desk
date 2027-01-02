@@ -14,11 +14,10 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// MaxChunkRows is the most rows one confirm call creates. Each Generate row
-// costs one bcrypt hash of about 0.2 s on the measured machine, so 25 rows is
-// about 5 s of work, well inside the server's 30 s write timeout (the timeout
-// does not cancel the request's context, so the budget below is what stops a
-// slow chunk).
+// MaxChunkRows is the most rows one confirm call creates. It, the time budget
+// below and the server's one-generate-chunk-at-a-time turn were sized for a
+// bcrypt hash per row, which no row makes any more (#876); they are kept as the
+// API's contract until the import's confirm call is reworked.
 const MaxChunkRows = 25
 
 // DefaultBudget is the time a chunk may spend before it stops between rows

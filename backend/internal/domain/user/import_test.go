@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -27,29 +25,20 @@ type impStore struct {
 	got      []User
 	// holder, when set, is the account already holding the address.
 	holder *User
-	looked int
 	queued []notification.NewRow
 }
 
-func (f *impStore) CreateReleasingDeleted(_ context.Context, u User, _ ReleaseScope, queue ...notification.NewRow) ([]uuid.UUID, error) {
-	f.got = append(f.got, u)
-	f.queued = append(f.queued, queue...)
-	return f.released, f.err
-}
-
 func (f *impStore) GetByEmailAnyState(_ context.Context, _ string) (User, error) {
-	f.looked++
 	if f.holder == nil {
 		return User{}, ErrNotFound
 	}
 	return *f.holder, nil
 }
 
-// impMarkerSource is a password source that returns the known marker.
-const impMarker = "MARKER-pw-41c9-Zq"
-
-func impMarkerSource() func() (string, error) {
-	return func() (string, error) { return impMarker, nil }
+func (f *impStore) CreateReleasingDeleted(_ context.Context, u User, _ ReleaseScope, queue ...notification.NewRow) ([]uuid.UUID, error) {
+	f.got = append(f.got, u)
+	f.queued = append(f.queued, queue...)
+	return f.released, f.err
 }
 
 // stateErr is a store failure that names its SQLSTATE, as a driver's does.
@@ -72,107 +61,6 @@ func shownAfter(t *testing.T, after map[string]any) map[string]any {
 	}
 	_, shown := audit.Redact(nil, m)
 	return shown
-}
-
-// The password is the one value that must never be seen. Its source is swapped
-// for a marker; the marker must be absent from every value the service hands
-// back, every error, every audit entry and every log line, and the stored hash
-// must be the marker's, so that a password reset later is the real thing.
-func TestCreateImported_MarkerPasswordNeverLeaves(t *testing.T) {
-	const name = "Ada Import Lovelace"
-	st := &impStore{}
-	au := &impAudit{}
-	var logBuf bytes.Buffer
-	s := impService(st, au, &logBuf)
-	s.newPassword = impMarkerSource()
-	in := ImportInput{Email: "ada.import@example.com", DisplayName: name, Role: RoleStaff, Mode: PasswordGenerated}
-
-	u, outcome, err := s.CreateImported(context.Background(), in, uuid.New(), uuid.New())
-	if err != nil || outcome != ImportCreated {
-		t.Fatalf("outcome %q, err %v", outcome, err)
-	}
-	if u.DisplayName != name {
-		t.Fatalf("stored display name = %q, want %q", u.DisplayName, name)
-	}
-	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(impMarker)) != nil {
-		t.Fatal("the stored hash must be the hash of the generated password")
-	}
-	body, err := json.Marshal(au.entries)
-	if err != nil {
-		t.Fatal(err)
-	}
-	userJSON, err := json.Marshal(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]string{
-		"returned user (%+v)":  fmt.Sprintf("%+v", u),
-		"returned user (JSON)": string(userJSON),
-		"returned outcome":     fmt.Sprintf("%+v", outcome),
-		"audit entries":        string(body),
-		"logs":                 logBuf.String(),
-	}
-
-	// Every error path: a refused role, an invalid address, a store failure and
-	// a failed audit write (which logs).
-	failing := impService(&impStore{err: errors.New("connection reset")}, &impAudit{}, &logBuf)
-	failing.newPassword = impMarkerSource()
-	_, _, storeErr := failing.CreateImported(context.Background(), in, uuid.New(), uuid.New())
-	_, _, roleErr := s.CreateImported(context.Background(), ImportInput{Email: in.Email, DisplayName: name, Role: RoleAdmin, Mode: PasswordGenerated}, uuid.New(), uuid.New())
-	_, _, emailErr := s.CreateImported(context.Background(), ImportInput{Email: "not an address", DisplayName: name, Role: RoleUser, Mode: PasswordGenerated}, uuid.New(), uuid.New())
-	seen["store error"] = fmt.Sprint(storeErr)
-	seen["role error"] = fmt.Sprint(roleErr)
-	seen["email error"] = fmt.Sprint(emailErr)
-	seen["store-failure log"] = logBuf.String()
-
-	for where, text := range seen {
-		if strings.Contains(text, impMarker) {
-			t.Errorf("the password appears in %s: %s", where, text)
-		}
-	}
-	if strings.Contains(string(body), "@") {
-		t.Errorf("audit entries carry an address: %s", body)
-	}
-}
-
-// Generate mode looks up a live holder before it hashes: an existing address
-// costs no password and no bcrypt, and a deleted holder does not stop a create.
-func TestCreateImported_GenerateChecksALiveHolderBeforeHashing(t *testing.T) {
-	now := time.Now()
-	cases := []struct {
-		name       string
-		holder     *User
-		wantOut    ImportOutcome
-		wantHashed bool
-	}{
-		{name: "no holder", holder: nil, wantOut: ImportCreated, wantHashed: true},
-		{name: "live holder: exists, nothing hashed", holder: &User{ID: uuid.New()}, wantOut: ImportExists},
-		{name: "deleted holder: created, hashed", holder: &User{ID: uuid.New(), DeletedAt: &now}, wantOut: ImportCreated, wantHashed: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			st := &impStore{holder: tc.holder}
-			s := impService(st, &impAudit{}, &bytes.Buffer{})
-			hashed := 0
-			s.newPassword = func() (string, error) {
-				hashed++
-				return generatePassword()
-			}
-			_, outcome, err := s.CreateImported(context.Background(), impInput(PasswordGenerated, RoleUser), uuid.New(), uuid.New())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if outcome != tc.wantOut {
-				t.Fatalf("outcome = %q, want %q", outcome, tc.wantOut)
-			}
-			if (hashed == 1) != tc.wantHashed {
-				t.Fatalf("passwords generated = %d, want hashed=%v", hashed, tc.wantHashed)
-			}
-			if st.looked != 1 {
-				t.Fatalf("holder looked up %d times, want 1", st.looked)
-			}
-		})
-	}
 }
 
 // A requester or staff account made by the import reads back through Redact as
@@ -283,23 +171,24 @@ func TestCreateImported_Outcomes(t *testing.T) {
 	}
 }
 
+// Neither mode stores a password. Generate (the account's holder chooses one
+// through Forgot password) grants that permission; None (single sign-on) does not.
 func TestCreateImported_PasswordModes(t *testing.T) {
 	cases := []struct {
-		name     string
-		mode     PasswordMode
-		wantHash bool
-		wantAuth string
+		name        string
+		mode        PasswordMode
+		wantPending bool
+		wantAuth    string
 	}{
-		{name: "none leaves the hash empty", mode: PasswordNone, wantHash: false, wantAuth: "none"},
-		{name: "generate stores a bcrypt hash", mode: PasswordGenerated, wantHash: true, wantAuth: "local"},
+		{name: "none", mode: PasswordNone, wantAuth: "none"},
+		{name: "generate", mode: PasswordGenerated, wantPending: true, wantAuth: "local"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &impStore{}
 			au := &impAudit{}
-			var logBuf bytes.Buffer
 			actor := uuid.New()
-			s := impService(st, au, &logBuf)
+			s := impService(st, au, &bytes.Buffer{})
 
 			u, outcome, err := s.CreateImported(context.Background(), impInput(tc.mode, RoleStaff), actor, uuid.New())
 			if err != nil {
@@ -308,18 +197,11 @@ func TestCreateImported_PasswordModes(t *testing.T) {
 			if outcome != ImportCreated {
 				t.Fatalf("outcome = %q", outcome)
 			}
-			if (u.PasswordHash != "") != tc.wantHash {
-				t.Fatalf("hash set = %v, want %v", u.PasswordHash != "", tc.wantHash)
+			if u.PasswordHash != "" {
+				t.Fatal("an imported account stores no password")
 			}
-			if tc.wantHash {
-				if c, err := bcrypt.Cost([]byte(u.PasswordHash)); err != nil || c != 4 {
-					t.Fatalf("bcrypt cost = %d, %v", c, err)
-				}
-				for _, guess := range []string{"", "password", "New.Person@Example.com", "New Person", "newperson@example.com"} {
-					if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(guess)) == nil {
-						t.Fatalf("the generated password matches the guess %q", guess)
-					}
-				}
+			if len(st.got) != 1 || st.got[0].FirstPasswordAllowed != tc.wantPending {
+				t.Fatalf("stored = %+v, want FirstPasswordAllowed %v", st.got, tc.wantPending)
 			}
 			if len(au.entries) == 0 {
 				t.Fatal("no audit entry")
@@ -335,11 +217,9 @@ func TestCreateImported_PasswordModes(t *testing.T) {
 	}
 }
 
-// The marker goes into every field a secret could leak from: the address, the
-// name and the generated password (never shown, but its hash must not be
-// either). The audit entries, the logs and the returned error must hold none
-// of them, and no "@".
-func TestCreateImported_NoAddressNameOrPasswordLeaks(t *testing.T) {
+// The marker goes into every field something could leak from. The audit
+// entries, the logs and the returned error must hold none of it, and no "@".
+func TestCreateImported_NoAddressOrNameLeaks(t *testing.T) {
 	const marker = "MARKER-7f3a"
 	st := &impStore{err: errors.New("connection reset")}
 	au := &impAudit{err: errors.New("audit down")}
@@ -375,29 +255,21 @@ func TestCreateImported_NoAddressNameOrPasswordLeaks(t *testing.T) {
 	}
 }
 
-func TestGeneratePassword(t *testing.T) {
-	seen := map[string]bool{}
-	const draws = 1000
-	for i := 0; i < draws; i++ {
-		p, err := generatePassword()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(p) != 43 {
-			t.Fatalf("length = %d, want 43 (32 random bytes, base64url)", len(p))
-		}
-		for _, c := range p {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-				t.Fatalf("character %q outside the base64url alphabet", c)
+// An import hashes nothing and compares nothing, in either mode. A cost bcrypt
+// refuses makes any hash an error, so a create that succeeds made none.
+func TestCreateImported_NeverCallsBcrypt(t *testing.T) {
+	for _, mode := range []PasswordMode{PasswordGenerated, PasswordNone} {
+		t.Run(string(mode), func(t *testing.T) {
+			s := impService(&impStore{}, &impAudit{}, &bytes.Buffer{})
+			s.hashCost = bcrypt.MaxCost + 1
+			s.compare = func(_, _ []byte) error {
+				t.Fatal("an import compared a password")
+				return nil
 			}
-		}
-		if err := ValidatePassword(p); err != nil {
-			t.Fatalf("a generated password must pass ValidatePassword: %v", err)
-		}
-		seen[p] = true
-	}
-	if len(seen) != draws {
-		t.Fatalf("%d distinct passwords in %d draws", len(seen), draws)
+			if _, _, err := s.CreateImported(context.Background(), impInput(mode, RoleUser), uuid.New(), uuid.New()); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -419,7 +291,6 @@ func TestCreateImported_Notify(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &impStore{}
 			svc := NewService(st, func(Role) []string { return nil }, WithBcryptCost(4))
-			svc.newPassword = impMarkerSource()
 			u, _, err := svc.CreateImported(context.Background(), ImportInput{
 				Email: addr, DisplayName: name, Role: RoleUser, Mode: tc.mode, Notify: tc.notify,
 			}, uuid.New(), uuid.New())
@@ -436,7 +307,7 @@ func TestCreateImported_Notify(t *testing.T) {
 				t.Fatalf("queued = %+v", st.queued)
 			}
 			body := string(st.queued[0].Event)
-			for _, leak := range []string{addr, name, impMarker, "@"} {
+			for _, leak := range []string{addr, name, "@"} {
 				if strings.Contains(body, leak) {
 					t.Errorf("the queued event carries %q: %s", leak, body)
 				}
@@ -455,7 +326,7 @@ func TestCreateImported_Notify(t *testing.T) {
 // A row that skips an existing account queues nothing, so a resent chunk never
 // mails anybody twice.
 func TestCreateImported_NotifyQueuesNothingForAnExistingAccount(t *testing.T) {
-	st := &impStore{holder: &User{ID: uuid.New()}}
+	st := &impStore{err: ErrEmailTaken}
 	svc := NewService(st, func(Role) []string { return nil }, WithBcryptCost(4))
 	_, outcome, err := svc.CreateImported(context.Background(), ImportInput{
 		Email: "held@example.com", DisplayName: "Held", Role: RoleUser, Mode: PasswordGenerated, Notify: true,
@@ -463,7 +334,9 @@ func TestCreateImported_NotifyQueuesNothingForAnExistingAccount(t *testing.T) {
 	if err != nil || outcome != ImportExists {
 		t.Fatalf("outcome = %v, %v", outcome, err)
 	}
-	if len(st.queued) != 0 || len(st.got) != 0 {
-		t.Fatalf("queued %d rows, created %d", len(st.queued), len(st.got))
+	// The row was handed to the store with the account, and the refused create
+	// rolls both back (TestImport_NotifyQueuesWithTheAccount).
+	if len(st.got) != 1 {
+		t.Fatalf("store asked %d times", len(st.got))
 	}
 }

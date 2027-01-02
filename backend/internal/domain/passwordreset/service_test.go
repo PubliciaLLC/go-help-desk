@@ -235,6 +235,14 @@ func TestSend_DecidesAtSendTime(t *testing.T) {
 	oidc.OIDCSubject = "oidc-sub"
 	saml := ssoOnly(user.RoleUser)
 	saml.SAMLSubject = "saml-sub"
+	// Imported, and has not chosen a password yet.
+	pending := func(role user.Role) user.User {
+		u := ssoOnly(role)
+		u.FirstPasswordAllowed = true
+		return u
+	}
+	pendingDisabled := pending(user.RoleUser)
+	pendingDisabled.Disabled = true
 
 	cases := []struct {
 		name     string
@@ -254,6 +262,9 @@ func TestSend_DecidesAtSendTime(t *testing.T) {
 		{"an account that signs in through OIDC and has no password", []user.User{oidc}, false, "ada@example.com", true, false},
 		{"an account that signs in through SAML and has no password", []user.User{saml}, false, "ada@example.com", true, false},
 		{"an administrator with no password when SAML restricts passwords", []user.User{ssoOnly(user.RoleAdmin)}, true, "ada@example.com", true, false},
+		{"an imported account that has not chosen a password", []user.User{pending(user.RoleUser)}, false, "ada@example.com", true, true},
+		{"the same, disabled", []user.User{pendingDisabled}, false, "ada@example.com", true, false},
+		{"the same, when SAML restricts passwords", []user.User{pending(user.RoleStaff)}, true, "ada@example.com", true, false},
 		{"an account whose budget is spent", []user.User{account(user.RoleUser)}, false, "ada@example.com", false, false},
 	}
 	for _, tc := range cases {

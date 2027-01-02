@@ -114,11 +114,15 @@ func (s *Store) Run(ctx context.Context, in FirstAdmin) error {
 		}
 
 		u := in.User
-		if err := q.CreateUser(ctx, dbgen.CreateUserParams{
+		n, err := q.CreateUser(ctx, dbgen.CreateUserParams{
 			ID: u.ID, Email: u.Email, DisplayName: u.DisplayName, Role: string(u.Role),
 			PasswordHash: u.PasswordHash, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("creating the administrator: %w", err)
+		}
+		if n == 0 {
+			return fmt.Errorf("creating the administrator: %w", user.ErrEmailTaken)
 		}
 		return nil
 	})

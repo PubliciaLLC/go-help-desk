@@ -64,8 +64,8 @@ func (s *Store) Create(ctx context.Context, u user.User) error {
 // transaction, so a create that fails puts the old row back as it was. When
 // two callers want the same deleted address, the second one's release waits
 // for the first to commit, then matches nothing (the row's address has
-// changed), and its insert meets the first one's account: a unique violation
-// for the caller to report as "taken", not a fault.
+// changed), and its insert meets the first one's account: ErrEmailTaken, which
+// rolls this transaction back.
 func (s *Store) CreateReleasingDeleted(ctx context.Context, u user.User, scope user.ReleaseScope, queue ...notification.NewRow) ([]uuid.UUID, error) {
 	var released []uuid.UUID
 	err := database.InTx(ctx, s.db, s.q, func(q *dbgen.Queries) error {
@@ -154,7 +154,7 @@ func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) e
 	if err != nil {
 		return err
 	}
-	err = q.CreateUser(ctx, dbgen.CreateUserParams{
+	n, err := q.CreateUser(ctx, dbgen.CreateUserParams{
 		ID:           u.ID,
 		Email:        u.Email,
 		DisplayName:  u.DisplayName,
@@ -169,14 +169,18 @@ func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) e
 		CreatedAt:    u.CreatedAt,
 		UpdatedAt:    u.UpdatedAt,
 		MfaFp:        fp,
+
+		FirstPasswordAllowed: u.FirstPasswordAllowed,
 	})
-	// Any unique violation, as UpdateProfile reads it: the address is the one a
-	// caller can hit, and the domain layer imports no driver to tell for itself.
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+	if err != nil {
+		return err
+	}
+	// Any unique index, as UpdateProfile reads it: the address is the one a
+	// caller can hit (see the CreateUser query).
+	if n == 0 {
 		return user.ErrEmailTaken
 	}
-	return err
+	return nil
 }
 
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (user.User, error) {
@@ -1077,6 +1081,8 @@ func convertRow(k *atrest.Key, r dbgen.User) user.User {
 		SessionEpoch: r.SessionEpoch,
 
 		DomainExempt: r.DomainExempt,
+
+		FirstPasswordAllowed: r.FirstPasswordAllowed,
 	}
 }
 

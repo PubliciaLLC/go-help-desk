@@ -365,7 +365,8 @@ func TestUserImport_ConfirmCreates(t *testing.T) {
 	created, err := h.userSvc.GetByIDAdmin(ctx, *got.Rows[0].UserID)
 	require.NoError(t, err)
 	require.Equal(t, user.RoleStaff, created.Role)
-	require.NotEmpty(t, created.PasswordHash)
+	require.Empty(t, created.PasswordHash)
+	require.True(t, created.FirstPasswordAllowed)
 	require.False(t, created.MustChangePassword)
 	after, err := h.userSvc.GetByIDAdmin(ctx, live.ID)
 	require.NoError(t, err)
@@ -517,4 +518,49 @@ func TestUserImport_ConcurrentConfirmsCreateEachAddressOnce(t *testing.T) {
 	}
 	require.Equal(t, 3, created)
 	require.Equal(t, 3, exists)
+}
+
+// The whole way in for an imported account: no password until the person asks
+// for a link, chooses one and signs in with it (#876).
+func TestUserImport_ChooseAFirstPasswordThroughForgotPassword(t *testing.T) {
+	h, cleanup := harnessWithEmail(t)
+	defer cleanup()
+	s := adminSession(t, h)
+	const email, password = "first@test.local", "a-brand-new-password"
+	got := confirmImport(t, s, importBody(uuid.New(), "generate", false, importRows(email)))
+	id := *got.Rows[0].UserID
+	require.Equal(t, "local", h.entriesFor(t, "user", id)[0].After["auth"])
+
+	detail := func() (hasPassword, pending bool) {
+		res, raw := s.send(t, http.MethodGet, "/api/v1/admin/users/"+id.String(), nil)
+		require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", raw)
+		var d struct {
+			HasPassword          bool `json:"has_password"`
+			FirstPasswordPending bool `json:"first_password_pending"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &d))
+		return d.HasPassword, d.FirstPasswordPending
+	}
+	has, pending := detail()
+	require.False(t, has)
+	require.True(t, pending)
+
+	// Signing in before then is an ordinary wrong password, to the byte.
+	res, body := passwordSignIn(t, h, email, password)
+	wrong, wrongBody := passwordSignIn(t, h, "nobody@test.local", password)
+	require.Equal(t, wrong.StatusCode, res.StatusCode)
+	require.Equal(t, wrongBody, body)
+
+	status, answer := forgot(t, h, email)
+	require.Equal(t, http.StatusAccepted, status, answer)
+	mail := h.resetMail.latest(t)
+	require.Equal(t, email, mail.to)
+	reset, resetBody := resetPassword(t, h, mail.token, password)
+	require.Equal(t, http.StatusNoContent, reset.StatusCode, resetBody)
+
+	in, inBody := passwordSignIn(t, h, email, password)
+	require.Equal(t, http.StatusOK, in.StatusCode, inBody)
+	has, pending = detail()
+	require.True(t, has)
+	require.False(t, pending)
 }

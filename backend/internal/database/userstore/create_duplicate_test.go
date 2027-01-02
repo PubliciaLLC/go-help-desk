@@ -19,3 +19,19 @@ func TestCreate_DuplicateAddressIsErrEmailTaken(t *testing.T) {
 	err := e.store.Create(context.Background(), user.User{ID: uuid.New(), Email: addr, DisplayName: "Twin", Role: user.RoleUser})
 	require.ErrorIs(t, err, user.ErrEmailTaken)
 }
+
+// A taken address is not a database error: the transaction the create ran in
+// can still be used. The import relies on it to answer "exists" for a row and
+// carry on (#876).
+func TestCreate_ATakenAddressLeavesTheTransactionUsable(t *testing.T) {
+	e := newSAMLEnv(t)
+	addr := uniqueAddr("taken")
+	e.localUser(t, addr)
+	twin := user.User{ID: uuid.New(), Email: addr, DisplayName: "Twin", Role: user.RoleUser, Theme: user.ThemeDevice}
+
+	require.ErrorIs(t, e.store.Create(e.ctx, twin), user.ErrEmailTaken)
+	_, err := e.store.CreateReleasingDeleted(e.ctx, twin, user.ReleaseAnyDeleted)
+	require.ErrorIs(t, err, user.ErrEmailTaken)
+
+	require.Equal(t, 1, e.count(t, `SELECT count(*) FROM users WHERE email = $1`, addr))
+}
