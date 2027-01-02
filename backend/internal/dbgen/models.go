@@ -68,6 +68,18 @@ type AuditLog struct {
 	CredentialID   uuid.NullUUID         `json:"credential_id"`
 	ActorRole      sql.NullString        `json:"actor_role"`
 	NamedRoles     pqtype.NullRawMessage `json:"named_roles"`
+	RolesFilled    bool                  `json:"roles_filled"`
+}
+
+type AuditRoleFill struct {
+	Name     string    `json:"name"`
+	CursorID uuid.UUID `json:"cursor_id"`
+	Done     bool      `json:"done"`
+}
+
+type AuditRoleSnapshot struct {
+	ID   uuid.UUID `json:"id"`
+	Role string    `json:"role"`
 }
 
 type CannedResponse struct {
@@ -490,35 +502,36 @@ type Type struct {
 }
 
 type User struct {
-	ID                  uuid.UUID     `json:"id"`
-	Email               string        `json:"email"`
-	DisplayName         string        `json:"display_name"`
-	Role                string        `json:"role"`
-	PasswordHash        string        `json:"password_hash"`
-	MfaSecret           string        `json:"mfa_secret"`
-	MfaEnabled          bool          `json:"mfa_enabled"`
-	SamlSubject         string        `json:"saml_subject"`
-	CreatedAt           time.Time     `json:"created_at"`
-	UpdatedAt           time.Time     `json:"updated_at"`
-	DeletedAt           sql.NullTime  `json:"deleted_at"`
-	Disabled            bool          `json:"disabled"`
-	OidcSubject         string        `json:"oidc_subject"`
-	MfaFailedAttempts   int32         `json:"mfa_failed_attempts"`
-	MfaLockedUntil      sql.NullTime  `json:"mfa_locked_until"`
-	ServiceAccount      bool          `json:"service_account"`
-	EmailNotifyAssigned bool          `json:"email_notify_assigned"`
-	EmailNotifyActivity bool          `json:"email_notify_activity"`
-	EmailNotifyGroup    bool          `json:"email_notify_group"`
-	MustChangePassword  bool          `json:"must_change_password"`
-	EmailNotifySla      bool          `json:"email_notify_sla"`
-	Theme               string        `json:"theme"`
-	SessionEpoch        int64         `json:"session_epoch"`
-	TotpLastStep        sql.NullInt64 `json:"totp_last_step"`
-	MfaFp               string        `json:"mfa_fp"`
-	DomainExempt        bool          `json:"domain_exempt"`
-	MfaLockCount        int32         `json:"mfa_lock_count"`
-	SamlProvider        string        `json:"saml_provider"`
-	OidcProvider        string        `json:"oidc_provider"`
+	ID                   uuid.UUID     `json:"id"`
+	Email                string        `json:"email"`
+	DisplayName          string        `json:"display_name"`
+	Role                 string        `json:"role"`
+	PasswordHash         string        `json:"password_hash"`
+	MfaSecret            string        `json:"mfa_secret"`
+	MfaEnabled           bool          `json:"mfa_enabled"`
+	SamlSubject          string        `json:"saml_subject"`
+	CreatedAt            time.Time     `json:"created_at"`
+	UpdatedAt            time.Time     `json:"updated_at"`
+	DeletedAt            sql.NullTime  `json:"deleted_at"`
+	Disabled             bool          `json:"disabled"`
+	OidcSubject          string        `json:"oidc_subject"`
+	MfaFailedAttempts    int32         `json:"mfa_failed_attempts"`
+	MfaLockedUntil       sql.NullTime  `json:"mfa_locked_until"`
+	ServiceAccount       bool          `json:"service_account"`
+	EmailNotifyAssigned  bool          `json:"email_notify_assigned"`
+	EmailNotifyActivity  bool          `json:"email_notify_activity"`
+	EmailNotifyGroup     bool          `json:"email_notify_group"`
+	MustChangePassword   bool          `json:"must_change_password"`
+	EmailNotifySla       bool          `json:"email_notify_sla"`
+	Theme                string        `json:"theme"`
+	SessionEpoch         int64         `json:"session_epoch"`
+	TotpLastStep         sql.NullInt64 `json:"totp_last_step"`
+	MfaFp                string        `json:"mfa_fp"`
+	DomainExempt         bool          `json:"domain_exempt"`
+	MfaLockCount         int32         `json:"mfa_lock_count"`
+	SamlProvider         string        `json:"saml_provider"`
+	OidcProvider         string        `json:"oidc_provider"`
+	FirstPasswordAllowed bool          `json:"first_password_allowed"`
 }
 
 type WebauthnCredential struct {

@@ -106,7 +106,7 @@ export type AuthType =
 
 /** What the administrator's account answers have in common: the list, a group's
  *  members and the answer to creating one. */
-export type AdminUserSummary = Omit<AdminUser, 'has_password' | 'passkey_count' | 'groups'>
+export type AdminUserSummary = Omit<AdminUser, 'has_password' | 'first_password_pending' | 'passkey_count' | 'groups'>
 
 export interface AdminUser {
   id: string
@@ -120,6 +120,9 @@ export interface AdminUser {
   // an ordinary account.
   service_account?: boolean
   has_password: boolean
+  // An imported account whose holder has not chosen a password yet. Detail
+  // response only; optional so older fixtures read as not pending.
+  first_password_pending?: boolean
   mfa_enabled: boolean
   // An administrator exempted from the allowed-domain list (always false for
   // anyone else). Optional so older fixtures read as not exempt.
