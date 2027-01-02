@@ -13,11 +13,13 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
-// A batch of audit entries reads users a fixed number of times, however many
-// entries it holds (#876). A read for each entry is harmless while it uses the
-// primary key, but the planner may read the whole table instead, and a large
-// import then costs entries times accounts. Index scans are switched off here to
-// force that case, so every lookup of users is a counted sequential scan.
+// A batch of audit entries must not look up users once per entry on its own
+// account (#876). Such a read is harmless while it uses the primary key, but the
+// planner may read the whole table instead, and a large import then costs entries
+// times accounts. Index scans are switched off here to force that case, so every
+// lookup of users is a counted sequential scan. The one lookup per entry that is
+// left is Postgres's own check of the actor_id foreign key; the stamp trigger's
+// actor lookup or its named-people lookup would each add another.
 func TestCreateBatch_DoesNotReadUsersOncePerEntry(t *testing.T) {
 	q, tx := stampFixture(t)
 	ctx := context.Background()
@@ -39,7 +41,7 @@ func TestCreateBatch_DoesNotReadUsersOncePerEntry(t *testing.T) {
 
 	before := scans()
 	require.NoError(t, auditstore.New(q).CreateBatch(ctx, entries))
-	require.LessOrEqual(t, scans()-before, int64(2), "scans of users for %d entries", len(entries))
+	require.LessOrEqual(t, scans()-before, int64(len(entries)+1), "scans of users for %d entries", len(entries))
 
 	role, named := stamps(t, tx, entries[0].ID)
 	require.Equal(t, "admin", role)
