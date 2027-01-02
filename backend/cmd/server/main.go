@@ -38,7 +38,6 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/database/registrationstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/replyindex"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/reputationstore"
-	"github.com/publiciallc/go-help-desk/backend/internal/database/rolefill"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/sessionstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/setupstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/siteiconstore"
@@ -834,10 +833,6 @@ func startWorkers(ctx context.Context, cfg *config.Config, svc *services) (stopS
 	// ready, which on a database that is already prepared is at once. Until then
 	// searches skip replies and the page says so.
 	go replyindex.New(sqlDB, slog.Default()).Run(sweepCtx)
-	// Stamps the role of every audit entry written before migration 000098, in
-	// batches, so the upgrade itself is instant. Normal start only: a process in
-	// maintenance (its secrets waiting for rotate-secrets) never gets here.
-	go rolefill.New(sqlDB, slog.Default()).Run(sweepCtx)
 	go tick(sweepCtx, time.Hour, func() {
 		// SAML's metadata refresh, then OIDC's retry
 		// while its provider is not loaded. Each bounded by its fetch
