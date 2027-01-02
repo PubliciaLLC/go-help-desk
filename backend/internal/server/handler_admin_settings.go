@@ -1054,7 +1054,7 @@ func (s *Server) ssoSettingsWarning(ctx context.Context, body map[string]json.Ra
 		}
 	case touchesSAML(body) || touchesOIDC:
 		var err error
-		if domains, err = s.adminSvc.ReadAllowedEmailDomains(ctx); err != nil {
+		if domains, err = s.guardDomains(ctx); err != nil {
 			return "", err
 		}
 	}

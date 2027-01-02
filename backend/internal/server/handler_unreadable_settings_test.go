@@ -136,6 +136,11 @@ func TestSettings_SavingTheEnforcedValuesRepairs(t *testing.T) {
 			require.Len(t, save, len(keys)-3)
 			res, body = s.send(t, http.MethodPatch, "/api/v1/admin/settings", save)
 			require.Less(t, res.StatusCode, http.StatusMultipleChoices, "body: %s", body)
+
+			// The domain list is still unreadable: nor does that stop the
+			// single sign-on pages from saving.
+			res, body = s.send(t, http.MethodPut, "/api/v1/admin/oidc", map[string]any{"enabled": false})
+			require.Less(t, res.StatusCode, http.StatusMultipleChoices, "body: %s", body)
 		})
 	}
 }
