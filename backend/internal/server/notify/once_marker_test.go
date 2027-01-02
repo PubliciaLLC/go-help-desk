@@ -18,7 +18,7 @@ func TestOnceMarkerOutlastsTheRetries(t *testing.T) {
 	w := NewWorker(newFakeOutbox(), nil, quietLog())
 	var span time.Duration
 	for a := 1; a <= w.EmailAttempts; a++ {
-		span += w.SendTimeout + w.ChannelOverrun + w.Backoff(a)
+		span += w.SendTimeout + w.Backoff(a)
 	}
 	require.Greater(t, ratelimit.OnceMarkerWindow, 2*span)
 }

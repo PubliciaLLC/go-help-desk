@@ -53,8 +53,8 @@ func TestPasskeyRequiredFor(t *testing.T) {
 		{"not listed", true, `["staff"]`, "admin", false},
 		{"empty list", true, `[]`, "admin", false},
 		{"mfa off", false, `["admin"]`, "admin", false},
-		{"damaged row reads as empty", true, `not json`, "admin", false},
-		{"a JSON object reads as empty", true, `{"admin":true}`, "admin", false},
+		{"a damaged row requires every role", true, `not json`, "admin", true},
+		{"a JSON object requires every role", true, `{"admin":true}`, "admin", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

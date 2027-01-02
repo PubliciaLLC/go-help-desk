@@ -109,6 +109,27 @@ describe.each(SIGNUP_STATES)('Allowed email domains with self-service sign-up %s
     expect(screen.queryByText('Leave without saving?')).toBeNull()
   })
 
+  // A value the server cannot read refuses sign-in, and may show as an empty box.
+  it.each([
+    ['an object', { 0: 'a.com' }, [] as string[]],
+    ['a comma list', 'a.com,b.com', ['a.com', 'b.com']],
+  ])('says an unreadable list (%s) refuses, and saves the one shown', async (_name, stored, sent) => {
+    dump = { ...dump, allowed_email_domains: stored }
+    renderPage()
+    await heading()
+    const alert = within(await section()).getByRole('alert')
+    await userEvent.click(within(alert).getByRole('button', { name: 'Use the list shown below' }))
+    await userEvent.click(saveButton())
+    await waitFor(() => expect(patchSpy).toHaveBeenCalledWith('/admin/settings', { allowed_email_domains: sent }))
+  })
+
+  it('has no warning for a readable list', async () => {
+    dump = { ...dump, allowed_email_domains: [] }
+    renderPage()
+    await heading()
+    expect(within(await section()).queryByRole('alert')).toBeNull()
+  })
+
   it('carries the step-up lock on the field when the policy lists the key', async () => {
     policy = { step_up: ['allowed_email_domains'], server_kept: [] }
     renderPage()

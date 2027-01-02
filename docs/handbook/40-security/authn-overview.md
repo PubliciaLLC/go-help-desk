@@ -272,13 +272,16 @@ setting (`reading <key>: …`); the handler logs it at ERROR (`handleError` logs
 callback's `failInternal` logs "OIDC callback failed"). Copy conversion on proof is the exception: a list that
 cannot be read converts no copy, the copy stays email-only, the proof itself still succeeds, and the failure is
 logged at ERROR ("copy conversion failed"); see [[copy-recipients]]. A missing row reads off or empty. A stored
-value that does not parse reads as it always has: a switch reads off (`readFlag`) and a list reads empty
-(`readList`). An empty `allowed_email_domains` is no domain restriction on an SSO sign-in, and on the signup
+value that cannot be decoded takes the strict side (`admin.InForce`): `mfa_enabled` and `saml_enabled` read
+on, the MFA role lists read as every role, and an unreadable domain list refuses. A switch stored as the text `"true"` or `"false"` reads as
+what it says. `server unlock` is the way back for an administrator, and replaces an unreadable passkey
+list so that none needs a passkey device. An empty `allowed_email_domains` is no domain restriction on an SSO sign-in, and on the signup
 request it leaves the decision to `open_registration_enabled`. (src: backend/internal/domain/admin/service.go#Service.readFlag) (src: backend/internal/domain/admin/service.go#Service.readList) (src: backend/internal/server/handler_auth.go#Server.handleLocalLogin) (src: backend/internal/server/handler_auth.go#Server.handleSAMLSession) (src: backend/internal/server/handler_auth.go#Server.signInSSO) (src: backend/internal/server/handler_oidc.go#Server.handleOIDCCallback) (src: backend/internal/server/handler_signup.go#Server.handleSignup) (src: backend/internal/server/handler_signup.go#Server.handleVerifyEmail) (src: backend/internal/server/handler_reauth.go#Server.handleReauth) (src: backend/internal/server/handler_proof_convert.go#Server.convertCopies) (src: backend/internal/domain/user/service.go#IsEmailDomainAllowed) (spec: DESIGN.md, section "Other protections")
 
 Other readers read a failure as off or empty. Those only display a setting: the providers list, the
 signup status, the security warnings and the methods `GET /me` offers for re-authentication
-(`SAMLEnabled`, `AllowedEmailDomains`). One decides something, in the narrower direction: the signup
+(`SAMLEnabled`). The signup status reads the domain list with
+`ReadAllowedEmailDomains` and reports an unreadable one as restricted. One decides something, in the narrower direction: the signup
 request reads `open_registration_enabled` with `OpenRegistrationEnabled`, so a failed read is "closed".
 The own password change (`PATCH /me/password`) reads `saml_enabled` with `ReadSAMLEnabled`, before the current
 password is checked, to decide whether the password it just checked counts as a fresh proof: a failed read is

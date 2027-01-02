@@ -165,21 +165,6 @@ func TestKeyWait_DamagedCanaryKeepsWaiting(t *testing.T) {
 	require.ErrorIs(t, <-done, errStoppedWaiting)
 }
 
-// TestKeyWait_BackoffDoublesToTheCapAndResets: the delay between tries of a
-// failing database read starts at base, doubles to the cap, and returns to base
-// after a success.
-func TestKeyWait_BackoffDoublesToTheCapAndResets(t *testing.T) {
-	b := &backoff{base: 5 * time.Second, max: 60 * time.Second}
-	var got []time.Duration
-	for i := 0; i < 6; i++ {
-		got = append(got, b.fail())
-	}
-	require.Equal(t, []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second,
-		40 * time.Second, 60 * time.Second, 60 * time.Second}, got)
-	b.reset()
-	require.Equal(t, 5*time.Second, b.fail(), "a success restarts the sequence")
-}
-
 // TestKeyWait_DBOutageLogsClassNotDialText: a database that refuses the
 // connection is logged with the error class only. The driver's text names the
 // host, port, user and database, and none of that reaches the log.
@@ -228,11 +213,10 @@ func TestErrClass_NamesTheKindAndTheSQLSTATE(t *testing.T) {
 	}
 }
 
-// TestKeyWait_BackoffIsWiredIntoThePoll: the poll loop waits for the delay the
-// backoff returns. Driven by a fake clock against a failing database: the first
-// wait is the poll interval, then the failures double to the cap. A poll loop
-// that ignored the backoff would wait the poll interval every time.
-func TestKeyWait_BackoffIsWiredIntoThePoll(t *testing.T) {
+// TestKeyWait_RetriesAtTheSameIntervalWhileDBFails: a failing database is tried
+// again every poll interval, not at a growing delay. Driven by a fake clock
+// against a failing database: every wait is the poll interval.
+func TestKeyWait_RetriesAtTheSameIntervalWhileDBFails(t *testing.T) {
 	db, err := sql.Open("pgx", "postgres://outage_user:x@127.0.0.1:1/outage_db?sslmode=disable&connect_timeout=1")
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
@@ -260,15 +244,9 @@ func TestKeyWait_BackoffIsWiredIntoThePoll(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.GreaterOrEqual(t, len(waits), 8)
-	require.Equal(t, []time.Duration{
-		5 * time.Second, // the first wait is the poll interval
-		5 * time.Second, // the first failure waits the base
-		10 * time.Second,
-		20 * time.Second,
-		40 * time.Second,
-		60 * time.Second,
-		60 * time.Second,
-	}, waits[:7])
+	for i, d := range waits[:8] {
+		require.Equal(t, 5*time.Second, d, "wait %d", i)
+	}
 }
 
 // TestKeyWait_ReadTimeoutBoundsAHungDatabase: a database that accepts the

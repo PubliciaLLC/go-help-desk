@@ -67,7 +67,7 @@ func TestSecurityModes(t *testing.T) {
 				f.implicitTLS = tc.implicit
 				f.hideSTARTTLS = tc.hideSTARTTLS
 			})
-			err := sendMail(modeOpts(t, f, tc.c, tc.peer), "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), modeOpts(t, f, tc.c, tc.peer), "from@example.com", "to@example.com", testMsg)
 			delivered, auth, _, plaintextAuth := f.snapshot()
 			require.False(t, plaintextAuth, "credentials went out unencrypted")
 			require.Equal(t, tc.wantSTARTTLS, f.starttlsCount())
@@ -93,7 +93,7 @@ func TestSMTPDialGuard(t *testing.T) {
 		t.Run("refused "+ip, func(t *testing.T) {
 			f := newFakeSMTP(t, nil)
 			c := admin.SMTPConfig{Port: 587, Security: admin.SecurityStartTLS, User: "u", Password: admin.NewSMTPSecret("pw")}
-			err := sendMail(modeOpts(t, f, c, ip), "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), modeOpts(t, f, c, ip), "from@example.com", "to@example.com", testMsg)
 			require.ErrorContains(t, err, "not allowed")
 			delivered, auth, mail, _ := f.snapshot()
 			require.Zero(t, delivered)
@@ -107,7 +107,7 @@ func TestSMTPDialGuard(t *testing.T) {
 		t.Run("allowed "+ip, func(t *testing.T) {
 			f := newFakeSMTP(t, nil)
 			c := admin.SMTPConfig{Port: 587, Security: admin.SecurityStartTLS, User: "u", Password: admin.NewSMTPSecret("pw")}
-			require.NoError(t, sendMail(modeOpts(t, f, c, ip), "from@example.com", "to@example.com", testMsg))
+			require.NoError(t, sendMail(context.Background(), modeOpts(t, f, c, ip), "from@example.com", "to@example.com", testMsg))
 		})
 	}
 }
@@ -119,7 +119,7 @@ func TestSendMail_CertificateFailureIsAFixedSentence(t *testing.T) {
 	c := admin.SMTPConfig{Port: 587, Security: admin.SecurityStartTLS, User: "u", Password: admin.NewSMTPSecret("pw")}
 	o := modeOpts(t, f, c, "")
 	o.RootCAs = nil // the test pool would trust the fake; production uses the system roots
-	err := sendMail(o, "from@example.com", "to@example.com", testMsg)
+	err := sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg)
 	require.EqualError(t, err, "SMTP TLS: the server's certificate is not trusted")
 	delivered, auth, _, _ := f.snapshot()
 	require.Zero(t, delivered)
@@ -150,7 +150,7 @@ func TestSendMail_ErrorsCarryNoBannerReplyOrPassword(t *testing.T) {
 				o.User = ""
 				o.Mode = admin.SecurityNone // plain to a loopback peer: no credentials to protect
 			}
-			err := sendMail(o, "from@example.com", "to@example.com", testMsg)
+			err := sendMail(context.Background(), o, "from@example.com", "to@example.com", testMsg)
 			require.ErrorContains(t, err, tc.want)
 			assertNoLeak(t, err, "BANNER-MARKER", "AUTH-MARKER", "RELAY-MARKER", pwMarker)
 			require.NotContains(t, fmt.Sprintf("%+v", o), pwMarker, "the options print the password")
@@ -200,7 +200,7 @@ func TestSendMail_RcptFailureClassesAndNoText(t *testing.T) {
 		"550 5.7.1 relaying denied":          false,
 	} {
 		f := newFakeSMTP(t, func(f *fakeSMTP) { f.rcptAnswer = reply })
-		err := sendMail(modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
+		err := sendMail(context.Background(), modeOpts(t, f, c, ""), "from@example.com", "to@example.com", testMsg)
 		require.Error(t, err)
 		require.Equal(t, permanent, errors.Is(err, ErrPermanent), reply)
 		assertNoLeak(t, err, "RCPT-MARKER", "relaying denied", "no such user")

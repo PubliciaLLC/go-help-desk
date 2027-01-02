@@ -11,6 +11,7 @@ import (
 	"github.com/crewjam/saml"
 	"github.com/crewjam/saml/samlsp"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/auth"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -63,6 +64,18 @@ func (s *Server) refuseIfOrphaning(ctx context.Context, p user.SSOProviders, dom
 		"This removes the only way to sign in for: %s. Their accounts are untouched, but they will not be able to authenticate until this is reversed or their access is restored another way.",
 		strings.Join(names, ", "),
 	), nil
+}
+
+// guardDomains is the allowed-domain list a settings save judges stranding under.
+// An unreadable one is judged as no list: the save does not change it, and
+// failing here would block every save that touches single sign-on. Sign-in
+// still refuses on it. A read that fails is an error.
+func (s *Server) guardDomains(ctx context.Context) ([]string, error) {
+	domains, err := s.adminSvc.ReadAllowedEmailDomains(ctx)
+	if errors.Is(err, admin.ErrSettingUnreadable) {
+		return nil, nil
+	}
+	return domains, err
 }
 
 // domainListGuard guards a non-empty allowed-domain list when it is saved and when
