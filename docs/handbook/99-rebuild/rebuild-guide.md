@@ -348,9 +348,9 @@ Build:
 
 1. One event per ticket per committed change, written as one outbox row per channel that
    carries it, inside the change's transaction. (src: backend/internal/database/txrunner/txrunner.go#Runner.InTx)
-2. Five channels: `email`, `webhook`, `verification`, `welcome` and `sla`. (src: backend/cmd/server/outbox_wiring.go#outboxChannels)
+2. Four channels: `email`, `webhook`, `verification` and `welcome`. (src: backend/cmd/server/outbox_wiring.go#outboxChannels)
 3. The outbox worker: one loop per channel, so a slow channel does not delay another; woken by a commit in this process, otherwise polling every 5 seconds;
-   a lease of 10 minutes, a send timeout of 1 minute and at most 31 attempts for `email` and `welcome` (about 24 hours) 10 for `sla` and 8 for the other channels, with a backoff
+   a lease of 10 minutes, a send timeout of 1 minute and at most 31 attempts for `email` and `welcome` (about 24 hours) and 8 for the other channels, with a backoff
    that doubles from 30 seconds up to an hour. (src: backend/internal/server/notify/outbox.go#NewWorker) (src: backend/internal/server/notify/outbox.go#defaultBackoff) (src: backend/internal/server/notify/outbox.go#Worker.Run)
 4. Mail from 30 templates (counted with `ls backend/internal/server/notify/templates | wc -l`),
    the staff and requester fan-out, SMTP, template overrides, webhooks with their formats and

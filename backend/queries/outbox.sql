@@ -2,8 +2,7 @@
 -- A repeat of an id is ignored, so the webhook fan-out, whose row ids derive
 -- from the fan-out row, can be re-run after a crash without queueing a hook
 -- twice (#448).
-INSERT INTO notification_outbox (id, channel, event, available_at)
-VALUES (sqlc.arg(id), sqlc.arg(channel), sqlc.arg(event), now() + make_interval(secs => sqlc.arg(delay_seconds)::int))
+INSERT INTO notification_outbox (id, channel, event) VALUES ($1, $2, $3)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: ClaimNotifications :many
@@ -93,7 +92,6 @@ WHERE channel IN ('email', 'welcome') AND failed_at IS NOT NULL;
 -- name: EnqueueNotifications :exec
 -- EnqueueNotification for many rows of one channel at once; the arrays are
 -- parallel.
-INSERT INTO notification_outbox (id, channel, event, available_at)
-SELECT unnest(sqlc.arg(ids)::uuid[]), sqlc.arg(channel)::text, unnest(sqlc.arg(events)::text[])::jsonb,
-       now() + make_interval(secs => sqlc.arg(delay_seconds)::int)
+INSERT INTO notification_outbox (id, channel, event)
+SELECT unnest(sqlc.arg(ids)::uuid[]), sqlc.arg(channel)::text, unnest(sqlc.arg(events)::text[])::jsonb
 ON CONFLICT (id) DO NOTHING;

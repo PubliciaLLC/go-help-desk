@@ -258,34 +258,22 @@ type Store interface {
 	CreateStatusHistoryEntry(ctx context.Context, e StatusHistoryEntry) error
 	ListStatusHistory(ctx context.Context, ticketID uuid.UUID) ([]StatusHistoryEntry, error)
 
-	// SLA re-match (#443b). A priority change re-matches the ticket's SLA in
-	// the ticket's own transaction, so its writes are reached through this
-	// Store: ticket.Atomic hands out only a Store and an audit.Store, and the
-	// sla package imports ticket, not the other way round. The sla package
-	// keeps everything about elapsed time and colour; these only say which row
-	// is current and where its clock starts.
+	// The SLA record is written on this Store, in the ticket's own transaction:
+	// when the ticket is created, first answered, resolved or closed (SLATx,
+	// #1163), and when a priority change or a reopen re-matches it (#443b).
+	// ticket.Atomic hands out only a Store and an audit.Store, and the sla
+	// package imports ticket, not the other way round.
+	SLATx
 
-	// CurrentSLARecordForUpdate returns the ticket's current record, locked
-	// until the transaction ends. nil, nil means the ticket has none.
-	CurrentSLARecordForUpdate(ctx context.Context, ticketID uuid.UUID) (*SLARecordState, error)
 	// LatestSupersededSLARecord returns the record the ticket most recently
 	// stopped having (the newest superseded_at). nil, nil means it never had
 	// one. Read when a ticket with no current record gets one back, so the
 	// clock resumes where the last one ran instead of at the ticket's creation.
 	LatestSupersededSLARecord(ctx context.Context, ticketID uuid.UUID) (*SLARecordState, error)
-	// MatchSLAPolicy returns the policy that governs a ticket with this
-	// priority and category. nil, nil means none does.
-	MatchSLAPolicy(ctx context.Context, p Priority, categoryID uuid.UUID) (*uuid.UUID, error)
 	// SupersedeSLARecord marks a record as replaced, writing superseded_at and
 	// nothing else. Called before StartSLARecord: a ticket has one current
 	// record at most.
 	SupersedeSLARecord(ctx context.Context, id uuid.UUID, at time.Time) error
-	// StartSLARecord inserts the record a re-match starts.
-	StartSLARecord(ctx context.Context, r SLARecordStart) error
-	// FirstStaffReplyAt is when the first public reply by staff was written, at
-	// or after since. nil, nil means there is none. Staff is what
-	// Actor.RequesterSide says it is: not a copy, and not the user role.
-	FirstStaffReplyAt(ctx context.Context, ticketID uuid.UUID, since time.Time) (*time.Time, error)
 
 	// StampSLACrossings is the SLA sweep's one write (#670): in one statement
 	// it locks the current record recordID (FOR UPDATE; superseded_at IS NULL)
@@ -303,6 +291,30 @@ type Store interface {
 	// raises its event in one ticket.Atomic transaction, which hands out only a
 	// Store and an audit.Store.
 	StampSLACrossings(ctx context.Context, recordID uuid.UUID, stamps SLAStampRequest) (SLAStamped, error)
+}
+
+// SLATx is the part of a ticket's transaction the SLA layer writes through. The
+// sla package keeps everything about policies, elapsed time and targets; these
+// only read and write the rows.
+type SLATx interface {
+	// MatchSLAPolicy returns the policy that governs a ticket with this
+	// priority and category. nil, nil means none does.
+	MatchSLAPolicy(ctx context.Context, p Priority, categoryID uuid.UUID) (*uuid.UUID, error)
+	// SLAPolicyTargets returns a policy's two targets, in minutes.
+	SLAPolicyTargets(ctx context.Context, policyID uuid.UUID) (responseMin, resolutionMin int, err error)
+	// CurrentSLARecordForUpdate returns the ticket's current record, locked
+	// until the transaction ends. nil, nil means the ticket has none.
+	CurrentSLARecordForUpdate(ctx context.Context, ticketID uuid.UUID) (*SLARecordState, error)
+	// StartSLARecord inserts a ticket's current record. A ticket has one.
+	StartSLARecord(ctx context.Context, r SLARecordStart) error
+	// SetSLAFirstResponse records the first response on record recordID, with
+	// the elapsed time as of it, and stamps a response breach if it was late.
+	// A value already there is kept. A record that is no longer current is
+	// ErrSLARecordSuperseded.
+	SetSLAFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, responseTargetSeconds int64) error
+	// SetSLAResolvedAndFirstResponse does the same for the resolution, and for
+	// the first response if there was none, in one statement (#233).
+	SetSLAResolvedAndFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds, responseTargetSeconds int64) error
 }
 
 // ErrSLARecordSuperseded reports that a write addressed an SLA record that is

@@ -223,11 +223,11 @@ sequenceDiagram
     TS->>TS: validate status and classification (before the transaction)
     TS->>TX: InTx(fn)
     TX->>DB: BEGIN
-    TX->>DB: fn: lock row, write ticket, history, audit
+    TX->>DB: fn: lock row, write ticket, history, audit, SLA resolution when Resolved or Closed
     TX->>DB: INSERT outbox rows for each channel that carries the event
     TX->>DB: COMMIT
     TX-->>W: Wake()
-    TS->>DB: after commit: SLA resolution record when the status became Resolved or Closed, re-read ticket
+    TS->>DB: after commit: re-read ticket
     TS-->>H: ticket
     H-->>C: 200 JSON (viewer's view) or error envelope
     W->>DB: claim rows, send mail and webhooks

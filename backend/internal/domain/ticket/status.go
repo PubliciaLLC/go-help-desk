@@ -92,16 +92,14 @@ func (s *Service) UpdateStatus(ctx context.Context, ticketID, newStatusID uuid.U
 	}
 
 	var t Ticket
-	var now time.Time
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		var err error
-		t, now, err = s.updateStatusInTx(ctx, st, au, ch, ticketID, newStatus, actor)
+		t, err = s.updateStatusInTx(ctx, st, au, ch, ticketID, newStatus, actor)
 		return err
 	}); err != nil {
 		return Ticket{}, err
 	}
 
-	s.recordResolvedAfterStatus(ctx, t, now)
 	return t, nil
 }
 
@@ -148,8 +146,7 @@ func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UU
 }
 
 // updateStatusInTx is UpdateStatus's body for a caller that already has a
-// transaction. It returns the ticket as written and the time taken under the
-// row lock.
+// transaction. It returns the ticket as written.
 //
 // resolved_at and closed_at are maintained here as well as in
 // Resolve/Close, because this is a second door into the same three
@@ -163,19 +160,19 @@ func (s *Service) gateResolve(ctx context.Context, ticketID, newStatusID uuid.UU
 // mirror image: once the auto-close scheduler is wired, a ticket being
 // actively worked would be closed underneath whoever was working it.
 func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store, ch *notification.Changes,
-	ticketID uuid.UUID, newStatus Status, actor Actor) (Ticket, time.Time, error) {
+	ticketID uuid.UUID, newStatus Status, actor Actor) (Ticket, error) {
 	newStatusID := newStatus.ID
 	// Read under the lock: everything below is computed from this row, so
 	// a concurrent writer that committed first is seen rather than
 	// overwritten.
 	t, err := st.GetByIDForUpdate(ctx, ticketID)
 	if err != nil {
-		return Ticket{}, time.Time{}, err
+		return Ticket{}, err
 	}
 	now := time.Now()
 	// The status it already has: nothing to write, and nothing to announce.
 	if t.StatusID == newStatusID {
-		return t, now, nil
+		return t, nil
 	}
 	// Closed is terminal by default (#349): nothing leaves it by a status
 	// change unless closed_reopen_policy lets this role. Decided on the
@@ -186,7 +183,7 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 	if t.StatusID == s.sys.closedID {
 		p, err := s.forceReopenGate(ctx, actor)
 		if err != nil {
-			return Ticket{}, time.Time{}, err
+			return Ticket{}, err
 		}
 		forcedPolicy = p
 	}
@@ -194,7 +191,7 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 	// locked row: a ticket sitting in an inactive status may be sent the
 	// status it holds (above), and may leave.
 	if !newStatus.Active {
-		return Ticket{}, time.Time{}, fmt.Errorf("status %q: %w", newStatus.Name, ErrStatusInactive)
+		return Ticket{}, fmt.Errorf("status %q: %w", newStatus.Name, ErrStatusInactive)
 	}
 	oldStatusID := t.StatusID
 	reopening := s.isReopen(oldStatusID, newStatusID)
@@ -205,7 +202,7 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 		actions = append(actions, "reopened")
 	}
 	if t, err = s.moveStatus(ctx, st, au, t, newStatus, actor, now, forcedPolicy, actions...); err != nil {
-		return Ticket{}, time.Time{}, err
+		return Ticket{}, err
 	}
 
 	// A status change is something the guest is told about, so it rotates
@@ -222,7 +219,7 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 		ev.Recipient = guestNotifyTarget(t, closing)
 		ev.GuestLink = !closing && hasGuestRecipient(t)
 		if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
-			return Ticket{}, time.Time{}, err
+			return Ticket{}, err
 		}
 		ch.Raise(ev)
 	}
@@ -231,10 +228,10 @@ func (s *Service) updateStatusInTx(ctx context.Context, st Store, au audit.Store
 		// After the status is raised, so the priority it may raise is the
 		// ticket's last word.
 		if t, err = s.finishReopenInTx(ctx, st, au, ch, t, actor, now); err != nil {
-			return Ticket{}, time.Time{}, err
+			return Ticket{}, err
 		}
 	}
-	return t, now, nil
+	return t, nil
 }
 
 // isFinished reports whether a status is Resolved or Closed: the two states in
@@ -275,6 +272,14 @@ func (s *Service) ValidateOpenAfter(ctx context.Context, ticketID uuid.UUID, sta
 // when actions holds "reopened"), the history row, and one audit entry for each of actions. forcedPolicy is the
 // closed_reopen_policy that let the ticket out of Closed, or "" when it was not
 // asked. Who may move the ticket, and what is announced, stay with the caller.
+//
+// Every door into Resolved or Closed comes through here, so this is where the
+// SLA resolution is recorded, in the same transaction (#1163). Recording it
+// only in Resolve once left a ticket resolved by PATCH or MCP with a NULL
+// resolved_at, which the evaluator reads as a breach; a ticket closed without
+// ever resolving needs it too (#220). RecordResolved keeps a resolution that is
+// already there. resolutionInstant, not now: a re-resolve keeps the ticket's
+// original resolved_at, and so must the record (#225, #227, #234).
 func (s *Service) moveStatus(ctx context.Context, st Store, au audit.Store, t Ticket, target Status, actor Actor, now time.Time,
 	forcedPolicy string, actions ...string) (Ticket, error) {
 	before, oldStatusID := ticketMap(t), t.StatusID
@@ -298,6 +303,11 @@ func (s *Service) moveStatus(ctx context.Context, st Store, au audit.Store, t Ti
 		}
 		if err := au.Create(ctx, auditEntry(actor.UserID, "ticket", t.ID, action, before, after)); err != nil {
 			return Ticket{}, fmt.Errorf("auditing %s: %w", action, err)
+		}
+	}
+	if s.sla != nil && s.isFinished(t.StatusID) {
+		if err := s.sla.RecordResolved(ctx, st, t, resolutionInstant(t, now)); err != nil {
+			return Ticket{}, fmt.Errorf("recording SLA resolution: %w", err)
 		}
 	}
 	return t, nil
@@ -369,7 +379,7 @@ func resolutionNotesMatch(stored *string, notes string) bool {
 // and performs all the necessary updates in one transaction.
 // Returns the updated ticket; what it did is raised into ch as one event.
 //
-// The returned bool is true when the call was a true no-op: the ticket was
+// The call is a true no-op when the ticket was
 // already Resolved AND notes (and, via sameTarget, whatever else the caller
 // considers part of "what's already stored") match what is already recorded.
 // A double-submit (e.g. a stale second browser tab) landing on an
@@ -391,10 +401,10 @@ func resolutionNotesMatch(stored *string, notes string) bool {
 // where this call asked" check into the same no-op decision: Resolve has no
 // notion of a target and always passes true, so its no-op decision rests on
 // notes alone. See #225's scope note on ResolveAsDuplicate.
-func (s *Service) resolveInTx(ctx context.Context, st Store, au audit.Store, ch *notification.Changes, ticketID uuid.UUID, notes string, actor Actor, now time.Time, sameTarget bool) (Ticket, bool, error) {
+func (s *Service) resolveInTx(ctx context.Context, st Store, au audit.Store, ch *notification.Changes, ticketID uuid.UUID, notes string, actor Actor, now time.Time, sameTarget bool) (Ticket, error) {
 	t, err := st.GetByIDForUpdate(ctx, ticketID)
 	if err != nil {
-		return Ticket{}, false, err
+		return Ticket{}, err
 	}
 	// Resolving a Closed ticket is a door out of Closed, which is terminal
 	// unless closed_reopen_policy lets this role (#349). Checked on the locked
@@ -403,17 +413,17 @@ func (s *Service) resolveInTx(ctx context.Context, st Store, au audit.Store, ch 
 	if t.StatusID == s.sys.closedID {
 		p, err := s.forceReopenGate(ctx, actor)
 		if err != nil {
-			return Ticket{}, false, err
+			return Ticket{}, err
 		}
 		forcedPolicy = p
 	}
 	if t.StatusID == s.sys.resolvedID && sameTarget && resolutionNotesMatch(t.ResolutionNotes, notes) {
-		return t, true, nil
+		return t, nil
 	}
 	oldStatusID := t.StatusID
 	t.ResolutionNotes = &notes
 	if t, err = s.moveStatus(ctx, st, au, t, s.sys.resolved, actor, now, forcedPolicy, "resolved"); err != nil {
-		return Ticket{}, false, err
+		return Ticket{}, err
 	}
 	// Rotate: the guest is told, and the link they are told with is the
 	// one they need to reopen inside the window.
@@ -426,10 +436,10 @@ func (s *Service) resolveInTx(ctx context.Context, st Store, au audit.Store, ch 
 	ev.Recipient = guestRecipient(t)
 	ev.GuestLink = hasGuestRecipient(t)
 	if err := copiesOf(ctx, st, t, actor, &ev); err != nil {
-		return Ticket{}, false, err
+		return Ticket{}, err
 	}
 	ch.Raise(ev)
-	return t, false, nil
+	return t, nil
 }
 
 // Resolve transitions a ticket to Resolved and records resolution notes.
@@ -444,26 +454,16 @@ func (s *Service) Resolve(ctx context.Context, ticketID uuid.UUID, notes string,
 		return Ticket{}, err
 	}
 	var t Ticket
-	var alreadyResolved bool
 	now := time.Now()
 	if err := s.atomic.InTx(ctx, func(st Store, au audit.Store, ch *notification.Changes) error {
 		var err error
 		// Resolve has no target of its own, so its no-op decision rests on
 		// notes alone — sameTarget is unconditionally true.
-		t, alreadyResolved, err = s.resolveInTx(ctx, st, au, ch, ticketID, notes, actor, now, true)
+		t, err = s.resolveInTx(ctx, st, au, ch, ticketID, notes, actor, now, true)
 		return err
 	}); err != nil {
 		return Ticket{}, err
 	}
-
-	// True double-submit (e.g. a stale second tab): identical notes against
-	// an already-resolved ticket, so the resolve side effects already
-	// happened once. See #209 and #225.
-	if alreadyResolved {
-		return t, nil
-	}
-
-	s.recordResolvedAfterStatus(ctx, t, now)
 
 	return t, nil
 }
@@ -592,10 +592,6 @@ func (s *Service) close(ctx context.Context, ticketID uuid.UUID, actor Actor, el
 		return 0, err
 	}
 
-	if closed == 0 {
-		return 0, nil
-	}
-	s.recordResolvedAfterStatus(ctx, t, now)
 	return closed, nil
 }
 

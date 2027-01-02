@@ -37,7 +37,6 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 	}
 
 	var t Ticket
-	var alreadyResolved bool
 	var alreadyLinked bool
 	now := time.Now()
 
@@ -121,20 +120,11 @@ func (s *Service) ResolveAsDuplicate(ctx context.Context, v viewer.Viewer, sourc
 		// created) is exactly "this call's target is the one already on
 		// record."
 		var txErr error
-		t, alreadyResolved, txErr = s.resolveInTx(ctx, st, au, ch, sourceID, resolution, actor, now, alreadyLinked)
+		t, txErr = s.resolveInTx(ctx, st, au, ch, sourceID, resolution, actor, now, alreadyLinked)
 		return txErr
 	}); err != nil {
 		return Ticket{}, err
 	}
-
-	// True double-submit (e.g. a stale second tab): identical notes against
-	// the same already-linked target, so the resolve side effects already
-	// happened once. See #209 and #225.
-	if alreadyResolved {
-		return t, nil
-	}
-
-	s.recordResolvedAfterStatus(ctx, t, now)
 
 	return t, nil
 }

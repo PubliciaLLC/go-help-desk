@@ -200,16 +200,20 @@ func forcedAudit(after map[string]any, policy string) map[string]any {
 }
 
 // SLAService is the narrow interface the ticket service needs from the SLA
-// layer. RecordFirstResponse and RecordResolved take the full ticket, not
-// just its id: the SLA layer freezes elapsed-toward-target as of this exact
-// moment (see sla.Service.RecordFirstResponse), which needs CreatedAt,
-// SLAPausedSeconds and PendingSince as they stood right now — not whatever
-// they read back on a second trip to the store, by which time a pause
-// interval could have opened or closed.
+// layer. Every call is made inside the transaction of the change it records and
+// writes through tx, so the ticket and its SLA record commit together or not at
+// all (#1163): a failure fails the change. The caller holds the ticket's row
+// lock (or has just inserted the row), which keeps a re-match from replacing
+// the record between the read and the write.
+//
+// RecordFirstResponse and RecordResolved take the full ticket, not just its id:
+// the SLA layer freezes elapsed-toward-target as of this exact moment, which
+// needs CreatedAt, SLAPausedSeconds and PendingSince as they stand under the
+// lock.
 type SLAService interface {
-	AttachPolicy(ctx context.Context, t Ticket) error
-	RecordFirstResponse(ctx context.Context, t Ticket, at time.Time) error
-	RecordResolved(ctx context.Context, t Ticket, at time.Time) error
+	AttachPolicy(ctx context.Context, tx SLATx, t Ticket) error
+	RecordFirstResponse(ctx context.Context, tx SLATx, t Ticket, at time.Time) error
+	RecordResolved(ctx context.Context, tx SLATx, t Ticket, at time.Time) error
 }
 
 // NewService constructs a Service. Call LoadSystemStatuses before use.
@@ -275,58 +279,6 @@ const (
 // must answer differently before it has touched anything (the guest follow-up
 // route refuses an open ticket with the generic 404 ahead of every other check).
 func (s *Service) IsClosed(t Ticket) bool { return t.StatusID == s.sys.closedID }
-
-// slaWriteTimeout bounds an SLA write that no longer ends with the request, so a
-// hung database cannot hold it for ever.
-const slaWriteTimeout = 10 * time.Second
-
-// recordSLA runs an SLA write that follows a committed change. It does not end
-// with the request: the change stands whether or not the client is still there,
-// and a write lost to a hang-up leaves a ticket with no SLA, or one that reports
-// a breach it never had. Its failure is not the caller's: the SLA service that
-// cmd/server wires logs it.
-func (s *Service) recordSLA(ctx context.Context, write func(context.Context) error) {
-	if s.sla == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slaWriteTimeout)
-	defer cancel()
-	_ = write(ctx)
-}
-
-// recordResolvedAfterStatus is what every door into Resolved or Closed does for
-// the SLA once its change has committed. now is that change's own time.
-//
-// It is one function for all of them: recording this only in Resolve() meant a
-// ticket resolved by PATCHing status_id, or by MCP update_ticket_status,
-// left sla_records.resolved_at NULL — and the breach evaluator reads NULL
-// as "never resolved", so an on-time resolution became a permanent false
-// breach. After the commit: a record stamped for a change that then rolled back
-// would be worse than a missing one.
-//
-// The same for every door into Closed (#220): a ticket moved straight to Closed
-// without ever resolving would otherwise carry a NULL sla_records.resolved_at
-// forever, and an elapsed time that never stops growing. RecordResolved no-ops
-// when a resolution is already recorded, so this is a no-op on the ordinary
-// Resolved-then-Closed path.
-//
-// Non-fatal: SLA bookkeeping must not fail the status change it describes.
-// Discarded here rather than logged because domain code does not log —
-// cmd/server wraps the SLA service so the boundary reports these, which is
-// where a failure can actually be seen.
-//
-// #234, #227: resolutionInstant, not a bare now. A genuine re-resolve (#225)
-// preserves t.ResolvedAt at its ORIGINAL instant (applyStatusTimestamps never
-// moves it forward), but RecordResolved's own no-op guard only fires once
-// sla_records already has a resolution — if an earlier call was dropped this is
-// the repair path, and it must stamp the real original instant, not this later
-// call's now, which can manufacture a false breach on a ticket that was
-// actually resolved on time.
-func (s *Service) recordResolvedAfterStatus(ctx context.Context, t Ticket, now time.Time) {
-	if s.isFinished(t.StatusID) {
-		s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordResolved(ctx, t, resolutionInstant(t, now)) })
-	}
-}
 
 // ticketAuditCap bounds a single ticket's feed. A ticket's lifecycle produces
 // a handful of entries; this is a safety net against an unbounded query, not

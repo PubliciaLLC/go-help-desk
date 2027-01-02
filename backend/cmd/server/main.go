@@ -490,23 +490,6 @@ func buildServices(ctx context.Context, cfg *config.Config, atKey *atrest.Key, a
 	// regardless of whether SLA enforcement is active.
 	slaPolicySvc := sla.NewService(slStore, nil)
 
-	// slaSvc is always wired into the ticket service now — never nil. What
-	// used to gate it (cfg.SLAEnabled, decided once here at boot) and what
-	// actually governs the feature (adminSvc.SLAEnabled, the Settings-page
-	// toggle DESIGN.md documents as the real switch) used to be two
-	// independent gates: an admin turning the UI toggle on, with the env var
-	// at its default of false, attached no records and ran no sweep until the
-	// process was restarted. gatedSLA closes that gap by checking the DB
-	// setting live, on every call, so main.go no longer decides this at all.
-	// See gatedSLA's doc comment in sla_wiring.go.
-	//
-	// loggingSLA still wraps the outside, so a real failure from the inner
-	// sla.Service (as opposed to gatedSLA's own no-op when the feature is
-	// off) is still reported — the ticket service treats these as non-fatal
-	// and drops them, and domain code does not log, so without this wrapper
-	// they would vanish entirely.
-	slaSvc := ticket.SLAService(newLoggingSLA(newGatedSLA(sla.NewService(slStore, nil), adminSvc, slog.Default()), slog.Default()))
-
 	// SLA_ENABLED is a startup-time convenience only: DESIGN.md documents it
 	// as a way to pre-enable the feature so a fresh instance works from first
 	// boot, without an admin needing to find the Settings toggle first. It
@@ -603,6 +586,11 @@ func buildServices(ctx context.Context, cfg *config.Config, atKey *atrest.Key, a
 			closeLookups()
 		}
 	}()
+	// slaSvc is always wired into the ticket service: gatedSLA reads the
+	// Settings-page toggle live (see sla_wiring.go), so nothing here decides
+	// whether SLA tracking is on. The ticket service calls it inside the
+	// ticket's transaction, so the toggle comes from the lookups.
+	slaSvc := ticket.SLAService(newGatedSLA(sla.NewService(slStore, nil), lookups.Admin))
 	// The dispatcher is for what is not a change to a ticket: the guest's link
 	// resend.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, txRunner, slaSvc)
@@ -808,7 +796,6 @@ func startWorkers(ctx context.Context, cfg *config.Config, svc *services) (stopS
 		webhookDisp,
 		verificationChannel(mailConfig, registrationSvc.SendVerification, srv.SendPasswordReset,
 			notify.AccountCreatedStep(userSvc, emailDisp.SendAccountCreatedEmail)),
-		slaRetry{admin: adminSvc, ensure: ticketSvc.EnsureSLARecord},
 	)
 	if err := checkOutboxWiring(dispatcher.Channels(), outboxSenders); err != nil {
 		stopSweep()

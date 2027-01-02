@@ -180,7 +180,7 @@ func TestStampSLACrossings_AMetTargetIsNotStamped(t *testing.T) {
 	t.Run("a response met before the stamp", func(t *testing.T) {
 		f := newStampFx(t)
 		// Met on time, with room to spare: the reply's own statement stamps no breach.
-		require.NoError(t, f.ss.SetFirstResponse(f.ctx, f.rec.ID, f.now.Add(-2*time.Hour), 60, 1800))
+		require.NoError(t, f.ts.SetSLAFirstResponse(f.ctx, f.rec.ID, f.now.Add(-2*time.Hour), 60, 1800))
 		got, err := f.stamp(t, f.rec.ID, ticket.SLAStampRequest{ResponseBreach: true, ResponseAtRisk: true})
 		require.NoError(t, err)
 		require.Equal(t, ticket.SLAStamped{}, got)

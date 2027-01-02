@@ -751,23 +751,6 @@ func TestResolve_ReResolvePreservesOriginalSLAInstant(t *testing.T) {
 		"a re-resolve (#225) must repair/record the SLA resolution at the ticket's real original instant (#234), not this call's now")
 }
 
-// TestUpdateStatus_ResolvedToResolved_PreservesOriginalSLAInstant is
-// TestResolve_ReResolvePreservesOriginalSLAInstant's twin for the other door
-// into Resolved. See #234.
-func TestUpdateStatus_ResolvedToResolved_PreservesOriginalSLAInstant(t *testing.T) {
-	h := newHarness(t)
-	seeded := h.seedResolved(uuid.New())
-	originalResolvedAt := *seeded.ResolvedAt
-
-	_, err := h.svc.UpdateStatus(context.Background(), seeded.ID, h.resolvedStatus.ID,
-		ticket.Actor{UserID: &staffID, Role: user.RoleStaff})
-	require.NoError(t, err)
-
-	require.Equal(t, 1, h.sla.resolutions)
-	require.True(t, originalResolvedAt.Equal(h.sla.lastResolvedAt),
-		"UpdateStatus->Resolved must repair/record the SLA resolution at the ticket's real original instant (#234), not this call's now")
-}
-
 // Every lifecycle write must read the row it is about to overwrite from inside
 // its transaction. Update rewrites every column, so a copy read on the pool is
 // a lost update waiting for a second writer.

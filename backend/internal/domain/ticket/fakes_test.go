@@ -358,20 +358,16 @@ func (f *fakeStore) SupersedeSLARecord(_ context.Context, id uuid.UUID, at time.
 	return errNotFound
 }
 
-// The fake has no users table: a public reply with an author who is neither a
-// copy nor the requester stands for a staff reply.
-func (f *fakeStore) FirstStaffReplyAt(_ context.Context, ticketID uuid.UUID, since time.Time) (*time.Time, error) {
-	var first *time.Time
-	for _, r := range f.replies[ticketID] {
-		if r.Internal || r.ByCC || r.AuthorID == nil || r.AuthorIsRequester || r.CreatedAt.Before(since) {
-			continue
-		}
-		if first == nil || r.CreatedAt.Before(*first) {
-			at := r.CreatedAt
-			first = &at
-		}
-	}
-	return first, nil
+// The three writes a staff reply and a resolution make. The harness's SLA
+// service is a fake, so only the targets and the calls matter.
+func (f *fakeStore) SLAPolicyTargets(context.Context, uuid.UUID) (int, int, error) {
+	return 60, 120, nil
+}
+func (f *fakeStore) SetSLAFirstResponse(context.Context, uuid.UUID, time.Time, int64, int64) error {
+	return nil
+}
+func (f *fakeStore) SetSLAResolvedAndFirstResponse(context.Context, uuid.UUID, time.Time, int64, int64, int64) error {
+	return nil
 }
 
 func (f *fakeStore) StartSLARecord(_ context.Context, r ticket.SLARecordStart) error {
@@ -933,9 +929,9 @@ type fakeSLA struct {
 	lastResolvedAt time.Time
 }
 
-func (f *fakeSLA) AttachPolicy(context.Context, ticket.Ticket) error { return nil }
+func (f *fakeSLA) AttachPolicy(context.Context, ticket.SLATx, ticket.Ticket) error { return f.err }
 
-func (f *fakeSLA) RecordResolved(_ context.Context, _ ticket.Ticket, at time.Time) error {
+func (f *fakeSLA) RecordResolved(_ context.Context, _ ticket.SLATx, _ ticket.Ticket, at time.Time) error {
 	if f.err != nil {
 		return f.err
 	}
@@ -944,7 +940,7 @@ func (f *fakeSLA) RecordResolved(_ context.Context, _ ticket.Ticket, at time.Tim
 	return nil
 }
 
-func (f *fakeSLA) RecordFirstResponse(_ context.Context, _ ticket.Ticket, _ time.Time) error {
+func (f *fakeSLA) RecordFirstResponse(_ context.Context, _ ticket.SLATx, _ ticket.Ticket, _ time.Time) error {
 	if f.err != nil {
 		return f.err
 	}
