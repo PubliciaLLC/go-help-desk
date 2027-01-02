@@ -143,6 +143,6 @@ func TestListFiltered_ReopenedAfter(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, n)
 
-	fl.ReopenedAfter = nil
+	fl.Query, fl.ReopenedAfter = "ro", nil
 	require.Len(t, f.set(fl), 4)
 }
