@@ -1,0 +1,15 @@
+openapi: 3.0.3
+info:
+  title: Fixture
+  version: 0.0.0
+tags:
+  - name: Tickets
+    description: Ticket operations.
+paths:
+  /api/v1/tickets/{id}:
+    get:
+      tags: [Tickets]
+      operationId: getTicket
+      responses:
+        "200":
+          description: The ticket.

@@ -2,9 +2,15 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+)
+
+var (
+	// ErrNotFound is returned when a plugin is not found.
+	ErrNotFound = errors.New("not found")
 )
 
 // Runtime distinguishes first-party (compiled-in) plugins from third-party
@@ -31,7 +37,6 @@ type Manifest struct {
 type Plugin struct {
 	Manifest    Manifest  `json:"manifest"`
 	Enabled     bool      `json:"enabled"`
-	WASMPath    string    `json:"-"` // path to .wasm file on disk; empty for native plugins
 	InstalledAt time.Time `json:"installed_at"`
 }
 
@@ -52,13 +57,4 @@ type Registry interface {
 	// Enable/Disable toggle a plugin without uninstalling it.
 	Enable(id string) error
 	Disable(id string) error
-}
-
-// Store persists plugin installation state.
-type Store interface {
-	Create(ctx context.Context, p Plugin) error
-	GetByID(ctx context.Context, id string) (Plugin, error)
-	Update(ctx context.Context, p Plugin) error
-	Delete(ctx context.Context, id string) error
-	List(ctx context.Context) ([]Plugin, error)
 }

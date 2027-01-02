@@ -73,17 +73,19 @@ func TestListTickets_Paging(t *testing.T) {
 		require.Len(t, list(t, "?limit=100000"), total)
 	})
 
-	t.Run("nonsense values fall back rather than erroring", func(t *testing.T) {
-		for _, qs := range []string{
-			"?limit=abc", "?limit=0", "?limit=-5",
-			"?offset=abc", "?offset=-1",
-			// A negative offset reaches Postgres as an error and used to be a
-			// 500 for what is a bad request.
+	// These fell back to the defaults until 1.3.0 (C-12); they are the caller's
+	// mistake and are said to be. A negative
+	// offset is refused here, where it once reached Postgres and became a 500.
+	t.Run("nonsense values are refused, each with its own code", func(t *testing.T) {
+		for qs, code := range map[string]string{
+			"?limit=abc": "invalid_limit", "?limit=0": "invalid_limit", "?limit=-5": "invalid_limit",
+			"?offset=abc": "invalid_offset", "?offset=-1": "invalid_offset",
 		} {
 			t.Run(qs, func(t *testing.T) {
 				resp := h.doAsUser(t, http.MethodGet, "/api/v1/tickets"+qs, nil)
-				require.Equal(t, http.StatusOK, resp.StatusCode,
-					"%s must not produce an error", qs)
+				require.Equal(t, http.StatusBadRequest, resp.StatusCode, qs)
+				got, _ := envelopeOf(t, resp)
+				require.Equal(t, code, got)
 			})
 		}
 	})

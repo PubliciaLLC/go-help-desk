@@ -1,0 +1,18 @@
+{"Time":"2026-12-05T10:52:09.663528-06:00","Action":"start","Package":"example.test/failures/subtest"}
+{"Time":"2026-12-05T10:52:09.762066-06:00","Action":"run","Package":"example.test/failures/subtest","Test":"TestPasses"}
+{"Time":"2026-12-05T10:52:09.762126-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestPasses","Output":"=== RUN   TestPasses\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762167-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestPasses","Output":"    sub_test.go:6: PASSMARK subtest\n"}
+{"Time":"2026-12-05T10:52:09.762181-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestPasses","Output":"--- PASS: TestPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762186-06:00","Action":"pass","Package":"example.test/failures/subtest","Test":"TestPasses","Elapsed":0}
+{"Time":"2026-12-05T10:52:09.762192-06:00","Action":"run","Package":"example.test/failures/subtest","Test":"TestParent"}
+{"Time":"2026-12-05T10:52:09.762196-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestParent","Output":"=== RUN   TestParent\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762199-06:00","Action":"run","Package":"example.test/failures/subtest","Test":"TestParent/bad_child"}
+{"Time":"2026-12-05T10:52:09.762203-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestParent/bad_child","Output":"=== RUN   TestParent/bad_child\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762215-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestParent/bad_child","Output":"    sub_test.go:11: SUBFAIL marker\n","OutputType":"error"}
+{"Time":"2026-12-05T10:52:09.76222-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestParent/bad_child","Output":"--- FAIL: TestParent/bad_child (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762224-06:00","Action":"fail","Package":"example.test/failures/subtest","Test":"TestParent/bad_child","Elapsed":0}
+{"Time":"2026-12-05T10:52:09.762247-06:00","Action":"output","Package":"example.test/failures/subtest","Test":"TestParent","Output":"--- FAIL: TestParent (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762252-06:00","Action":"fail","Package":"example.test/failures/subtest","Test":"TestParent","Elapsed":0}
+{"Time":"2026-12-05T10:52:09.762291-06:00","Action":"output","Package":"example.test/failures/subtest","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762894-06:00","Action":"output","Package":"example.test/failures/subtest","Output":"FAIL\texample.test/failures/subtest\t0.099s\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:09.762912-06:00","Action":"fail","Package":"example.test/failures/subtest","Elapsed":0.099}

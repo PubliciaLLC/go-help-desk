@@ -1,0 +1,40 @@
+{"Time":"2026-12-05T10:52:10.238881-06:00","Action":"start","Package":"example.test/failures/race"}
+{"Time":"2026-12-05T10:52:10.334558-06:00","Action":"run","Package":"example.test/failures/race","Test":"TestPasses"}
+{"Time":"2026-12-05T10:52:10.334616-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestPasses","Output":"=== RUN   TestPasses\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:10.334649-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestPasses","Output":"    race_test.go:9: PASSMARK race\n"}
+{"Time":"2026-12-05T10:52:10.334659-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestPasses","Output":"--- PASS: TestPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:10.334665-06:00","Action":"pass","Package":"example.test/failures/race","Test":"TestPasses","Elapsed":0}
+{"Time":"2026-12-05T10:52:10.334672-06:00","Action":"run","Package":"example.test/failures/race","Test":"TestRace"}
+{"Time":"2026-12-05T10:52:10.334675-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"=== RUN   TestRace\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:10.334923-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"==================\n"}
+{"Time":"2026-12-05T10:52:10.334936-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"WARNING: DATA RACE\n"}
+{"Time":"2026-12-05T10:52:10.334943-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"Read at 0x00c0000122e8 by goroutine 8:\n"}
+{"Time":"2026-12-05T10:52:10.334947-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  example.test/failures/race.TestRace.func1()\n"}
+{"Time":"2026-12-05T10:52:10.334951-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /fixtures/failures/race/race_test.go:19 +0x68\n"}
+{"Time":"2026-12-05T10:52:10.334954-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"\n"}
+{"Time":"2026-12-05T10:52:10.334962-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"Previous write at 0x00c0000122e8 by goroutine 9:\n"}
+{"Time":"2026-12-05T10:52:10.334966-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  example.test/failures/race.TestRace.func1()\n"}
+{"Time":"2026-12-05T10:52:10.33497-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /fixtures/failures/race/race_test.go:19 +0x78\n"}
+{"Time":"2026-12-05T10:52:10.334973-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"\n"}
+{"Time":"2026-12-05T10:52:10.334976-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"Goroutine 8 (running) created at:\n"}
+{"Time":"2026-12-05T10:52:10.33498-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  example.test/failures/race.TestRace()\n"}
+{"Time":"2026-12-05T10:52:10.334983-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /fixtures/failures/race/race_test.go:17 +0x6c\n"}
+{"Time":"2026-12-05T10:52:10.334989-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-05T10:52:10.334992-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-05T10:52:10.335003-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-05T10:52:10.335009-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-05T10:52:10.335027-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"\n"}
+{"Time":"2026-12-05T10:52:10.335029-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"Goroutine 9 (finished) created at:\n"}
+{"Time":"2026-12-05T10:52:10.335032-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  example.test/failures/race.TestRace()\n"}
+{"Time":"2026-12-05T10:52:10.335034-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /fixtures/failures/race/race_test.go:17 +0x6c\n"}
+{"Time":"2026-12-05T10:52:10.335037-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-05T10:52:10.335039-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2195 +0x164\n"}
+{"Time":"2026-12-05T10:52:10.335041-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-05T10:52:10.335044-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"      /opt/homebrew/Cellar/go/1.27.4/libexec/src/testing/testing.go:2260 +0x34\n"}
+{"Time":"2026-12-05T10:52:10.335046-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"==================\n"}
+{"Time":"2026-12-05T10:52:10.335052-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"    testing.go:1867: race detected during execution of test\n","OutputType":"error"}
+{"Time":"2026-12-05T10:52:10.335056-06:00","Action":"output","Package":"example.test/failures/race","Test":"TestRace","Output":"--- FAIL: TestRace (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:10.335059-06:00","Action":"fail","Package":"example.test/failures/race","Test":"TestRace","Elapsed":0}
+{"Time":"2026-12-05T10:52:10.335062-06:00","Action":"output","Package":"example.test/failures/race","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:10.335538-06:00","Action":"output","Package":"example.test/failures/race","Output":"FAIL\texample.test/failures/race\t0.096s\n","OutputType":"frame"}
+{"Time":"2026-12-05T10:52:10.335544-06:00","Action":"fail","Package":"example.test/failures/race","Elapsed":0.097}

@@ -2,32 +2,70 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
-	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
+	"hash/crc32"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/publiciallc/go-help-desk/backend/internal/antivirus"
+	"github.com/publiciallc/go-help-desk/backend/internal/reputation"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/attachment"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/capability"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/ticket"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	authmw "github.com/publiciallc/go-help-desk/backend/internal/middleware"
 	"golang.org/x/image/bmp"
 )
 
 const (
-	attachMaxBytes = 25 << 20 // 25 MB
-	attachSubdir   = "tickets"
-	jpegQuality    = 85
+	// multipartMemoryBytes is how much of an upload ParseMultipartForm keeps
+	// in memory before spilling the rest to a temporary file (#673). It is
+	// not the per-file limit: that is a setting and can be 100 MB, and the
+	// parse must not hold more because an administrator raised it. Anything
+	// past this goes to a temporary file, bounded by the body cap and removed
+	// by net/http when the request ends. At or below 25 MB this is the
+	// parse's behaviour from before the limit was a setting.
+	multipartMemoryBytes = 25 << 20
+
+	// transferAnchorBytes is the size the transfer deadline is measured in:
+	// five minutes for every 25 MiB, never less than five minutes. See
+	// transferTimeout.
+	transferAnchorBytes = 25 << 20
+
+	// maxFilenameBytes is the longest uploaded name that is stored. See the
+	// check in handleUploadAttachment for why the ceiling exists at all.
+	maxFilenameBytes = 255
+	attachSubdir     = "tickets"
+	jpegQuality      = 85
 )
+
+// transferTimeout is how long a body of n bytes may take to arrive or leave on the
+// attachment routes: five minutes per 25 MiB, never less (about 700 kbit/s).
+// Multiply by time.Second before dividing, so whole MiB come out exact; do not
+// multiply n by five minutes first, which overflows time.Duration
+// (TestTransferTimeout).
+func transferTimeout(n int64) time.Duration {
+	return max(5*time.Minute, time.Duration(n)*time.Second/transferAnchorBytes*300)
+}
 
 // allowedExt maps lowercase extensions to the MIME type we store.
 var allowedExt = map[string]string{
@@ -47,91 +85,364 @@ var imageExt = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".bmp": true,
 }
 
-// magicOK does a quick sanity check on the first bytes for known binary types.
-// For text types (txt, log) we skip magic checks.
-func magicOK(data []byte, ext string) bool {
-	if len(data) < 4 {
-		return false
-	}
-	switch ext {
-	case ".pdf":
-		return bytes.HasPrefix(data, []byte("%PDF"))
-	case ".docx", ".xlsx":
-		// Both are ZIP-based Office Open XML formats.
-		return bytes.HasPrefix(data, []byte("PK\x03\x04"))
-	case ".jpg", ".jpeg":
-		return data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF
-	case ".png":
-		return bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n"))
-	case ".bmp":
-		return data[0] == 'B' && data[1] == 'M'
-	default:
-		return true // txt, log: no magic
-	}
-}
-
-// compressImage decodes any supported raster image and re-encodes it as
-// whichever of JPEG (quality 85) or PNG is smaller. Returns the bytes and
-// the chosen extension (".jpg" or ".png").
-// maxImagePixels caps how large a decoded raster may be.
-//
-// The byte-size limit is not a memory limit. Compressed formats expand: a
-// 169 KB PNG of uniform colour decodes to 12000×12000 — 142 MB of heap — and a
-// 949 KB one reaches 30000×30000 and 859 MB. Under the 25 MB upload cap a
-// single request could ask for roughly 20 GB, and requests run concurrently, so
-// one authenticated user could take the process down by uploading to their own
-// ticket.
-//
-// 25 megapixels is comfortably above any real photograph or screenshot (a 24 MP
-// camera, a 5K display) and far below what it takes to exhaust a server.
+// maxImagePixels caps a decoded raster (compressImage uses it): a small compressed
+// file can decode to hundreds of MB, so the byte limit is no memory limit. It is
+// independent of the upload limit (#673). 25 MP is above a 24 MP camera and a 5K
+// display; 48 MP phones are refused, so the refusal must say what to do
+// (TestCompressImage_RefusesADecompressionBomb).
 const maxImagePixels = 25 << 20
 
-// decodedSizeWithin reports whether the image's dimensions are within budget,
-// reading only the header. This is the whole defence: it must happen before any
-// full decode, because the allocation is the attack.
-func decodedSizeWithin(data []byte, limit int64) error {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+// maxDecodedBytes is the decoded-memory budget; keep it as well as the pixel cap,
+// which assumed four bytes a pixel (16-bit RGBA is eight) and still bounds
+// per-pixel work. Code working on the image must stay inside this figure, so
+// siteicon.MasterFrom shrinks a big source first (test: LargestAcceptedImage;
+// TestDecodedSizeWithin_CountsBytesAndNotJustPixels).
+const maxDecodedBytes = 100 << 20
+
+// bytesPerPixel is how much heap one pixel of this colour model costs once
+// decoded.
+//
+// Unknown models get the worst case rather than a guess. The point of this
+// function is to be pessimistic where it is unsure: an underestimate is the
+// bug it exists to fix.
+func bytesPerPixel(m color.Model) int64 {
+	switch m {
+	case color.GrayModel, color.AlphaModel:
+		return 1
+	case color.Gray16Model, color.Alpha16Model:
+		return 2
+	case color.YCbCrModel:
+		// Three planes. 4:4:4 is the worst case and the only one worth
+		// budgeting for; a subsampled JPEG costs less.
+		return 3
+	case color.RGBAModel, color.NRGBAModel, color.CMYKModel:
+		return 4
+	case color.RGBA64Model, color.NRGBA64Model:
+		return 8
+	}
+	if _, ok := m.(color.Palette); ok {
+		return 1
+	}
+	return 8
+}
+
+// decodedSizeWithin reports whether the image fits in budget, reading only the
+// header. This is the whole defence: it must happen before any full decode,
+// because the allocation is the attack.
+func decodedSizeWithin(data []byte, maxPixels, maxBytes int64) error {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("reading image header: %w", err)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
 		return fmt.Errorf("image reports a non-positive size (%dx%d)", cfg.Width, cfg.Height)
 	}
-	if px := int64(cfg.Width) * int64(cfg.Height); px > limit {
-		return fmt.Errorf("image is %dx%d (%d pixels); the limit is %d", cfg.Width, cfg.Height, px, limit)
+	px := int64(cfg.Width) * int64(cfg.Height)
+	if px > maxPixels {
+		return fmt.Errorf("the image is %dx%d (%.1f megapixels) and the largest accepted is %.1f megapixels; upload a smaller copy",
+			cfg.Width, cfg.Height, float64(px)/1e6, float64(maxPixels)/1e6)
+	}
+
+	// JPEG is asked directly: its decoder allocates far more than the colour model
+	// says. A JPEG this cannot parse is REFUSED. Do not fall back to the colour model:
+	// that let eight bytes of malformed tail buy an unchecked decode. Every real JPEG
+	// parses, so fail closed.
+	need := px * bytesPerPixel(cfg.ColorModel)
+	switch format {
+	case "jpeg":
+		b, ok := jpegDecodeBytes(data)
+		if !ok {
+			return errors.New("this JPEG's header could not be read, so there is no way to tell " +
+				"how much memory decoding it would take")
+		}
+		need = b
+	case "png":
+		// A grayscale PNG with a tRNS chunk decodes four times wider than
+		// DecodeConfig's colour model says: it stops at IDAT and ignores
+		// transparency, while the decoder builds NRGBA or NRGBA64. Only
+		// grayscale moves; truecolor and paletted cost the same either way
+		// (TestPNGBudget_GrayscaleWithTransparencyIsCostedProperly).
+		if pngUsesTransparency(data) {
+			switch cfg.ColorModel {
+			case color.GrayModel:
+				need = px * 4 // image.NRGBA
+			case color.Gray16Model:
+				need = px * 8 // image.NRGBA64
+			}
+		}
+	}
+	if need > maxBytes {
+		return fmt.Errorf("image is %dx%d and would need %d MB to decode; the limit is %d MB",
+			cfg.Width, cfg.Height, need>>20, maxBytes>>20)
 	}
 	return nil
 }
 
+// pngUsesTransparency reports a tRNS chunk before the pixel data. It answers TRUE
+// for a chunk stream it cannot walk, to fail closed without refusing files that
+// decode fine. Stopping at IDAT is safe, unlike in JPEG: image/png enforces chunk
+// order, so a later tRNS is a decode error.
+func pngUsesTransparency(data []byte) bool {
+	const sig = 8 // \x89PNG\r\n\x1a\n
+	if len(data) < sig {
+		return true
+	}
+	for off := sig; ; {
+		// length (4) + type (4) + data + crc (4)
+		if off+8 > len(data) {
+			return true
+		}
+		length := int64(binary.BigEndian.Uint32(data[off : off+4]))
+		switch string(data[off+4 : off+8]) {
+		case "tRNS":
+			return true
+		case "IDAT", "IEND":
+			return false
+		}
+		// int64 throughout: a length near 2^32 overflows an int on a 32-bit
+		// build, and the offset then walks backwards into a loop with no end.
+		next := int64(off) + 8 + length + 4
+		if length < 0 || next > int64(len(data)) {
+			return true
+		}
+		off = int(next)
+	}
+}
+
+// jpegDecodeBytes is what image/jpeg will allocate, from the file's header; false
+// if it has no frame header this understands. The colour model is not enough:
+// progressive JPEGs hold every coefficient and CMYK builds extra images, up to six
+// times the ceiling. Keep the decoder's own arithmetic; a blanket surcharge would
+// refuse ordinary 4:2:0 photos.
+func jpegDecodeBytes(data []byte) (int64, bool) {
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return 0, false
+	}
+
+	// Collected in one pass, because the decoder reads them all before it
+	// allocates anything and the order they arrive in is the file's choice.
+	var (
+		haveFrame   bool
+		progressive bool
+		width       int64
+		height      int64
+		comps       []sampling
+		ids         []byte
+
+		jfif                bool
+		adobeTransform      byte
+		adobeTransformValid bool
+	)
+
+	for i := 2; i+4 <= len(data); {
+		if data[i] != 0xFF {
+			i++
+			continue
+		}
+		marker := data[i+1]
+		// Markers with no length: padding, the standalone ones and a stuffed zero. Go's
+		// decoder skips FF 00 outside a scan; reading a length after it overran the buffer
+		// and lost a parsed frame header. Agree with the decoder.
+		if marker == 0x00 || marker == 0xFF || marker == 0x01 || marker == 0xD8 ||
+			(marker >= 0xD0 && marker <= 0xD7) {
+			i += 2
+			continue
+		}
+		// End of image. The decoder stops here and so does this.
+		if marker == 0xD9 {
+			break
+		}
+		segLen := int(data[i+2])<<8 | int(data[i+3])
+		if segLen < 2 || i+2+segLen > len(data) {
+			return 0, false
+		}
+
+		// Start of scan: skip the header and compressed data and keep going. Do NOT stop
+		// here: Go's decoder reads markers to end-of-image, so an Adobe marker after the
+		// scan still turns the file into RGB and changes what it costs. DecodeConfig stops
+		// at the scan too, so the colour model would not catch it.
+		if marker == 0xDA {
+			i += 2 + segLen
+			for i+1 < len(data) {
+				if data[i] != 0xFF {
+					i++
+					continue
+				}
+				// Inside compressed data a 0xFF is either stuffed with a
+				// following zero, a fill byte, or a restart marker. None of
+				// those ends the scan.
+				next := data[i+1]
+				if next == 0x00 || next == 0xFF || (next >= 0xD0 && next <= 0xD7) {
+					i += 2
+					continue
+				}
+				break
+			}
+			continue
+		}
+
+		payload := data[i+4 : i+2+segLen]
+
+		switch {
+		case marker == 0xE0: // APP0
+			jfif = len(payload) >= 5 && string(payload[:5]) == "JFIF\x00"
+
+		case marker == 0xEE: // APP14
+			if len(payload) >= 12 && string(payload[:5]) == "Adobe" {
+				adobeTransformValid = true
+				adobeTransform = payload[11]
+			}
+
+		case isJPEGFrameHeader(marker):
+			if len(payload) < 6 {
+				return 0, false
+			}
+			height = int64(payload[1])<<8 | int64(payload[2])
+			width = int64(payload[3])<<8 | int64(payload[4])
+			count := int(payload[5])
+			if width <= 0 || height <= 0 || count <= 0 || count > 4 {
+				return 0, false
+			}
+			if len(payload) < 6+3*count {
+				return 0, false
+			}
+			for c := range count {
+				b := payload[6+3*c:]
+				h := int64(b[1] >> 4)
+				v := int64(b[1] & 0x0f)
+				if h < 1 || v < 1 || h > 4 || v > 4 {
+					return 0, false
+				}
+				comps = append(comps, sampling{h, v})
+				ids = append(ids, b[0])
+			}
+			progressive = marker == 0xC2 || marker == 0xC6 || marker == 0xCA || marker == 0xCE
+			haveFrame = true
+		}
+		i += 2 + segLen
+	}
+
+	if !haveFrame {
+		return 0, false
+	}
+
+	var hmax, vmax int64 = 1, 1
+	for _, c := range comps {
+		hmax = max(hmax, c.h)
+		vmax = max(vmax, c.v)
+	}
+
+	// Blocks across and down, in units of the largest sampling factor.
+	mxx := (width + 8*hmax - 1) / (8 * hmax)
+	myy := (height + 8*vmax - 1) / (8 * vmax)
+
+	var total int64
+	for _, c := range comps {
+		total += (mxx * 8 * c.h) * (myy * 8 * c.v)
+		if progressive {
+			total += mxx * myy * c.h * c.v * 256
+		}
+	}
+
+	// A second full-resolution image whenever the decoder converts: CMYK (four
+	// components), and three components marked as RGB (cjpeg -rgb, Adobe transform 0).
+	// Use the decoder's own RGB test: assuming every three-component file converts
+	// would refuse ordinary 24 MP photographs.
+	if len(comps) == 4 || jpegIsRGB(jfif, adobeTransformValid, adobeTransform, ids) {
+		total += width * height * 4
+	}
+	return total, true
+}
+
+// jpegIsRGB mirrors image/jpeg's own isRGB: a three-component file whose
+// samples are red, green and blue rather than luma and chroma. The decoder
+// allocates a whole extra image to convert one.
+//
+// JFIF settles it: that header means YCbCr, whatever else the file says.
+// Otherwise an Adobe marker with a transform of zero means RGB, and failing
+// that the component identifiers are read as letters — 'R', 'G', 'B'.
+func jpegIsRGB(jfif, adobeValid bool, adobeTransform byte, ids []byte) bool {
+	if len(ids) != 3 {
+		return false
+	}
+	if jfif {
+		return false
+	}
+	if adobeValid && adobeTransform == 0 {
+		return true
+	}
+	return ids[0] == 'R' && ids[1] == 'G' && ids[2] == 'B'
+}
+
+// isJPEGFrameHeader reports whether a marker starts a frame header (SOF0
+// through SOF15, less the two that are not frames: DHT at 0xC4 and DAC at
+// 0xC8).
+func isJPEGFrameHeader(m byte) bool {
+	return m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8
+}
+
+// imageWork bounds how many images are decoded at once: four slots of at most
+// maxDecodedBytes, about 400 MB plus encoder allocations. A slot holder must
+// stay inside that figure. Package-level on purpose, against the usual rule: it
+// protects the process's memory, which two Servers share.
+var imageWork = make(chan struct{}, 4)
+
+// compressImage re-encodes a supported raster image, returning the bytes and the
+// extension: a JPEG stays JPEG (quality 85), anything else becomes the smaller of
+// JPEG and PNG (TestCompressImage_AJPEGStaysAJPEG).
 func compressImage(data []byte, ext string) ([]byte, string, error) {
 	// Before the decode, never after.
-	if err := decodedSizeWithin(data, maxImagePixels); err != nil {
+	if err := decodedSizeWithin(data, maxImagePixels, maxDecodedBytes); err != nil {
 		return nil, "", err
 	}
 
+	imageWork <- struct{}{}
+	defer func() { <-imageWork }()
+
 	var img image.Image
+	var format string
 	var err error
 
 	switch ext {
 	case ".bmp":
 		img, err = bmp.Decode(bytes.NewReader(data))
 	default:
-		img, _, err = image.Decode(bytes.NewReader(data))
+		img, format, err = image.Decode(bytes.NewReader(data))
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("decoding image: %w", err)
 	}
-
-	var jpegBuf, pngBuf bytes.Buffer
-
-	if err := jpeg.Encode(&jpegBuf, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return nil, "", fmt.Errorf("encoding JPEG: %w", err)
+	// Neither encoder writes the orientation tag, so the pixels are turned.
+	if o := jpegOrientation(data); o != 1 {
+		img = orientedImage{Image: img, orientation: o}
 	}
+
+	// JPEG is a candidate only for an opaque image: it has no alpha channel and turns
+	// see-through pixels black, under the name the person chose. A type that does not
+	// answer Opaque is assumed transparent, the cheaper mistake
+	// (TestUpload_ATransparentImageKeepsItsTransparency).
+	opaque := false
+	if o, ok := img.(interface{ Opaque() bool }); ok {
+		opaque = o.Opaque()
+	}
+
+	var jpegBuf bytes.Buffer
+	if opaque {
+		if err := jpeg.Encode(&jpegBuf, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
+			return nil, "", fmt.Errorf("encoding JPEG: %w", err)
+		}
+		// A JPEG stays a JPEG, whatever the file is named.
+		if format == "jpeg" {
+			return jpegBuf.Bytes(), ".jpg", nil
+		}
+	}
+
+	var pngBuf bytes.Buffer
 	if err := png.Encode(&pngBuf, img); err != nil {
 		return nil, "", fmt.Errorf("encoding PNG: %w", err)
 	}
 
-	if jpegBuf.Len() <= pngBuf.Len() {
+	if opaque && jpegBuf.Len() <= pngBuf.Len() {
 		return jpegBuf.Bytes(), ".jpg", nil
 	}
 	return pngBuf.Bytes(), ".png", nil
@@ -139,7 +450,9 @@ func compressImage(data []byte, ext string) ([]byte, string, error) {
 
 // POST /api/v1/tickets/{id}/attachments
 // Accepts multipart/form-data with field name "file" (one file per request).
-// Only authenticated users (not guests) can upload attachments.
+// Authenticated users only; a guest uploads through handleGuestUploadAttachment
+// instead, which resolves its own ticket from a token rather than a path
+// parameter.
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	a := authmw.GetActor(r)
 	if a == nil {
@@ -147,25 +460,172 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	ticketID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		Error(w, http.StatusBadRequest, "invalid_id", "invalid ticket id")
-		return
-	}
+	ticketID := ticketIDFrom(r)
 
-	// Verify the ticket exists and the user is allowed to see it.
-	t, err := s.tickets.GetByID(r.Context(), ticketID)
+	// How the viewer reaches the ticket decides the rule (WP-20): as the
+	// reporter, as staff in scope, or as a copy at its tier. The router has
+	// already answered 404 for a ticket the viewer cannot reach at all.
+	v := authmw.GetViewer(r)
+	acc, err := s.tickets.Access(r.Context(), v, ticketFrom(r))
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if a.Role == "user" && (t.ReporterUserID == nil || *t.ReporterUserID != a.UserID) {
-		Error(w, http.StatusForbidden, "forbidden", "not your ticket")
+	// A copy's upload is governed by ticket_cc_attachments_enabled as its link is
+	// (guestUploadsMayReach, S8, SF1). While it is off the copy gets the generic
+	// 404 its link gets, before the lifecycle is read. The reporter and staff are
+	// not copies and are not governed by it.
+	if acc.Persona == capability.CC && !v.TicketCCAttachmentsEnabled {
+		Error(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
+	reopenDays, err := s.adminSvc.ReopenWindowDays(r.Context())
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	if err := s.tickets.CanUploadAttachment(r.Context(), ticketID, acc, reopenDays); err != nil {
+		handleError(w, err)
 		return
 	}
 
-	// Parse the multipart body. Limit memory; spill to temp files.
-	if err := r.ParseMultipartForm(attachMaxBytes); err != nil {
+	// The actor the file is written as is the persona's, as a reply's is
+	// (doors.go AddReply): a copy is the requester's side with its row.
+	actor, ok := ticket.ActorOf(s.tickets.CopyViewer(r.Context(), v, acc))
+	if !ok {
+		Error(w, http.StatusUnauthorized, "unauthorized", "login required to upload attachments")
+		return
+	}
+
+	// Before the body is read, so a refused file costs nothing; every attempt
+	// counts, stored or not.
+	charged := a.Role == user.RoleUser
+	if charged && acc.Persona == capability.CC {
+		// The router reads every copy as a requester (ticket_access.go), so
+		// only the account says whether this one is staff, who are not charged.
+		u, err := s.users.GetByID(r.Context(), a.UserID)
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		charged = u.Role == user.RoleUser
+	}
+	if charged && !allowOrRefuse(r.Context(), w, s.uploadLimiter, a.UserID.String()) {
+		return
+	}
+
+	s.storeUploadedAttachment(w, r, ticketID, actor, s.attachmentMaxBytes(r.Context()), 0, reopenDays)
+}
+
+const (
+	// uploadsPerHour is the most files one reporting account may upload in an
+	// hour, over all its tickets.
+	uploadsPerHour = 20
+
+	// One uploader's files in progress, the ones that may wait (their bodies
+	// unread), and for how long. Past that, 429.
+	uploadsAtOnce  = 2
+	uploadsWaiting = 10
+	uploadWait     = 30 * time.Second
+)
+
+// attachmentsUnavailable is the answer when a file cannot be stored, whoever
+// sends it. reason is safe to show: it names no path.
+func attachmentsUnavailable(w http.ResponseWriter, r *http.Request, reason string) {
+	slog.WarnContext(r.Context(), "attachment upload refused: storage is not usable", "reason", reason)
+	Error(w, http.StatusServiceUnavailable, "attachments_unavailable",
+		"attachments are temporarily unavailable: the server cannot store them ("+reason+"). Ask an administrator.")
+}
+
+// attachmentMaxBytes is the instance-wide per-file limit in bytes: the
+// attachment_max_mb setting (#673), 25 MB when unset. A request reads it once,
+// at its start, so it is judged by one limit even if an administrator saves a
+// new one while the body arrives.
+func (s *Server) attachmentMaxBytes(ctx context.Context) int64 {
+	return int64(s.adminSvc.AttachmentMaxMB(ctx)) << 20
+}
+
+// tooLargeMessage names the limit that applied, which for a guest may be lower
+// than the instance-wide one.
+func tooLargeMessage(maxBytes int64) string {
+	return fmt.Sprintf("file exceeds %d MB limit", maxBytes>>20)
+}
+
+// storeUploadedAttachment is everything past authorisation for both an
+// authenticated and a guest upload. It extends the read deadline
+// (transferTimeout), best effort. maxBytes is this caller's per-file limit;
+// guestCap above zero is the guest per-ticket cap, enforced inside the insert's
+// transaction (#445). actor is rechecked before the row is written: a close that
+// wins is 404 for a guest, 409 for a reporter
+// (TestUpload_AGuestUploadLosingTheRaceToTheCloseIsTheGenericNotFound,
+// TestUpload_AReporterUploadLosingTheRaceToTheCloseIsConflict).
+func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor, maxBytes int64, guestCap, reopenDays int) {
+	// Before the body is read: a directory that cannot be written to would
+	// otherwise be discovered after the file was parsed, scanned and hashed,
+	// as a 500 (#458). Probed on every attempt, so a fixed directory works
+	// on the next upload.
+	if problem := s.attachmentStorageProblem(); problem != "" {
+		attachmentsUnavailable(w, r, problem)
+		return
+	}
+
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(transferTimeout(maxBytes))); err != nil {
+		slog.DebugContext(r.Context(), "could not extend the upload read deadline", "error", err)
+	}
+	// The write deadline too: net/http starts it when the request headers are
+	// read, so it runs while the body is still arriving. A body slower than
+	// WriteTimeout was stored and then answered on a dead connection, and the
+	// client's retry made a duplicate.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(transferTimeout(maxBytes))); err != nil {
+		slog.DebugContext(r.Context(), "could not extend the upload write deadline", "error", err)
+	}
+
+	// Before the body is read, so an upload that waits holds no file. It also
+	// keeps one account to half of imageWork's slots.
+	who := ticketID // a guest is its ticket
+	if actor.UserID != nil {
+		who = *actor.UserID
+	}
+	done, err := s.uploadTurns.take(r.Context(), who)
+	if errors.Is(err, errNoTurn) {
+		tooManyAttempts(w, uploadWait)
+		return
+	}
+	if err != nil {
+		return // the uploader hung up while waiting
+	}
+	defer done()
+
+	// Room for the whole body while it arrives; for what is stored, below.
+	size := maxBytes + 1<<20
+	if r.ContentLength > 0 && r.ContentLength < size {
+		size = r.ContentLength
+	}
+	release, ok := s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, size)
+	if !ok {
+		attachmentsUnavailable(w, r, errDiskLow.Error())
+		return
+	}
+	defer func() { release() }()
+
+	// Cap the body before parsing: ParseMultipartForm's argument is a memory
+	// limit, and the rest spills to disk without one
+	// (TestUpload_AnOversizedBodyIsRefusedWithoutBeingSwallowed). The extra
+	// megabyte is multipart framing, so a file of exactly maxBytes gets through
+	// to the size check, which accepts it and refuses a larger one with its own
+	// message.
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
+
+	if err := r.ParseMultipartForm(multipartMemoryBytes); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			// The same status, code and message the two size checks further
+			// down already return, so a client that handles one handles all
+			// three. The only difference is where it is decided: here, before
+			// the body has been read, rather than after.
+			Error(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeMessage(maxBytes))
+			return
+		}
 		Error(w, http.StatusBadRequest, "bad_request", "could not parse upload")
 		return
 	}
@@ -177,79 +637,218 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	}
 	defer file.Close()
 
-	if header.Size > attachMaxBytes {
-		Error(w, http.StatusRequestEntityTooLarge, "too_large", "file exceeds 25 MB limit")
+	if header.Size > maxBytes {
+		Error(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeMessage(maxBytes))
 		return
 	}
 
 	origName := header.Filename
 
-	// The filename has to be something the database can hold, before anything
-	// else happens to it.
-	//
-	// It is stored in a TEXT column, and Postgres is stricter about that than
-	// Go is. It rejects bytes that are not valid UTF-8, and it also rejects a
-	// NUL — which *is* valid UTF-8, so utf8.ValidString alone was not enough;
-	// the first version of this check let "a\x00b.txt" through and it 500'd at
-	// the insert exactly as before.
-	//
-	// Both arrive the same way. A multipart filename is raw bytes off the wire
-	// with no encoding declared, and the RFC 5987 form (filename*=UTF-8'') is
-	// percent-decoded by the MIME parser, which is how a NUL gets past a
-	// parser that would otherwise refuse a raw control character.
-	//
-	// Without this, the bad name travelled the whole handler — extension
-	// checked, content scanned, file written to disk — and failed at the
-	// insert, returning 500 db_error. That blames the server for a malformed
-	// request. See #169.
-	//
-	// This is not the only place a string can reach Postgres in a state it
-	// refuses: a NUL inside a JSON string survives Go's decoder and 500s the
-	// same way on ticket creation. That is a wider problem than attachments
-	// and is not fixed here.
-	if !utf8.ValidString(origName) || strings.ContainsRune(origName, 0) {
-		Error(w, http.StatusBadRequest, "invalid_filename",
-			"filename must be valid UTF-8 and contain no NUL")
-		return
-	}
-
-	ext := strings.ToLower(filepath.Ext(origName))
-	mime, ok := allowedExt[ext]
+	ext, allowed, ok := s.checkUpload(w, r, origName)
 	if !ok {
-		Error(w, http.StatusUnsupportedMediaType, "unsupported_type",
-			"allowed types: PDF, DOCX, XLSX, TXT, LOG, JPEG, PNG, BMP")
 		return
 	}
 
-	data, err := io.ReadAll(io.LimitReader(file, attachMaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		Error(w, http.StatusInternalServerError, "read_error", "failed to read upload")
 		return
 	}
-	if int64(len(data)) > attachMaxBytes {
-		Error(w, http.StatusRequestEntityTooLarge, "too_large", "file exceeds 25 MB limit")
+	if int64(len(data)) > maxBytes {
+		Error(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeMessage(maxBytes))
 		return
 	}
 
-	// Magic-byte validation.
-	if !magicOK(data, ext) {
-		Error(w, http.StatusUnsupportedMediaType, "invalid_file",
-			"file content does not match the expected type")
+	// Detect and hash the upload as it arrived, before recompression or wrapping: it
+	// identifies what the person sent, so a recompressed image's stored hash differs
+	// and the UI has to say so (TestUpload_HashAndTypeAreOfTheBytesAsUploaded). Do not
+	// go back to per-extension signature checks, whose default passed everything.
+	detectedExt, detectedMime := attachment.Detect(data)
+	sha := attachment.SHA256(data)
+
+	// A content contradiction is recorded, never refused. Legitimate ones
+	// exist — a .log holding a captured HTML response is an ordinary help desk
+	// attachment — and since every download is an octet-stream blob with an
+	// attachment disposition, a mismatch is not a risk to this server. It is a
+	// deception risk for the person about to open the file, which is why they
+	// are told instead of the upload being rejected.
+	mismatch := attachment.IsMismatch(ext, detectedExt, detectedMime)
+
+	// Judge a contradiction only for shipped extensions (see shippedExt): on an
+	// operator-added one such as .htm it would be a false sentence about an
+	// ordinary file. nil, not false, because "no contradiction" is a claim too;
+	// detected_mime still records the content
+	// (TestUpload_AnOperatorAddedTypeIsNotRefusedForMatchingItsName).
+	var judged *bool
+	if shippedExt(ext) {
+		judged = &mismatch
+	}
+
+	// What the scanner made of it, and what the operator chose to do with
+	// that. An empty name means the file was not identified as malicious —
+	// either it was scanned and found clean, or the policy meant it was never
+	// scanned at all. scanUpload has already written the response and
+	// returned false for everything that is refused.
+	virusName, ok := s.scanUpload(w, r, data, origName, ticketID)
+	if !ok {
 		return
 	}
 
-	if !s.scanUpload(w, r, data, origName, ticketID) {
+	// mime_type records what the file claims to be; it does not decide how it is served
+	// (every download is an octet-stream attachment, #165). For operator-added types
+	// the detector answers, else octet-stream, never blank. The wrap below overwrites
+	// it; detected_mime keeps the arriving bytes' answer.
+	mime, known := allowedExt[ext]
+	if !known {
+		mime = detectedMime
+	}
+
+	up, ok := s.convertUpload(w, r, storedUpload{data: data, name: origName, ext: ext, mime: mime},
+		origName, detectedExt, mismatch, virusName, allowed)
+	if !ok {
 		return
 	}
 
-	// Image recompression: pick whichever of JPEG/PNG is smaller.
-	storedExt := ext
-	if imageExt[ext] {
+	s.saveUpload(w, r, ticketID, actor, up, &release, attachmentFacts{detectedMime: detectedMime,
+		sha: sha, judged: judged, virusName: virusName}, guestCap, reopenDays)
+}
+
+// checkUpload is the name check: whether a file of this name may be uploaded.
+// It answers the request itself when not. ext is the claimed extension, allowed
+// the accepted types as read for this upload.
+func (s *Server) checkUpload(w http.ResponseWriter, r *http.Request, origName string) (ext string, allowed map[string]bool, ok bool) {
+	// The filename must be storable in a Postgres TEXT column: valid UTF-8 and no NUL
+	// (NUL is valid UTF-8, and filename*= can smuggle one in). Check before any work,
+	// or it fails at the insert with a 500 (#169,
+	// TestUpload_RefusesAFilenameThatIsNotText, TestUpload_RefusesANULInTheFilename).
+	if !utf8.ValidString(origName) || strings.ContainsRune(origName, 0) {
+		Error(w, http.StatusBadRequest, "invalid_filename",
+			"filename must be valid UTF-8 and contain no NUL")
+		return "", nil, false
+	}
+
+	// No character that makes the name display as something else: C0/C1 controls
+	// (terminal escapes, CR LF) and bidi overrides, which make an executable look like
+	// a document. The download header strips ASCII controls, but the ticket page, logs
+	// and archive entry names cannot sanitise (TestDeceptiveRune).
+	if i := strings.IndexFunc(origName, deceptiveRune); i >= 0 {
+		Error(w, http.StatusBadRequest, "invalid_filename",
+			"filename contains a control or text-direction character")
+		return "", nil, false
+	}
+
+	// Bound the length: a ZIP entry name is a 16-bit field and the writer silently
+	// truncates past it, producing an unreadable archive. 255 bytes is what most
+	// filesystems accept (TestUpload_RefusesAFilenameNoArchiveCouldHold).
+	if len(origName) > maxFilenameBytes {
+		Error(w, http.StatusBadRequest, "invalid_filename",
+			fmt.Sprintf("filename must be %d bytes or fewer", maxFilenameBytes))
+		return "", nil, false
+	}
+
+	// The accepted types are the operator's setting, read per upload. Checked on the
+	// claimed extension before the body is read or scanned, so a refused type is
+	// refused as a type and costs nothing
+	// (TestUpload_TheTypeIsRefusedBeforeTheContentIsLookedAt).
+	ext = strings.ToLower(filepath.Ext(origName))
+	allowed = s.adminSvc.AllowedTypes(r.Context())
+	if !allowed[ext] {
+		what := ext + " files"
+		if ext == "" {
+			what = "files with no extension"
+		}
+		Error(w, http.StatusUnsupportedMediaType, "unsupported_type",
+			"this instance does not accept "+what)
+		return "", nil, false
+	}
+	return ext, allowed, true
+}
+
+// storedUpload is an upload in the form it is written to disk.
+type storedUpload struct {
+	data      []byte
+	name      string // the uploaded name, unless the file was wrapped
+	ext, mime string
+}
+
+// convertUpload rewrites an upload where the rules say so: it wraps or
+// recompresses. up comes in as uploaded. It answers the request itself when the
+// file is refused.
+func (s *Server) convertUpload(w http.ResponseWriter, r *http.Request, up storedUpload,
+	origName, detectedExt string, mismatch bool, virusName string, allowed map[string]bool) (storedUpload, bool) {
+	// The two things that can rewrite an upload before it is stored, and they
+	// are alternatives: a wrapped file is an archive, so recompressing it
+	// would mean asking the JPEG encoder to read a ZIP.
+	data, storedName, storedExt, mime := up.data, up.name, up.ext, up.mime
+	ext := up.ext
+	switch {
+	case virusName != "":
+		// Quarantine: the operator chose to keep an identified file, so wrap it. The
+		// password is published and protects nothing; it stops double-clicking and an
+		// on-access scanner eating the sample. Wrap on the way in, or live malware sits in
+		// the attachment directory
+		// (TestUpload_QuarantineStoresTheSampleWrappedAndSaysWhatItIs).
+		archive, err := attachment.Wrap(data, origName, attachment.QuarantinePassword)
+		if err != nil {
+			Error(w, http.StatusInternalServerError, "storage_error",
+				"could not wrap the file")
+			return storedUpload{}, false
+		}
+		// The uploaded name plus .zip, so nothing downstream double-clicks a
+		// .exe. Appended after the allowlist has already had its say on the
+		// uploaded name, and after the hash and the detected type were taken
+		// from the uploaded bytes: .zip describes our wrapper, not the sample,
+		// and it does not need to be an accepted type for this to work.
+		storedName = origName + ".zip"
+		data = archive
+		storedExt = ".zip"
+		mime = "application/zip"
+
+	case mismatch && shippedExt(ext) && !attachment.IsTextExtension(ext) && !allowed[detectedExt]:
+		// Content contradicts a binary name and is not an accepted type: refused by default,
+		// wrapped if the operator chose (DESIGN.md, "Accepted there means the detector's
+		// spelling"). A claimed text extension never reaches here. Do not refuse one: its
+		// name already decides how it opens (TestUpload_AClaimedTextExtensionIsNeverRefusedOrWrapped).
+		// Infected files are decided above, never by this setting
+		// (TestUpload_AnInfectedMismatchIsQuarantinedWhateverTheMismatchSettingSays).
+		if s.adminSvc.MismatchHandling(r.Context()) != admin.MismatchHandlingWrap {
+			// The same 415 as before this feature existed, verbatim, so an
+			// operator who was relying on that response still gets it.
+			//
+			// detected_mime, sha256 and content_mismatch were computed above
+			// regardless — they are facts about what arrived rather than
+			// enforcement — and are simply not written, because nothing is
+			// stored.
+			Error(w, http.StatusUnsupportedMediaType, "invalid_file",
+				"file content does not match the expected type")
+			return storedUpload{}, false
+		}
+
+		// Wrapped, not refused, because the operator asked: a suspicious file is what the
+		// ticket is about, and the archive name is a warning that survives forwarding. No
+		// password, unlike an infected file: this one is not known bad, and blinding the
+		// recipient's antivirus over a wrong extension is the wrong trade.
+		archive, err := attachment.Wrap(data, origName, "")
+		if err != nil {
+			Error(w, http.StatusInternalServerError, "storage_error",
+				"could not wrap the file")
+			return storedUpload{}, false
+		}
+		// Named after the CRC32 of the file inside it — the checksum the
+		// archive already carries for its one entry, so the name refers to a
+		// value a recipient can verify and costs nothing to produce.
+		storedName = fmt.Sprintf("suspicious-%08x.zip", crc32.ChecksumIEEE(data))
+		data = archive
+		storedExt = ".zip"
+		mime = "application/zip"
+
+	case imageExt[ext]:
+		// Image recompression (compressImage says to which format).
 		compressed, newExt, err := compressImage(data, ext)
 		if err != nil {
 			Error(w, http.StatusUnprocessableEntity, "invalid_image",
 				"could not decode image: "+err.Error())
-			return
+			return storedUpload{}, false
 		}
 		data = compressed
 		storedExt = newExt
@@ -259,16 +858,49 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			mime = "image/png"
 		}
 	}
+	return storedUpload{data: data, name: storedName, ext: storedExt, mime: mime}, true
+}
 
+// attachmentFacts is what was learnt about the bytes as uploaded.
+type attachmentFacts struct {
+	detectedMime, sha string
+	judged            *bool
+	virusName         string
+}
+
+// saveUpload is the storage step: it writes the file, records the row and
+// answers the request. release is the caller's disk hold, which is swapped here
+// for one the size of what is written.
+func (s *Server) saveUpload(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor,
+	up storedUpload, release *func(), facts attachmentFacts, guestCap, reopenDays int) {
 	// Write to disk with obfuscated filename: <uuid><ext>
 	storageID := uuid.New()
 	subdir := filepath.Join(s.cfg.AttachmentDir, attachSubdir, ticketID.String())
-	if err := os.MkdirAll(subdir, 0o755); err != nil {
+	// 0700 and 0600, not 0755 and 0644. Nothing but this process ever reads
+	// these files — they are served through a handler that checks who is
+	// asking — and on a host where the help desk shares a machine with other
+	// accounts, world-readable meant every local user could read every
+	// customer's attachments, quarantined malware included. Inside the Docker
+	// image this changes nothing; outside it, it is the difference.
+	if err := os.MkdirAll(subdir, 0o700); err != nil {
 		Error(w, http.StatusInternalServerError, "storage_error", "could not create storage directory")
 		return
 	}
-	diskPath := filepath.Join(subdir, storageID.String()+storedExt)
-	if err := os.WriteFile(diskPath, data, 0o644); err != nil {
+	// Asked again for the bytes to be stored: the disk may have filled since, and
+	// a wrapped or re-encoded file is not the size that arrived.
+	(*release)()
+	var ok bool
+	if *release, ok = s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, int64(len(up.data))); !ok {
+		attachmentsUnavailable(w, r, errDiskLow.Error())
+		return
+	}
+	diskPath := filepath.Join(subdir, storageID.String()+up.ext)
+	if err := os.WriteFile(diskPath, up.data, 0o600); err != nil {
+		// A partial write leaves a file behind, and nothing in this system
+		// ever deletes an attachment file — so an orphan is permanent. The
+		// database-failure path below already cleans up after itself; this
+		// one did not.
+		_ = os.Remove(diskPath)
 		Error(w, http.StatusInternalServerError, "storage_error", "could not write file")
 		return
 	}
@@ -276,37 +908,73 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	att := ticket.Attachment{
 		ID:          storageID,
 		TicketID:    ticketID,
-		Filename:    origName, // original name preserved for display
-		MimeType:    mime,
-		SizeBytes:   int64(len(data)),
+		Filename:    up.name,
+		MimeType:    up.mime,
+		SizeBytes:   int64(len(up.data)),
 		StoragePath: diskPath,
 		CreatedAt:   time.Now(),
+
+		// Of the bytes as uploaded, both of them.
+		DetectedMime:    &facts.detectedMime,
+		SHA256:          &facts.sha,
+		ContentMismatch: facts.judged,
+		// A guest is a requester with no account (#445).
+		UploadedByGuest: actor.Role == user.RoleUser && actor.UserID == nil,
 	}
-	if err := s.tickets.CreateAttachment(r.Context(), att); err != nil {
+	// NULL on everything else, and there it is a fact rather than an absence:
+	// it means this file was not identified as malicious.
+	if facts.virusName != "" {
+		att.VirusName = &facts.virusName
+	}
+	var createErr error
+	if guestCap > 0 {
+		createErr = s.tickets.CreateGuestAttachment(r.Context(), att, actor, guestCap, reopenDays)
+	} else {
+		createErr = s.tickets.CreateAttachment(r.Context(), att, actor, reopenDays)
+	}
+	if err := createErr; err != nil {
+		// An unknown COMMIT outcome may have saved the row, which points at this
+		// file: keep the file and answer as every other write does (handleError).
+		if errors.Is(err, ticket.ErrCommitUnknown) {
+			handleError(w, err)
+			return
+		}
 		_ = os.Remove(diskPath)
+		if errors.Is(err, ticket.ErrGuestAttachmentLimit) {
+			Error(w, http.StatusConflict, "guest_attachment_limit", guestLimitMessage(guestCap))
+			return
+		}
+		if errors.Is(err, ticket.ErrClosed) || errors.Is(err, ticket.ErrReopenWindowClosed) {
+			// The ticket closed, or passed its reopen window, while the file was
+			// being read and scanned: the locked insert refuses what the check
+			// before the read let through.
+			if actor.UserID == nil {
+				guestWriteError(w, err)
+			} else {
+				handleError(w, err)
+			}
+			return
+		}
 		Error(w, http.StatusInternalServerError, "db_error", "could not record attachment")
 		return
 	}
 
-	JSON(w, http.StatusCreated, att)
+	s.addReputationURL(r.Context(), &att)
+	// The viewer is the request's: the signed-in caller's, or the guest router's
+	// Guest viewer. The 201 is the list's row, not the domain row.
+	JSON(w, http.StatusCreated, ticket.AttachmentFor(authmw.GetViewer(r), att))
 }
 
 // GET /api/v1/tickets/{id}/attachments
+//
+// requireTicketAccess has already decided that the caller may see the ticket (a
+// requester only their own). What is left is which keys of each file they are
+// sent: ticket.AttachmentsFor, the one answer REST and MCP share.
 func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	ticketID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		Error(w, http.StatusBadRequest, "invalid_id", "invalid ticket id")
-		return
-	}
-
-	t, err := s.tickets.GetByID(r.Context(), ticketID)
-	if err != nil {
+	v := authmw.GetViewer(r)
+	ticketID := ticketIDFrom(r)
+	if err := capability.Require(v, capability.TicketAttachmentsRead); err != nil {
 		handleError(w, err)
-		return
-	}
-	if a != nil && a.Role == "user" && (t.ReporterUserID == nil || *t.ReporterUserID != a.UserID) {
-		Error(w, http.StatusForbidden, "forbidden", "not your ticket")
 		return
 	}
 
@@ -315,86 +983,248 @@ func (s *Server) handleListAttachments(w http.ResponseWriter, r *http.Request) {
 		handleError(w, err)
 		return
 	}
-	JSON(w, http.StatusOK, atts)
+	// The verdict is a staff triage tool and it costs an operator's quota, so
+	// a customer refreshing their own ticket does not spend one. The link
+	// beside it is free and everybody gets that.
+	for i := range atts {
+		s.addReputationURL(r.Context(), &atts[i])
+		if v.IsStaff() {
+			// r.Context(), so a reader who closes the tab takes the lookup
+			// with them. Nothing here can fail the response: see
+			// addReputation.
+			s.addReputation(r.Context(), &atts[i])
+		}
+	}
+	JSON(w, http.StatusOK, ticket.AttachmentsFor(v, atts))
 }
 
-// GET /api/v1/tickets/{id}/attachments/{attachId}
-// Streams the file with the original filename in Content-Disposition.
-func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request) {
-	a := authmw.GetActor(r)
-	ticketID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		Error(w, http.StatusBadRequest, "invalid_id", "invalid ticket id")
-		return
-	}
+// POST /api/v1/tickets/{id}/attachments/{attachId}/reputation
+//
+// Re-checks one verdict because a person asked, even with automatic re-checking
+// off. Staff only at the route, so a reporter cannot spend the operator's allowance
+// (TestRecheckReputation_ACustomerCannotSpendTheAllowance). The floor, final
+// verdicts and budget belong to reputation.Service.
+func (s *Server) handleRecheckAttachmentReputation(w http.ResponseWriter, r *http.Request) {
+	ticketID := ticketIDFrom(r)
 	attID, err := uuid.Parse(chi.URLParam(r, "attachId"))
 	if err != nil {
 		Error(w, http.StatusBadRequest, "invalid_id", "invalid attachment id")
 		return
 	}
 
-	// Verify ticket ownership for regular users.
-	t, err := s.tickets.GetByID(r.Context(), ticketID)
+	// AttachmentOn: an attachment on another ticket is the answer for one that
+	// does not exist, word for word.
+	att, err := s.tickets.AttachmentOn(r.Context(), ticketID, attID)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if a != nil && a.Role == "user" && (t.ReporterUserID == nil || *t.ReporterUserID != a.UserID) {
-		Error(w, http.StatusForbidden, "forbidden", "not your ticket")
+
+	// No hash is the same answer as no verdict: there is nothing to look up
+	// and nothing to re-check. Attachments that predate the inspection are the
+	// case, and they render with no reputation row at all.
+	if att.SHA256 == nil || *att.SHA256 == "" {
+		noVerdictToRecheck(w)
 		return
 	}
 
-	att, err := s.tickets.GetAttachment(r.Context(), attID)
+	svcs := s.reputationServices(r.Context())
+
+	// ?provider=virustotal re-checks one service rather than all of them.
+	//
+	// Optional, and its absence means "every enabled provider", which is what
+	// the single-provider control did before there was more than one. The UI
+	// gives each provider its own Check again control, because each verdict
+	// has its own expiry clock, so it names the one the reader clicked.
+	if want := r.URL.Query().Get("provider"); want != "" {
+		svcs = onlyProvider(svcs, want)
+		if len(svcs) == 0 {
+			// Misspelled, or switched off since the page was rendered. Both
+			// mean the same thing to the caller — there is no such lookup on
+			// this instance — and splitting them would make a client learn a
+			// second code to handle identically.
+			Error(w, http.StatusBadRequest, "invalid_provider",
+				"that reputation provider is not enabled on this instance")
+			return
+		}
+	}
+
+	if len(svcs) == 0 {
+		// No cache wired, or no provider enabled: the feature is off, and a
+		// control that cannot work should say so rather than report a refusal
+		// that sounds temporary.
+		reputationUnavailable(w, "the reputation lookup is not configured on this instance")
+		return
+	}
+
+	// Every selected provider is asked, and the refusals are collected rather
+	// than returned from the first one. An exhausted VirusTotal allowance must
+	// not stop CIRCL being re-checked, for the same reason it does not stop
+	// CIRCL being looked up: the budgets are per provider because the
+	// allowances are.
+	var (
+		refreshed bool
+		final     int // refused because the verdict cannot change
+		notCached int // refused because nothing has been looked up yet
+		tooSoon   time.Time
+		lastState reputation.State
+	)
+	for _, svc := range svcs {
+		rep, err := svc.Refresh(r.Context(), *att.SHA256)
+		switch {
+		case err == nil:
+			refreshed = true
+
+		case errors.Is(err, reputation.ErrNotCached):
+			notCached++
+
+		case errors.Is(err, reputation.ErrDetectionIsFinal):
+			final++
+			lastState = rep.State
+
+		case errors.Is(err, reputation.ErrTooSoon):
+			// The earliest clearing time across the refused providers, so the
+			// Retry-After a reader waits out is one that actually clears
+			// something.
+			next := rep.FetchedAt.Add(reputation.ManualRefreshFloor)
+			if tooSoon.IsZero() || next.Before(tooSoon) {
+				tooSoon = next
+			}
+
+		default:
+			// The reason goes to the operator's log, not the caller, and carries
+			// no API key. WARN is for what the operator must fix; our own
+			// refusals (allowance spent, out of time budget) are the system
+			// working as configured.
+			level := slog.LevelWarn
+			if errors.Is(err, reputation.ErrRateLimited) ||
+				errors.Is(err, reputation.ErrQuotaExceeded) ||
+				errors.Is(err, reputation.ErrDeadlinePassed) {
+				level = slog.LevelDebug
+			}
+			slog.Log(r.Context(), level, "attachment reputation re-check did not complete",
+				"error", err, "provider", svc.Provider())
+		}
+	}
+
+	// The refusal reported is the one that is true of EVERY provider asked,
+	// which is why these are counted rather than returned from the first
+	// failure. Telling a reader "already identified as malicious" because one
+	// of four said so, while the other three were merely checked yesterday,
+	// would be false about three of them.
+	switch {
+	case refreshed:
+		// At least one answer changed hands, so the page is rebuilt below.
+
+	case final == len(svcs):
+		// Two opposite verdicts are final, so each needs its own sentence: never call a
+		// file NSRL knows "malicious". The code stays the same, since a client treats them
+		// alike (TestRecheckReputation_ADetectionsRefusalStillSaysMalicious,
+		// TestRecheckReputation_AKnownVerdictIsNotReChecked).
+		msg := "this file is already identified as malicious; engines do not un-flag a file, " +
+			"so re-checking it would tell nobody anything"
+		if lastState == reputation.Known {
+			msg = "this file is already known: a named feed has this exact hash in its " +
+				"catalogue, and a catalogue entry does not decay, so re-checking it " +
+				"would tell nobody anything"
+		}
+		Error(w, http.StatusConflict, "detection_is_final", msg)
+		return
+
+	case notCached == len(svcs):
+		noVerdictToRecheck(w)
+		return
+
+	case !tooSoon.IsZero():
+		// The floor is a week per hash per provider. A refusal that does not
+		// say when it clears is not actionable, so both the header and the
+		// message carry it.
+		if wait := time.Until(tooSoon); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		}
+		Error(w, http.StatusTooManyRequests, "checked_recently",
+			"this file was checked less than seven days ago; it can be checked again on "+
+				tooSoon.UTC().Format("2 January 2006"))
+		return
+
+	default:
+		// A re-check that did not happen, and the reader asked for it, so it
+		// gets a refusal rather than a page that silently shows the old
+		// answer.
+		reputationUnavailable(w, "the reputation service could not be asked right now; please try again shortly")
+		return
+	}
+
+	// Rebuilt through the ordinary render path so the re-checked provider and
+	// its siblings are described by exactly the same code. Refresh has already
+	// stored the fresh verdict, so this reads it back from the cache rather
+	// than spending a second lookup on it. Shaped by AttachmentFor, as the
+	// upload's 201 and the list are, so the row the page swaps in carries the
+	// same keys.
+	s.addReputationURL(r.Context(), &att)
+	s.addReputation(r.Context(), &att)
+	JSON(w, http.StatusOK, ticket.AttachmentFor(authmw.GetViewer(r), att))
+}
+
+// onlyProvider narrows a set of lookup services to the one named, or to none
+// when that provider is not among them.
+func onlyProvider(svcs []*reputation.Service, name string) []*reputation.Service {
+	for _, svc := range svcs {
+		if svc.Provider() == name {
+			return []*reputation.Service{svc}
+		}
+	}
+	return nil
+}
+
+// noVerdictToRecheck is the refusal for a file nobody has looked up.
+//
+// Deliberately not a lookup: the ordinary lazy one covers a file with no
+// verdict, and a re-check that quietly became a first lookup would be a second
+// way to spend the allowance with none of the rules on it.
+func noVerdictToRecheck(w http.ResponseWriter) {
+	Error(w, http.StatusConflict, "no_verdict",
+		"nothing has been looked up for this file yet, so there is nothing to re-check")
+}
+
+func reputationUnavailable(w http.ResponseWriter, message string) {
+	w.Header().Set("Retry-After", "60")
+	Error(w, http.StatusServiceUnavailable, "reputation_unavailable", message)
+}
+
+// GET /api/v1/tickets/{id}/attachments/{attachId}
+// Streams the file with the original filename in Content-Disposition.
+func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request) {
+	ticketID := ticketIDFrom(r)
+	attID, err := uuid.Parse(chi.URLParam(r, "attachId"))
+	if err != nil {
+		Error(w, http.StatusBadRequest, "invalid_id", "invalid attachment id")
+		return
+	}
+
+	// Whether the caller may see the ticket is requireTicketAccess's answer (a
+	// requester only their own); this is whether they may read its files, and
+	// which file. An attachment on another ticket is the answer for one that
+	// does not exist, word for word (AttachmentOn).
+	if err := capability.Require(authmw.GetViewer(r), capability.TicketAttachmentsRead); err != nil {
+		handleError(w, err)
+		return
+	}
+	att, err := s.tickets.AttachmentOn(r.Context(), ticketID, attID)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
-	if att.TicketID != ticketID {
-		Error(w, http.StatusNotFound, "not_found", "attachment not found on this ticket")
-		return
-	}
 
-	// Refuse to answer a request that wants to render this.
-	//
-	// The headers below tell a browser to save the file, and a browser obeys
-	// them for a navigation. It does not obey them for a subresource: put an
-	// uploaded image behind <img src>, or behind a CSS url(), and it renders
-	// on this origin no matter what Content-Type and Content-Disposition say.
-	// Nothing here or in the frontend was stopping that; what stood in its
-	// place was a test that reads our own source and hopes nobody writes an
-	// <img>. Two rounds of adversarial review walked past that test five
-	// different ways — a CSS background, an aliased import, createElement, an
-	// innerHTML string, a tag name split over two lines — and each one was a
-	// pattern a regular expression missed rather than a hole in the argument.
-	// A check that has to keep up with how code can be written is a check
-	// that loses.
-	//
-	// So ask the browser instead. Sec-Fetch-Dest says what the response is
-	// going to be used for, the browser fills it in and page script cannot
-	// forge it — a fetch() that sets the header itself has it dropped.
-	//
-	// Two values have to be allowed. "empty" is a script fetch and, less
-	// obviously, an <a download> click: the HTML spec gives a hyperlink being
-	// downloaded an empty destination, so the app's own download link arrives
-	// as "empty" with mode "navigate". "document" is a plain <a href> with no
-	// download attribute, or the URL typed into the address bar. Every
-	// rendering context is something else.
-	//
-	// Allow list, not a block list: a destination nobody has invented yet
-	// should be refused rather than served.
-	//
-	// Absent is allowed. Every command-line client sends nothing, and so do
-	// browsers older than Chrome 80, Firefox 90 and Safari 16.4 — and for
-	// those browsers this check simply does not apply. That is a gap, not a
-	// reason the gap is harmless: Safari 16.3 renders an <img> like anything
-	// else. Refusing an absent header would break curl and every older client
-	// instead, which is worse, so the check protects what it can reach.
-	//
-	// And it only stops a request the browser makes for a rendering context.
-	// Page script can fetch the bytes itself — Sec-Fetch-Dest: empty, which
-	// has to be allowed — and render them without asking again. Nothing on
-	// the server can tell that apart from a download. What stops that is not
-	// writing it, which is what the frontend test is for.
+	// Refuse a request that wants to render this: browsers ignore the download
+	// headers for <img src> and CSS url(). Ask the browser: it fills
+	// Sec-Fetch-Dest and page script cannot forge it. A test scanning our source
+	// for <img> is not enough; review walked past it five ways. Allow only an
+	// empty Sec-Fetch-Dest (fetch, <a download>), "document", or none (curl and
+	// older browsers, a known gap). Keep it an allow list, so a destination
+	// invented later is refused. It cannot stop script that fetches the bytes
+	// and renders them (TestAttachmentDownload_RefusesToBeRendered; DESIGN.md,
+	// #165).
 	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" && dest != "empty" {
 		Error(w, http.StatusForbidden, "not_downloadable",
 			"attachments can only be downloaded, not rendered in the page")
@@ -403,73 +1233,53 @@ func (s *Server) handleDownloadAttachment(w http.ResponseWriter, r *http.Request
 
 	f, err := os.Open(att.StoragePath)
 	if err != nil {
-		Error(w, http.StatusNotFound, "not_found", "file not found on disk")
+		// A row whose file is gone is lost data, and the log is the operator's only
+		// sign of it. Any other failure to open is a fault.
+		if errors.Is(err, fs.ErrNotExist) {
+			slog.ErrorContext(r.Context(), "attachment row has no file", "attachment_id", att.ID)
+			Error(w, http.StatusNotFound, "not_found", "file not found on disk")
+			return
+		}
+		handleError(w, fmt.Errorf("opening attachment %s: %w", att.ID, err))
 		return
 	}
 	defer f.Close()
 
-	// Every attachment is served as an unknown blob, whatever it claims to be.
-	//
-	// This used to send att.MimeType — the type derived from the uploaded
-	// filename — so a PDF went out as application/pdf. Browsers open that in
-	// their built-in viewer, and those viewers run JavaScript, so a malicious
-	// PDF only stayed harmless because Content-Disposition told the browser to
-	// save it instead. One header was holding the whole thing up.
-	//
-	// application/octet-stream is not a type any browser renders, so now
-	// nothing is asking it to. Not a list of dangerous types either: such a
-	// list has to stay correct as formats change, and it will not. The type is
-	// no use on this response anyway — the operating system picks what opens a
-	// downloaded file from its extension, not from a header it already obeyed
-	// by saving the file.
-	//
-	// The stored mime_type stays what it was. It is a record of what the file
-	// claims to be, so the attachment list can show "PDF"; it is no longer a
-	// decision about how a browser should treat it.
+	// Always serve an unknown blob. Do not send att.MimeType: a browser opens a PDF in a
+	// viewer that runs JavaScript, and a list of dangerous types will not stay correct.
+	// The stored mime_type is only what the file claims to be, for the list
+	// (TestAttachmentDownload_IsAlwaysADownloadNeverARender).
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", contentDisposition(att.Filename))
-	// Vary, or the check above is decoration.
-	//
-	// That check runs per request; this response is cacheable for an hour and
-	// a browser cache is keyed by URL. So once the URL has been fetched in a
-	// way the check allows — the user's own download click, or any fetch() —
-	// an <img> pointing at the same URL is answered from the cache and the
-	// server never sees it. Measured in Chrome: without this header the image
-	// loads and no second request arrives; with it, the image request reaches
-	// the server and is refused.
-	//
-	// Naming the header here makes the cache key include it, so a request
-	// with a different Sec-Fetch-Dest is a different entry and has to ask.
+	// Vary, or the check above is decoration: the browser caches by URL, so after an
+	// allowed download an <img> on the same URL would be answered from the cache
+	// without asking the server (TestAttachmentDownload_RefusesToBeRendered).
 	w.Header().Set("Vary", "Sec-Fetch-Dest")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	// private, no-cache: a browser may keep the file but must ask before using
+	// it, so a person whose access was removed is not served it from cache for
+	// an hour (REST-AUTHZ F13). Overrides the no-store default every /api/
+	// response carries (securityHeaders).
+	w.Header().Set("Cache-Control", "private, no-cache")
 
-	// ServeContent, not io.Copy: it handles range requests and conditional
-	// gets. It would otherwise set Content-Type by sniffing the body, which is
-	// exactly what this function has just decided against — so the header is
-	// set above and ServeContent leaves an existing one alone.
-	//
-	// With one exception, checked rather than assumed: a request for several
-	// ranges at once gets Content-Type: multipart/byteranges, because that is
-	// what the body then is. Each part inside it still carries the blob type,
-	// and no browser renders a byteranges response, so this is not a way back
-	// to rendering — but the header on the response is not the one set above.
+	// The same reasoning as the upload, pointing the other way: a large file
+	// leaving over a slow link outlasts the server-wide 30s write deadline
+	// and the download is cut off part-written. The deadline is sized to this
+	// file, not to the current limit, so a 100 MB file stored before the limit
+	// was lowered still has time to leave. See transferTimeout.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(transferTimeout(att.SizeBytes))); err != nil {
+		slog.DebugContext(r.Context(), "could not extend the download write deadline", "error", err)
+	}
+
+	// ServeContent handles ranges and conditionals, and keeps the Content-Type set
+	// above instead of sniffing. A multi-range request gets multipart/byteranges, whose
+	// parts still carry the blob type; no browser renders that.
 	http.ServeContent(w, r, att.Filename, att.CreatedAt, f)
 }
 
-// contentDisposition builds the header that names the downloaded file.
-//
-// Two forms, per RFC 6266. The plain filename= is ASCII only and is what old
-// clients read; filename*= carries the real name as percent-encoded UTF-8 and
-// is what everything current reads. Sending both means "café.pdf" arrives
-// named "café.pdf" rather than "caf.pdf" or worse.
-//
-// This previously used fmt.Sprintf("%q"), which is Go quoting rather than HTTP
-// quoting. It escaped quotes and non-printable characters, so it was not a way
-// in, and a name like "café.pdf" did come out with the accent intact — %q
-// leaves printable non-ASCII alone. What it did not do is follow the spec: a
-// bare filename= is defined over a character set that has no room for UTF-8,
-// so what a client makes of raw bytes there is up to the client. filename*=
-// says which encoding is in use instead of hoping.
+// contentDisposition names the download in both RFC 6266 forms: ASCII filename= for
+// old clients and filename*= UTF-8 for current ones. Do not use %q: it is Go
+// quoting, not HTTP quoting (TestContentDisposition,
+// TestAttachmentDownload_KeepsANonASCIIFilename).
 func contentDisposition(filename string) string {
 	// Strip anything that cannot appear in a header value, and any path
 	// separator: the name comes from an upload, and it decides what a browser
@@ -484,14 +1294,9 @@ func contentDisposition(filename string) string {
 		clean = "attachment"
 	}
 
-	// A ceiling on the name. Nothing limits the length of an uploaded
-	// filename — the column is TEXT and the multipart reader allows a 10 MB
-	// part header — and the name goes out in a response header twice, once
-	// percent-encoded. A 300 KB filename produced a 600 KB header, which is
-	// past what browsers and proxies accept, so the download would simply
-	// fail for everyone. Truncated on a rune boundary so the encoded form
-	// stays valid UTF-8; the extension is kept, since that is what decides
-	// what opens the file.
+	// Cap the name: it goes into a header twice and a very long one exceeds what
+	// browsers and proxies accept, failing every download. Truncate on a rune boundary
+	// and keep the extension (TestContentDisposition).
 	const maxName = 200
 	if len(clean) > maxName {
 		ext := filepath.Ext(clean)
@@ -524,16 +1329,10 @@ func contentDisposition(filename string) string {
 		ascii, rfc5987(clean))
 }
 
-// rfc5987 percent-encodes a filename for the filename*= form.
-//
-// Not url.PathEscape, which was the first attempt. It lets exactly three
-// characters through that RFC 5987 forbids — ":", "=" and "@" — and Go's own
-// mime.ParseMediaType then refuses the header. A saved email named
-// "user@example.com.eml" is enough to trigger it, which is not an exotic thing
-// for a help desk to be handed.
-//
-// Encoded byte by byte rather than rune by rune, so a multi-byte character
-// comes out as the percent-encoded UTF-8 the header claims to carry.
+// rfc5987 percent-encodes for filename*=. Do not use url.PathEscape: it passes ":",
+// "=" and "@", which RFC 5987 forbids and mime.ParseMediaType then rejects (a saved
+// "user@example.com.eml"). Encoded byte by byte, so multi-byte characters become
+// percent-encoded UTF-8 (TestContentDisposition).
 func rfc5987(s string) string {
 	// RFC 5987 attr-char: letters, digits and these. Note "%", "*" and "\'"
 	// are excluded on purpose — they are the encoding's own syntax.
@@ -552,45 +1351,53 @@ func rfc5987(s string) string {
 	return b.String()
 }
 
-// scanUpload scans the file and applies the configured policy, reporting
-// whether the upload may proceed. It has written the response when it returns
-// false.
-//
-// The distinction this exists for: "scanned and clean" and "could not scan"
-// used to be the same value. scanClamAV returned (infected bool, …) and every
-// failure — no address, unreachable daemon, a write error mid-stream —
-// returned false, which the caller read as clean. So an instance whose ClamAV
-// had been dead for a month accepted everything, logged a warning nobody
-// reads, and showed the administrator nothing.
-//
-// Now an unscannable file is refused by default. 503 rather than 4xx because
-// nothing is wrong with the request: the server cannot currently do its job,
-// and the caller should try again. Retry-After says so, which also covers the
-// first few minutes after a fresh `docker compose up`, where clamav is still
-// downloading its signature database and the application is already serving.
-func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte, filename string, ticketID uuid.UUID) bool {
+// scanUpload applies the scan policy; false means it has answered. The name is
+// non-empty only for a scanner verdict, so scanning off quarantines nothing. Keep
+// "could not scan" distinct from clean: by default an unscannable file is refused
+// with 503 and Retry-After, as while clamav is still loading signatures
+// (TestUpload_IsRefusedWhenItCannotBeScanned, TestUpload_RefusedWhenAConfiguredScannerIsDead).
+func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte, filename string, ticketID uuid.UUID) (string, bool) {
 	ctx := r.Context()
-	sc := s.scanner(ctx)
-	policy := s.adminSvc.AttachmentScanPolicy(ctx, sc.Configured())
+	sc, err := s.scanner(ctx)
+	if err != nil {
+		// Nothing is stored yet. With no address the policy is off, so a read
+		// that fails must refuse the upload, not store it unscanned.
+		handleError(w, err)
+		return "", false
+	}
+	policy, err := s.adminSvc.ReadAttachmentScanPolicy(ctx, sc.Configured())
+	if err != nil {
+		handleError(w, err)
+		return "", false
+	}
 	if policy == antivirus.PolicyOff {
-		return true
+		return "", true
 	}
 
 	res := sc.Scan(ctx, data)
 	switch res.Verdict {
 	case antivirus.Infected:
+		if s.adminSvc.InfectedHandling(ctx) == admin.InfectedHandlingQuarantine {
+			// The operator asked for the sample. An IT security team triaging
+			// the suspicious .exe a user reported needs to attach precisely
+			// the file the ticket is about, and refusing it is refusing the
+			// case.
+			slog.WarnContext(ctx, "quarantining an infected upload",
+				"virus", res.Virus, "filename", filename, "ticket", ticketID)
+			return res.Virus, true
+		}
 		slog.WarnContext(ctx, "infected upload refused",
 			"virus", res.Virus, "filename", filename, "ticket", ticketID)
 		Error(w, http.StatusUnprocessableEntity, "infected",
 			fmt.Sprintf("file rejected: %s", res.Virus))
-		return false
+		return "", false
 
 	case antivirus.Unavailable:
 		if policy == antivirus.PolicyPermissive {
 			// The old behaviour, now reachable only by choosing it.
 			slog.WarnContext(ctx, "accepting an unscanned upload: scan policy is permissive",
 				"filename", filename, "ticket", ticketID, "reason", res.Reason)
-			return true
+			return "", true
 		}
 		slog.ErrorContext(ctx, "refusing an upload that could not be scanned",
 			"filename", filename, "ticket", ticketID, "reason", res.Reason)
@@ -600,7 +1407,88 @@ func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte,
 		w.Header().Set("Retry-After", "60")
 		Error(w, http.StatusServiceUnavailable, "scanner_unavailable",
 			"attachments cannot be accepted right now because the virus scanner is unavailable; please try again shortly")
-		return false
+		return "", false
 	}
-	return true
+	return "", true
 }
+
+// addReputationURL fills in the public report link for the file's hash, on rows
+// worthLookingUp allows, whatever providers are enabled. A link sends nothing from
+// this server; the toggles govern lookups. VirusTotal because its report needs no
+// account; a provider's own link sits beside its verdict
+// (TestAttachments_CarryAHashLinkWhateverIsEnabled).
+func (s *Server) addReputationURL(ctx context.Context, att *ticket.Attachment) {
+	if att.SHA256 == nil || *att.SHA256 == "" || !worthLookingUp(att) {
+		return
+	}
+	url := reputation.HashLink(*att.SHA256)
+	if url == "" {
+		return
+	}
+	att.ReputationURL = &url
+}
+
+// worthLookingUp reports whether this instance found something worth a second
+// opinion: the scanner named it, or content contradicts the name (wrapped or not).
+// A clean, matching file gets no link, since noise teaches people to stop reading.
+// The reputation verdict is deliberately not consulted; the hash is shown anyway
+// (TestAttachments_OrdinaryFilesCarryNoLookupLink).
+func worthLookingUp(att *ticket.Attachment) bool {
+	if att.VirusName != nil {
+		return true
+	}
+	return att.ContentMismatch != nil && *att.ContentMismatch
+}
+
+// newReputationProvider builds one named provider with the key it needs.
+//
+// s.repOpts is empty in production, so every provider points at the real
+// service. A test passes reputation.WithBaseURL through WithReputationLookup.
+func (s *Server) newReputationProvider(name, apiKey string) reputation.Provider {
+	switch name {
+	case reputation.ProviderMetaDefender:
+		return reputation.NewMetaDefender(apiKey, s.repOpts...)
+	case reputation.ProviderPolySwarm:
+		return reputation.NewPolySwarm(apiKey, s.repOpts...)
+	case reputation.ProviderCIRCL:
+		// No key, because there is none to give it: hashlookup authenticates
+		// nobody, and there is no CIRCL key setting for one to come from.
+		return reputation.NewCIRCL(s.repOpts...)
+	}
+	return reputation.NewVirusTotal(apiKey, s.repOpts...)
+}
+
+// shippedExt reports whether this is a shipped extension, each checked against the
+// detector (same spelling, or relaxed by IsMismatch). Only for these do we claim a
+// contradiction: for an operator-added one (.htm, .tif) the detector's spelling
+// differs. Do not build a synonym table; it was tried and libraries disagree
+// (TestShippedExtensions_AreNeverAContradictionOfThemselves,
+// TestUpload_AnOperatorAddedTypeIsNotRefusedForMatchingItsName).
+func shippedExt(ext string) bool {
+	_, ok := allowedExt[ext]
+	return ok
+}
+
+// deceptiveRune: C0 and C1 controls (tab, CR and LF included) and every bidi
+// formatting character, not just U+202E, since LRO, RLO and the isolates do the same
+// job. Zero-width joiner and non-joiner stay: Persian names and emoji use them
+// (TestDeceptiveRune).
+func deceptiveRune(r rune) bool {
+	switch {
+	case r < 0x20, r == 0x7F: // C0 and DEL
+		return true
+	case r >= 0x80 && r <= 0x9F: // C1
+		return true
+	case r == 0x200B, r == 0x200E, r == 0x200F, r == 0x061C: // zero-width space, LRM, RLM, ALM
+		return true
+	case r >= 0x202A && r <= 0x202E: // LRE, RLE, PDF, LRO, RLO
+		return true
+	case r >= 0x2066 && r <= 0x2069: // LRI, RLI, FSI, PDI
+		return true
+	}
+	return false
+}
+
+// sampling is one JPEG component's horizontal and vertical sampling factors,
+// which is what decides how much of the image that component's plane holds.
+type sampling struct{ h, v int64 }

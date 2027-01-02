@@ -19,14 +19,26 @@ SELECT * FROM statuses ORDER BY sort_order, name;
 -- name: CountTicketsByStatus :one
 SELECT COUNT(*) FROM tickets WHERE status_id = $1;
 
--- name: CountTicketsByStatusForReporter :one
-SELECT COUNT(*) FROM tickets
-WHERE status_id = $1 AND reporter_user_id = $2;
+-- name: CountTicketsPerStatus :many
+-- The counts a caller's status list is made of, one grouped statement each
+-- (ticket.Service.StatusesWithCounts). A status nobody holds has no row.
+SELECT status_id, COUNT(*)::bigint AS n FROM tickets GROUP BY status_id;
 
--- name: CountTicketsByStatusForAssignee :one
-SELECT COUNT(*) FROM tickets
-WHERE status_id = $1
-  AND (assignee_user_id = $2 OR assignee_group_id = ANY(sqlc.arg('group_ids')::uuid[]));
+-- name: CountTicketsPerStatusForReporter :many
+SELECT status_id, COUNT(*)::bigint AS n FROM tickets
+WHERE reporter_user_id = $1
+GROUP BY status_id;
+
+-- name: CountTicketsPerStatusForAssignee :many
+-- By ASSIGNMENT, not by what the caller may see: a staff member is counted the
+-- tickets assigned to them or to a group they belong to, which under scope
+-- enforcement can be fewer than they may open. That is the rule (DESIGN,
+-- Statuses). The groups are read here, from group_members, so the count is one
+-- statement and the service needs no group lookup.
+SELECT status_id, COUNT(*)::bigint AS n FROM tickets
+WHERE assignee_user_id = sqlc.arg('user_id')::uuid
+   OR assignee_group_id IN (SELECT group_id FROM group_members WHERE user_id = sqlc.arg('user_id')::uuid)
+GROUP BY status_id;
 
 -- name: CountStatusHistoryByStatus :one
 -- Rows in ticket_status_history that reference a status, in either direction.

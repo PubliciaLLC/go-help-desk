@@ -1,3 +1,13 @@
+# Set by buildx, not by us, so the two build stages below run natively instead of
+# under emulation. Building this image needs buildx (see the README).
+#
+# Do not add a default here, or a fallback where it is used (#297). A default
+# replaces the real value on every buildx build (docker/buildx#510). A fallback
+# lets a build without buildx finish with a binary for the wrong architecture,
+# which the check in stage 2 cannot see; without one it stops with a clear
+# --platform error.
+ARG BUILDPLATFORM
+
 # ── Stage 1: Build frontend ───────────────────────────────────────────────────
 #
 # Pinned to BUILDPLATFORM: the output is static JS/CSS with no architecture of
@@ -19,7 +29,7 @@ RUN npm run build
 # compiler by default and the binary is CGO_ENABLED=0, so targeting another
 # architecture costs nothing — whereas emulating the whole toolchain under QEMU
 # turns a two-minute compile into fifteen or more.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS gobuilder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS gobuilder
 
 WORKDIR /build
 
@@ -66,6 +76,15 @@ RUN set -eu; \
 # unlike the compilers above.
 FROM alpine:3.23.5
 
+# The source label is what lets GHCR link the published package to this
+# repository (#530). Without it a package that a workflow creates for the first
+# time is unlinked and private, and `docker pull` of the quick start fails with
+# "unauthorized" for everyone. It does not make an existing package public:
+# that is a setting on the package itself.
+LABEL org.opencontainers.image.source="https://github.com/PubliciaLLC/go-help-desk" \
+      org.opencontainers.image.description="Go Help Desk, a self-hosted help desk." \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
 # ca-certificates only, and it is required: the server makes outbound HTTPS
 # calls to the identity provider for OIDC discovery and JWKS, and Alpine ships
 # no root store for Go's TLS stack to verify against.
@@ -75,16 +94,9 @@ FROM alpine:3.23.5
 # container without being reachable by the application.
 RUN apk add --no-cache ca-certificates
 
-# uid and gid are pinned, not left to allocation order.
-#
-# The user was named ohd before the rename to Go Help Desk, and got uid 100 /
-# gid 101 as the first free system ids. docker-compose bind-mounts
-# ./data/attachments to /data, so those numbers are baked into file ownership
-# on every existing deployment — a rename that shifted them would leave the
-# attachments directory unwritable, and only once someone uploaded a file.
-#
-# Pinning also means a future edit that adds another user above this one cannot
-# silently move them.
+# uid and gid are pinned: they own the files in every existing deployment's
+# bind-mounted attachments directory, and docker-compose.yml's attachments-init
+# uses the same numbers.
 RUN addgroup -S -g 101 ghd && adduser -S -u 100 -G ghd ghd
 
 WORKDIR /app

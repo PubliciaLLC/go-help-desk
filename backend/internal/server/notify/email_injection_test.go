@@ -3,7 +3,6 @@ package notify
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
@@ -80,7 +80,10 @@ func captureSMTP(t *testing.T) (addr string, received chan string) {
 					received <- body.String()
 					continue
 				}
-				body.WriteString(line)
+				// Undo dot-stuffing (RFC 5321 4.5.2), as a real server does: a
+				// long HTML line wrapped by quoted-printable can start a line
+				// with ".", which the client doubles on the wire.
+				body.WriteString(strings.TrimPrefix(line, "."))
 				continue
 			}
 			switch {
@@ -105,14 +108,7 @@ func captureSMTP(t *testing.T) (addr string, received chan string) {
 
 func dispatcherFor(t *testing.T, addr string) *EmailDispatcher {
 	t.Helper()
-	host, portStr, err := net.SplitHostPort(addr)
-	require.NoError(t, err)
-	var port int
-	_, err = fmt.Sscanf(portStr, "%d", &port)
-	require.NoError(t, err)
-	d, err := NewEmailDispatcher(&config.Config{
-		SMTPHost: host, SMTPPort: port, SMTPFrom: "helpdesk@example.com",
-	})
+	d, err := NewEmailDispatcher(&config.Config{}, fixedSource(settingsEffective(t, addr, admin.SecurityAuto, admin.SMTPSecret{})))
 	require.NoError(t, err)
 	return d
 }
@@ -123,7 +119,7 @@ func TestEmail_SubjectCannotInjectAHeader(t *testing.T) {
 	d := dispatcherFor(t, addr)
 
 	evil := "Printer broken\r\nBcc: attacker@evil.test\r\nX-Injected: yes"
-	require.NoError(t, d.send("victim@example.com", evil, []byte("body")))
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "victim@example.com", evil, []byte("body")))
 
 	raw := <-received
 	headers := raw
@@ -138,7 +134,7 @@ func TestEmail_SubjectCannotInjectAHeader(t *testing.T) {
 	names := headerNames(headers)
 	require.NotContains(t, names, "bcc", "a forged Bcc must not become a header")
 	require.NotContains(t, names, "x-injected", "a forged header must not become one")
-	require.Equal(t, []string{"from", "to", "subject", "mime-version",
+	require.Equal(t, []string{"from", "to", "subject", "date", "message-id", "mime-version",
 		"content-type", "content-transfer-encoding"}, names,
 		"the header set must be exactly what the sender wrote")
 
@@ -153,7 +149,7 @@ func TestEmail_RecipientCannotInjectAHeader(t *testing.T) {
 	addr, _ := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	err := d.send("victim@example.com>\r\nBcc: attacker@evil.test", "Subject", []byte("body"))
+	err := d.send(context.Background(), smtpOf(t, d), "victim@example.com>\r\nBcc: attacker@evil.test", "Subject", []byte("body"))
 	require.Error(t, err, "an address containing CRLF must be refused")
 	require.Contains(t, err.Error(), "invalid recipient address")
 }
@@ -166,7 +162,7 @@ func TestEmail_BodyCannotInjectAHeaderOrEndTheMessage(t *testing.T) {
 
 	// A bare "." line ends DATA in SMTP unless the writer dot-stuffs it.
 	body := "hello\r\n.\r\nMAIL FROM:<attacker@evil.test>\r\nX-Injected: yes\r\n"
-	require.NoError(t, d.send("victim@example.com", "Subject", []byte(body)))
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "victim@example.com", "Subject", []byte(body)))
 
 	raw := <-received
 	i := strings.Index(raw, "\r\n\r\n")
@@ -196,7 +192,7 @@ func TestEmail_VerificationLinkComesFromConfigNotTheRequest(t *testing.T) {
 	addr, received := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	require.NoError(t, d.SendVerificationEmail(
+	require.NoError(t, d.SendVerificationEmail(context.Background(),
 		"user@example.com", "the-secret-token", "https://help.example.com"))
 
 	raw := <-received
@@ -204,7 +200,7 @@ func TestEmail_VerificationLinkComesFromConfigNotTheRequest(t *testing.T) {
 	// looking, or a split URL reads as absent when it is present.
 	unwrapped := strings.ReplaceAll(raw, "=\r\n", "")
 
-	require.Contains(t, unwrapped, "https://help.example.com/verify-email?token=3Dthe-secret-token",
+	require.Contains(t, unwrapped, "https://help.example.com/verify-email#token=3Dthe-secret-token",
 		"the link must be built from the configured base URL")
 	require.NotContains(t, unwrapped, "127.0.0.1",
 		"the link must not carry the host the request arrived on")
@@ -222,7 +218,7 @@ func TestEmail_VerificationLinkHostFollowsTheConfiguredBaseURL(t *testing.T) {
 		t.Run(base, func(t *testing.T) {
 			addr, received := captureSMTP(t)
 			d := dispatcherFor(t, addr)
-			require.NoError(t, d.SendVerificationEmail("user@example.com", "tok", base))
+			require.NoError(t, d.SendVerificationEmail(context.Background(), "user@example.com", "tok", base))
 			raw := strings.ReplaceAll(<-received, "=\r\n", "")
 			require.Contains(t, raw, base+"/verify-email")
 			require.NotContains(t, raw, "127.0.0.1")
@@ -237,7 +233,7 @@ func TestEmail_MultiLineBodySurvivesToTheWire(t *testing.T) {
 	addr, received := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	require.NoError(t, d.send("user@example.com", "Subject",
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "user@example.com", "Subject",
 		[]byte("First line\nSecond line\n\nAfter a blank line")))
 
 	raw := strings.ReplaceAll(<-received, "=\r\n", "")
@@ -253,7 +249,7 @@ func TestEmail_IsPlainTextWithNoHTMLPart(t *testing.T) {
 	addr, received := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	require.NoError(t, d.send("user@example.com", "Subject",
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d), "user@example.com", "Subject",
 		[]byte("<script>alert(1)</script> and <b>bold</b>")))
 
 	raw := <-received
@@ -366,7 +362,7 @@ func TestEmail_RecipientDisplayNameDoesNotReachTheWire(t *testing.T) {
 	addr, received := captureSMTP(t)
 	d := dispatcherFor(t, addr)
 
-	require.NoError(t, d.send(
+	require.NoError(t, d.send(context.Background(), smtpOf(t, d),
 		`"URGENT: your account is suspended, call 555-0100" <victim@example.com>`,
 		"Subject", []byte("body")))
 

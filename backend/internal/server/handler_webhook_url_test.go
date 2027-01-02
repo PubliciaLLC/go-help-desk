@@ -44,7 +44,7 @@ func TestWebhookUpdate_ChecksTheTargetAddressAsCreateDoes(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"url": "http://localhost:9200/hook"})
 	defer res.Body.Close()
 
@@ -71,7 +71,7 @@ func TestWebhookUpdate_OtherFieldsAreNotGatedOnTheAddress(t *testing.T) {
 	defer cleanup()
 	id := seedWebhook(t, h)
 
-	res := h.doAsAdmin(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
+	res := h.doAsAdminSession(t, http.MethodPatch, "/api/v1/admin/webhooks/"+id.String(),
 		map[string]any{"enabled": false})
 	defer res.Body.Close()
 	require.Equal(t, http.StatusOK, res.StatusCode)

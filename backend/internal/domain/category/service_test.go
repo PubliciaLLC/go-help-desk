@@ -36,11 +36,11 @@ func (f *fakeCategoryStore) GetCategory(_ context.Context, id uuid.UUID) (catego
 	}
 	return c, nil
 }
-func (f *fakeCategoryStore) UpdateCategory(_ context.Context, c category.Category) error {
+func (f *fakeCategoryStore) UpdateCategory(_ context.Context, c category.Category, _ *uuid.UUID) error {
 	f.cats[c.ID] = c
 	return nil
 }
-func (f *fakeCategoryStore) DeleteCategory(_ context.Context, id uuid.UUID) error {
+func (f *fakeCategoryStore) DeleteCategory(_ context.Context, id uuid.UUID, _ *uuid.UUID) error {
 	delete(f.cats, id)
 	return nil
 }
@@ -62,11 +62,11 @@ func (f *fakeCategoryStore) GetType(_ context.Context, id uuid.UUID) (category.T
 	}
 	return t, nil
 }
-func (f *fakeCategoryStore) UpdateType(_ context.Context, t category.Type) error {
+func (f *fakeCategoryStore) UpdateType(_ context.Context, t category.Type, _ *uuid.UUID) error {
 	f.types[t.ID] = t
 	return nil
 }
-func (f *fakeCategoryStore) DeleteType(_ context.Context, id uuid.UUID) error {
+func (f *fakeCategoryStore) DeleteType(_ context.Context, id uuid.UUID, _ *uuid.UUID) error {
 	delete(f.types, id)
 	return nil
 }
@@ -90,13 +90,40 @@ func (f *fakeCategoryStore) GetItem(_ context.Context, id uuid.UUID) (category.I
 	}
 	return i, nil
 }
-func (f *fakeCategoryStore) UpdateItem(_ context.Context, i category.Item) error {
+func (f *fakeCategoryStore) UpdateItem(_ context.Context, i category.Item, _ *uuid.UUID) error {
 	f.items[i.ID] = i
 	return nil
 }
-func (f *fakeCategoryStore) DeleteItem(_ context.Context, id uuid.UUID) error {
+func (f *fakeCategoryStore) DeleteItem(_ context.Context, id uuid.UUID, _ *uuid.UUID) error {
 	delete(f.items, id)
 	return nil
+}
+func (f *fakeCategoryStore) CategoryNames(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	for _, id := range ids {
+		if c, ok := f.cats[id]; ok {
+			out[id] = c.Name
+		}
+	}
+	return out, nil
+}
+func (f *fakeCategoryStore) TypeNames(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	for _, id := range ids {
+		if t, ok := f.types[id]; ok {
+			out[id] = t.Name
+		}
+	}
+	return out, nil
+}
+func (f *fakeCategoryStore) ItemNames(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error) {
+	out := map[uuid.UUID]string{}
+	for _, id := range ids {
+		if i, ok := f.items[id]; ok {
+			out[id] = i.Name
+		}
+	}
+	return out, nil
 }
 func (f *fakeCategoryStore) ListItems(_ context.Context, typeID uuid.UUID, _ bool) ([]category.Item, error) {
 	var out []category.Item
@@ -112,7 +139,7 @@ func (f *fakeCategoryStore) ListItems(_ context.Context, typeID uuid.UUID, _ boo
 
 func TestCategoryService_CreateCategory_Valid(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	c, err := svc.CreateCategory(context.Background(), "Hardware", 1)
+	c, err := svc.CreateCategory(context.Background(), "Hardware", "", 1)
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, c.ID)
 	require.Equal(t, "Hardware", c.Name)
@@ -121,16 +148,16 @@ func TestCategoryService_CreateCategory_Valid(t *testing.T) {
 
 func TestCategoryService_CreateCategory_EmptyName(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	_, err := svc.CreateCategory(context.Background(), "  ", 1)
+	_, err := svc.CreateCategory(context.Background(), "  ", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateType_Valid(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategory(context.Background(), "Software", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	tp, err := svc.CreateType(context.Background(), cat.ID, "Operating System", 1)
+	tp, err := svc.CreateType(context.Background(), cat.ID, "Operating System", "", 1)
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, tp.ID)
 	require.Equal(t, cat.ID, tp.CategoryID)
@@ -138,28 +165,28 @@ func TestCategoryService_CreateType_Valid(t *testing.T) {
 
 func TestCategoryService_CreateType_EmptyName(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategory(context.Background(), "Software", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	_, err = svc.CreateType(context.Background(), cat.ID, "", 1)
+	_, err = svc.CreateType(context.Background(), cat.ID, "", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateType_CategoryNotFound(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	_, err := svc.CreateType(context.Background(), uuid.New(), "OS", 1)
+	_, err := svc.CreateType(context.Background(), uuid.New(), "OS", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateItem_Valid(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategory(context.Background(), "Software", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	tp, err := svc.CreateType(context.Background(), cat.ID, "OS", 1)
+	tp, err := svc.CreateType(context.Background(), cat.ID, "OS", "", 1)
 	require.NoError(t, err)
 
-	it, err := svc.CreateItem(context.Background(), tp.ID, "Windows 11", 1)
+	it, err := svc.CreateItem(context.Background(), tp.ID, "Windows 11", "", 1)
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, it.ID)
 	require.Equal(t, tp.ID, it.TypeID)
@@ -167,18 +194,18 @@ func TestCategoryService_CreateItem_Valid(t *testing.T) {
 
 func TestCategoryService_CreateItem_EmptyName(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	cat, err := svc.CreateCategory(context.Background(), "Software", 1)
+	cat, err := svc.CreateCategory(context.Background(), "Software", "", 1)
 	require.NoError(t, err)
 
-	tp, err := svc.CreateType(context.Background(), cat.ID, "OS", 1)
+	tp, err := svc.CreateType(context.Background(), cat.ID, "OS", "", 1)
 	require.NoError(t, err)
 
-	_, err = svc.CreateItem(context.Background(), tp.ID, "   ", 1)
+	_, err = svc.CreateItem(context.Background(), tp.ID, "   ", "", 1)
 	require.Error(t, err)
 }
 
 func TestCategoryService_CreateItem_TypeNotFound(t *testing.T) {
 	svc := category.NewService(newFakeCategoryStore())
-	_, err := svc.CreateItem(context.Background(), uuid.New(), "Windows", 1)
+	_, err := svc.CreateItem(context.Background(), uuid.New(), "Windows", "", 1)
 	require.Error(t, err)
 }

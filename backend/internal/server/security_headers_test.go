@@ -12,7 +12,7 @@ import (
 // clicked through, and a file with a guessable type could be sniffed into
 // something executable.
 func TestSecurityHeaders_AreSet(t *testing.T) {
-	h := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := securityHeaders("")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	rr := httptest.NewRecorder()
@@ -39,7 +39,7 @@ func TestSecurityHeaders_AreSet(t *testing.T) {
 // A handler that chooses its own policy keeps it. The logo route serves a file
 // that needs a stricter one than the site.
 func TestSecurityHeaders_DoNotOverrideAHandlersOwnPolicy(t *testing.T) {
-	h := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := securityHeaders("")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Security-Policy", logoCSP)
 		w.WriteHeader(http.StatusOK)
 	}))

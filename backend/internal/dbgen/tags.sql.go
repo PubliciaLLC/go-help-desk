@@ -26,9 +26,14 @@ func (q *Queries) AddTicketTag(ctx context.Context, arg AddTicketTagParams) erro
 }
 
 const createTag = `-- name: CreateTag :one
-INSERT INTO tags (name) VALUES ($1) RETURNING id, name, created_at, deleted_at
+INSERT INTO tags (name) VALUES ($1)
+ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+RETURNING id, name, created_at, deleted_at
 `
 
+// A name another request inserted first is that row, not an error: two
+// people adding the same new tag at once both get it (S-9). DO UPDATE, not
+// DO NOTHING, so RETURNING always yields the row, a deleted one included.
 func (q *Queries) CreateTag(ctx context.Context, name string) (Tag, error) {
 	row := q.db.QueryRowContext(ctx, createTag, name)
 	var i Tag
@@ -170,13 +175,16 @@ func (q *Queries) RemoveTicketTag(ctx context.Context, arg RemoveTicketTagParams
 	return err
 }
 
-const restoreTag = `-- name: RestoreTag :exec
+const restoreTag = `-- name: RestoreTag :execrows
 UPDATE tags SET deleted_at = NULL WHERE id = $1
 `
 
-func (q *Queries) RestoreTag(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, restoreTag, id)
-	return err
+func (q *Queries) RestoreTag(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, restoreTag, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const searchActiveTags = `-- name: SearchActiveTags :many
@@ -211,11 +219,16 @@ func (q *Queries) SearchActiveTags(ctx context.Context, name string) ([]Tag, err
 	return items, nil
 }
 
-const softDeleteTag = `-- name: SoftDeleteTag :exec
-UPDATE tags SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL
+const softDeleteTag = `-- name: SoftDeleteTag :execrows
+UPDATE tags SET deleted_at = COALESCE(deleted_at, now()) WHERE id = $1
 `
 
-func (q *Queries) SoftDeleteTag(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, softDeleteTag, id)
-	return err
+// A tag that is already deleted keeps its original deleted_at but still counts
+// as found, so only an unknown id reports zero rows.
+func (q *Queries) SoftDeleteTag(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, softDeleteTag, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

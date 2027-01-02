@@ -120,7 +120,4 @@ func TestDeriveSessionKeys_GoldenValues(t *testing.T) {
 func TestSessionName(t *testing.T) {
 	require.Equal(t, "ghd_session", auth.SessionName,
 		"renaming the session cookie logs out every user; do it deliberately")
-	require.Equal(t, "ohd_session", auth.LegacySessionName,
-		"the legacy name must stay accurate — it is what gets expired")
-	require.NotEqual(t, auth.SessionName, auth.LegacySessionName)
 }

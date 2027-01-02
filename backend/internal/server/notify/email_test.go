@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -8,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
 // TestSendRejectsHeaderInjection covers validateSendAddresses directly
@@ -88,12 +91,12 @@ func TestSendRejectsHeaderInjection(t *testing.T) {
 // server here), not on address validation — i.e. that validateSendAddresses
 // really is wired into send() and not bypassed.
 func TestSend_DialFailureIsNotMisreportedAsInvalidAddress(t *testing.T) {
-	d := &EmailDispatcher{cfg: &config.Config{
-		SMTPHost: "localhost",
-		SMTPPort: 1, // nothing listens on port 1; dial fails fast
-		SMTPFrom: "noreply@example.com",
-	}}
-	err := d.send("user@example.com", "test subject", []byte("body"))
+	d := &EmailDispatcher{}
+	err := d.send(context.Background(), admin.SMTPConfig{
+		Host: "localhost",
+		Port: 1, // nothing listens on port 1; dial fails fast
+		From: "noreply@example.com",
+	}, "user@example.com", "test subject", []byte("body"))
 	if err == nil {
 		t.Fatal("expected a dial error with nothing listening on the configured port")
 	}
@@ -196,4 +199,28 @@ func TestEventToEmail_WithoutATrackingNumberStillSends(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "There is a new reply on your ticket", subject)
 	require.Equal(t, "reporter@example.com", to)
+}
+
+// #389: whatever user.ValidateEmail stores, the sender must be able to send to,
+// unchanged. A quoted local part used to pass validation, lose its quotes and
+// then fail here at send time, so its owner was never sent anything; one with a
+// leading space parsed again as a different mailbox.
+func TestValidateSendAddresses_AcceptsWhatValidateEmailStores(t *testing.T) {
+	for _, in := range []string{
+		"user@example.com",
+		`"john"@example.com`,
+		"o'brien@example.com",
+		"guest@[192.168.1.10]",
+		`"john doe"@example.com`,
+		`" a"@example.com`,
+		`"a@b"@example.com`,
+	} {
+		stored, err := user.ValidateEmail(in)
+		if err != nil {
+			continue // refused at intake, so never stored and never sent to
+		}
+		toAddr, _, err := validateSendAddresses(stored, "helpdesk@example.com")
+		require.NoError(t, err, "%q was stored as %q, which cannot be sent to", in, stored)
+		require.Equal(t, stored, toAddr.Address, "%q was stored as %q but would be sent elsewhere", in, stored)
+	}
 }

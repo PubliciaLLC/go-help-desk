@@ -40,7 +40,7 @@ func (r *registry) Register(manifest Manifest, handler Handler) error {
 }
 
 // Dispatch calls every enabled plugin subscribed to the event type.
-// Plugin errors are logged but do not abort remaining dispatches.
+// Plugin errors are discarded and do not abort remaining dispatches.
 func (r *registry) Dispatch(ctx context.Context, event notification.Event) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -74,7 +74,7 @@ func (r *registry) Enable(id string) error {
 	defer r.mu.Unlock()
 	p, ok := r.plugins[id]
 	if !ok {
-		return fmt.Errorf("plugin %q not found", id)
+		return fmt.Errorf("plugin %q: %w", id, ErrNotFound)
 	}
 	p.enabled = true
 	return nil
@@ -85,7 +85,7 @@ func (r *registry) Disable(id string) error {
 	defer r.mu.Unlock()
 	p, ok := r.plugins[id]
 	if !ok {
-		return fmt.Errorf("plugin %q not found", id)
+		return fmt.Errorf("plugin %q: %w", id, ErrNotFound)
 	}
 	p.enabled = false
 	return nil

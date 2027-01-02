@@ -5,7 +5,7 @@ package testutil
 import (
 	"context"
 	"database/sql"
-	"os"
+	"github.com/publiciallc/go-help-desk/backend/internal/testutil/dbenv"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,19 +26,16 @@ type DB struct {
 // Call t.Cleanup on the returned closer.
 func NewDB(t *testing.T) (*DB, func()) {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set — skipping integration test")
-	}
+	dsn := dbenv.URL(t)
 
 	ctx := context.Background()
-	if err := database.Migrate(ctx, database.MigrateURL(dsn)); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-
-	pool, err := database.New(ctx, dsn)
+	pool, err := database.New(ctx, dsn, "go-help-desk-test")
 	if err != nil {
 		t.Fatalf("open db pool: %v", err)
+	}
+	if err := migrateAndVerify(ctx, pool, dsn, database.MigrationFiles()); err != nil {
+		pool.Close()
+		t.Fatalf("%v", err)
 	}
 
 	sqlDB := stdlib.OpenDBFromPool(pool)
@@ -55,9 +52,18 @@ func NewDB(t *testing.T) (*DB, func()) {
 // giving full isolation between tests without truncating tables.
 func TxQueries(t *testing.T, db *DB) (*dbgen.Queries, func()) {
 	t.Helper()
+	q, _, rollback := TxQueriesTx(t, db)
+	return q, rollback
+}
+
+// TxQueriesTx is TxQueries that also hands back the transaction itself, for a
+// test that has to run SQL the generated queries do not offer (a trigger that
+// forces an interleaving, say). Anything run on it rolls back with the rest.
+func TxQueriesTx(t *testing.T, db *DB) (*dbgen.Queries, *sql.Tx, func()) {
+	t.Helper()
 	tx, err := db.SQL.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	return dbgen.New(tx), func() { _ = tx.Rollback() }
+	return dbgen.New(tx), tx, func() { _ = tx.Rollback() }
 }

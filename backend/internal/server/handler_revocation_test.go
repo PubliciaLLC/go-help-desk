@@ -22,7 +22,7 @@ func TestDeletedOAuthClient_TokenStopsWorking(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 
-	resp := h.doAsAdmin(t, http.MethodPost, "/api/v1/admin/oauth-clients", map[string]any{
+	resp := h.createCredential(t, "/api/v1/admin/oauth-clients", map[string]any{
 		"name": "integration", "scopes": []string{"tickets:read"},
 	})
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -53,7 +53,7 @@ func TestDeletedOAuthClient_TokenStopsWorking(t *testing.T) {
 	}
 	require.NotEmpty(t, id, "created client should be listed")
 
-	resp = h.doAsAdmin(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+id, nil)
+	resp = h.doAsAdminSession(t, http.MethodDelete, "/api/v1/admin/oauth-clients/"+id, nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// The token is still cryptographically valid and unexpired. It must not work.
@@ -89,9 +89,10 @@ func TestDisabledUser_SessionWrittenBeforeDisable_DoesNotAuthenticate(t *testing
 	require.Equal(t, http.StatusOK, h.doWithCookie(t, cookie, "/api/v1/tickets").StatusCode,
 		"the session should work before the disable")
 
-	// Disable the user WITHOUT going through the handler, so no DeleteForUser
-	// runs — exactly what the race leaves behind.
-	require.NoError(t, h.userSvc.Disable(context.Background(), h.staffID))
+	// Disable the user by writing the flag alone, so the row and the epoch stay
+	// as they were — exactly what the race leaves behind.
+	_, err = h.tx.ExecContext(context.Background(), `UPDATE users SET disabled = TRUE WHERE id = $1`, h.staffID)
+	require.NoError(t, err)
 
 	require.Equal(t, http.StatusUnauthorized,
 		h.doWithCookie(t, cookie, "/api/v1/tickets").StatusCode,

@@ -1,0 +1,57 @@
+name: Handbook
+
+# Checks the handbook vault in docs/handbook/ on every pull request. It runs on
+# every PR, not only those that touch the handbook: a code change is what makes a
+# note stale, so the job must see it. Structural findings and coverage fail the
+# job. Staleness and the pull request prompt are warnings. Findings go to the job
+# log and to the step summary.
+# See docs/handbook/_meta/conventions.md, "What the checker enforces".
+#
+# Uses `pull_request`, so fork PRs run with a read-only token and no secrets.
+
+on:
+  pull_request:
+
+concurrency:
+  group: handbook-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  handbook:
+    name: Handbook (links, citations, inventory, coverage)
+    runs-on: ubuntu-latest
+    env:
+      BASE_REF: ${{ github.base_ref }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # verified_at, citations and staleness read git history, and the
+          # base branch must be fetched so that origin/<base> exists.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/handbookcheck/go.mod
+
+      - name: Test the checker
+        working-directory: tools/handbookcheck
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Check the handbook
+        # The checker is its own Go module, so it runs from its own folder.
+        working-directory: tools/handbookcheck
+        run: |
+          go run . \
+            -root ../../docs/handbook \
+            -repo ../.. \
+            -base "origin/$BASE_REF" \
+            -changed-from "origin/$BASE_REF" \
+            -summary "$GITHUB_STEP_SUMMARY" \
+            -errors structural,coverage

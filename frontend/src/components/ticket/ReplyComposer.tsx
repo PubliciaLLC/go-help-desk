@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { addReply, uploadAttachment, listTicketCannedResponses } from '@/api/tickets'
+import { getMe } from '@/api/auth'
 import { extractError } from '@/api/client'
+import { saveError, useIdempotencyKey } from '@/lib/idempotencyKey'
+import { useAuthStore } from '@/store/auth'
 import { AttachmentUpload, type UploadState } from '@/components/AttachmentUpload'
+import { uploadKey } from '@/lib/uploadKey'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
+import { TextLimit } from '@/components/TextLimit'
+import { isOverLimit } from '@/lib/textLimit'
+import { MarkdownEditor, type MarkdownEditorHandle } from '@/components/editor/MarkdownEditor'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { MessageSquareTextIcon } from 'lucide-react'
@@ -46,8 +52,8 @@ function CannedResponsePicker({ responses, onSelect, onClose, containerRef }: Ca
     : responses
 
   return (
-    <div className="absolute z-10 mt-1 w-80 rounded-md border border-gray-200 bg-white shadow-lg">
-      <div className="border-b border-gray-100 p-2">
+    <div className="absolute z-10 mt-1 w-80 rounded-md border border-border bg-popover shadow-lg">
+      <div className="border-b border-border p-2">
         <Input
           autoFocus
           placeholder="Filter by name…"
@@ -58,19 +64,19 @@ function CannedResponsePicker({ responses, onSelect, onClose, containerRef }: Ca
       </div>
       <div className="max-h-56 overflow-y-auto py-1">
         {responses.length === 0 ? (
-          <p className="px-3 py-2 text-xs text-gray-400">No canned responses available for this ticket.</p>
+          <p className="px-3 py-2 text-xs text-fg-faint">No canned responses available for this ticket.</p>
         ) : filtered.length === 0 ? (
-          <p className="px-3 py-2 text-xs text-gray-400">No matches</p>
+          <p className="px-3 py-2 text-xs text-fg-faint">No matches</p>
         ) : (
           filtered.map((r) => (
             <button
               key={r.id}
               type="button"
-              className="block w-full px-3 py-2 text-left hover:bg-gray-50"
+              className="block w-full px-3 py-2 text-left hover:bg-subtle"
               onClick={() => onSelect(r.body)}
             >
-              <div className="text-sm font-medium text-gray-900">{r.name}</div>
-              <div className="truncate text-xs text-gray-400">{r.body}</div>
+              <div className="text-sm font-medium text-fg">{r.name}</div>
+              <div className="truncate text-xs text-fg-faint" title={r.body}>{r.body}</div>
             </button>
           ))
         )}
@@ -84,6 +90,11 @@ function CannedResponsePicker({ responses, onSelect, onClose, containerRef }: Ca
 export interface ReplyComposerProps {
   ticketId: string
   isStaffOrAdmin: boolean
+  // The copy recipients on the ticket, for the note a public reply carries (G7 r1 S3).
+  copyCount?: number
+  // Whether this viewer may attach files. A copy may only while
+  // ticket_cc_attachments_enabled is on (the server answers 404 otherwise).
+  canAttach?: boolean
 }
 
 /**
@@ -98,8 +109,9 @@ export interface ReplyComposerProps {
  * than alongside it: attachments belong to the ticket, and uploading them for
  * a reply that then fails to save would leave orphans.
  */
-export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) {
+export function ReplyComposer({ ticketId, isStaffOrAdmin, copyCount = 0, canAttach = true }: ReplyComposerProps) {
   const qc = useQueryClient()
+  const { user } = useAuthStore()
 
   const [body, setBody] = useState('')
   const [internal, setInternal] = useState(false)
@@ -107,9 +119,12 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
   const [files, setFiles] = useState<File[]>([])
   const [uploadStates, setUploadStates] = useState<Record<string, UploadState> | undefined>()
   const [error, setError] = useState('')
+  // Files the last save could not attach. They outlive the upload list, which
+  // clears itself: otherwise a refused file looks sent.
+  const [refused, setRefused] = useState<string[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const pickerContainerRef = useRef<HTMLDivElement>(null)
+  const editorRef = useRef<MarkdownEditorHandle>(null)
 
   const { data: cannedResponses = [] } = useQuery({
     queryKey: ['ticket-canned-responses', ticketId],
@@ -117,31 +132,43 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
     enabled: isStaffOrAdmin,
   })
 
+  // The per-file limit is the instance's, which only /me carries (#673).
+  const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, retry: false })
+
+  // One key per reply: a resubmit of the same reply is a retry and the server
+  // returns what the first one made; a changed reply gets a new key.
+  const idem = useIdempotencyKey()
+
   const mutation = useMutation({
-    mutationFn: () => addReply(ticketId, body, internal, notify),
+    mutationFn: () => addReply(ticketId, body, internal, notify, idem.keyFor([ticketId, body, internal, notify])),
     onSuccess: async () => {
+      idem.renew()
       setBody('')
       setError('')
+      setRefused([])
       qc.invalidateQueries({ queryKey: ['replies', ticketId] })
       qc.invalidateQueries({ queryKey: ['statusHistory', ticketId] })
+      qc.invalidateQueries({ queryKey: ['ticketAudit', ticketId] })
       qc.invalidateQueries({ queryKey: ['ticket', ticketId] })
 
       // Upload any attached files to the ticket.
       if (files.length > 0) {
         const initial: Record<string, UploadState> = {}
-        for (const f of files) initial[f.name] = { status: 'pending' }
+        for (const [i, f] of files.entries()) initial[uploadKey(f, i)] = { status: 'pending' }
         setUploadStates(initial)
 
-        for (const f of files) {
-          setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'uploading' } }))
+        for (const [i, f] of files.entries()) {
+          const key = uploadKey(f, i)
+          setUploadStates((prev) => ({ ...prev!, [key]: { status: 'uploading' } }))
           try {
             await uploadAttachment(ticketId, f)
-            setUploadStates((prev) => ({ ...prev!, [f.name]: { status: 'done' } }))
+            setUploadStates((prev) => ({ ...prev!, [key]: { status: 'done' } }))
           } catch (err) {
             setUploadStates((prev) => ({
               ...prev!,
-              [f.name]: { status: 'error', error: extractError(err) },
+              [key]: { status: 'error', error: extractError(err) },
             }))
+            setRefused((prev) => [...prev, `${f.name} was not attached: ${extractError(err)}`])
           }
         }
 
@@ -153,21 +180,14 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
         }, 1500)
       }
     },
-    onError: (err) => setError(extractError(err)),
+    onError: (err) => setError(saveError(err)),
   })
 
+  // At the caret, as the textarea always did; the editor decides how (see
+  // MarkdownEditor's insertAtCursor).
   function insertCannedResponse(text: string) {
-    const textarea = textareaRef.current
-    const start = textarea?.selectionStart ?? body.length
-    const end = textarea?.selectionEnd ?? body.length
-    const newValue = body.slice(0, start) + text + body.slice(end)
-    const cursorPos = start + text.length
-    setBody(newValue)
+    editorRef.current?.insertAtCursor(text)
     setPickerOpen(false)
-    requestAnimationFrame(() => {
-      textarea?.focus()
-      textarea?.setSelectionRange(cursorPos, cursorPos)
-    })
   }
 
   const busy = !!uploadStates
@@ -204,63 +224,94 @@ export function ReplyComposer({ ticketId, isStaffOrAdmin }: ReplyComposerProps) 
           </div>
         )}
 
-        <Textarea
-          ref={textareaRef}
+        <span id={`reply-label-${ticketId}`} className="sr-only">
+          {isStaffOrAdmin ? 'Work log entry' : 'Reply'}
+        </span>
+        <MarkdownEditor
+          ref={editorRef}
+          labelId={`reply-label-${ticketId}`}
           placeholder={isStaffOrAdmin ? 'Describe the work performed or add a note…' : 'Type your reply…'}
-          rows={4}
           value={body}
-          onChange={(e) => setBody(e.target.value)}
+          onChange={setBody}
           disabled={busy}
         />
+        <TextLimit value={body} />
 
         {isStaffOrAdmin && (
-          <>
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap gap-4">
+            <label className="flex min-h-6 items-center gap-2 py-1 text-sm">
+              <input
+                type="checkbox"
+                checked={internal}
+                onChange={(e) => {
+                  setInternal(e.target.checked)
+                  // An internal note is for colleagues, so it never mails the
+                  // customer; unticking it restores the default.
+                  setNotify(!e.target.checked)
+                }}
+                className="h-4 w-4 rounded border-border-strong"
+                disabled={busy}
+              />
+              Internal note (not visible to customer)
+            </label>
+
+            {!internal && (
+              <label className="flex min-h-6 items-center gap-2 py-1 text-sm">
                 <input
                   type="checkbox"
-                  checked={internal}
-                  onChange={(e) => {
-                    setInternal(e.target.checked)
-                    // An internal note is for colleagues, so it never mails the
-                    // customer; unticking it restores the default.
-                    setNotify(!e.target.checked)
-                  }}
-                  className="h-4 w-4 rounded border-gray-300"
+                  checked={notify}
+                  onChange={(e) => setNotify(e.target.checked)}
+                  className="h-4 w-4 rounded border-border-strong"
                   disabled={busy}
                 />
-                Internal note (not visible to customer)
+                Send ticket update email to customer
               </label>
+            )}
+          </div>
+        )}
 
-              {!internal && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={notify}
-                    onChange={(e) => setNotify(e.target.checked)}
-                    className="h-4 w-4 rounded border-gray-300"
-                    disabled={busy}
-                  />
-                  Send ticket update email to customer
-                </label>
+        {/* A public reply that mails goes to every copy too (G7 r1 S3). */}
+        {isStaffOrAdmin && !internal && notify && copyCount > 0 && (
+          <p className="text-sm text-fg-soft">
+            {copyCount === 1 ? '1 person is' : `${copyCount} people are`} copied on this ticket and will be emailed this reply.
+          </p>
+        )}
+
+        {/* No role gate on uploads for the reporter and staff (#175). A copy
+            uploads only while ticket_cc_attachments_enabled is on, and the
+            page passes canAttach to say so (SF-A). */}
+        {canAttach && (
+          <div>
+            {/* Files have no internal flag: the customer sees them on the
+                ticket whatever the note says. The live region is always here,
+                because one that appears with its text is often not announced. */}
+            <div aria-live="polite">
+              {internal && (
+                <p className="mb-2 text-sm text-warning-fg">
+                  Only the note text is internal. Files you attach can be seen by the customer and by anyone copied on this ticket.
+                </p>
               )}
             </div>
-
             <AttachmentUpload
               files={files}
               onChange={setFiles}
               uploadStates={uploadStates}
               disabled={busy}
               maxFiles={5}
+              maxBytes={me?.attachment_max_bytes ?? user?.attachment_max_bytes}
+              allowedTypes={me?.attachment_allowed_types ?? user?.attachment_allowed_types}
             />
-          </>
+          </div>
         )}
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger-fg">{error}</p>}
+        {!busy && refused.map((m, i) => (
+          <p key={i} role="alert" className="text-sm text-danger-fg wrap-anywhere">{m}</p>
+        ))}
 
         <Button
           onClick={() => mutation.mutate()}
-          disabled={mutation.isPending || busy || !body.trim()}
+          disabled={mutation.isPending || busy || !body.trim() || isOverLimit(body)}
         >
           {mutation.isPending
             ? 'Saving…'

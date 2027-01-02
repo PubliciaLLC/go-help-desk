@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,99 +13,277 @@ import (
 )
 
 // Service evaluates SLA policies against tickets.
-type Service struct{ store Store }
+type Service struct {
+	store  Store
+	atomic ticket.Atomic // the sweep's stamp and its event commit through this
+}
 
-// NewService returns a Service backed by the given Store.
-func NewService(store Store) *Service { return &Service{store: store} }
+// NewService returns a Service backed by the given Store. atomic is what
+// SweepBreaches stamps and raises through (#670); a Service that never sweeps
+// may pass nil, and SweepBreaches then refuses to stamp.
+func NewService(store Store, atomic ticket.Atomic) *Service {
+	return &Service{store: store, atomic: atomic}
+}
 
-// AttachPolicy finds the best matching SLA policy for a ticket and creates an
-// SLA record for it. Called when a new ticket is created.
-func (s *Service) AttachPolicy(ctx context.Context, t ticket.Ticket) error {
-	policy, err := s.store.FindPolicy(ctx, t.Priority, t.CategoryID)
+// AttachPolicy starts the SLA record of a new ticket under the most specific
+// matching policy, through the ticket's transaction (#1163). No matching policy
+// is no record.
+func (s *Service) AttachPolicy(ctx context.Context, tx ticket.SLATx, t ticket.Ticket) error {
+	policyID, err := tx.MatchSLAPolicy(ctx, t.Priority, t.CategoryID)
 	if err != nil {
 		return fmt.Errorf("finding SLA policy: %w", err)
 	}
-	if policy == nil {
+	if policyID == nil {
 		return nil // no policy configured for this priority/category
 	}
-	return s.store.CreateRecord(ctx, Record{
-		TicketID: t.ID,
-		PolicyID: policy.ID,
-	})
+	// No StartedAt: the clock runs from the ticket's creation.
+	return tx.StartSLARecord(ctx, ticket.SLARecordStart{ID: uuid.New(), TicketID: t.ID, PolicyID: *policyID})
 }
 
-// RecordFirstResponse marks the time of the first staff reply on a ticket.
-// It is a no-op when already recorded.
-func (s *Service) RecordFirstResponse(ctx context.Context, ticketID uuid.UUID, at time.Time) error {
-	record, err := s.store.GetRecord(ctx, ticketID)
-	if errors.Is(err, ErrNoRecord) {
-		return nil // this ticket is not under an SLA
-	}
-	if err != nil {
-		// Previously every error was treated as "no record". A transient
-		// database failure therefore lost the first-response timestamp
-		// permanently, and the ticket later looked like a genuine breach.
-		return fmt.Errorf("getting SLA record: %w", err)
-	}
-	if record.FirstResponseAt != nil {
-		return nil // already recorded
-	}
-	record.FirstResponseAt = &at
-	return s.store.UpdateRecord(ctx, record)
+// RecordFirstResponse marks the time of the first staff reply on a ticket and
+// freezes its elapsed-toward-target reading as of that same instant (see the
+// doc comment on Record.ResponseElapsedAtMetSeconds for why the number, not
+// just the timestamp, has to be captured now). It is a no-op when already
+// recorded, or when the ticket carries no SLA record.
+//
+// t is the ticket as it stands in the caller's transaction, under its row lock,
+// and tx is that transaction: the write commits with the change it records or
+// not at all (#1163).
+//
+// #217: this is also where a LATE response gets its breach stamp the moment
+// it actually happens, using the frozen elapsed value just computed — not
+// only from the periodic sweep evaluating an outstanding record, which misses
+// a response that lands late entirely between sweep ticks (or during an
+// SLA-toggle-off stretch, since #216 stops gating this method on the toggle).
+func (s *Service) RecordFirstResponse(ctx context.Context, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+	return recordOnCurrentRecord(ctx, tx, t, at, "recording SLA first response",
+		func(f ticket.SLAFacts) bool { return f.FirstResponseAt != nil },
+		func(id uuid.UUID, elapsed, responseTarget, _ int64) error {
+			return tx.SetSLAFirstResponse(ctx, id, at, elapsed, responseTarget)
+		})
 }
 
 // RecordResolved stamps when a ticket was resolved, so resolution breaches are
-// judged against the time it was actually resolved.
+// judged against the time it was actually resolved, and freezes its
+// elapsed-toward-target reading the same way RecordFirstResponse does. It is
+// a no-op when a resolution is already recorded, or when the ticket carries
+// no SLA record — which is also how #220's close()-calls-RecordResolved path
+// stays a no-op for a ticket that was already resolved before being closed:
+// only a ticket that reaches Closed WITHOUT ever resolving reaches the write
+// below.
 //
-// Nothing wrote this field. IsResolutionBreached therefore saw a NULL
-// ResolvedAt on every ticket and would have reported each one as breached the
+// Nothing used to write ResolvedAt at all. Every ticket's resolution target
+// therefore read as still open and would have been reported as breached the
 // moment its deadline passed, however promptly it had been resolved.
-func (s *Service) RecordResolved(ctx context.Context, ticketID uuid.UUID, at time.Time) error {
-	record, err := s.store.GetRecord(ctx, ticketID)
-	if errors.Is(err, ErrNoRecord) {
-		return nil // this ticket is not under an SLA
-	}
-	if err != nil {
-		return fmt.Errorf("getting SLA record: %w", err)
-	}
-	if record.ResolvedAt != nil {
-		return nil // already recorded
-	}
-	record.ResolvedAt = &at
-	return s.store.UpdateRecord(ctx, record)
+//
+// #217: like RecordFirstResponse, this stamps a late RESOLUTION breach right
+// here, at the instant it is recorded, rather than relying solely on the
+// sweep to notice an outstanding record later.
+//
+// #219: a resolution is a response in every practical sense. #233: the write
+// that backfills the response, and the write that records the resolution
+// itself, are ONE call to store.SetResolvedAndFirstResponse below — not two
+// separate statements. Two separate calls here used to mean a failure
+// between them left resolved_at set and first_response_at permanently NULL,
+// with no self-heal path: this method's own fast no-op guard above (which
+// exists precisely so a later retry does not re-decide a breach against a
+// new "now") blocks any later call from ever retrying the dropped second
+// write, and the sweep would then stamp a permanent false response breach.
+// #228's store-level fold (breach stamp atomic with its own fact write)
+// composes with this one: SetResolvedAndFirstResponse folds all FOUR
+// writes — both facts and both of their own breach decisions — into a
+// single statement. See its store.go doc comment.
+func (s *Service) RecordResolved(ctx context.Context, tx ticket.SLATx, t ticket.Ticket, at time.Time) error {
+	return recordOnCurrentRecord(ctx, tx, t, at, "recording SLA resolution",
+		func(f ticket.SLAFacts) bool { return f.ResolvedAt != nil },
+		func(id uuid.UUID, elapsed, responseTarget, resolutionTarget int64) error {
+			return tx.SetSLAResolvedAndFirstResponse(ctx, id, at, elapsed, resolutionTarget, responseTarget)
+		})
 }
 
-// EvaluateBreaches checks whether a ticket has breached its SLA targets and
-// stamps the breach timestamps if so. Called on a schedule.
-func (s *Service) EvaluateBreaches(ctx context.Context, t ticket.Ticket, now time.Time) error {
-	record, err := s.store.GetRecord(ctx, t.ID)
-	if errors.Is(err, ErrNoRecord) {
-		return nil // this ticket is not under an SLA
-	}
+// recordOnCurrentRecord is the shared body of RecordFirstResponse and
+// RecordResolved: read the ticket's current record under a lock, compute from
+// it, and write to that record by id.
+//
+// A reading from before the record's clock started is dropped, not recorded
+// (D17): an instant before StartedAt is a response or resolution from before a
+// reopen restarted the clocks, and a restart starts over by design. It cannot
+// be written to the record it belongs to either, which is history and is
+// never written again. Equal to StartedAt counts: the clock had started.
+//
+// done reports that the record already holds the fact, which makes the call a
+// no-op without a policy read. write is handed the record's id, the elapsed
+// seconds as of at and the policy's two targets in seconds.
+func recordOnCurrentRecord(ctx context.Context, tx ticket.SLATx, t ticket.Ticket, at time.Time, what string,
+	done func(ticket.SLAFacts) bool, write func(recordID uuid.UUID, elapsed, responseTarget, resolutionTarget int64) error) error {
+	cur, err := tx.CurrentSLARecordForUpdate(ctx, t.ID)
 	if err != nil {
-		return fmt.Errorf("getting SLA record: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	policy, err := s.store.GetPolicy(ctx, record.PolicyID)
+	if cur == nil || done(cur.Facts) {
+		return nil // not under an SLA, or recorded already
+	}
+	if cur.StartedAt != nil && at.Before(*cur.StartedAt) {
+		return nil
+	}
+	responseMin, resolutionMin, err := tx.SLAPolicyTargets(ctx, cur.PolicyID)
 	if err != nil {
-		return fmt.Errorf("getting SLA policy: %w", err)
+		return fmt.Errorf("getting SLA policy for ticket %s: %w", t.ID, err)
 	}
-
-	changed := false
-	if record.ResponseBreachedAt == nil && IsResponseBreached(record, policy, t.CreatedAt, now) {
-		record.ResponseBreachedAt = &now
-		changed = true
-	}
-	if record.ResolutionBreachedAt == nil && IsResolutionBreached(record, policy, t.CreatedAt, now) {
-		record.ResolutionBreachedAt = &now
-		changed = true
-	}
-	if changed {
-		return s.store.UpdateRecord(ctx, record)
+	record := Record{StartedAt: cur.StartedAt, PausedSecondsAtStart: cur.PausedSecondsAtStart}
+	if err := write(cur.ID, int64(record.Elapsed(t, at)/time.Second), int64(responseMin)*60, int64(resolutionMin)*60); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
 }
 
+// TicketGetter is what SweepBreaches needs from the ticket layer: the full
+// row, so whatever fields the pause-aware elapsed calculation reads (see
+// sla.ElapsedFrom) reach the sweep's decision rather than a partial struct built
+// from the candidate query's own columns, which would silently evaluate as
+// never paused.
+type TicketGetter interface {
+	GetByID(ctx context.Context, id uuid.UUID) (ticket.Ticket, error)
+}
+
+// SweepResult reports what one SweepBreaches pass did. Evaluated counts the
+// candidates it looked at without failing; Stamped, the tickets on which its
+// statement newly set at least one stamp column; Announced, the tickets it
+// raised an event for; Stale, the crossings it stamped silently because they
+// were not fresh (the caller logs this one count, not a line per ticket).
+type SweepResult struct {
+	Evaluated int
+	Stamped   int
+	Announced int
+	Stale     int
+}
+
+// SweepBreaches evaluates every current breach candidate once. Called on a
+// schedule (see cmd/server/main.go).
+//
+// Each ticket is one ticket.Atomic transaction: the stamp statement, then at
+// most one raise of the event the fresh crossings it newly set call for. The
+// stamps and the outbox rows commit together or not at all (#670). announce
+// false (the sla_alerts_enabled setting off) still stamps, and raises nothing.
+//
+// A failure loading or sweeping one ticket does not stop the pass; every such
+// failure is collected and returned together via errors.Join, alongside the
+// counts of what did succeed. The pass stops early only when ctx is done,
+// between candidates, so a cancelled sweep does not start work it cannot
+// finish.
+func (s *Service) SweepBreaches(ctx context.Context, tickets TicketGetter, now time.Time, announce bool) (SweepResult, error) {
+	var res SweepResult
+
+	ids, err := s.store.ListBreachCandidates(ctx, now)
+	if err != nil {
+		return res, fmt.Errorf("listing SLA breach candidates: %w", err)
+	}
+
+	var errs []error
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		t, err := tickets.GetByID(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("loading ticket %s for SLA sweep: %w", id, err))
+			continue
+		}
+		out, err := s.sweepTicket(ctx, t, now, announce)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("sweeping SLA crossings for ticket %s: %w", id, err))
+			continue
+		}
+		res.Evaluated++
+		res.Stale += out.stale
+		if out.stamped {
+			res.Stamped++
+		}
+		if out.announced {
+			res.Announced++
+		}
+	}
+	return res, errors.Join(errs...)
+}
+
+// StatusesFor returns a live SLA status for every ticket that has a record
+// and a policy that still exists. Tickets without one are simply absent from
+// the map — no policy, no status, not a zero-value entry.
+//
+// The cost is exactly two store calls, however many tickets are passed: the
+// records for this page (one ListRecordsByTicketIDs), and the policy table —
+// a handful of rows, read once and indexed by id rather than one GetPolicy
+// per record. Called after a ticket list has already been paged and sliced,
+// never before, so it never computes a status that gets thrown away (see
+// #183 and the "Ticket list paging" note in DESIGN.md).
+func (s *Service) StatusesFor(ctx context.Context, tickets []ticket.Ticket, now time.Time) (map[uuid.UUID]Status, error) {
+	if len(tickets) == 0 {
+		return map[uuid.UUID]Status{}, nil
+	}
+
+	ids := make([]uuid.UUID, len(tickets))
+	byID := make(map[uuid.UUID]ticket.Ticket, len(tickets))
+	for i, t := range tickets {
+		ids[i] = t.ID
+		byID[t.ID] = t
+	}
+
+	records, err := s.store.ListRecordsByTicketIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("listing SLA records: %w", err)
+	}
+
+	policies, err := s.store.ListPolicies(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing SLA policies: %w", err)
+	}
+	policyByID := make(map[uuid.UUID]Policy, len(policies))
+	for _, p := range policies {
+		policyByID[p.ID] = p
+	}
+
+	out := make(map[uuid.UUID]Status, len(records))
+	for _, r := range records {
+		p, ok := policyByID[r.PolicyID]
+		if !ok {
+			continue // defensive: sla_records.policy_id is ON DELETE RESTRICT, so a record cannot outlive its policy (#261)
+		}
+		t, ok := byID[r.TicketID]
+		if !ok {
+			continue // defensive: the store was asked for exactly these ids
+		}
+		out[r.TicketID] = StatusFor(r, p, t, now)
+	}
+	return out, nil
+}
+
+// Earlier is the record a restart replaced, for the one-ticket read
+// (see EarlierRecord for what counts). nil, nil when there is none. The history
+// is read for one ticket only: list rows never carry it.
+func (s *Service) Earlier(ctx context.Context, t ticket.Ticket) (*EarlierView, error) {
+	history, err := s.store.ListRecordsForTicket(ctx, t.ID)
+	if err != nil {
+		return nil, fmt.Errorf("listing SLA records: %w", err)
+	}
+	e := EarlierRecord(history, t.CreatedAt)
+	if e == nil {
+		return nil, nil
+	}
+	p, err := s.store.GetPolicy(ctx, e.PolicyID)
+	if err != nil {
+		return nil, fmt.Errorf("getting SLA policy %s: %w", e.PolicyID, err)
+	}
+	e.PolicyName = p.Name
+	return e, nil
+}
+
 // ── Policy CRUD ───────────────────────────────────────────────────────────────
+
+// ErrValidation wraps a policy that fails validatePolicy, so the HTTP layer
+// can tell bad input (400) from a store or driver failure (500). Before this
+// every error from CreatePolicy/UpdatePolicy was reported as 400 with its raw
+// text (#276).
+var ErrValidation = errors.New("validation failed")
 
 // validatePolicy guards both doors onto sla_policies. Priority was previously
 // unvalidated on either, so an unknown value travelled all the way to the
@@ -111,16 +291,39 @@ func (s *Service) EvaluateBreaches(ctx context.Context, t ticket.Ticket, now tim
 // name, SQLSTATE — was handed back to the client as the 400's message.
 func validatePolicy(p Policy) error {
 	if p.Name == "" {
-		return fmt.Errorf("policy name is required")
+		return fmt.Errorf("policy name is required: %w", ErrValidation)
+	}
+	if strings.ContainsRune(p.Name, 0) {
+		return fmt.Errorf("policy name must not contain a NUL character: %w", ErrValidation)
 	}
 	if p.Priority != nil && !p.Priority.Valid() {
-		return fmt.Errorf("invalid priority %q", *p.Priority)
+		return fmt.Errorf("invalid priority %q: %w", *p.Priority, ErrValidation)
 	}
 	if p.ResponseTargetMin <= 0 {
-		return fmt.Errorf("response target must be greater than zero")
+		return fmt.Errorf("response target must be greater than zero: %w", ErrValidation)
 	}
 	if p.ResolutionTargetMin <= 0 {
-		return fmt.Errorf("resolution target must be greater than zero")
+		return fmt.Errorf("resolution target must be greater than zero: %w", ErrValidation)
+	}
+	// The store narrows to int32 (the int32() conversion in slastore.go,
+	// ahead of an INTEGER column). Left unchecked, a target above that
+	// range silently truncates on write: any value above it stores as its
+	// low 32 bits, so 2^31 stores as a large negative number and every
+	// multiple of 2^32 stores as zero. math.MaxInt32 minutes is centuries, so
+	// this isn't a fat-fingered digit — it's malformed or unit-confused input
+	// (seconds mistaken for minutes, an accidental timestamp) reaching a
+	// target nobody meant to set. Whatever it truncates to, the result is
+	// either a target already breached the moment the ticket is created
+	// (zero, or negative — Elapsed(t, now) > a negative target is always
+	// true) or a wrong-but-plausible-looking one (any other truncated
+	// value). Either way the breach stamps this produces are permanent by
+	// design (see sla_frozen_elapsed), so refusing the input here is the
+	// only point where fixing it is still possible.
+	if p.ResponseTargetMin > math.MaxInt32 {
+		return fmt.Errorf("response target is too large: %w", ErrValidation)
+	}
+	if p.ResolutionTargetMin > math.MaxInt32 {
+		return fmt.Errorf("resolution target is too large: %w", ErrValidation)
 	}
 	return nil
 }
@@ -130,6 +333,9 @@ func (s *Service) CreatePolicy(ctx context.Context, p Policy) (Policy, error) {
 		return Policy{}, err
 	}
 	p.ID = uuid.New()
+	if err := s.refuseSameTarget(ctx, p); err != nil {
+		return Policy{}, err
+	}
 	if err := s.store.CreatePolicy(ctx, p); err != nil {
 		return Policy{}, fmt.Errorf("creating SLA policy: %w", err)
 	}
@@ -144,7 +350,43 @@ func (s *Service) UpdatePolicy(ctx context.Context, p Policy) error {
 	if err := validatePolicy(p); err != nil {
 		return err
 	}
+	if err := s.refuseSameTarget(ctx, p); err != nil {
+		return err
+	}
 	return s.store.UpdatePolicy(ctx, p)
+}
+
+// refuseSameTarget refuses p when another policy covers exactly its priority and
+// category (nil meaning "any"). Before 1.3.0 such a pair could be saved, so a
+// policy that already shares its place keeps it: its name and targets can still
+// be edited, and it can be moved away or deleted. That is also why there is no
+// unique index: it could not be built over those rows, and none can be removed
+// for the administrator, because tickets' SLA records point at them. Two saves
+// in the same instant can both pass; FindSLAPolicy then picks by id.
+func (s *Service) refuseSameTarget(ctx context.Context, p Policy) error {
+	all, err := s.store.ListPolicies(ctx)
+	if err != nil {
+		return fmt.Errorf("checking for another SLA policy: %w", err)
+	}
+	var taken *Policy
+	for i, other := range all {
+		same := equalPtr(other.Priority, p.Priority) && equalPtr(other.CategoryID, p.CategoryID)
+		switch {
+		case !same:
+		case other.ID == p.ID:
+			return nil // not moving
+		default:
+			taken = &all[i]
+		}
+	}
+	if taken != nil {
+		return fmt.Errorf("%w: %q", ErrPolicyExists, taken.Name)
+	}
+	return nil
+}
+
+func equalPtr[T comparable](a, b *T) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
 }
 
 func (s *Service) DeletePolicy(ctx context.Context, id uuid.UUID) error {

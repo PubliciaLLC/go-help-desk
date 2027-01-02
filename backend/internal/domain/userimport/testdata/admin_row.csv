@@ -1,0 +1,4 @@
+email,display_name,role
+admin.one@example.com,Ada Admin,admin
+ops@example.com,Ops Team,administrator
+c.ng@example.com,Cy Ng,user

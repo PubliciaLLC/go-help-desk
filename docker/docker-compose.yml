@@ -12,8 +12,11 @@ services:
       POSTGRES_DB: helpdesk
       POSTGRES_USER: helpdesk
       POSTGRES_PASSWORD: helpdesk
+    # Loopback only: Docker publishes a port ahead of the host firewall, so
+    # "5432:5432" would offer this database to the internet. The port is here so
+    # the test suite can run from the host.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
     healthcheck:
@@ -24,25 +27,15 @@ services:
     networks:
       - backend
 
-  test:
-    build:
-      context: ..
-      dockerfile: backend/Dockerfile
-      target: gobuilder
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      TEST_DATABASE_URL: postgres://helpdesk:helpdesk@db:5432/helpdesk?sslmode=disable
-    working_dir: /build
-    command: go test ./...
-    profiles:
-      - test
-    networks:
-      - backend
-
   clamav:
+    # Opt-in (#297): off by default, so a plain `up` skips a ~300 MB signature
+    # download. To turn scanning on, see docker/.env.example.
+    profiles:
+      - antivirus
     image: clamav/clamav:stable
+    # Published for linux/amd64 only; pinned so an arm64 host emulates it
+    # instead of failing the pull.
+    platform: linux/amd64
     restart: unless-stopped
     volumes:
       - ./data/clamav:/var/lib/clamav  # persist signature database across restarts
@@ -55,40 +48,85 @@ services:
     networks:
       - antivirus
 
+  attachments-init:
+    # Makes ./data/attachments writable by the app (uid 100, gid 101). On a
+    # fresh Linux host Docker creates a missing bind-mount directory as root, and
+    # uploads would be refused. Not a named volume: that would strand the
+    # attachments of every existing install.
+    #
+    # 100:101 must match backend/Dockerfile;
+    # scripts/check-compose-attachments.sh fails if it does not.
+    #
+    # Files are changed only when the top directory has another owner, so a
+    # restart does not walk a large store. Children go first, so an interrupted
+    # run is repeated. `-h` changes a symlink itself, never its target.
+    image: ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0-beta}
+    user: root
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /data/attachments
+        if [ "$$(stat -c %u:%g /data/attachments)" != 100:101 ]; then
+          find /data/attachments -depth -exec chown -h 100:101 {} +
+        fi
+    restart: "no"
+    network_mode: none  # needs no network, and has none
+    cap_drop:
+      - ALL
+    # CHOWN to change owners. DAC_READ_SEARCH to walk a directory somebody made
+    # with `mkdir -m 700` as themselves: root without it cannot enter that, and
+    # `find` fails on the first entry. Neither gives write access to anything;
+    # a directory root owns, which is what Docker creates, needs neither.
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+    volumes:
+      - ./data/attachments:/data/attachments
+
   app:
-    build:
-      context: ..
-      dockerfile: backend/Dockerfile
+    # Pulled, not built, so trying the product needs no toolchain (#297). To
+    # build from source (needs Docker's buildx plugin):
+    #
+    #     docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+    image: ghcr.io/publiciallc/go-help-desk:${GHD_VERSION:-1.3.0-beta}
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      attachments-init:
+        condition: service_completed_successfully
+    # HTTP_BIND is a host port, or address:port. Behind a TLS proxy on this host,
+    # use 127.0.0.1:8080: like the database port above, a published port is open
+    # whatever the host firewall says.
     ports:
-      - "8080:8080"
+      - "${HTTP_BIND:-8080}:8080"
     environment:
       DATABASE_URL: postgres://helpdesk:helpdesk@db:5432/helpdesk?sslmode=disable
       BASE_URL: ${BASE_URL:-http://localhost:8080}
-      # ${VAR:?msg} makes compose refuse to start and print msg. Plain
-      # ${VAR} substitutes an empty string with only a warning, so a fresh
-      # clone with no .env started the app, failed the 32-character minimum,
-      # and — because this service restarts unless stopped — crash-looped with
-      # the reason buried in container logs. Fail before anything starts.
-      #
-      # Deliberately NOT given a default. A working out-of-the-box secret is a
-      # shared secret, and every deployment that forgot to change it would be
-      # forgeable by anyone who read this file.
+      # Refuses to start without a value. Deliberately no default: a secret
+      # that works out of the box is one everybody can read here.
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in docker/.env (min 32 chars) — copy docker/.env.example}
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env — copy docker/.env.example}
+      # JWT_SECRET is optional: if unset or under 32 bytes, a key is generated
+      # once and stored in the database. A long env value still wins.
+      JWT_SECRET: ${JWT_SECRET:-}
       HTTP_PORT: 8080
-      # ClamAV — wired to the internal antivirus network.
-      #
-      # NOT non-fatal any more: with an address configured, the scan policy
-      # defaults to "required", so uploads are refused with 503 while the
-      # scanner is unreachable rather than being accepted unscanned. That
-      # covers the first few minutes here, where clamav is still downloading
-      # its signature database while the app is already serving. Everything
-      # other than attachment upload works throughout.
-      CLAMAV_ADDR: tcp://clamav:3310
+      # Rate limiting (optional — defaults to 10 per minute and 1 second delay)
+      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-10}
+      AUTH_THROTTLE_DELAY: ${AUTH_THROTTLE_DELAY:-1s}
+      # Behind a reverse proxy: its address, so visitors are told apart by
+      # X-Forwarded-For. Empty trusts no header. See .env.example.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      # Authenticated writes and MCP calls per minute, in two budgets per
+      # account (session; all keys and OAuth connections); 0 is off.
+      ACTOR_RATE_LIMIT_PER_MINUTE: ${ACTOR_RATE_LIMIT_PER_MINUTE:-300}
+      # When set, first-run setup asks for it. See .env.example.
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      OAUTH_RATE_LIMIT_PER_MINUTE: ${OAUTH_RATE_LIMIT_PER_MINUTE:-600}
+      # Unset, scanning is off. Once set, uploads are refused with 503 while the
+      # scanner is unreachable, including its first few minutes.
+      CLAMAV_ADDR: ${CLAMAV_ADDR:-}
       # Optional — set in .env to enable email notifications
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -96,12 +134,12 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       # Optional — set in .env to enable features
-      GUEST_SUBMISSION_ENABLED: ${GUEST_SUBMISSION_ENABLED:-false}
       SLA_ENABLED: ${SLA_ENABLED:-false}
-      MFA_ENABLED: ${MFA_ENABLED:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ./data/attachments:/data/attachments
     networks:
       - backend
       - antivirus
+    # The server takes up to 15s to finish its work; Docker's default is 10s.
+    stop_grace_period: 30s

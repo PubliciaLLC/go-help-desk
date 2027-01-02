@@ -269,3 +269,112 @@ func TestPing_RequiresAnActualPong(t *testing.T) {
 	require.Error(t, antivirus.New("tcp://"+ln.Addr().String()).Ping(context.Background()),
 		"a daemon that answers something else is not one to trust")
 }
+
+// fakeClamdRaw answers like fakeClamd but writes raw verbatim, with no NUL
+// appended. It answers zPING as well as INSTREAM. thenClose closes the
+// connection after the write; otherwise it holds the connection open until
+// the test ends.
+func fakeClamdRaw(t *testing.T, raw []byte, thenClose bool) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	hold := make(chan struct{})
+	t.Cleanup(func() {
+		close(hold)
+		_ = ln.Close()
+	})
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				if thenClose {
+					defer func() { _ = conn.Close() }()
+				} else {
+					defer func() { <-hold; _ = conn.Close() }()
+				}
+				r := bufio.NewReader(conn)
+				cmd, err := r.ReadString(0)
+				if err != nil {
+					return
+				}
+				if cmd == "zPING\x00" {
+					_, _ = conn.Write(raw)
+					return
+				}
+				for {
+					var size [4]byte
+					if _, err := io.ReadFull(r, size[:]); err != nil {
+						return
+					}
+					n := binary.BigEndian.Uint32(size[:])
+					if n == 0 {
+						break
+					}
+					if _, err := io.CopyN(io.Discard, r, int64(n)); err != nil {
+						return
+					}
+				}
+				_, _ = conn.Write(raw)
+			}()
+		}
+	}()
+	return "tcp://" + ln.Addr().String()
+}
+
+// A reply with no NUL terminator is not a verdict, whatever its text says. The
+// connection dropped before clamd finished speaking, so the file was not
+// scanned. Each case below used to be read by its text: the first returned
+// Clean, the second Clean, the third Infected.
+func TestScan_AnUnterminatedReplyIsNotAVerdict(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "stream OK cut before its terminator", raw: "stream: OK"},
+		{name: "verdict name cut before FOUND", raw: "stream: Win.Trojan.LOOK"},
+		{name: "FOUND cut before its terminator", raw: "stream: Eicar-Test-Signature FOUND"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := fakeClamdRaw(t, []byte(tc.raw), true)
+			got := antivirus.New(addr).Scan(ctx, []byte("payload"))
+			require.Equal(t, antivirus.Unavailable, got.Verdict,
+				"a reply without its NUL terminator is not a verdict")
+			require.Error(t, got.Reason)
+		})
+	}
+}
+
+// A client that gives up after part of a reply has arrived must get
+// Unavailable. The cancel closes the connection, so the read fails after
+// "stream: OK" has already been read.
+func TestScan_ACancelAfterAPartialReplyIsUnavailable(t *testing.T) {
+	addr := fakeClamdRaw(t, []byte("stream: OK"), false)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	done := make(chan antivirus.Result, 1)
+	go func() { done <- antivirus.New(addr).Scan(ctx, []byte("harmless")) }()
+
+	select {
+	case got := <-done:
+		require.Equal(t, antivirus.Unavailable, got.Verdict,
+			"a scan cancelled after a partial OK is not a clean file")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scan did not return after its context was cancelled")
+	}
+}
+
+// Ping is alive only on a whole PONG. A reply cut before its terminator is
+// not one.
+func TestPing_AnUnterminatedPongIsNotAlive(t *testing.T) {
+	addr := fakeClamdRaw(t, []byte("PONG"), true)
+	require.Error(t, antivirus.New(addr).Ping(context.Background()),
+		"a PONG without its NUL terminator is not a live daemon")
+}

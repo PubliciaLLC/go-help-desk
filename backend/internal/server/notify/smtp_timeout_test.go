@@ -70,7 +70,7 @@ func TestSendMailWithTimeout_FailsFastOnARefusedConnection(t *testing.T) {
 		[]byte("Subject: x\r\n\r\nbody"), 2*time.Second)
 
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "dialing SMTP server")
+	require.Contains(t, err.Error(), "could not connect to the SMTP server")
 	require.Less(t, time.Since(start), 2*time.Second)
 }
 

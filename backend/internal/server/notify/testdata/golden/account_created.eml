@@ -1,0 +1,13 @@
+From: <helpdesk@example.com>
+To: <to@example.com>
+Subject: Your account has been created
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+An account has been created for you. To choose your password, open the link=
+ below and enter this email address. We will send you a link to set it.
+
+https://help.example.com/forgot-password
+
+If you were not expecting this, you can ignore this email.
