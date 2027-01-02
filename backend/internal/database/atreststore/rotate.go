@@ -21,13 +21,15 @@ func Rotate(ctx context.Context, db *sql.DB, oldKey, newKey *atrest.Key, confirm
 // after each write with the number written so far, and an error from it stops
 // the rotation. The whole rotation is one transaction, so a stop changes nothing.
 func rotate(ctx context.Context, db *sql.DB, oldKey, newKey *atrest.Key, locs []location, confirm bool, step func(written int) error) (RotateReport, error) {
-	tx, q, err := begin(ctx, db, ServerAppName)
+	tx, q, err := begin(ctx, db)
 	if err != nil {
 		return RotateReport{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	check, err := q.GetSecretKeyCheck(ctx)
+	// The check row first: a save in flight finishes before the values are
+	// listed, and a save that starts after waits for this rotation.
+	check, err := q.GetSecretKeyCheckForUpdate(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RotateReport{}, ErrNoCheck
 	}
@@ -38,6 +40,9 @@ func rotate(ctx context.Context, db *sql.DB, oldKey, newKey *atrest.Key, locs []
 	// finds the check row already under the new key.
 	if check.KeyID == newKey.ID() {
 		return RotateReport{Current: true}, nil
+	}
+	if check.KeyID == "" {
+		return RotateReport{}, ErrUnsealed
 	}
 	if check.KeyID != oldKey.ID() {
 		return RotateReport{}, ErrNeitherKey

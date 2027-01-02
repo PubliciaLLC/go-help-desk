@@ -46,21 +46,34 @@ func TestFence_WaitingServerDoesNotBlockRotateOrAdopt(t *testing.T) {
 	require.True(t, areport.Applied)
 }
 
-// TestFence_WaitingServerBlocksUnseal: unseal writes every value back as
-// plaintext and deletes the check row. A waiting server would then re-seal the
-// values under its own key, which an older binary reads as text. So a waiting
-// connection refuses unseal, and says to stop the waiting servers first.
-func TestFence_WaitingServerBlocksUnseal(t *testing.T) {
+// TestFence_WaitingServerDoesNotBlockUnseal: unseal no longer waits for a
+// waiting server to disconnect. The marker it leaves keeps that server from
+// sealing the values again, so it can stay connected.
+func TestFence_WaitingServerDoesNotBlockUnseal(t *testing.T) {
 	ctx := context.Background()
 	db, closeDB, keys := fenceSetup(t)
 	defer closeDB()
 	defer holdConnection(t, db.SQL, MaintenanceAppName)()
 
+	rep, err := Unseal(ctx, db.SQL, keys.a, true)
+	require.NoError(t, err)
+	require.True(t, rep.Applied)
+	_, err = Open(ctx, db.SQL, keys.b)
+	require.ErrorIs(t, err, ErrUnsealed)
+}
+
+// TestFence_RunningServerBlocksUnseal: a running server connected under the old
+// key would be left reading every secret as unset, so unseal refuses.
+func TestFence_RunningServerBlocksUnseal(t *testing.T) {
+	ctx := context.Background()
+	db, closeDB, keys := fenceSetup(t)
+	defer closeDB()
+	defer holdConnection(t, db.SQL, ServerAppName)()
+
 	_, err := Unseal(ctx, db.SQL, keys.a, true)
-	require.ErrorIs(t, err, ErrWaitingServerConnected)
-	require.Contains(t, err.Error(), "stop the servers that are waiting for the secrets migration first")
+	require.ErrorIs(t, err, ErrServerConnected)
 	_, err = Unseal(ctx, db.SQL, keys.a, false)
-	require.ErrorIs(t, err, ErrWaitingServerConnected, "a dry run is fenced too")
+	require.ErrorIs(t, err, ErrServerConnected, "a dry run is fenced too")
 }
 
 // CheckFence is the read-only form of the fence: it refuses while a running

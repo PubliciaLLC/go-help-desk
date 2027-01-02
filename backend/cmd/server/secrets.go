@@ -155,6 +155,11 @@ func secretsCommand(ctx context.Context, name string, args []string, sio secretI
 		if !ok {
 			return atreststore.ErrNoCheck
 		}
+		// The unseal marker names no key, so there is nothing to rotate from:
+		// refused before anyone is asked for the old secret.
+		if id == "" {
+			return atreststore.ErrUnsealed
+		}
 		if err := atreststore.CheckFence(ctx, sqlDB); err != nil {
 			return err
 		}

@@ -305,6 +305,10 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 	}
 
 	q := dbgen.New(tx)
+	// The check row before any stored value, as every writer of one does.
+	if err := lockCheck(ctx, q); err != nil {
+		return Report{}, err
+	}
 	j, err := judge(ctx, q, key, locs, true)
 	if err != nil {
 		return Report{}, err
@@ -314,6 +318,8 @@ func open(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location) (Re
 		return Report{}, mismatchError(j.detail.StoredKeyID, key.ID())
 	case WaitDamaged:
 		return Report{}, canaryDamagedError()
+	case WaitUnsealed:
+		return Report{}, unsealedError()
 	}
 
 	rep := Report{KeyID: key.ID()}
@@ -381,6 +387,15 @@ func commit(tx *sql.Tx) error {
 		return fmt.Errorf("committing secrets check: %w", err)
 	}
 	return nil
+}
+
+// unsealedError is the refusal for the unseal marker. Nothing is sealed under
+// any key, so there is nothing to open: the start waits for adoption, which
+// seals the plaintext under the key it is given and discards nothing.
+func unsealedError() error {
+	return verdictError{kind: ErrUnsealed, msg: "the stored secrets were unsealed for a rollback and are not sealed under any key. " +
+		"Nothing was changed. This process waits in maintenance mode. When the rollback is over, run " +
+		"`server adopt-secrets-key` with the SESSION_SECRET to seal them under; it discards nothing"}
 }
 
 // canaryDamagedError is the refusal for a check row that names this key and

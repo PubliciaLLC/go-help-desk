@@ -1153,6 +1153,12 @@ var ErrSecretUnreadable = errors.New("secret setting cannot be read")
 // secret setting with, so the value is not written in clear.
 var ErrSecretKeyMissing = errors.New("no key to seal a secret setting with")
 
+// ErrSecretKeyChanged is what a sealed write refuses with when the database's
+// secret key check names another key than the one the writer holds: the secrets
+// were rotated, adopted or unsealed since this process started. Nothing is
+// written. The process must restart with the current SESSION_SECRET.
+var ErrSecretKeyChanged = errors.New("this server's SESSION_SECRET is out of date: the stored secrets are under another key")
+
 // SiteName returns the configured site name, trimmed, defaulting to
 // "Go Help Desk" when it is unset, blank or unreadable.
 func (s *Service) SiteName(ctx context.Context) string {

@@ -38,9 +38,12 @@ func TestUnseal_LeavesPlaintextAndNoCanary(t *testing.T) {
 	mfa, _ := storedTOTPSecret(t, db, user)
 	require.Equal(t, "JBSWY3DPEHPK3PXP", mfa)
 
-	var rows int
-	require.NoError(t, db.SQL.QueryRow(`SELECT count(*) FROM secret_key_check`).Scan(&rows))
-	require.Equal(t, 0, rows, "the check row is deleted")
+	// The check row stays, as the unseal marker: no key, no canary. It is what
+	// keeps a start from sealing these values again.
+	var keyID, canary string
+	require.NoError(t, db.SQL.QueryRow(`SELECT key_id, canary FROM secret_key_check`).Scan(&keyID, &canary))
+	require.Empty(t, keyID)
+	require.Empty(t, canary)
 }
 
 // A value that does not open stops the unseal: restoring half the values would

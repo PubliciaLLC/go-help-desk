@@ -150,7 +150,7 @@ func (s *Store) LinkSAMLSubject(ctx context.Context, id uuid.UUID, email, provid
 }
 
 func create(ctx context.Context, q *dbgen.Queries, k *atrest.Key, u user.User) error {
-	sealed, fp, err := sealMFA(k, u.ID, u.MFASecret)
+	sealed, fp, err := sealMFA(ctx, q, k, u.ID, u.MFASecret)
 	if err != nil {
 		return err
 	}

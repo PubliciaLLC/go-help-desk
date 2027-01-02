@@ -20,13 +20,13 @@ func Adopt(ctx context.Context, db *sql.DB, key *atrest.Key, confirm bool) (Adop
 }
 
 func adopt(ctx context.Context, db *sql.DB, key *atrest.Key, locs []location, confirm bool) (AdoptReport, error) {
-	tx, q, err := begin(ctx, db, ServerAppName)
+	tx, q, err := begin(ctx, db)
 	if err != nil {
 		return AdoptReport{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	check, err := q.GetSecretKeyCheck(ctx)
+	check, err := q.GetSecretKeyCheckForUpdate(ctx)
 	hasRow := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return AdoptReport{}, fmt.Errorf("reading secret key check: %w", err)
