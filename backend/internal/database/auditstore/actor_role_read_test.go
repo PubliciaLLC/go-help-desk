@@ -159,3 +159,42 @@ func TestSearch_NamedRolesReadTheStampOrTheSnapshot(t *testing.T) {
 	require.Equal(t, "staff", byID[old].NamedRoles[staff.String()])
 	require.Empty(t, byID[ghostEntry].NamedRoles[ghost.String()])
 }
+
+// ListByEntity and ListByEntityActions (a ticket's feed) read an unstamped row
+// through the snapshot too, for the actor and for each person it names, and not
+// through users.role.
+func TestListByEntity_UnstampedRowsReadTheSnapshot(t *testing.T) {
+	q, tx := stampFixture(t)
+	ctx := context.Background()
+	store := userstore.New(q)
+	s := auditstore.New(q)
+	req, _ := namedPerson(t, store, user.RoleUser)
+	staff, _ := namedPerson(t, store, user.RoleStaff)
+	ent := uuid.New()
+
+	old := uuid.New()
+	require.NoError(t, s.Create(ctx, audit.Entry{ID: old, ActorID: &req, EntityType: "ticket", EntityID: ent, Action: "reassigned",
+		After: map[string]any{"assignee_user_id": staff.String()}}))
+	unstamp(t, tx, old)
+	// The snapshot says the actor was staff and the named person a requester;
+	// the current roles are the reverse.
+	_, err := tx.ExecContext(ctx, `INSERT INTO audit_role_snapshot (id, role) VALUES ($1, 'staff'), ($2, 'user')`, req, staff)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `UPDATE users SET role = 'user' WHERE id = $1`, req)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `UPDATE users SET role = 'staff' WHERE id = $1`, staff)
+	require.NoError(t, err)
+
+	check := func(es []audit.Entry) {
+		t.Helper()
+		require.Len(t, es, 1)
+		require.Equal(t, "staff", es[0].ActorRole, "the snapshot, not users.role")
+		require.Equal(t, "user", es[0].NamedRoles[staff.String()], "the snapshot, not users.role")
+	}
+	byEntity, err := s.ListByEntity(ctx, "ticket", ent, 50, 0)
+	require.NoError(t, err)
+	check(byEntity)
+	feed, err := s.ListByEntityActions(ctx, "ticket", ent, audit.ActionFilter{}, 50, 0)
+	require.NoError(t, err)
+	check(feed)
+}

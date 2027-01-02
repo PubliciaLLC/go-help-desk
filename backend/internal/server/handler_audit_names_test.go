@@ -218,8 +218,6 @@ func TestAuditNames_RequesterStaysMaskedWhereTheSettingMasks(t *testing.T) {
 	}
 }
 
-// Role is read when the entry is viewed (as for actors): a staff member made a
-// user is masked, a requester made staff is named.
 // The names inside a change are masked by the role each named person held when
 // the entry was written (#888, owner Q1): a demoted assignee stays named on what
 // was written while they were staff, and a promoted reporter stays masked on
