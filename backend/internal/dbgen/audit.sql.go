@@ -100,7 +100,7 @@ const createAuditEntries = `-- name: CreateAuditEntries :exec
 INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role)
 SELECT e.id, NULLIF(e.actor_id, '')::uuid, e.entity_type, e.entity_id, e.action,
        NULLIF(e.before, '')::jsonb, NULLIF(e.after, '')::jsonb, $1::timestamptz,
-       $2::text, $3::text, $4::uuid, NULLIF(e.actor_role, '')
+       $2::text, $3::text, $4::uuid, coalesce(NULLIF(e.actor_role, ''), u.role)
 FROM (
     SELECT unnest($5::uuid[]) AS id,
            unnest($6::text[]) AS actor_id,
@@ -111,6 +111,7 @@ FROM (
            unnest($11::text[]) AS before,
            unnest($12::text[]) AS after
 ) e
+LEFT JOIN users u ON u.id = NULLIF(e.actor_id, '')::uuid
 `
 
 type CreateAuditEntriesParams struct {
@@ -130,6 +131,10 @@ type CreateAuditEntriesParams struct {
 
 // CreateAuditEntry for many entries of one write, so one provenance and one
 // time. The arrays are parallel; an empty actor_id, before or after is NULL.
+// An empty actor_role is joined from users here, once for the whole batch, so
+// the stamp trigger (migration 000098) does not look it up row by row: its
+// cached plan can be a scan of a users table that this transaction has since
+// filled (#876).
 func (q *Queries) CreateAuditEntries(ctx context.Context, arg CreateAuditEntriesParams) error {
 	_, err := q.db.ExecContext(ctx, createAuditEntries,
 		arg.CreatedAt,

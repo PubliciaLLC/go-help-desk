@@ -312,6 +312,10 @@ type Querier interface {
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
 	// CreateAuditEntry for many entries of one write, so one provenance and one
 	// time. The arrays are parallel; an empty actor_id, before or after is NULL.
+	// An empty actor_role is joined from users here, once for the whole batch, so
+	// the stamp trigger (migration 000098) does not look it up row by row: its
+	// cached plan can be a scan of a users table that this transaction has since
+	// filled (#876).
 	CreateAuditEntries(ctx context.Context, arg CreateAuditEntriesParams) error
 	// via, credential_kind and credential_id are where the write came from (see
 	// audit.Provenance). All NULL when the write carried none, and NULL together or
