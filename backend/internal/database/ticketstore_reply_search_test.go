@@ -428,17 +428,27 @@ func TestReplySearch_RequesterResultsDoNotDependOnInternalNotes(t *testing.T) {
 	require.Equal(t, before, after, "a requester's search results changed when the internal notes were deleted")
 }
 
-// planRecorder passes every query through to the transaction and keeps the plan
+// planRecorder passes every query through to the database and keeps the plan
 // Postgres chose for it, so a test can look at the plan of the real statement
 // the store runs and not at a copy of its text.
 type planRecorder struct {
 	dbgen.DBTX
-	tx    *sql.Tx
-	plans []string
+	tx interface {
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	}
+	// explain is what goes in front of the statement; "" is plain EXPLAIN. With
+	// ANALYZE the statement runs twice, once to be measured.
+	explain string
+	// queries[i] is the statement plans[i] is the plan of.
+	queries, plans []string
 }
 
 func (p *planRecorder) QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error) {
-	rows, err := p.tx.QueryContext(ctx, "EXPLAIN "+query, args...)
+	prefix := p.explain
+	if prefix == "" {
+		prefix = "EXPLAIN "
+	}
+	rows, err := p.tx.QueryContext(ctx, prefix+query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -451,6 +461,10 @@ func (p *planRecorder) QueryContext(ctx context.Context, query string, args ...i
 		}
 		plan += line + "\n"
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	p.queries = append(p.queries, query)
 	p.plans = append(p.plans, plan)
 	return p.tx.QueryContext(ctx, query, args...)
 }
