@@ -44,10 +44,9 @@ import (
 )
 
 // Limits on one file and one cell. The HTTP layer applies the same byte cap to
-// the body.
+// the body. There is no limit on rows.
 const (
-	MaxFileBytes        = 256 << 10
-	MaxRows             = 1000
+	MaxFileBytes        = 1 << 20
 	MaxDisplayNameRunes = 200
 	MaxCellBytes        = 1024
 )
@@ -124,7 +123,7 @@ func Parse(r io.Reader, defaultRole user.Role, allowedDomains []string) (Parsed,
 		return noRows(fmt.Errorf("reading file: %w", err))
 	}
 	if len(data) > MaxFileBytes {
-		return noRows(fileErr("the file is larger than 256 KiB"))
+		return noRows(fileErr("the file is larger than 1 MiB"))
 	}
 	data, err = plainText(data)
 	if err != nil {
@@ -146,16 +145,12 @@ func Parse(r io.Reader, defaultRole user.Role, allowedDomains []string) (Parsed,
 	if len(body) == 0 {
 		return noRows(fileErr("the file has no rows"))
 	}
-	if len(body) > MaxRows {
-		return noRows(fileErr("the file has more than 1,000 rows; split it"))
-	}
 	return Parsed{Delimiter: delim, Header: lay.header, Rows: rowsOf(body, lay, defaultRole, allowedDomains)}, nil
 }
 
 // ValidateRow applies the row rules to one row's values. Parse calls it for
-// every row; the confirm step calls it again on the rows the browser sends back,
-// so both answer the same way. roleText is the role as typed, or the resolved
-// role ("user" or "staff") a browser sends back; blank takes defaultRole. A
+// every row, and preview and confirm both parse the file, so they answer the
+// same way. roleText is the role as typed; blank takes defaultRole. A
 // defaultRole other than requester or staff refuses the row (ReasonBadDefaultRole),
 // so no row comes out created with any other role. The returned Row has no Line.
 func ValidateRow(email, displayName, roleText string, defaultRole user.Role, allowedDomains []string) Row {
@@ -294,7 +289,13 @@ func dropLeadingBOMs(data []byte) []byte {
 		if !ok || !bytes.HasPrefix(data[start:], utf8BOM) {
 			return data
 		}
-		data = cut(data, start, start+len(utf8BOM))
+		// The whole run in one cut: one cut a mark copies the file once a mark,
+		// which for a file full of them is minutes.
+		end := start
+		for bytes.HasPrefix(data[end:], utf8BOM) {
+			end += len(utf8BOM)
+		}
+		data = cut(data, start, end)
 	}
 }
 

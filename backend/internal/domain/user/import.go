@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,29 +15,40 @@ import (
 )
 
 // PasswordMode is how an imported account gets its credential (#876). Neither
-// mode stores a password. Generate (the API's name for it) lets the person
-// choose a first one through Forgot password (User.FirstPasswordAllowed). None
-// does not: the account signs in through single sign-on, which links it at the
-// first sign-in.
+// mode stores a password. Choose lets the person choose a first one through
+// Forgot password (User.FirstPasswordAllowed). None does not: the account signs
+// in through single sign-on, which links it at the first sign-in.
 type PasswordMode string
 
 const (
-	PasswordGenerated PasswordMode = "generate"
-	PasswordNone      PasswordMode = "none"
+	PasswordChoose PasswordMode = "choose"
+	PasswordNone   PasswordMode = "none"
 )
 
-// ImportInput is one account an import creates. Role is requester (user) or
+// ImportRow is one account an import creates. Role is requester (user) or
 // staff: an import never creates an administrator.
-type ImportInput struct {
+type ImportRow struct {
 	Email       string
 	DisplayName string
 	Role        Role
-	Mode        PasswordMode
-	// Notify queues the account-created mail with the account (#876).
-	Notify bool
 }
 
-// ImportOutcome is what CreateImported did with the address.
+// ImportBatch is a whole import.
+type ImportBatch struct {
+	// ActorID is the administrator; ImportID names the import, and goes in each
+	// account's audit entry.
+	ActorID, ImportID uuid.UUID
+	Mode              PasswordMode
+	// Notify queues the account-created mail with each account (#876).
+	Notify bool
+	Rows   []ImportRow
+	// Summary is the import's own audit entry, made from what happened to each
+	// row (parallel to Rows). It is written in the import's transaction, so it
+	// may be called again if that is rerun.
+	Summary func([]Imported) audit.Entry
+}
+
+// ImportOutcome is what an import did with one address.
 type ImportOutcome string
 
 const (
@@ -44,9 +57,25 @@ const (
 	// ImportExists: a live account already holds the address. Nothing changed.
 	ImportExists ImportOutcome = "exists"
 	// ImportReleased: a deleted account held the address; it gave the address
-	// up and the new account was created (see releaseAudit).
+	// up and the new account was created (see releaseEntries).
 	ImportReleased ImportOutcome = "released"
+	// ImportRejected: the database refused this account on its own.
+	ImportRejected ImportOutcome = "rejected"
 )
+
+// Imported is what happened to one account of an import.
+type Imported struct {
+	UserID  uuid.UUID // the new account's, when Outcome is created or released
+	Outcome ImportOutcome
+	// Released are the deleted accounts that gave up the address.
+	Released []uuid.UUID
+	// SQLState and Constraint say why a row was rejected. Never a value.
+	SQLState, Constraint string
+}
+
+// ImportFinish is what else an import writes, from what it did to each account:
+// the mail to queue and the audit entries.
+type ImportFinish func([]Imported) ([]notification.NewRow, []audit.Entry, error)
 
 // ErrImportPasswordMode is an unknown PasswordMode.
 var ErrImportPasswordMode = errors.New("unknown password mode")
@@ -56,69 +85,96 @@ var ErrImportPasswordMode = errors.New("unknown password mode")
 type Holder string
 
 const (
-	HolderNone Holder = "none"
+	HolderNone Holder = ""
 	// HolderLive: a live account of any role, disabled or a service account.
 	HolderLive Holder = "live"
 	// HolderDeleted: a deleted account, which gives the address up.
 	HolderDeleted Holder = "deleted"
 )
 
-// ImportClassify says what holds an address, for the import's preview. It
-// writes nothing.
-func (s *Service) ImportClassify(ctx context.Context, email string) (Holder, error) {
-	u, err := s.store.GetByEmailAnyState(ctx, email)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return HolderNone, nil
-	case err != nil:
-		return "", fmt.Errorf("looking up an imported address: %w", err)
-	case u.DeletedAt != nil:
-		return HolderDeleted, nil
+// ImportHolders says what holds each of the addresses, for the import's preview;
+// an address nobody holds is not in the map. It writes nothing.
+func (s *Service) ImportHolders(ctx context.Context, emails []string) (map[string]Holder, error) {
+	holders, err := s.store.HoldersByEmail(ctx, emails)
+	if err != nil {
+		return nil, fmt.Errorf("looking up imported addresses: %w", err)
 	}
-	return HolderLive, nil
+	return holders, nil
 }
 
-// CreateImported creates one account for an import row, in one transaction
-// with its release of a deleted holder's address. A live holder of the address
-// is ImportExists with no error: the row is skipped, and nothing about the
-// existing account changes. Two creates racing for one address resolve the
-// same way, through the unique index. actorID is the administrator; importID
-// names the import the row came from, and goes in the account's audit entry.
-func (s *Service) CreateImported(ctx context.Context, in ImportInput, actorID, importID uuid.UUID) (User, ImportOutcome, error) {
-	if in.Role != RoleUser && in.Role != RoleStaff {
-		return User{}, "", fmt.Errorf("%w: an import creates requesters and staff only", ErrValidation)
+// Import creates the accounts of b in one transaction, with their mail and audit
+// entries, and answers what happened to each, parallel to b.Rows. A live holder
+// of an address is ImportExists: the row is skipped, and nothing about the
+// existing account changes. Two imports racing for one address resolve the same
+// way, through the unique index. A row the database refuses is ImportRejected and
+// the rest are created. Any other failure creates nothing.
+func (s *Service) Import(ctx context.Context, b ImportBatch) ([]Imported, error) {
+	if b.Mode != PasswordChoose && b.Mode != PasswordNone {
+		return nil, ErrImportPasswordMode
 	}
-	if in.Mode != PasswordGenerated && in.Mode != PasswordNone {
-		return User{}, "", ErrImportPasswordMode
-	}
-	u, err := s.newUser(CreateUserInput{Email: in.Email, DisplayName: in.DisplayName, Role: in.Role})
-	if err != nil {
-		return User{}, "", err
-	}
-	u.FirstPasswordAllowed = in.Mode == PasswordGenerated
-	var mail []notification.NewRow
-	if in.Notify {
-		row, err := accountCreatedRow(u.ID, in.Mode == PasswordNone)
+	users := make([]User, len(b.Rows))
+	for i, row := range b.Rows {
+		if row.Role != RoleUser && row.Role != RoleStaff {
+			return nil, fmt.Errorf("%w: an import creates requesters and staff only", ErrValidation)
+		}
+		u, err := s.newUser(CreateUserInput{Email: row.Email, DisplayName: row.DisplayName, Role: row.Role})
 		if err != nil {
-			return User{}, "", err
+			return nil, err
 		}
-		mail = append(mail, row)
+		u.FirstPasswordAllowed = b.Mode == PasswordChoose
+		users[i] = u
 	}
-	// The mail is queued by the create's own transaction: an account that exists
-	// already queues nothing, so sending a chunk again mails nobody twice.
-	released, err := s.store.CreateReleasingDeleted(ctx, u, ReleaseAnyDeleted, mail...)
+	// In address order, so that two imports of overlapping files take their locks
+	// in the same order and wait for each other instead of deadlocking. order[k]
+	// is the row the k'th sorted account came from.
+	order := make([]int, len(users))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(users[a].Email, users[b].Email) })
+	sorted := make([]User, len(users))
+	for k, i := range order {
+		sorted[k] = users[i]
+	}
+	inRowOrder := func(done []Imported) []Imported {
+		out := make([]Imported, len(done))
+		for k, i := range order {
+			out[i] = done[k]
+		}
+		return out
+	}
+
+	done, err := s.store.ImportUsers(ctx, sorted, func(done []Imported) ([]notification.NewRow, []audit.Entry, error) {
+		var mail []notification.NewRow
+		var entries []audit.Entry
+		for k, d := range done {
+			if d.Outcome != ImportCreated && d.Outcome != ImportReleased {
+				continue
+			}
+			u := sorted[k]
+			if b.Notify {
+				row, err := accountCreatedRow(u.ID, b.Mode == PasswordNone)
+				if err != nil {
+					return nil, nil, err
+				}
+				mail = append(mail, row)
+			}
+			entries = append(entries, releaseEntries(d.Released, u.ID, &b.ActorID)...)
+			entries = append(entries, creationEntry(u, &b.ActorID, map[string]any{"import_id": b.ImportID.String()}))
+		}
+		now := time.Now()
+		for i := range entries {
+			entries[i].ID, entries[i].CreatedAt = uuid.New(), now
+		}
+		if b.Summary != nil {
+			entries = append(entries, b.Summary(inRowOrder(done)))
+		}
+		return mail, entries, nil
+	})
 	if err != nil {
-		if errors.Is(err, ErrEmailTaken) {
-			return User{}, ImportExists, nil
-		}
-		return User{}, "", fmt.Errorf("creating imported user: %w", err)
+		return nil, fmt.Errorf("importing users: %w", err)
 	}
-	s.releaseAudit(ctx, released, u.ID, &actorID)
-	s.creationAudit(ctx, u, &actorID, map[string]any{"import_id": importID.String()})
-	if len(released) > 0 {
-		return u, ImportReleased, nil
-	}
-	return u, ImportCreated, nil
+	return inRowOrder(done), nil
 }
 
 // accountCreatedRow is the outbox row for a new account's mail. It names the
@@ -135,17 +191,15 @@ func accountCreatedRow(id uuid.UUID, sso bool) (notification.NewRow, error) {
 	return notification.NewRow{ID: uuid.New(), Channel: notification.ChannelWelcome, Event: body}, nil
 }
 
-// creationAudit records that actorID created the account u: user_created, the
+// creationEntry records that actorID created the account u: user_created, the
 // role and the kind of sign-in, and anything in extra. Ids and kinds only: no
-// address, name or password. Best effort and detached, like every user entry.
-func (s *Service) creationAudit(ctx context.Context, u User, actorID *uuid.UUID, extra map[string]any) {
+// address, name or password.
+func creationEntry(u User, actorID *uuid.UUID, extra map[string]any) audit.Entry {
 	after := map[string]any{"role": string(u.Role), "auth": authKind(u)}
 	for k, v := range extra {
 		after[k] = v
 	}
-	s.writeAuditEntry(context.WithoutCancel(ctx), audit.Entry{
-		ActorID: actorID, EntityType: "user", EntityID: u.ID, Action: "user_created", After: after,
-	})
+	return audit.Entry{ActorID: actorID, EntityType: "user", EntityID: u.ID, Action: "user_created", After: after}
 }
 
 // authKind is how a new account signs in before any single sign-on link:

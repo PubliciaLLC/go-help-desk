@@ -911,3 +911,54 @@ SELECT role, count(*) AS holders FROM users u
 WHERE u.deleted_at IS NULL AND NOT u.disabled AND NOT u.service_account
   AND (u.mfa_enabled OR EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id))
 GROUP BY role;
+
+-- name: ListAddressHolders :many
+-- Which of these (lower-case) addresses are held, and by a deleted row or a live
+-- one: the CSV import's preview (#876).
+SELECT email, (deleted_at IS NOT NULL)::bool AS deleted
+FROM users WHERE email = ANY(sqlc.arg(emails)::text[]);
+
+-- name: SavepointImport :exec
+-- One group of the CSV import's accounts (userstore.importGroup).
+SAVEPOINT import_group;
+
+-- name: RollbackImportGroup :exec
+ROLLBACK TO SAVEPOINT import_group;
+
+-- name: ReleaseImportGroup :exec
+RELEASE SAVEPOINT import_group;
+
+-- name: ReleaseDeletedUserEmails :many
+-- ReleaseDeletedUserEmail for every address of an import at once. The rows are
+-- locked in address order, so that two imports releasing the same ones wait
+-- for each other. Returns the address each row gave up.
+WITH gone AS (
+    SELECT id, email FROM users
+    WHERE deleted_at IS NOT NULL AND email = ANY(sqlc.arg(emails)::text[])
+    ORDER BY email
+    FOR UPDATE
+)
+UPDATE users u
+SET email = 'deleted-' || u.id::text || '@invalid',
+    saml_subject = '',
+    oidc_subject = '',
+    saml_provider = '',
+    oidc_provider = '',
+    updated_at = now()
+FROM gone
+WHERE u.id = gone.id
+RETURNING u.id, gone.email;
+
+-- name: CreateImportedUsers :many
+-- The accounts of a CSV import (#876): no credential of any kind. The arrays are
+-- parallel. A taken address is skipped; the ids returned are the accounts made.
+INSERT INTO users (id, email, display_name, role, first_password_allowed, created_at, updated_at)
+SELECT unnest(sqlc.arg(ids)::uuid[]),
+       unnest(sqlc.arg(emails)::text[]),
+       unnest(sqlc.arg(display_names)::text[]),
+       unnest(sqlc.arg(roles)::text[]),
+       unnest(sqlc.arg(first_password_allowed)::bool[]),
+       sqlc.arg(created_at)::timestamptz,
+       sqlc.arg(created_at)::timestamptz
+ON CONFLICT (email) DO NOTHING
+RETURNING id;

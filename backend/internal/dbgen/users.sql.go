@@ -489,6 +489,60 @@ func (q *Queries) CountUsersWithOldPasswordHash(ctx context.Context, dollar_1 in
 	return count, err
 }
 
+const createImportedUsers = `-- name: CreateImportedUsers :many
+INSERT INTO users (id, email, display_name, role, first_password_allowed, created_at, updated_at)
+SELECT unnest($1::uuid[]),
+       unnest($2::text[]),
+       unnest($3::text[]),
+       unnest($4::text[]),
+       unnest($5::bool[]),
+       $6::timestamptz,
+       $6::timestamptz
+ON CONFLICT (email) DO NOTHING
+RETURNING id
+`
+
+type CreateImportedUsersParams struct {
+	Ids                  []uuid.UUID `json:"ids"`
+	Emails               []string    `json:"emails"`
+	DisplayNames         []string    `json:"display_names"`
+	Roles                []string    `json:"roles"`
+	FirstPasswordAllowed []bool      `json:"first_password_allowed"`
+	CreatedAt            time.Time   `json:"created_at"`
+}
+
+// The accounts of a CSV import (#876): no credential of any kind. The arrays are
+// parallel. A taken address is skipped; the ids returned are the accounts made.
+func (q *Queries) CreateImportedUsers(ctx context.Context, arg CreateImportedUsersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, createImportedUsers,
+		pq.Array(arg.Ids),
+		pq.Array(arg.Emails),
+		pq.Array(arg.DisplayNames),
+		pq.Array(arg.Roles),
+		pq.Array(arg.FirstPasswordAllowed),
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createUser = `-- name: CreateUser :execrows
 INSERT INTO users (
     id,
@@ -1263,6 +1317,41 @@ func (q *Queries) ListActiveAdmins(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const listAddressHolders = `-- name: ListAddressHolders :many
+SELECT email, (deleted_at IS NOT NULL)::bool AS deleted
+FROM users WHERE email = ANY($1::text[])
+`
+
+type ListAddressHoldersRow struct {
+	Email   string `json:"email"`
+	Deleted bool   `json:"deleted"`
+}
+
+// Which of these (lower-case) addresses are held, and by a deleted row or a live
+// one: the CSV import's preview (#876).
+func (q *Queries) ListAddressHolders(ctx context.Context, emails []string) ([]ListAddressHoldersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAddressHolders, pq.Array(emails))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAddressHoldersRow
+	for rows.Next() {
+		var i ListAddressHoldersRow
+		if err := rows.Scan(&i.Email, &i.Deleted); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAssignableStaff = `-- name: ListAssignableStaff :many
 SELECT u.id, u.display_name,
        (u.disabled = FALSE AND u.role IN ('staff', 'admin')) AS assignable
@@ -1993,6 +2082,65 @@ func (q *Queries) ReleaseDeletedUserEmail(ctx context.Context, arg ReleaseDelete
 	return items, nil
 }
 
+const releaseDeletedUserEmails = `-- name: ReleaseDeletedUserEmails :many
+WITH gone AS (
+    SELECT id, email FROM users
+    WHERE deleted_at IS NOT NULL AND email = ANY($1::text[])
+    ORDER BY email
+    FOR UPDATE
+)
+UPDATE users u
+SET email = 'deleted-' || u.id::text || '@invalid',
+    saml_subject = '',
+    oidc_subject = '',
+    saml_provider = '',
+    oidc_provider = '',
+    updated_at = now()
+FROM gone
+WHERE u.id = gone.id
+RETURNING u.id, gone.email
+`
+
+type ReleaseDeletedUserEmailsRow struct {
+	ID    uuid.UUID `json:"id"`
+	Email string    `json:"email"`
+}
+
+// ReleaseDeletedUserEmail for every address of an import at once. The rows are
+// locked in address order, so that two imports releasing the same ones wait
+// for each other. Returns the address each row gave up.
+func (q *Queries) ReleaseDeletedUserEmails(ctx context.Context, emails []string) ([]ReleaseDeletedUserEmailsRow, error) {
+	rows, err := q.db.QueryContext(ctx, releaseDeletedUserEmails, pq.Array(emails))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReleaseDeletedUserEmailsRow
+	for rows.Next() {
+		var i ReleaseDeletedUserEmailsRow
+		if err := rows.Scan(&i.ID, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const releaseImportGroup = `-- name: ReleaseImportGroup :exec
+RELEASE SAVEPOINT import_group
+`
+
+func (q *Queries) ReleaseImportGroup(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, releaseImportGroup)
+	return err
+}
+
 const relinkSAMLSubject = `-- name: RelinkSAMLSubject :one
 UPDATE users
 SET saml_subject = $1,
@@ -2158,6 +2306,25 @@ func (q *Queries) RevokeAPIKeysOutsideScopes(ctx context.Context, arg RevokeAPIK
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const rollbackImportGroup = `-- name: RollbackImportGroup :exec
+ROLLBACK TO SAVEPOINT import_group
+`
+
+func (q *Queries) RollbackImportGroup(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, rollbackImportGroup)
+	return err
+}
+
+const savepointImport = `-- name: SavepointImport :exec
+SAVEPOINT import_group
+`
+
+// One group of the CSV import's accounts (userstore.importGroup).
+func (q *Queries) SavepointImport(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, savepointImport)
+	return err
 }
 
 const searchUsersAdmin = `-- name: SearchUsersAdmin :many

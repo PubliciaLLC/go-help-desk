@@ -1,11 +1,10 @@
 package user
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,36 +15,36 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
-// impStore answers CreateReleasingDeleted and nothing else; any other Store
-// method is a nil call and panics, which a test here must not reach.
+// impStore answers ImportUsers and nothing else; any other Store method is a
+// nil call and panics, which a test here must not reach.
 type impStore struct {
 	Store
-	released []uuid.UUID
-	err      error
-	got      []User
-	// holder, when set, is the account already holding the address.
-	holder *User
-	queued []notification.NewRow
+	// outcome decides what happens to an account; nil creates it.
+	outcome func(u User) Imported
+	err     error
+
+	got     []User
+	mail    []notification.NewRow
+	entries []audit.Entry
 }
 
-func (f *impStore) GetByEmailAnyState(_ context.Context, _ string) (User, error) {
-	if f.holder == nil {
-		return User{}, ErrNotFound
+func (f *impStore) ImportUsers(_ context.Context, users []User, finish ImportFinish) ([]Imported, error) {
+	f.got = users
+	if f.err != nil {
+		return nil, f.err
 	}
-	return *f.holder, nil
+	out := make([]Imported, len(users))
+	for i, u := range users {
+		out[i] = Imported{UserID: u.ID, Outcome: ImportCreated}
+		if f.outcome != nil {
+			out[i] = f.outcome(u)
+			out[i].UserID = u.ID
+		}
+	}
+	var err error
+	f.mail, f.entries, err = finish(out)
+	return out, err
 }
-
-func (f *impStore) CreateReleasingDeleted(_ context.Context, u User, _ ReleaseScope, queue ...notification.NewRow) ([]uuid.UUID, error) {
-	f.got = append(f.got, u)
-	f.queued = append(f.queued, queue...)
-	return f.released, f.err
-}
-
-// stateErr is a store failure that names its SQLSTATE, as a driver's does.
-type stateErr struct{ msg, state string }
-
-func (e stateErr) Error() string    { return e.msg }
-func (e stateErr) SQLState() string { return e.state }
 
 // shownAfter is what an administrator sees of an entry's After: the JSON round
 // trip the database makes, then audit.Redact.
@@ -63,280 +62,169 @@ func shownAfter(t *testing.T, after map[string]any) map[string]any {
 	return shown
 }
 
-// A requester or staff account made by the import reads back through Redact as
-// role, auth and import_id, and nothing that could be a secret or an address.
-func TestCreateImported_AccountEntryReadsBackThroughRedact(t *testing.T) {
-	st := &impStore{}
-	au := &impAudit{}
-	s := impService(st, au, &bytes.Buffer{})
-	importID := uuid.New()
-	if _, _, err := s.CreateImported(context.Background(), impInput(PasswordGenerated, RoleStaff), uuid.New(), importID); err != nil {
+func impService(st *impStore) *Service {
+	return NewService(st, func(Role) []string { return nil }, WithBcryptCost(4))
+}
+
+func impBatch(mode PasswordMode, rows ...ImportRow) ImportBatch {
+	return ImportBatch{ActorID: uuid.New(), ImportID: uuid.New(), Mode: mode, Rows: rows}
+}
+
+func impRow(email string, role Role) ImportRow {
+	return ImportRow{Email: email, DisplayName: "New Person", Role: role}
+}
+
+// The store gets the accounts in address order, and the answers come back in the
+// caller's.
+func TestImport_SortsByAddressAndAnswersInRowOrder(t *testing.T) {
+	st := &impStore{outcome: func(u User) Imported {
+		if u.Email == "a@example.com" {
+			return Imported{Outcome: ImportExists}
+		}
+		return Imported{Outcome: ImportCreated}
+	}}
+	var seen []Imported
+	b := impBatch(PasswordNone, impRow("C@Example.com", RoleUser), impRow("a@example.com", RoleUser), impRow("b@example.com", RoleStaff))
+	b.Summary = func(done []Imported) audit.Entry {
+		seen = done
+		return audit.Entry{Action: "users_imported"}
+	}
+	done, err := impService(st).Import(context.Background(), b)
+	if err != nil {
 		t.Fatal(err)
 	}
-	shown := shownAfter(t, au.entries[len(au.entries)-1].After)
-	if shown["role"] != "staff" || shown["auth"] != "local" || shown["import_id"] != importID.String() {
-		t.Fatalf("shown = %v", shown)
+	var order []string
+	for _, u := range st.got {
+		order = append(order, u.Email)
 	}
-	if len(shown) != 3 {
-		t.Fatalf("shown %d keys, want role, auth and import_id: %v", len(shown), shown)
+	if !slices.Equal(order, []string{"a@example.com", "b@example.com", "c@example.com"}) {
+		t.Fatalf("store order = %v", order)
+	}
+	for _, d := range [][]Imported{done, seen} {
+		if d[0].UserID != st.got[2].ID || d[1].Outcome != ImportExists || d[2].UserID != st.got[1].ID {
+			t.Fatalf("answers = %+v", d)
+		}
+	}
+	if last := st.entries[len(st.entries)-1]; last.Action != "users_imported" {
+		t.Fatalf("the summary is written with the accounts: %+v", st.entries)
 	}
 }
 
-// impAudit keeps what the service writes.
-type impAudit struct {
-	audit.Store
-	entries []audit.Entry
-	err     error
-}
-
-func (a *impAudit) Create(_ context.Context, e audit.Entry) error {
-	if a.err != nil {
-		return a.err
-	}
-	a.entries = append(a.entries, e)
-	return nil
-}
-
-func impService(st *impStore, au *impAudit, logBuf *bytes.Buffer) *Service {
-	log := slog.New(slog.NewTextHandler(logBuf, nil))
-	return NewService(st, func(Role) []string { return nil }, WithBcryptCost(4), WithAuditStore(au), WithLogger(log))
-}
-
-func impInput(mode PasswordMode, role Role) ImportInput {
-	return ImportInput{Email: "New.Person@Example.com", DisplayName: "New Person", Role: role, Mode: mode}
-}
-
-func TestCreateImported_Outcomes(t *testing.T) {
-	actor := uuid.New()
-	importID := uuid.New()
+// Only a created account gets mail and entries; a released one gets the release
+// pair as well.
+func TestImport_MailAndEntriesForCreatedAccountsOnly(t *testing.T) {
 	old := uuid.New()
-	cases := []struct {
-		name        string
-		in          ImportInput
-		released    []uuid.UUID
-		storeErr    error
-		wantOutcome ImportOutcome
-		wantErr     bool
-		wantCreate  bool // the store was asked to create the row
-		wantAudit   []string
-	}{
-		{name: "requester, no password", in: impInput(PasswordNone, RoleUser), wantOutcome: ImportCreated, wantCreate: true, wantAudit: []string{"user_created"}},
-		{name: "staff, generated password", in: impInput(PasswordGenerated, RoleStaff), wantOutcome: ImportCreated, wantCreate: true, wantAudit: []string{"user_created"}},
-		{name: "released deleted address", in: impInput(PasswordNone, RoleUser), released: []uuid.UUID{old}, wantOutcome: ImportReleased, wantCreate: true, wantAudit: []string{"email_released", "replaced_deleted_user", "user_created"}},
-		{name: "live holder is exists, nothing written", in: impInput(PasswordNone, RoleUser), storeErr: ErrEmailTaken, wantOutcome: ImportExists, wantCreate: true},
-		{name: "other store failure is an error", in: impInput(PasswordNone, RoleUser), storeErr: errors.New("connection reset"), wantErr: true, wantCreate: true},
-		{name: "administrator is refused before the store", in: impInput(PasswordNone, RoleAdmin), wantErr: true},
-		{name: "invalid role is refused before the store", in: impInput(PasswordNone, Role("boss")), wantErr: true},
-		{name: "unknown mode is refused before the store", in: impInput(PasswordMode("sso"), RoleUser), wantErr: true},
-		{name: "invalid email is refused before the store", in: ImportInput{Email: "not an address", DisplayName: "X", Role: RoleUser, Mode: PasswordNone}, wantErr: true},
+	st := &impStore{outcome: func(u User) Imported {
+		switch u.Email {
+		case "a@example.com":
+			return Imported{Outcome: ImportExists}
+		case "b@example.com":
+			return Imported{Outcome: ImportRejected, SQLState: "23514"}
+		case "c@example.com":
+			return Imported{Outcome: ImportReleased, Released: []uuid.UUID{old}}
+		}
+		return Imported{Outcome: ImportCreated}
+	}}
+	b := impBatch(PasswordNone, impRow("a@example.com", RoleUser), impRow("b@example.com", RoleUser),
+		impRow("c@example.com", RoleUser), impRow("d@example.com", RoleStaff))
+	b.Notify = true
+	if _, err := impService(st).Import(context.Background(), b); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			st := &impStore{released: tc.released, err: tc.storeErr}
-			au := &impAudit{}
-			var logBuf bytes.Buffer
-			s := impService(st, au, &logBuf)
-
-			got, outcome, err := s.CreateImported(context.Background(), tc.in, actor, importID)
-
-			if tc.wantErr {
-				if err == nil {
-					t.Fatal("want an error")
-				}
-			} else if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if (len(st.got) == 1) != tc.wantCreate {
-				t.Fatalf("store asked to create %d times, want create=%v", len(st.got), tc.wantCreate)
-			}
-			if tc.wantErr || tc.wantOutcome == ImportExists {
-				if outcome == ImportCreated || outcome == ImportReleased {
-					t.Fatalf("outcome %q for a refused row", outcome)
-				}
-			}
-			if !tc.wantErr && outcome != tc.wantOutcome {
-				t.Fatalf("outcome = %q, want %q", outcome, tc.wantOutcome)
-			}
-			if tc.wantOutcome == ImportExists && got.ID != uuid.Nil {
-				t.Fatal("an existing account must not be returned as created")
-			}
-			var kinds []string
-			for _, e := range au.entries {
-				kinds = append(kinds, e.Action)
-			}
-			if strings.Join(kinds, ",") != strings.Join(tc.wantAudit, ",") {
-				t.Fatalf("audit actions = %v, want %v", kinds, tc.wantAudit)
-			}
-		})
+	var actions []string
+	ids := map[uuid.UUID]bool{}
+	for _, e := range st.entries {
+		actions = append(actions, e.Action)
+		if e.ID == uuid.Nil || ids[e.ID] || e.ActorID == nil || *e.ActorID != b.ActorID {
+			t.Fatalf("entry = %+v", e)
+		}
+		ids[e.ID] = true
+	}
+	want := []string{"email_released", "replaced_deleted_user", "user_created", "user_created"}
+	if !slices.Equal(actions, want) {
+		t.Fatalf("actions = %v, want %v", actions, want)
+	}
+	if st.entries[0].EntityID != old || st.entries[1].EntityID != st.got[2].ID {
+		t.Fatalf("release pair = %+v", st.entries[:2])
+	}
+	if len(st.mail) != 2 {
+		t.Fatalf("queued %d, want one per created account", len(st.mail))
+	}
+	for i, want := range []User{st.got[2], st.got[3]} {
+		row := st.mail[i]
+		ev, err := notification.DecodeEvent(row.Event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Channel != notification.ChannelWelcome || ev.Type != notification.EventAccountCreated ||
+			ev.Payload["user_id"] != want.ID.String() || ev.Payload["sso"] != true {
+			t.Fatalf("mail = %s %s %v", row.Channel, ev.Type, ev.Payload)
+		}
+		if strings.Contains(string(row.Event), "@") || strings.Contains(string(row.Event), "New Person") {
+			t.Fatalf("the queued event carries a value: %s", row.Event)
+		}
 	}
 }
 
-// Neither mode stores a password. Generate (the account's holder chooses one
-// through Forgot password) grants that permission; None (single sign-on) does not.
-func TestCreateImported_PasswordModes(t *testing.T) {
-	cases := []struct {
-		name        string
+// Neither mode stores a password. Choose grants the permission to choose a first
+// one; None (single sign-on) does not. Nothing is hashed or compared: a cost
+// bcrypt refuses makes any hash an error.
+func TestImport_PasswordModes(t *testing.T) {
+	for _, tc := range []struct {
 		mode        PasswordMode
 		wantPending bool
 		wantAuth    string
 	}{
-		{name: "none", mode: PasswordNone, wantAuth: "none"},
-		{name: "generate", mode: PasswordGenerated, wantPending: true, wantAuth: "local"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		{PasswordNone, false, "none"},
+		{PasswordChoose, true, "local"},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
 			st := &impStore{}
-			au := &impAudit{}
-			actor := uuid.New()
-			s := impService(st, au, &bytes.Buffer{})
-
-			u, outcome, err := s.CreateImported(context.Background(), impInput(tc.mode, RoleStaff), actor, uuid.New())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if outcome != ImportCreated {
-				t.Fatalf("outcome = %q", outcome)
-			}
-			if u.PasswordHash != "" {
-				t.Fatal("an imported account stores no password")
-			}
-			if len(st.got) != 1 || st.got[0].FirstPasswordAllowed != tc.wantPending {
-				t.Fatalf("stored = %+v, want FirstPasswordAllowed %v", st.got, tc.wantPending)
-			}
-			if len(au.entries) == 0 {
-				t.Fatal("no audit entry")
-			}
-			e := au.entries[len(au.entries)-1]
-			if e.Action != "user_created" || e.EntityID != u.ID || e.ActorID == nil || *e.ActorID != actor {
-				t.Fatalf("user_created entry = %+v", e)
-			}
-			if e.After["role"] != "staff" || e.After["auth"] != tc.wantAuth {
-				t.Fatalf("after = %v, want role staff and auth %s", e.After, tc.wantAuth)
-			}
-		})
-	}
-}
-
-// The marker goes into every field something could leak from. The audit
-// entries, the logs and the returned error must hold none of it, and no "@".
-func TestCreateImported_NoAddressOrNameLeaks(t *testing.T) {
-	const marker = "MARKER-7f3a"
-	st := &impStore{err: errors.New("connection reset")}
-	au := &impAudit{err: errors.New("audit down")}
-	var logBuf bytes.Buffer
-	s := impService(st, au, &logBuf)
-	in := ImportInput{Email: marker + "@example.com", DisplayName: marker + " Name", Role: RoleUser, Mode: PasswordGenerated}
-
-	if _, outcome, err := s.CreateImported(context.Background(), in, uuid.New(), uuid.New()); err == nil || outcome != "" {
-		t.Fatalf("a store failure must be an error, got outcome %q err %v", outcome, err)
-	}
-
-	// A failed audit write does not fail the create, and is logged only as a
-	// failure: the entry is never in the log.
-	st.err = nil
-	if _, outcome, err := s.CreateImported(context.Background(), in, uuid.New(), uuid.New()); err != nil || outcome != ImportCreated {
-		t.Fatalf("a failed audit write must not fail the create: outcome %q err %v", outcome, err)
-	}
-	au.err = nil
-	if _, _, err := s.CreateImported(context.Background(), in, uuid.New(), uuid.New()); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.Marshal(au.entries)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, leak := range []string{marker, "@", "Name"} {
-		if strings.Contains(string(body), leak) {
-			t.Fatalf("audit entries carry %q: %s", leak, body)
-		}
-		if strings.Contains(logBuf.String(), leak) {
-			t.Fatalf("logs carry %q: %s", leak, logBuf.String())
-		}
-	}
-}
-
-// An import hashes nothing and compares nothing, in either mode. A cost bcrypt
-// refuses makes any hash an error, so a create that succeeds made none.
-func TestCreateImported_NeverCallsBcrypt(t *testing.T) {
-	for _, mode := range []PasswordMode{PasswordGenerated, PasswordNone} {
-		t.Run(string(mode), func(t *testing.T) {
-			s := impService(&impStore{}, &impAudit{}, &bytes.Buffer{})
+			s := impService(st)
 			s.hashCost = bcrypt.MaxCost + 1
-			s.compare = func(_, _ []byte) error {
-				t.Fatal("an import compared a password")
-				return nil
-			}
-			if _, _, err := s.CreateImported(context.Background(), impInput(mode, RoleUser), uuid.New(), uuid.New()); err != nil {
+			s.compare = func(_, _ []byte) error { t.Fatal("an import compared a password"); return nil }
+			b := impBatch(tc.mode, impRow("p@example.com", RoleStaff))
+			if _, err := s.Import(context.Background(), b); err != nil {
 				t.Fatal(err)
+			}
+			if st.got[0].PasswordHash != "" || st.got[0].FirstPasswordAllowed != tc.wantPending {
+				t.Fatalf("stored = %+v", st.got[0])
+			}
+			if len(st.mail) != 0 {
+				t.Fatal("queued mail without notify")
+			}
+			shown := shownAfter(t, st.entries[0].After)
+			want := map[string]any{"role": "staff", "auth": tc.wantAuth, "import_id": b.ImportID.String()}
+			if len(shown) != len(want) || shown["role"] != want["role"] || shown["auth"] != want["auth"] || shown["import_id"] != want["import_id"] {
+				t.Fatalf("shown = %v, want %v", shown, want)
 			}
 		})
 	}
 }
 
-// Notify hands the store one outbox row for the new account, to be written in
-// the create's own transaction. The row names the account by id and says how it
-// signs in: no address, name or password.
-func TestCreateImported_Notify(t *testing.T) {
-	const addr, name = "notify.me@example.com", "Nora Notify"
+func TestImport_Refusals(t *testing.T) {
+	boom := errors.New("connection reset")
 	for _, tc := range []struct {
-		name    string
-		mode    PasswordMode
-		notify  bool
-		wantSSO bool
+		name     string
+		b        ImportBatch
+		storeErr error
+		want     error
 	}{
-		{name: "generate", mode: PasswordGenerated, notify: true},
-		{name: "none", mode: PasswordNone, notify: true, wantSSO: true},
-		{name: "not asked", mode: PasswordNone},
+		{"an administrator", impBatch(PasswordNone, impRow("a@example.com", RoleAdmin)), nil, ErrValidation},
+		{"an unknown role", impBatch(PasswordNone, impRow("a@example.com", "boss")), nil, ErrValidation},
+		{"an unknown mode", impBatch("generate", impRow("a@example.com", RoleUser)), nil, ErrImportPasswordMode},
+		{"not an address", impBatch(PasswordNone, impRow("nobody", RoleUser)), nil, ErrValidation},
+		{"a store failure", impBatch(PasswordNone, impRow("a@example.com", RoleUser)), boom, boom},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := &impStore{}
-			svc := NewService(st, func(Role) []string { return nil }, WithBcryptCost(4))
-			u, _, err := svc.CreateImported(context.Background(), ImportInput{
-				Email: addr, DisplayName: name, Role: RoleUser, Mode: tc.mode, Notify: tc.notify,
-			}, uuid.New(), uuid.New())
-			if err != nil {
-				t.Fatal(err)
+			st := &impStore{err: tc.storeErr}
+			done, err := impService(st).Import(context.Background(), tc.b)
+			if !errors.Is(err, tc.want) || done != nil {
+				t.Fatalf("done = %v, err = %v, want %v", done, err, tc.want)
 			}
-			if !tc.notify {
-				if len(st.queued) != 0 {
-					t.Fatalf("queued %d rows without notify", len(st.queued))
-				}
-				return
-			}
-			if len(st.queued) != 1 || st.queued[0].Channel != notification.ChannelWelcome || st.queued[0].ID == uuid.Nil {
-				t.Fatalf("queued = %+v", st.queued)
-			}
-			body := string(st.queued[0].Event)
-			for _, leak := range []string{addr, name, "@"} {
-				if strings.Contains(body, leak) {
-					t.Errorf("the queued event carries %q: %s", leak, body)
-				}
-			}
-			ev, err := notification.DecodeEvent(st.queued[0].Event)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ev.Type != notification.EventAccountCreated || ev.Payload["user_id"] != u.ID.String() || ev.Payload["sso"] != tc.wantSSO {
-				t.Fatalf("event = %s %v", ev.Type, ev.Payload)
+			if tc.storeErr == nil && st.got != nil {
+				t.Fatal("a refused batch reached the store")
 			}
 		})
-	}
-}
-
-// A row that skips an existing account queues nothing, so a resent chunk never
-// mails anybody twice.
-func TestCreateImported_NotifyQueuesNothingForAnExistingAccount(t *testing.T) {
-	st := &impStore{err: ErrEmailTaken}
-	svc := NewService(st, func(Role) []string { return nil }, WithBcryptCost(4))
-	_, outcome, err := svc.CreateImported(context.Background(), ImportInput{
-		Email: "held@example.com", DisplayName: "Held", Role: RoleUser, Mode: PasswordGenerated, Notify: true,
-	}, uuid.New(), uuid.New())
-	if err != nil || outcome != ImportExists {
-		t.Fatalf("outcome = %v, %v", outcome, err)
-	}
-	// The row was handed to the store with the account, and the refused create
-	// rolls both back (TestImport_NotifyQueuesWithTheAccount).
-	if len(st.got) != 1 {
-		t.Fatalf("store asked %d times", len(st.got))
 	}
 }

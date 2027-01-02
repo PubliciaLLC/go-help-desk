@@ -394,14 +394,16 @@ func TestRedeem_ALinkSentToAnotherAddressIsRefused(t *testing.T) {
 	}
 }
 
-// imported is an account as the CSV import's Generate mode makes it: no
+// imported is an account as the CSV import's Choose mode makes it: no
 // password, and allowed to choose a first one.
 func imported(t *testing.T, ctx context.Context, users *user.Service, email string) user.User {
 	t.Helper()
-	u, outcome, err := users.CreateImported(ctx, user.ImportInput{
-		Email: email, DisplayName: "Ada", Role: user.RoleUser, Mode: user.PasswordGenerated}, uuid.New(), uuid.New())
+	done, err := users.Import(ctx, user.ImportBatch{ActorID: uuid.New(), ImportID: uuid.New(), Mode: user.PasswordChoose,
+		Rows: []user.ImportRow{{Email: email, DisplayName: "Ada", Role: user.RoleUser}}})
 	require.NoError(t, err)
-	require.Equal(t, user.ImportCreated, outcome)
+	require.Equal(t, user.ImportCreated, done[0].Outcome)
+	u, err := users.GetByID(ctx, done[0].UserID)
+	require.NoError(t, err)
 	return u
 }
 

@@ -195,3 +195,21 @@ WITH batch AS MATERIALIZED (
   FOR UPDATE SKIP LOCKED
 )
 DELETE FROM audit_log USING batch WHERE audit_log.id = batch.id;
+
+-- name: CreateAuditEntries :exec
+-- CreateAuditEntry for many entries of one write, so one provenance and one
+-- time. The arrays are parallel; an empty actor_id, before or after is NULL.
+INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role)
+SELECT e.id, NULLIF(e.actor_id, '')::uuid, e.entity_type, e.entity_id, e.action,
+       NULLIF(e.before, '')::jsonb, NULLIF(e.after, '')::jsonb, sqlc.arg(created_at)::timestamptz,
+       sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid, NULLIF(e.actor_role, '')
+FROM (
+    SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+           unnest(sqlc.arg(actor_ids)::text[]) AS actor_id,
+           unnest(sqlc.arg(actor_roles)::text[]) AS actor_role,
+           unnest(sqlc.arg(entity_types)::text[]) AS entity_type,
+           unnest(sqlc.arg(entity_ids)::uuid[]) AS entity_id,
+           unnest(sqlc.arg(actions)::text[]) AS action,
+           unnest(sqlc.arg(befores)::text[]) AS before,
+           unnest(sqlc.arg(afters)::text[]) AS after
+) e;

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -193,8 +194,7 @@ func TestParse_FileRefused(t *testing.T) {
 		{"name spelt two ways", "email,name,display_name\n", `columns "name" and "display_name" are the same field`},
 		{"email spelt two ways", "email,e-mail,display_name\n", `columns "email" and "e-mail" are the same field`},
 		{"password column in the header", "email,display_name,password\na@example.com,Ann,x\n", "passwords are never imported"},
-		{"more than 1,000 data rows", rowsFile(1001), "more than 1,000 rows"},
-		{"one byte over 256 KiB", strings.Repeat("\n", MaxFileBytes) + "x", "larger than 256 KiB"},
+		{"one byte over 256 KiB", strings.Repeat("\n", MaxFileBytes) + "x", "larger than 1 MiB"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,13 +267,14 @@ func TestParse_NoRows(t *testing.T) {
 }
 
 func TestParse_Limits(t *testing.T) {
-	t.Run("1,000 data rows are accepted", func(t *testing.T) {
-		got, err := parseText(rowsFile(MaxRows))
+	// There is no limit on rows, only on the file's size.
+	t.Run("many rows are accepted", func(t *testing.T) {
+		got, err := parseText(rowsFile(5000))
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
-		if len(got.Rows) != MaxRows {
-			t.Fatalf("got %d rows, want %d", len(got.Rows), MaxRows)
+		if len(got.Rows) != 5000 {
+			t.Fatalf("got %d rows, want 5000", len(got.Rows))
 		}
 		for _, r := range got.Rows {
 			if r.Result != ResultCreated {
@@ -281,7 +282,23 @@ func TestParse_Limits(t *testing.T) {
 			}
 		}
 	})
-	t.Run("exactly 256 KiB is accepted", func(t *testing.T) {
+	// Byte order marks after a blank line are dropped in one pass: removed one
+	// at a time, each removal copying the file, this took minutes.
+	t.Run("a file full of byte order marks is read promptly", func(t *testing.T) {
+		in := "\n" + strings.Repeat("\uFEFF", (MaxFileBytes-100)/3) + "a@example.com,Ann\n"
+		start := time.Now()
+		got, err := parseText(in)
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if len(got.Rows) != 1 || got.Rows[0].Result != ResultCreated {
+			t.Fatalf("rows = %+v", got.Rows)
+		}
+		if d := time.Since(start); d > 10*time.Second {
+			t.Errorf("took %v", d)
+		}
+	})
+	t.Run("exactly 1 MiB is accepted", func(t *testing.T) {
 		row := "a@example.com,Ann,user\n"
 		in := "email,display_name,role\n" + row
 		in += strings.Repeat("\n", MaxFileBytes-len(in))

@@ -89,3 +89,11 @@ SELECT count(*) FROM notification_outbox WHERE channel IN ('email', 'welcome') A
 UPDATE notification_outbox
 SET failed_at = NULL, attempts = 0, available_at = now(), claimed_until = NULL, last_error = NULL
 WHERE channel IN ('email', 'welcome') AND failed_at IS NOT NULL;
+
+-- name: EnqueueNotifications :exec
+-- EnqueueNotification for many rows of one channel at once; the arrays are
+-- parallel.
+INSERT INTO notification_outbox (id, channel, event, available_at)
+SELECT unnest(sqlc.arg(ids)::uuid[]), sqlc.arg(channel)::text, unnest(sqlc.arg(events)::text[])::jsonb,
+       now() + make_interval(secs => sqlc.arg(delay_seconds)::int)
+ON CONFLICT (id) DO NOTHING;

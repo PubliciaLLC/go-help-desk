@@ -96,6 +96,58 @@ func (q *Queries) CountAuditLog(ctx context.Context, arg CountAuditLogParams) (i
 	return count, err
 }
 
+const createAuditEntries = `-- name: CreateAuditEntries :exec
+INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role)
+SELECT e.id, NULLIF(e.actor_id, '')::uuid, e.entity_type, e.entity_id, e.action,
+       NULLIF(e.before, '')::jsonb, NULLIF(e.after, '')::jsonb, $1::timestamptz,
+       $2::text, $3::text, $4::uuid, NULLIF(e.actor_role, '')
+FROM (
+    SELECT unnest($5::uuid[]) AS id,
+           unnest($6::text[]) AS actor_id,
+           unnest($7::text[]) AS actor_role,
+           unnest($8::text[]) AS entity_type,
+           unnest($9::uuid[]) AS entity_id,
+           unnest($10::text[]) AS action,
+           unnest($11::text[]) AS before,
+           unnest($12::text[]) AS after
+) e
+`
+
+type CreateAuditEntriesParams struct {
+	CreatedAt      time.Time      `json:"created_at"`
+	Via            sql.NullString `json:"via"`
+	CredentialKind sql.NullString `json:"credential_kind"`
+	CredentialID   uuid.NullUUID  `json:"credential_id"`
+	Ids            []uuid.UUID    `json:"ids"`
+	ActorIds       []string       `json:"actor_ids"`
+	ActorRoles     []string       `json:"actor_roles"`
+	EntityTypes    []string       `json:"entity_types"`
+	EntityIds      []uuid.UUID    `json:"entity_ids"`
+	Actions        []string       `json:"actions"`
+	Befores        []string       `json:"befores"`
+	Afters         []string       `json:"afters"`
+}
+
+// CreateAuditEntry for many entries of one write, so one provenance and one
+// time. The arrays are parallel; an empty actor_id, before or after is NULL.
+func (q *Queries) CreateAuditEntries(ctx context.Context, arg CreateAuditEntriesParams) error {
+	_, err := q.db.ExecContext(ctx, createAuditEntries,
+		arg.CreatedAt,
+		arg.Via,
+		arg.CredentialKind,
+		arg.CredentialID,
+		pq.Array(arg.Ids),
+		pq.Array(arg.ActorIds),
+		pq.Array(arg.ActorRoles),
+		pq.Array(arg.EntityTypes),
+		pq.Array(arg.EntityIds),
+		pq.Array(arg.Actions),
+		pq.Array(arg.Befores),
+		pq.Array(arg.Afters),
+	)
+	return err
+}
+
 const createAuditEntry = `-- name: CreateAuditEntry :exec
 INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,

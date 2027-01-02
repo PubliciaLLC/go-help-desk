@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"github.com/publiciallc/go-help-desk/backend/internal/domain/notification"
 )
 
 // ErrNotFound is the sentinel every Store wraps when a lookup finds no row.
@@ -164,10 +162,21 @@ type Store interface {
 	// changed since they were deleted would otherwise never sign in again. It
 	// returns the ids of the rows it freed, none when there were none, and a
 	// unique-violation error or ErrEmailTaken when a live row holds the address
-	// (or another create got there first). queue is written to the notification
-	// outbox in the same transaction: the account and the mail about it (#876)
-	// commit together or not at all.
-	CreateReleasingDeleted(ctx context.Context, u User, scope ReleaseScope, queue ...notification.NewRow) (released []uuid.UUID, err error)
+	// (or another create got there first).
+	CreateReleasingDeleted(ctx context.Context, u User, scope ReleaseScope) (released []uuid.UUID, err error)
+
+	// HoldersByEmail says what holds each of the addresses (#876); one nobody
+	// holds is not in the map.
+	HoldersByEmail(ctx context.Context, emails []string) (map[string]Holder, error)
+	// ImportUsers creates accounts with no credential, in one transaction, and
+	// answers what happened to each, parallel to users. The address of a deleted
+	// account is released to the new one; a live holder's is ImportExists. An
+	// account the database refuses on its own (SQLSTATE class 22 or 23) is
+	// ImportRejected and the others are created. finish gives the mail to queue
+	// and the audit entries, written in the same transaction; any other failure,
+	// theirs included, creates nothing. The transaction is rerun on a deadlock,
+	// so finish may be called again.
+	ImportUsers(ctx context.Context, users []User, finish ImportFinish) ([]Imported, error)
 
 	Create(ctx context.Context, u User) error
 	GetByID(ctx context.Context, id uuid.UUID) (User, error)

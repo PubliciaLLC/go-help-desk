@@ -18,15 +18,33 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// The CSV import's account creation against a real Postgres (#876, PR2): one
-// create per row, its audit entries, and the New user form's user_created.
+// The CSV import's accounts against a real Postgres (#876), one row at a time:
+// who gets one, its audit entries, and the New user form's user_created.
+// import_batch_test.go is the file as a whole.
 
-// importRow creates one row as actor, the administrator running the import.
-func (e *samlEnv) importRow(t *testing.T, actor uuid.UUID, in user.ImportInput) (user.User, user.ImportOutcome) {
+// importInput is one account and how it is imported.
+type importInput struct {
+	Email, DisplayName string
+	Role               user.Role
+	Mode               user.PasswordMode
+	Notify             bool
+}
+
+func (in importInput) batch(actor uuid.UUID) user.ImportBatch {
+	return user.ImportBatch{ActorID: actor, ImportID: uuid.New(), Mode: in.Mode, Notify: in.Notify,
+		Rows: []user.ImportRow{{Email: in.Email, DisplayName: in.DisplayName, Role: in.Role}}}
+}
+
+// importRow imports one account as actor, the administrator running the import.
+// The user returned holds only the id of an account that was created.
+func (e *samlEnv) importRow(t *testing.T, actor uuid.UUID, in importInput) (user.User, user.ImportOutcome) {
 	t.Helper()
-	u, outcome, err := e.svc.CreateImported(e.ctx, in, actor, uuid.New())
+	done, err := e.svc.Import(e.ctx, in.batch(actor))
 	require.NoError(t, err)
-	return u, outcome
+	if done[0].Outcome == user.ImportExists {
+		return user.User{}, done[0].Outcome
+	}
+	return user.User{ID: done[0].UserID}, done[0].Outcome
 }
 
 // createLocal makes a live account the way the New user form does.
@@ -58,15 +76,15 @@ func TestImport_CreatesAccountsInBothModes(t *testing.T) {
 	}{
 		{name: "requester with no password", mode: user.PasswordNone, role: user.RoleUser},
 		{name: "staff with no password", mode: user.PasswordNone, role: user.RoleStaff},
-		{name: "requester who chooses a password", mode: user.PasswordGenerated, role: user.RoleUser, wantPending: true},
-		{name: "staff who chooses a password", mode: user.PasswordGenerated, role: user.RoleStaff, wantPending: true},
+		{name: "requester who chooses a password", mode: user.PasswordChoose, role: user.RoleUser, wantPending: true},
+		{name: "staff who chooses a password", mode: user.PasswordChoose, role: user.RoleStaff, wantPending: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSAMLEnv(t)
 			actor := e.localUser(t, uniqueAddr("import-admin")).ID
 			addr := uniqueAddr("import-create")
-			u, outcome := e.importRow(t, actor, user.ImportInput{Email: addr, DisplayName: "Ada Person", Role: tc.role, Mode: tc.mode})
+			u, outcome := e.importRow(t, actor, importInput{Email: addr, DisplayName: "Ada Person", Role: tc.role, Mode: tc.mode})
 			require.Equal(t, user.ImportCreated, outcome)
 
 			got := e.row(t, u.ID)
@@ -79,9 +97,7 @@ func TestImport_CreatesAccountsInBothModes(t *testing.T) {
 	}
 }
 
-// A live holder, of any kind, is exists and is left as it was. These run on a
-// committed database: the create's unique violation aborts a transaction the
-// test would otherwise keep using (the store begins its own in production).
+// A live holder, of any kind, is exists and is left as it was.
 func TestImport_LiveHolderIsExistsAndUnchanged(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -111,7 +127,7 @@ func TestImport_LiveHolderIsExistsAndUnchanged(t *testing.T) {
 			id := tc.setup(e, addr)
 			before := e.row(t, id)
 
-			_, outcome := e.importRow(t, actor, user.ImportInput{Email: addr, DisplayName: "Imported Name", Role: user.RoleStaff, Mode: user.PasswordGenerated})
+			_, outcome := e.importRow(t, actor, importInput{Email: addr, DisplayName: "Imported Name", Role: user.RoleStaff, Mode: user.PasswordChoose})
 			require.Equal(t, user.ImportExists, outcome)
 
 			after := e.row(t, id)
@@ -129,7 +145,7 @@ func TestImport_DeletedHolderIsReleasedAndCreated(t *testing.T) {
 	addr := uniqueAddr("import-released")
 	old := e.seedDeleted(t, "local", addr)
 
-	u, outcome := e.importRow(t, actor, user.ImportInput{Email: addr, DisplayName: "Fresh Person", Role: user.RoleUser, Mode: user.PasswordNone})
+	u, outcome := e.importRow(t, actor, importInput{Email: addr, DisplayName: "Fresh Person", Role: user.RoleUser, Mode: user.PasswordNone})
 	require.Equal(t, user.ImportReleased, outcome)
 	require.NotEqual(t, old.ID, u.ID)
 	require.Equal(t, addr, e.row(t, u.ID).Email)
@@ -140,7 +156,7 @@ func TestImport_DeletedHolderIsReleasedAndCreated(t *testing.T) {
 	require.Contains(t, e.auditOf(t, u.ID), "user_created")
 }
 
-// Two creates of one address race on two connections. The unique index decides:
+// Two imports of one address race on two connections. The unique index decides:
 // exactly one account is created, the other is exists, and neither is an error.
 func TestImport_ConcurrentCreatesOfOneAddressGiveOneAccount(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
@@ -164,7 +180,11 @@ func TestImport_ConcurrentCreatesOfOneAddressGiveOneAccount(t *testing.T) {
 			go func(i int) {
 				defer wg.Done()
 				<-start
-				_, outcomes[i], errs[i] = svc.CreateImported(ctx, user.ImportInput{Email: addr, DisplayName: "Racer", Role: user.RoleUser, Mode: user.PasswordNone}, actor, uuid.New())
+				var done []user.Imported
+				done, errs[i] = svc.Import(ctx, importInput{Email: addr, DisplayName: "Racer", Role: user.RoleUser, Mode: user.PasswordNone}.batch(actor))
+				if errs[i] == nil {
+					outcomes[i] = done[0].Outcome
+				}
 			}(i)
 		}
 		close(start)
@@ -191,7 +211,7 @@ func TestImport_RoleStaffAndRequesterAreStored(t *testing.T) {
 	e := newSAMLEnv(t)
 	actor := e.localUser(t, uniqueAddr("import-admin")).ID
 	for _, role := range []user.Role{user.RoleStaff, user.RoleUser} {
-		u, outcome := e.importRow(t, actor, user.ImportInput{Email: uniqueAddr(string(role)), DisplayName: "Role Person", Role: role, Mode: user.PasswordNone})
+		u, outcome := e.importRow(t, actor, importInput{Email: uniqueAddr(string(role)), DisplayName: "Role Person", Role: role, Mode: user.PasswordNone})
 		require.Equal(t, user.ImportCreated, outcome)
 		require.Equal(t, role, e.row(t, u.ID).Role)
 	}
@@ -202,7 +222,7 @@ func TestImport_AuditRowsHoldIdsAndKindsOnly(t *testing.T) {
 	actor := e.localUser(t, uniqueAddr("import-admin")).ID
 	const name = "Visible Display Name"
 	addr := uniqueAddr("import-audit")
-	u, outcome := e.importRow(t, actor, user.ImportInput{Email: addr, DisplayName: name, Role: user.RoleStaff, Mode: user.PasswordGenerated})
+	u, outcome := e.importRow(t, actor, importInput{Email: addr, DisplayName: name, Role: user.RoleStaff, Mode: user.PasswordChoose})
 	require.Equal(t, user.ImportCreated, outcome)
 
 	entries, err := e.audit.ListByEntity(e.ctx, "user", u.ID, 10, 0)

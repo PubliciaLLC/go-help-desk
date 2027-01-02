@@ -66,6 +66,40 @@ func (s *Store) Create(ctx context.Context, e audit.Entry) error {
 	})
 }
 
+// CreateBatch writes entries in one statement, with the context's provenance and
+// one time for all of them. It is Create for a write that records many at once
+// (the CSV import): an entry's own Via and CredentialID are not read.
+func (s *Store) CreateBatch(ctx context.Context, entries []audit.Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	via, kind, cid := ProvenanceFromContext(ctx)
+	p := dbgen.CreateAuditEntriesParams{CreatedAt: time.Now(), Via: via, CredentialKind: kind, CredentialID: cid}
+	for _, e := range entries {
+		before, err := marshalMap(e.Before)
+		if err != nil {
+			return fmt.Errorf("encoding an audit entry: %w", err)
+		}
+		after, err := marshalMap(e.After)
+		if err != nil {
+			return fmt.Errorf("encoding an audit entry: %w", err)
+		}
+		actor := ""
+		if e.ActorID != nil {
+			actor = e.ActorID.String()
+		}
+		p.Ids = append(p.Ids, e.ID)
+		p.ActorIds = append(p.ActorIds, actor)
+		p.ActorRoles = append(p.ActorRoles, e.ActorRole)
+		p.EntityTypes = append(p.EntityTypes, e.EntityType)
+		p.EntityIds = append(p.EntityIds, e.EntityID)
+		p.Actions = append(p.Actions, e.Action)
+		p.Befores = append(p.Befores, string(before.RawMessage))
+		p.Afters = append(p.Afters, string(after.RawMessage))
+	}
+	return s.q.CreateAuditEntries(ctx, p)
+}
+
 // ProvenanceFromContext is the context's provenance as audit_log stores it, for
 // a statement that writes audit entries itself (the category-node deletes).
 func ProvenanceFromContext(ctx context.Context) (via, kind sql.NullString, credentialID uuid.NullUUID) {
