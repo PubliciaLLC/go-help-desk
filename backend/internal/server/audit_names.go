@@ -76,8 +76,15 @@ func mayReadGroups(a *authmw.Actor) bool {
 // TestAuditNames_GroupLookupIsOneQuery pin the count.
 type auditNames struct {
 	statuses  map[string]string // id -> name
-	users     map[string]auditName
+	users     map[string]auditUser
 	catalogue map[string]string // category, type and item id -> name
+	mask      bool              // requester names are masked (the view's setting)
+}
+
+// auditUser is a person a diff names, as the page's one lookup found them.
+type auditUser struct {
+	name    string
+	deleted bool // no live account
 }
 
 // nameGroups is whether the viewer may read group names (mayReadGroups); when it
@@ -114,7 +121,7 @@ func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters, nameGrou
 		}
 	}
 
-	res := auditNames{statuses: map[string]string{}, users: map[string]auditName{}, catalogue: map[string]string{}}
+	res := auditNames{statuses: map[string]string{}, users: map[string]auditUser{}, catalogue: map[string]string{}, mask: maskRequesters}
 	// One statement per table, whatever the number of ids. This used to be a
 	// point query per distinct id, which a page of reclassifications turns into
 	// about 1,200. A failed lookup costs those names, not the page.
@@ -168,9 +175,7 @@ func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters, nameGrou
 			slog.ErrorContext(ctx, "resolving audit user names failed", "error", err)
 		}
 		for _, u := range us {
-			// The same rule, and the same per-view setting, as the actor column.
-			a := auditActorName(u, maskRequesters)
-			res.users[u.ID.String()] = auditName{Name: a.name, Masked: a.masked}
+			res.users[u.ID.String()] = auditUser{name: u.DisplayName}
 		}
 		// An id the lookup did not return is an account that is gone, of any
 		// role: say so, as the actor column does, rather than leave the bare id.
@@ -178,7 +183,7 @@ func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters, nameGrou
 		if err == nil {
 			for _, id := range ids {
 				if _, found := res.users[id.String()]; !found {
-					res.users[id.String()] = auditName{Name: deletedAccountName}
+					res.users[id.String()] = auditUser{deleted: true}
 				}
 			}
 		}
@@ -187,8 +192,10 @@ func (s *Server) resolveAuditNames(ctx context.Context, maskRequesters, nameGrou
 }
 
 // forEntry returns the names for one entry's diff, keyed by the id as it
-// appears there, or nil when nothing resolved (so the field is omitted).
-func (n auditNames) forEntry(before, after map[string]any) map[string]auditName {
+// appears there, or nil when nothing resolved (so the field is omitted). roles
+// is the entry's NamedRoles: each named person is masked by the role they held
+// when the entry was written, not by their role now (#888).
+func (n auditNames) forEntry(before, after map[string]any, roles map[string]string) map[string]auditName {
 	var out map[string]auditName
 	for _, d := range []map[string]any{before, after} {
 		for key, kind := range auditNameFields {
@@ -204,7 +211,9 @@ func (n auditNames) forEntry(before, after map[string]any) map[string]auditName 
 				st, found = n.statuses[id.String()]
 				name = auditName{Name: st}
 			case auditNameUser:
-				name, found = n.users[id.String()]
+				var u auditUser
+				u, found = n.users[id.String()]
+				name = n.userName(u, roles[id.String()])
 			default:
 				var label string
 				label, found = n.catalogue[id.String()]
@@ -234,4 +243,18 @@ func diffID(v any) (uuid.UUID, bool) {
 		return x, true
 	}
 	return uuid.UUID{}, false
+}
+
+// userName is how a named person shows in an entry: a person with no live
+// account is "Deleted account", and a requester at the write is "Requester"
+// where the view masks (#888).
+func (n auditNames) userName(u auditUser, roleAtWrite string) auditName {
+	switch {
+	case u.deleted:
+		return auditName{Name: deletedAccountName}
+	case n.mask && requesterAtWrite(roleAtWrite):
+		return auditName{Name: "Requester", Masked: true}
+	default:
+		return auditName{Name: u.name}
+	}
 }
