@@ -3,6 +3,7 @@ package database_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -153,6 +154,25 @@ func TestSealedWrite_RefusedAfterRotation(t *testing.T) {
 		}, func(t *testing.T, f *sealFx) error {
 			wh := sealTestWebhook(webhookID, "whsec-a")
 			return f.staleAuth().UpdateWebhook(ctx, wh)
+		}},
+		{"TOTP enrolment", func(t *testing.T, f *sealFx) {
+			require.NoError(t, userstore.NewWithDB(dbgen.New(f.db.SQL), f.db.SQL).WithKey(f.keyB).Create(ctx,
+				user.User{ID: userID, Email: "enrol@example.test", DisplayName: "E", Role: user.RoleStaff}))
+		}, func(t *testing.T, f *sealFx) error {
+			_, _, err := userstore.NewWithDB(dbgen.New(f.db.SQL), f.db.SQL).WithKey(f.keyA).
+				SetSessionMFA(ctx, userID, "JBSWY3DPEHPK3PXP", 0, 0, false, "", user.FactorChangeEnds{})
+			return err
+		}},
+		{"webhook create audited", nil, func(t *testing.T, f *sealFx) error {
+			return f.staleAuth().CreateWebhookAudited(ctx, sealTestWebhook(uuid.New(), "whsec"), sealTestAudit("webhook_created"))
+		}},
+		{"webhook update audited", func(t *testing.T, f *sealFx) {
+			require.NoError(t, authstore.NewWithDB(dbgen.New(f.db.SQL), f.db.SQL).WithKey(f.keyB).CreateWebhook(ctx, sealTestWebhook(webhookID, "whsec-b")))
+		}, func(t *testing.T, f *sealFx) error {
+			return f.staleAuth().UpdateWebhookAudited(ctx, webhookID, func(before authstore.WebhookConfig) (authstore.WebhookConfig, *audit.Entry, error) {
+				before.Secret = "whsec-a"
+				return before, nil, nil
+			})
 		}},
 		{"TOTP", nil, func(t *testing.T, f *sealFx) error {
 			u := user.User{ID: userID, Email: "totp@example.test", DisplayName: "T", Role: user.RoleStaff, MFASecret: "JBSWY3DPEHPK3PXP"}
@@ -392,5 +412,53 @@ func requireWaitingOn(t *testing.T, f *sealFx, relation string) {
 			t.Fatalf("no connection waits on %s", relation)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestLocks_StartsAndCommandsWaitForASaveInFlight: Open, Unseal and Adopt each
+// take the check row before they read any stored value, so each waits for a
+// sealed write that holds the row share-locked. Removing the lock from any of
+// them makes that command finish at once, and the wait below fails.
+func TestLocks_StartsAndCommandsWaitForASaveInFlight(t *testing.T) {
+	ops := []struct {
+		name string
+		run  func(f *sealFx) error
+	}{
+		{"Open", func(f *sealFx) error {
+			_, err := atreststore.Open(f.ctx, f.db.SQL, f.keyA)
+			return err
+		}},
+		{"Unseal", func(f *sealFx) error {
+			_, err := atreststore.Unseal(f.ctx, f.db.SQL, f.keyA, true)
+			return err
+		}},
+		{"Adopt", func(f *sealFx) error {
+			// Adopt under the key the database already names returns
+			// ErrNothingToAdopt, but only after it has taken the check row.
+			_, err := atreststore.Adopt(f.ctx, f.db.SQL, f.keyA, true)
+			if errors.Is(err, atreststore.ErrNothingToAdopt) {
+				return nil
+			}
+			return err
+		}},
+	}
+	for _, op := range ops {
+		t.Run(op.name, func(t *testing.T) {
+			f := newSealFx(t)
+			f.openA(t)
+			f.seedSealedWebhook(t)
+
+			// The save in flight: an uncommitted hook under A, share-locking the row.
+			tx, err := f.db.SQL.BeginTx(f.ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback() }()
+			require.NoError(t, authstore.New(dbgen.New(tx)).WithKey(f.keyA).CreateWebhook(f.ctx, sealTestWebhook(uuid.New(), "whsec")))
+
+			done := make(chan error, 1)
+			go func() { done <- op.run(f) }()
+			requireWaitingOn(t, f, "secret_key_check")
+			require.NoError(t, tx.Commit())
+			require.NoError(t, <-done)
+		})
 	}
 }

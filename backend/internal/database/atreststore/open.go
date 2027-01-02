@@ -394,8 +394,8 @@ func commit(tx *sql.Tx) error {
 // seals the plaintext under the key it is given and discards nothing.
 func unsealedError() error {
 	return verdictError{kind: ErrUnsealed, msg: "the stored secrets were unsealed for a rollback and are not sealed under any key. " +
-		"Nothing was changed. This process waits in maintenance mode. When the rollback is over, run " +
-		"`server adopt-secrets-key` with the SESSION_SECRET to seal them under; it discards nothing"}
+		"Nothing was changed. This process waits in maintenance mode and seals nothing. To run this release with its secrets " +
+		"sealed, run `server adopt-secrets-key` with the SESSION_SECRET; it discards nothing. Only that command clears the marker"}
 }
 
 // canaryDamagedError is the refusal for a check row that names this key and

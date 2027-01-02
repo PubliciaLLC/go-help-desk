@@ -64,7 +64,8 @@ var (
 	ErrCanaryDamaged = errors.New("the secret_key_check row does not open under this key")
 	// ErrUnsealed means the check row is the unseal marker: the values were
 	// written back as plaintext for a rollback, and nothing is sealed under any key.
-	ErrUnsealed = errors.New("the stored secrets were unsealed for a rollback")
+	ErrUnsealed = errors.New("the stored secrets were unsealed for a rollback and no key seals them; nothing was changed. " +
+		"Run `server adopt-secrets-key` with this SESSION_SECRET to seal them under it, which discards nothing")
 )
 
 // verdictError is an Open refusal: its text is the operator's message, and it

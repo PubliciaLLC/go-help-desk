@@ -25,8 +25,7 @@ var (
 	// that is connected and holds the wrong key is refused at its next write
 	// (database.SealSecret), whether or not the fence sees it.
 	ErrServerConnected = errors.New("a server is connected to this database, and it could not read the stored secrets after this command: " +
-		"stop it, or restart it with the new SESSION_SECRET so it waits in maintenance mode (a waiting server does not block " +
-		"rotate-secrets, adopt-secrets-key or unseal-secrets), then run the command again; nothing was changed")
+		"stop it, then run the command again; nothing was changed")
 	// ErrNeitherKey means the key the check row names is neither the old key
 	// given nor the new one, or the old key does not open the canary.
 	ErrNeitherKey = errors.New("the old SESSION_SECRET does not open the stored secrets, and they are not under SESSION_SECRET; nothing was changed. Give the value the stored secrets were sealed under")
@@ -68,10 +67,9 @@ type UnsealReport struct {
 const ServerAppName = "go-help-desk"
 
 // MaintenanceAppName is the application_name of the one connection a server
-// waiting in maintenance mode holds, to poll the key verdict. The fence is an
-// exact match on ServerAppName, so a waiting server does not block a command.
-// A waiting server reads the key check row, and the commands leave it in a state
-// it waits on, so it never needs to be stopped first.
+// waiting in maintenance mode holds, to poll the key verdict. No command fences
+// on it: a waiting server seals nothing, and the check row tells it so (an
+// unseal leaves the marker; only adopt-secrets-key clears it).
 const MaintenanceAppName = "go-help-desk-maintenance"
 
 // fenceSQL counts the connections to this database under one application name,

@@ -289,8 +289,8 @@ func (w keyWait) explain(v atreststore.Verdict, d atreststore.Detail) {
 	case v == atreststore.WaitUnsealed:
 		w.log.Error("secrets at rest: the stored secrets were unsealed for a rollback and are not sealed under any key; this process waits in maintenance mode",
 			"verdict", v.String(), "key_id", d.CurrentKeyID,
-			"fix", "when the rollback is over, run `server adopt-secrets-key` with this SESSION_SECRET: it seals the stored values under it and discards nothing. "+
-				"Until then this process seals nothing, so it can be started and stopped safely.")
+			"fix", "to run this release with its secrets sealed, run `server adopt-secrets-key` with this SESSION_SECRET: it seals the stored values under it and discards nothing. "+
+				"Until then this process seals nothing, and a start never clears the marker.")
 	case v == atreststore.WaitDamaged:
 		w.log.Error("secrets at rest: the check row does not open under this SESSION_SECRET; this process waits in maintenance mode",
 			"verdict", v.String(), "key_id", d.CurrentKeyID,

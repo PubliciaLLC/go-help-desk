@@ -342,13 +342,14 @@ func TestStart_UnsealBetweenVerdictAndOpenWaits(t *testing.T) {
 
 	var logs lockedBuffer
 	var raced atomic.Bool
+	var raceErr atomic.Value
 	o := fastGate(slog.New(slog.NewJSONHandler(&logs, nil)))
 	o.beforeOpen = func() {
 		if !raced.CompareAndSwap(false, true) {
 			return
 		}
 		if _, err := atreststore.Unseal(context.Background(), db, keyA, true); err != nil {
-			panic(err)
+			raceErr.Store(err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -362,6 +363,9 @@ func TestStart_UnsealBetweenVerdictAndOpenWaits(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	require.True(t, raced.Load(), "the race was not staged")
+	if e, _ := raceErr.Load().(error); e != nil {
+		t.Fatalf("staging the unseal: %v", e)
+	}
 	require.Contains(t, logs.String(), "unsealed for a rollback")
 	var stored string
 	require.NoError(t, db.QueryRow(`SELECT value #>> '{}' FROM settings WHERE key = 'oidc_client_secret'`).Scan(&stored))

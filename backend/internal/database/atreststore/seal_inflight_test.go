@@ -30,6 +30,10 @@ func TestSealedWrite_WaitsForARotationInFlight(t *testing.T) {
 
 	written := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	// A failing assertion must not leave the rotation parked on release.
+	t.Cleanup(closeRelease)
 	rotateErr := make(chan error, 1)
 	go func() {
 		var once sync.Once
@@ -42,7 +46,11 @@ func TestSealedWrite_WaitsForARotationInFlight(t *testing.T) {
 		})
 		rotateErr <- err
 	}()
-	<-written
+	select {
+	case <-written:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the rotation never reached its first write")
+	}
 
 	saveErr := make(chan error, 1)
 	go func() {
@@ -50,7 +58,7 @@ func TestSealedWrite_WaitsForARotationInFlight(t *testing.T) {
 			Set(ctx, admin.KeyAttachmentReputationVirusTotalKey, []byte(`"vt-key"`))
 	}()
 	requireWaitingOn(t, sqlDB, "secret_key_check")
-	close(release)
+	closeRelease()
 	require.NoError(t, <-rotateErr)
 	require.ErrorIs(t, <-saveErr, admin.ErrSecretKeyChanged)
 }
