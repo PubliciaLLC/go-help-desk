@@ -43,19 +43,31 @@ import (
 // costs is not worth one line of argument.
 func Wrap(data []byte, filename, password string) ([]byte, error) {
 	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	if err := WrapTo(&buf, bytes.NewReader(data), filename, password); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// WrapTo is Wrap for a file that is not in memory: the archive is written to dst
+// as src is read, so the memory it takes does not grow with the file. The bytes
+// are the same as Wrap's for the same input. A src that fails part-way is an
+// error, and what was already written to dst is not a whole archive: the caller
+// discards it.
+func WrapTo(dst io.Writer, src io.Reader, filename, password string) error {
+	zw := zip.NewWriter(dst)
 
 	w, err := newEntry(zw, entryName(filename), password)
 	if err != nil {
-		return nil, fmt.Errorf("creating the archive entry: %w", err)
+		return fmt.Errorf("creating the archive entry: %w", err)
 	}
-	if _, err := w.Write(data); err != nil {
-		return nil, fmt.Errorf("writing the archive entry: %w", err)
+	if _, err := io.Copy(w, src); err != nil {
+		return fmt.Errorf("writing the archive entry: %w", err)
 	}
 	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("closing the archive: %w", err)
+		return fmt.Errorf("closing the archive: %w", err)
 	}
-	return buf.Bytes(), nil
+	return nil
 }
 
 // entryName is the uploaded filename reduced to something that cannot be read

@@ -14,10 +14,13 @@ package antivirus
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net"
 	"strings"
 	"time"
@@ -145,6 +148,15 @@ func (s *Scanner) Ping(ctx context.Context) error {
 // of the reply has arrived. None returns Clean. That is the whole contract:
 // Clean is reachable only by a completed scan that found nothing.
 func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
+	return s.ScanReader(ctx, bytes.NewReader(data), int64(len(data)))
+}
+
+// ScanReader is Scan for a file that is not in memory: r is streamed to clamd a
+// chunk at a time, so the memory it takes does not grow with the file. size is
+// how many bytes r holds, and sets the deadline (scanTimeoutFor). A r that
+// fails part-way is Unavailable, never Clean: a file that could not be read to
+// its end was not scanned to its end.
+func (s *Scanner) ScanReader(ctx context.Context, r io.Reader, size int64) Result {
 	if !s.Configured() {
 		return Result{Verdict: Unavailable, Reason: ErrNotConfigured}
 	}
@@ -154,7 +166,7 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 	}
 	defer func() { _ = conn.Close() }()
 
-	if err := conn.SetDeadline(time.Now().Add(s.scanTimeout(len(data)))); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(s.scanTimeout(int(min(size, math.MaxInt))))); err != nil {
 		return unavailable("setting deadline", err)
 	}
 	// The deadline bounds a hung daemon; this bounds a client that gave up.
@@ -171,15 +183,21 @@ func (s *Scanner) Scan(ctx context.Context, data []byte) Result {
 		return unavailable("starting stream", err)
 	}
 	const chunkSize = 4096
-	for i := 0; i < len(data); i += chunkSize {
-		end := min(i+chunkSize, len(data))
-		var size [4]byte
-		binary.BigEndian.PutUint32(size[:], uint32(end-i))
-		if _, err := conn.Write(size[:]); err != nil {
-			return unavailable("writing chunk length", err)
+	// One buffer holds the length and the chunk, so each chunk is one write.
+	buf := make([]byte, 4+chunkSize)
+	for {
+		n, rerr := io.ReadFull(r, buf[4:])
+		if n > 0 {
+			binary.BigEndian.PutUint32(buf[:4], uint32(n))
+			if _, err := conn.Write(buf[:4+n]); err != nil {
+				return unavailable("writing chunk", err)
+			}
 		}
-		if _, err := conn.Write(data[i:end]); err != nil {
-			return unavailable("writing chunk", err)
+		if rerr == io.EOF || rerr == io.ErrUnexpectedEOF {
+			break
+		}
+		if rerr != nil {
+			return unavailable("reading the file", rerr)
 		}
 	}
 	if _, err := conn.Write([]byte{0, 0, 0, 0}); err != nil {

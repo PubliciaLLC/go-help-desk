@@ -9,6 +9,8 @@
 package attachment
 
 import (
+	"fmt"
+	"io"
 	"mime"
 	"strings"
 
@@ -31,8 +33,24 @@ import (
 // turns that answer into a flag, so an unidentifiable file does not look like
 // a verified one.
 func Detect(data []byte) (ext string, mimeType string) {
-	m := mimetype.Detect(data)
+	return spell(mimetype.Detect(data))
+}
 
+// DetectReader is Detect for a file that is not in memory: it reads only the
+// prefix the detector needs from r, and gives the answer Detect gives for the
+// same bytes. The error is r's own; content the detector cannot place is not an
+// error (see Detect).
+func DetectReader(r io.Reader) (ext string, mimeType string, err error) {
+	m, err := mimetype.DetectReader(r)
+	if err != nil {
+		return "", "", fmt.Errorf("reading the file to identify it: %w", err)
+	}
+	ext, mimeType = spell(m)
+	return ext, mimeType, nil
+}
+
+// spell is the detector's answer as this package states it.
+func spell(m *mimetype.MIME) (ext string, mimeType string) {
 	// The bare media type. "text/html; charset=utf-8" and "text/html" are the
 	// same answer, and the parameters are noise in a column the UI renders.
 	media, _, err := mime.ParseMediaType(m.String())
