@@ -15,6 +15,7 @@ code_sources:
   - backend/internal/domain/passwordreset/service.go
   - backend/internal/domain/registration/service.go
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
 design_sections:
   - Forgot password (#451)
   - First-run setup and signup links (C-16, C-17)

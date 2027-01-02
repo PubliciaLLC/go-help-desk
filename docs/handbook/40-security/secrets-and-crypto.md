@@ -29,6 +29,7 @@ code_sources:
   - backend/internal/server/handler_setup.go
   - backend/internal/server/handler_oauth_token.go
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
   - backend/internal/server/notify/webhook.go
   - backend/internal/atrest/atrest.go
   - backend/internal/database/atreststore/**

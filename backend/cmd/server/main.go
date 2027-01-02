@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/gob"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/config"
 	"github.com/publiciallc/go-help-desk/backend/internal/database"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/adminstore"
+	"github.com/publiciallc/go-help-desk/backend/internal/database/atreststore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/authstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/cannedresponsestore"
@@ -310,8 +312,93 @@ func run(ctx context.Context) error {
 	door := gate.front
 	atRep := gate.rep
 
+	sqlDB, q, err := openDatabase(ctx, cfg, gate)
+	if err != nil {
+		return err
+	}
+
+	svc, err := buildServices(ctx, cfg, atKey, atRep, sqlDB, q)
+	if err != nil {
+		return err
+	}
+	defer svc.closeLookups()
+
+	stopSweep, workerDone, err := startWorkers(ctx, cfg, svc)
+	if err != nil {
+		return err
+	}
+	defer stopSweep()
+	srv, mux := svc.srv, svc.mux
+
+	// ── Listener ──────────────────────────────────────────────────────────────
+	// A start that waited in maintenance keeps the listener it opened then and
+	// hands it the application. Any other start listens now.
+	if door == nil {
+		door, err = listenFront(cfg.HTTPPort, mux)
+		if err != nil {
+			return err
+		}
+	} else {
+		door.sw.Set(mux)
+	}
+
+	// ── Graceful shutdown ─────────────────────────────────────────────────────
+	shutdownDone := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		shutdownDone <- stopServing(shutdownCtx, door.srv, workerDone)
+	}()
+
+	// The origin guard locks out an install whose BASE_URL is not the address
+	// people type, and nothing in the application can fix that, so the log says
+	// what it accepts (DESIGN: API hardening -> One request policy).
+	emitOriginLine(slog.Default(), srv.AcceptedOrigin(), cfg.BaseURL)
+
+	slog.Info("go-help-desk listening", "port", cfg.HTTPPort)
+	if err := <-door.errc; !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("http server: %w", err)
+	}
+
+	return <-shutdownDone
+}
+
+// services is what buildServices makes and the rest of run uses.
+type services struct {
+	adminSvc        *admin.Service
+	auStore         *auditstore.Store
+	closeLookups    func()
+	connectionSvc   *connection.Service
+	dispatcher      *notify.OutboxDispatcher
+	emailDisp       *notify.EmailDispatcher
+	groupSvc        *group.Service
+	mailConfig      func(context.Context) (admin.EffectiveEmail, error)
+	mux             *http.ServeMux
+	outboxStore     *outboxstore.Store
+	rateLimitStore  *ratelimitstore.Store
+	regStore        *registrationstore.Store
+	registrationSvc *registration.Service
+	sessionStore    *sessionstore.Store
+	slaSweeper      *sla.Service
+	sqlDB           *sql.DB
+	srv             *server.Server
+	tStore          *ticketstore.Store
+	ticketSvc       *ticket.Service
+	userSvc         *user.Service
+	webhookDisp     *notify.WebhookDispatcher
+	// outboxWorker is set by startWorkers. The dispatchers that wake it are
+	// built before it exists.
+	outboxWorker *notify.Worker
+}
+
+// openDatabase wraps the pool the secrets gate opened, says what the gate found,
+// and puts the JWT signing key, which is stored in the database, into cfg.
+func openDatabase(ctx context.Context, cfg *config.Config, gate *secretsGate) (*sql.DB, *dbgen.Queries, error) {
+	atRep := gate.rep
+
 	// sqlc requires a database/sql-compatible interface; wrap the pgxpool.
-	sqlDB := stdlib.OpenDBFromPool(pool)
+	sqlDB := stdlib.OpenDBFromPool(gate.pool)
 	q := dbgen.New(sqlDB)
 	if atRep.Created {
 		slog.Info("secrets at rest: key check written", "key_id", atRep.KeyID)
@@ -335,7 +422,7 @@ func run(ctx context.Context) error {
 	secretStore := database.NewSecretStore(q)
 	jwtSecret, source, discarded, err := resolveJWTSecret(ctx, cfg.JWTSecret, secretStore, rand.Reader)
 	if err != nil {
-		return fmt.Errorf("resolving jwt signing key: %w", err)
+		return nil, nil, fmt.Errorf("resolving jwt signing key: %w", err)
 	}
 	if discarded {
 		slog.Warn("JWT_SECRET is an example value from the repository and was ignored; using a generated key instead")
@@ -344,6 +431,14 @@ func run(ctx context.Context) error {
 	if source == "database" {
 		slog.Info("jwt signing key: using generated key stored in the database (JWT_SECRET unset or under 32 bytes)")
 	}
+	return sqlDB, q, nil
+}
+
+// buildServices makes the stores, the domain services, the HTTP server and its
+// mux. Nothing it makes is running yet. The caller calls closeLookups.
+func buildServices(ctx context.Context, cfg *config.Config, atKey *atrest.Key, atRep atreststore.Report,
+	sqlDB *sql.DB, q *dbgen.Queries) (built *services, err error) {
+	svc := &services{}
 
 	// ── Stores ────────────────────────────────────────────────────────────────
 	uStore := userstore.NewWithDB(q, sqlDB).WithKey(atKey)
@@ -425,7 +520,7 @@ func run(ctx context.Context) error {
 	// false env var on a later boot.
 	if cfg.SLAEnabled {
 		if err := adminSvc.SetBool(ctx, admin.KeySLAEnabled, true); err != nil {
-			return fmt.Errorf("pre-enabling SLA tracking: %w", err)
+			return nil, fmt.Errorf("pre-enabling SLA tracking: %w", err)
 		}
 	}
 
@@ -436,7 +531,7 @@ func run(ctx context.Context) error {
 	mailConfig := adminSvc.EffectiveEmailSource(server.SMTPEnv(cfg))
 	emailDisp, err := notify.NewEmailDispatcher(cfg, mailConfig)
 	if err != nil {
-		return fmt.Errorf("initialising email dispatcher: %w", err)
+		return nil, fmt.Errorf("initialising email dispatcher: %w", err)
 	}
 	// The admin's edited templates (#158), read at send time. One primary-key
 	// lookup per mail and no cache, so several replicas agree. A template that
@@ -459,20 +554,19 @@ func run(ctx context.Context) error {
 	// server for the send-time guest-link step, and the ticket service needs a
 	// dispatcher before the server can be built, hence the late assignment.
 	outboxStore := outboxstore.NewWithDB(sqlDB)
-	var outboxWorker *notify.Worker
 	// Each subscribed hook gets its own queued, retried delivery (#448); the
 	// worker below sends them.
 	webhookDisp := notify.NewWebhookDispatcher(authStore, notify.WebhookQueue{
 		Outbox: outboxStore, Hooks: authStore, History: authStore,
 		Wake: func() {
-			if outboxWorker != nil {
-				outboxWorker.Wake()
+			if svc.outboxWorker != nil {
+				svc.outboxWorker.Wake()
 			}
 		},
 	}, cfg.BaseURL, slog.Default())
 	dispatcher := notify.NewOutboxDispatcher(outboxStore, outboxChannels(), func() {
-		if outboxWorker != nil {
-			outboxWorker.Wake()
+		if svc.outboxWorker != nil {
+			svc.outboxWorker.Wake()
 		}
 	})
 
@@ -499,15 +593,20 @@ func run(ctx context.Context) error {
 	// staff fan-out (#441) happens in the worker, on the change's email row
 	// (see outboxSenders below), not on the request.
 	txRunner := txrunner.New(sqlDB, outboxChannels(), func() {
-		if outboxWorker != nil {
-			outboxWorker.Wake()
+		if svc.outboxWorker != nil {
+			svc.outboxWorker.Wake()
 		}
 	})
 	lookups, closeLookups, err := openTicketLookups(ctx, cfg.DatabaseURL, atKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer closeLookups()
+	defer func() {
+		// run closes them once it has the services; a failed build closes them here.
+		if built == nil {
+			closeLookups()
+		}
+	}()
 	// The dispatcher is for what is not a change to a ticket: the guest's link
 	// resend.
 	ticketSvc := ticket.NewService(tStore, tStore, dispatcher, auStore, txRunner, slaSvc)
@@ -523,7 +622,7 @@ func run(ctx context.Context) error {
 	// needs the ticket service: this closes the loop.
 	webhookDisp.SetSource(server.NewWebhookEventSource(ticketSvc))
 	if err := ticketSvc.LoadSystemStatuses(ctx); err != nil {
-		return fmt.Errorf("loading system statuses: %w", err)
+		return nil, fmt.Errorf("loading system statuses: %w", err)
 	}
 
 	// ── Auth helpers ──────────────────────────────────────────────────────────
@@ -537,7 +636,7 @@ func run(ctx context.Context) error {
 	// session contents are no longer readable by whoever holds it.
 	sessionHashKey, sessionBlockKey, err := auth.DeriveSessionKeys(cfg.SessionSecret)
 	if err != nil {
-		return fmt.Errorf("deriving session keys: %w", err)
+		return nil, fmt.Errorf("deriving session keys: %w", err)
 	}
 	// Server-side sessions, not a cookie store. The cookie carries an opaque
 	// id and the state lives in Postgres, which is what lets a session be
@@ -615,7 +714,7 @@ func run(ctx context.Context) error {
 		server.WithConnections(connectionSvc),
 	)
 	if err != nil {
-		return fmt.Errorf("building server: %w", err)
+		return nil, fmt.Errorf("building server: %w", err)
 	}
 
 	// What the start found about the stored secrets, for the security warnings.
@@ -642,13 +741,62 @@ func run(ctx context.Context) error {
 	// discovery endpoints, the SPA); the tests build the same mux.
 	mux := server.NewRootMux(srv, mcpHandler, server.NewSPAHandler(ui.FS(), srv.ShellHead, cfg.BaseURL))
 
+	*svc = services{
+		adminSvc:        adminSvc,
+		auStore:         auStore,
+		closeLookups:    closeLookups,
+		connectionSvc:   connectionSvc,
+		dispatcher:      dispatcher,
+		emailDisp:       emailDisp,
+		groupSvc:        groupSvc,
+		mailConfig:      mailConfig,
+		mux:             mux,
+		outboxStore:     outboxStore,
+		rateLimitStore:  rateLimitStore,
+		regStore:        regStore,
+		registrationSvc: registrationSvc,
+		sessionStore:    sessionStore,
+		slaSweeper:      slaSweeper,
+		sqlDB:           sqlDB,
+		srv:             srv,
+		tStore:          tStore,
+		ticketSvc:       ticketSvc,
+		userSvc:         userSvc,
+		webhookDisp:     webhookDisp,
+	}
+	return svc, nil
+}
+
+// startWorkers starts the background jobs, all on the scheduler's context. The
+// caller calls stopSweep; workerDone closes when the outbox worker has stopped.
+func startWorkers(ctx context.Context, cfg *config.Config, svc *services) (stopSweep context.CancelFunc, workerDone chan struct{}, err error) {
+	adminSvc := svc.adminSvc
+	auStore := svc.auStore
+	connectionSvc := svc.connectionSvc
+	dispatcher := svc.dispatcher
+	emailDisp := svc.emailDisp
+	groupSvc := svc.groupSvc
+	mailConfig := svc.mailConfig
+	outboxStore := svc.outboxStore
+	rateLimitStore := svc.rateLimitStore
+	regStore := svc.regStore
+	registrationSvc := svc.registrationSvc
+	sessionStore := svc.sessionStore
+	slaSweeper := svc.slaSweeper
+	sqlDB := svc.sqlDB
+	srv := svc.srv
+	tStore := svc.tStore
+	ticketSvc := svc.ticketSvc
+	userSvc := svc.userSvc
+	webhookDisp := svc.webhookDisp
+	var outboxWorker *notify.Worker
+
 	// Expired rows stop authenticating the moment they expire — GetSession
 	// filters on expires_at — so this is housekeeping, not a security control.
 	// Without it the table grows by one row per login forever, and the OIDC
 	// login redirect writes a row per cookieless hit before anyone has
 	// authenticated at all.
 	sweepCtx, stopSweep := schedulerContext(ctx)
-	defer stopSweep()
 
 	// The outbox worker. Only the email channel carries guest links, so only
 	// it gets the send-time step that creates them. Rows still queued at
@@ -667,10 +815,12 @@ func run(ctx context.Context) error {
 		slaRetry{admin: adminSvc, ensure: ticketSvc.EnsureSLARecord},
 	)
 	if err := checkOutboxWiring(dispatcher.Channels(), outboxSenders); err != nil {
-		return fmt.Errorf("wiring the notification outbox: %w", err)
+		stopSweep()
+		return nil, nil, fmt.Errorf("wiring the notification outbox: %w", err)
 	}
 	outboxWorker = notify.NewWorker(outboxStore, outboxSenders, slog.Default())
-	workerDone := make(chan struct{})
+	svc.outboxWorker = outboxWorker
+	workerDone = make(chan struct{})
 	go func() {
 		defer close(workerDone)
 		outboxWorker.Run(sweepCtx)
@@ -796,38 +946,7 @@ func run(ctx context.Context) error {
 	go runAuditRetention(sweepCtx, slog.Default(), auditRetentionFirstRun, auditRetentionEvery,
 		adminSvc.AuditRetentionDays, auStore.DeleteOlderThan)
 
-	// ── Listener ──────────────────────────────────────────────────────────────
-	// A start that waited in maintenance keeps the listener it opened then and
-	// hands it the application. Any other start listens now.
-	if door == nil {
-		door, err = listenFront(cfg.HTTPPort, mux)
-		if err != nil {
-			return err
-		}
-	} else {
-		door.sw.Set(mux)
-	}
-
-	// ── Graceful shutdown ─────────────────────────────────────────────────────
-	shutdownDone := make(chan error, 1)
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		shutdownDone <- stopServing(shutdownCtx, door.srv, workerDone)
-	}()
-
-	// The origin guard locks out an install whose BASE_URL is not the address
-	// people type, and nothing in the application can fix that, so the log says
-	// what it accepts (DESIGN: API hardening -> One request policy).
-	emitOriginLine(slog.Default(), srv.AcceptedOrigin(), cfg.BaseURL)
-
-	slog.Info("go-help-desk listening", "port", cfg.HTTPPort)
-	if err := <-door.errc; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("http server: %w", err)
-	}
-
-	return <-shutdownDone
+	return stopSweep, workerDone, nil
 }
 
 // stopServing lets requests and the notification in progress finish, for as long

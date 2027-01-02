@@ -9,6 +9,8 @@ reviewed_by: ""
 code_sources:
   - backend/internal/domain/ticket/ticket.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/reply.go
   - backend/internal/domain/ticket/requester_view.go
   - backend/internal/server/text_format.go
   - backend/internal/server/handler_guest.go

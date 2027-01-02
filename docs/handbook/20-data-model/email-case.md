@@ -24,6 +24,7 @@ code_sources:
   - backend/internal/domain/ticket/cc_convert.go
   - backend/internal/domain/ticket/guesttoken.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
   - backend/internal/server/handler_admin_users.go
   - backend/internal/server/handler_tickets.go
   - backend/internal/server/handler_guest.go

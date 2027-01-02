@@ -44,7 +44,7 @@ var knownDepartures = []departure{
 	{route: "POST /api/v1/guest/replies#internal", cap: capability.TicketReplyInternal, answer: "2xx", who: []capability.Persona{P.Guest}, evidence: "server/handler_guest.go handleGuestAddReply"},
 	{route: "POST /api/v1/tickets#phone", cap: capability.TicketCreatePhone, answer: "400:bad_request", who: []capability.Persona{P.Staff, P.Admin}, machine: true, evidence: "domain/ticket/create_rules.go ChannelFor"},
 	{route: "POST /api/v1/tickets/{id}/reopen", cap: capability.TicketReopenClosed, answer: "409:ticket_closed", who: []capability.Persona{P.Staff, P.Admin}, state: "the ticket is Closed", evidence: "domain/ticket/service.go forceReopenGate"},
-	{route: "POST /api/v1/tickets/{id}/reopen", cap: capability.TicketReopenClosed, answer: "409:ticket_not_closed", who: []capability.Persona{P.Staff, P.Admin}, state: "the ticket is not Closed", evidence: "domain/ticket/service.go ErrNotClosed"},
+	{route: "POST /api/v1/tickets/{id}/reopen", cap: capability.TicketReopenClosed, answer: "409:ticket_not_closed", who: []capability.Persona{P.Staff, P.Admin}, state: "the ticket is not Closed", evidence: "domain/ticket/status.go ErrNotClosed"},
 	{route: "GET /api/v1/tickets#?scope=assigned_to_me", cap: capability.ListQueues, answer: "2xx", who: []capability.Persona{P.Req, P.CC}, evidence: "domain/ticket/scope.go queueFor"},
 	{route: "GET /api/v1/tickets#?assignee_group_id=other", cap: capability.ListGroupNotMember, answer: "403:forbidden", who: []capability.Persona{P.Staff}, evidence: "domain/ticket/scope.go ResolveQueue"},
 	{route: "POST /api/v1/guest/tickets", cap: capability.TicketCreate, answer: "404:not_found", evidence: "server/handler_guest.go handleGuestCreateTicket"},

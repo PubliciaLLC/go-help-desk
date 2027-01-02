@@ -16,6 +16,8 @@ code_sources:
   - backend/internal/server/handler_guest.go
   - backend/internal/server/handler_admin_settings.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/assignment.go
   - backend/queries/groups.sql
   - frontend/src/pages/admin/CategoriesPage.tsx
   - frontend/src/pages/admin/CategoryGroups.tsx

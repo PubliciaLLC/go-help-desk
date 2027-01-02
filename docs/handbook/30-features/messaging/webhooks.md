@@ -8,6 +8,7 @@ verified_at: 075d1109ff3de6c45ec3cac99f62bed492af42ca
 reviewed_by: ""
 code_sources:
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
   - backend/internal/server/handler_admin_webhook_history.go
   - backend/internal/server/webhook_source.go
   - backend/internal/server/credentials_audit.go

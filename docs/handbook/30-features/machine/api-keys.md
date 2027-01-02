@@ -11,6 +11,7 @@ code_sources:
   - backend/internal/domain/auth/scope.go
   - backend/internal/domain/admin/settings.go
   - backend/internal/server/handler_admin_credentials.go
+  - backend/internal/server/handler_admin_webhooks.go
   - backend/internal/server/handler_me_apikeys.go
   - backend/internal/server/routes.go
   - backend/internal/middleware/auth.go

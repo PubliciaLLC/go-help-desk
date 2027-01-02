@@ -30,6 +30,8 @@ code_sources:
   - backend/internal/database/replyindex/replyindex.go
   - backend/internal/domain/ticket/store.go
   - backend/internal/domain/ticket/service.go
+  - backend/internal/domain/ticket/create.go
+  - backend/internal/domain/ticket/links.go
   - backend/internal/domain/ticket/cc_service.go
   - backend/internal/testutil/txrunner.go
   - backend/internal/domain/user/service.go
