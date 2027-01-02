@@ -22,15 +22,30 @@ function mockWarnings(unreadable_settings: unknown) {
 
 describe('the unreadable settings notice', () => {
   it('names them and saves the enforced values', async () => {
-    mockWarnings([{ key: 'mfa_enabled', value: true }, { key: 'allowed_email_domains', value: null }])
+    mockWarnings([
+      { key: 'mfa_enabled', value: true, saveable: true },
+      { key: 'allowed_email_domains', value: null, saveable: false },
+      { key: 'password_rehash_started_at', value: '1970-01-01T00:00:00Z', saveable: false },
+    ])
     const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: undefined })
     renderWithQuery(<InsecureConfigBanner isAdmin />)
 
     const region = await screen.findByRole('region', { name: 'Server notices' })
     await userEvent.click(screen.getByRole('button', { name: /details/i }))
-    expect(region.textContent).toContain('mfa_enabled, allowed_email_domains')
+    expect(region.textContent).toContain('mfa_enabled, allowed_email_domains, password_rehash_started_at')
     await userEvent.click(screen.getByRole('button', { name: 'Save the values now enforced' }))
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/admin/settings', { mfa_enabled: true }))
+  })
+
+  it('offers no button when only a setting the server keeps is unreadable', async () => {
+    mockWarnings([{ key: 'password_rehash_started_at', value: '1970-01-01T00:00:00Z', saveable: false }])
+    renderWithQuery(<InsecureConfigBanner isAdmin />)
+
+    const region = await screen.findByRole('region', { name: 'Server notices' })
+    await userEvent.click(screen.getByRole('button', { name: /details/i }))
+    expect(region.textContent).toContain('password_rehash_started_at')
+    expect(region.textContent).toContain('corrected in the database')
+    expect(screen.queryByRole('button', { name: 'Save the values now enforced' })).toBeNull()
   })
 
   it('is absent when every setting is readable', async () => {

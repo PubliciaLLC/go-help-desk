@@ -9118,11 +9118,16 @@ paths:
                       strictly until it is saved again. Always an array.
                     items:
                       type: object
-                      required: [key, value]
+                      required: [key, value, saveable]
                       properties:
                         key: {type: string}
                         value:
                           description: What is enforced, or null where the setting refuses.
+                        saveable:
+                          type: boolean
+                          description: >-
+                            Whether PATCH /admin/settings will take value. False for a null
+                            value and for a setting the server keeps, which the PATCH refuses.
                   insecure_secrets:
                     type: [array, 'null']
                     description: |

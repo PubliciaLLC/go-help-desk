@@ -44,8 +44,8 @@ const unlockAlphabet = "23456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXY
 // shell access to the server, so it adds no remote attack surface (#497; see
 // docs/DESIGN.md → Authentication → Passkeys, "The way back in").
 //
-// For an administrator it also replaces a passkey_required_roles that cannot be
-// read (repairPasskeyRoles), which would otherwise ask them for a device.
+// For an administrator it also takes "admin" off passkey_required_roles
+// (dropAdminPasskeyRequirement), which would otherwise ask them for a device.
 //
 // Everything below the lookup happens in ONE transaction, the audit entry
 // included, and the password is printed only after it commits. A password the
@@ -142,9 +142,9 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 		return err
 	}
 
-	var repaired, previous string
+	var passkeys passkeyChange
 	if u.Role == user.RoleAdmin {
-		if repaired, previous, err = repairPasskeyRoles(ctx, adminstore.New(q)); err != nil {
+		if passkeys, err = dropAdminPasskeyRequirement(ctx, adminstore.New(q)); err != nil {
 			return err
 		}
 	}
@@ -173,9 +173,9 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 		},
 		CreatedAt: time.Now(),
 	}
-	if repaired != "" {
+	if passkeys.to != "" {
 		entry.After["settings_repaired"] = map[string]any{
-			admin.KeyPasskeyRequiredRoles: map[string]any{"from": previous, "to": repaired},
+			admin.KeyPasskeyRequiredRoles: map[string]any{"from": passkeys.from, "to": passkeys.to},
 		}
 	}
 	if err := auditstore.New(q).Create(ctx, entry); err != nil {
@@ -196,12 +196,18 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 			"This is shown once and is not stored anywhere in readable form. They must\n"+
 			"change it when they sign in; until they do, it is all the account can do.\n",
 		u.Email, u.DisplayName, removed, password)
-	if repaired != "" {
+	if passkeys.to != "" {
+		why := "it required one of administrators"
+		if passkeys.unreadable {
+			why = "it could not be read, which required one of everyone"
+		}
 		fmt.Fprintf(out,
-			"\nChanged a setting: %s could not be read, which required a passkey of\n"+
-				"everyone. It is now %s: staff and users still need one, administrators\n"+
-				"do not. Review it under Admin, Settings after signing in.\n",
-			admin.KeyPasskeyRequiredRoles, repaired)
+			"\nChanged a setting: administrators no longer need a passkey, because\n"+
+				"%s %s.\n"+
+				"  Was: %s\n"+
+				"  Now: %s\n"+
+				"Review it under Admin, Settings after signing in.\n",
+			admin.KeyPasskeyRequiredRoles, why, passkeys.from, passkeys.to)
 	}
 	if !localAllowed {
 		fmt.Fprintf(out,
@@ -211,35 +217,44 @@ func unlock(ctx context.Context, email string, out io.Writer) error {
 	return nil
 }
 
-// repairPasskeyRoles rewrites an unreadable passkey_required_roles, which the
-// server reads as every role, without "admin": an administrator with no device
-// could not finish signing in. Every other role stays as strictly held as
-// before. A list that can be read is the instance's policy and is left alone.
-// It answers the value written, "" when nothing was, and the one replaced.
-func repairPasskeyRoles(ctx context.Context, settings *adminstore.Store) (written, previous string, err error) {
+// passkeyChange is what unlock did to passkey_required_roles: the zero value
+// when nothing.
+type passkeyChange struct {
+	from, to   string
+	unreadable bool
+}
+
+// dropAdminPasskeyRequirement takes "admin" off passkey_required_roles, so an
+// administrator with no device can finish signing in (Erik's rule: the console
+// always gets an administrator in). An unreadable list is read by the server as
+// every role, so it is rewritten as every role but "admin". Every other role
+// stays as it was held.
+func dropAdminPasskeyRequirement(ctx context.Context, settings *adminstore.Store) (passkeyChange, error) {
+	none := passkeyChange{}
 	raw, err := settings.Get(ctx, admin.KeyPasskeyRequiredRoles)
 	if errors.Is(err, admin.ErrSettingNotFound) {
-		return "", "", nil
+		return none, nil
 	}
 	if err != nil {
-		return "", "", err
+		return none, err
 	}
-	strict, unreadable := admin.InForce(admin.KeyPasskeyRequiredRoles, raw)
-	if !unreadable {
-		return "", "", nil
-	}
+	inForce, unreadable := admin.InForce(admin.KeyPasskeyRequiredRoles, raw)
 	var roles []string
-	if err := json.Unmarshal(strict, &roles); err != nil {
-		return "", "", fmt.Errorf("reading the strict passkey roles: %w", err)
+	if err := json.Unmarshal(inForce, &roles); err != nil {
+		return none, fmt.Errorf("reading %s: %w", admin.KeyPasskeyRequiredRoles, err)
 	}
-	value, err := json.Marshal(slices.DeleteFunc(roles, func(r string) bool { return r == string(user.RoleAdmin) }))
+	isAdmin := func(r string) bool { return r == string(user.RoleAdmin) }
+	if !slices.ContainsFunc(roles, isAdmin) {
+		return none, nil
+	}
+	value, err := json.Marshal(slices.DeleteFunc(roles, isAdmin))
 	if err != nil {
-		return "", "", fmt.Errorf("encoding the passkey roles: %w", err)
+		return none, fmt.Errorf("encoding the passkey roles: %w", err)
 	}
 	if err := settings.Set(ctx, admin.KeyPasskeyRequiredRoles, value); err != nil {
-		return "", "", fmt.Errorf("replacing %s: %w", admin.KeyPasskeyRequiredRoles, err)
+		return none, fmt.Errorf("replacing %s: %w", admin.KeyPasskeyRequiredRoles, err)
 	}
-	return string(value), string(raw), nil
+	return passkeyChange{from: string(raw), to: string(value), unreadable: unreadable}, nil
 }
 
 // generatePassword draws unlockPasswordLength characters from unlockAlphabet

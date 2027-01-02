@@ -1342,6 +1342,9 @@ func unmarshalSetting[T any](raw json.RawMessage, name string, dst *T) error {
 type unreadableSetting struct {
 	Key   string          `json:"key"`
 	Value json.RawMessage `json:"value"`
+	// Saveable says PATCH /admin/settings will take Value: it refuses the
+	// settings the server keeps, and there is nothing to send for a nil.
+	Saveable bool `json:"saveable"`
 }
 
 // unreadableSettings lists them in key order.
@@ -1353,7 +1356,7 @@ func (s *Server) unreadableSettings(ctx context.Context) ([]unreadableSetting, e
 	out := []unreadableSetting{}
 	for _, k := range slices.Sorted(maps.Keys(all)) {
 		if val, bad := admin.InForce(k, all[k]); bad {
-			out = append(out, unreadableSetting{k, val})
+			out = append(out, unreadableSetting{k, val, val != nil && !admin.IsServerKeptKey(k)})
 		}
 	}
 	return out, nil

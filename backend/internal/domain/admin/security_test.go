@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,36 +60,41 @@ func TestUnreadableSwitchesReadStrict(t *testing.T) {
 	}
 }
 
-// Releases before 1.3.0 saved whatever JSON they were sent, so a switch stored
-// as the text "true" or "false" says what it says; it is not damaged.
-func TestSwitchesStoredAsTextReadAsTheySay(t *testing.T) {
+// Releases before 1.3.0 saved whatever JSON they were sent, so a switch may be
+// stored as the text "true" or "false". It says what it says, except where on
+// is the looser side: those releases read the text as off, and an upgrade must
+// not open sign-up.
+func TestSwitchesStoredAsText(t *testing.T) {
 	ctx := context.Background()
+	strictOn := []string{admin.KeyMFAEnabled, admin.KeySAMLEnabled, admin.KeySAMLSignRequests, admin.KeyTicketScopeEnforced}
+	opensSignUp := []string{admin.KeySelfSignupEnabled, admin.KeyOpenRegistrationEnabled}
 	for raw, want := range map[string]bool{`"true"`: true, `"false"`: false} {
 		t.Run(raw, func(t *testing.T) {
-			keys := []string{
-				admin.KeyMFAEnabled, admin.KeySAMLEnabled, admin.KeySAMLSignRequests, admin.KeySelfSignupEnabled,
-				admin.KeyOpenRegistrationEnabled, admin.KeyTicketScopeEnforced,
-			}
 			stored := map[string]string{}
-			for _, k := range keys {
+			for _, k := range append(slices.Clone(strictOn), opensSignUp...) {
 				stored[k] = raw
+			}
+			svc := admin.NewService(seeded(stored))
+			for _, k := range strictOn {
 				value, unreadable := admin.InForce(k, []byte(raw))
 				require.False(t, unreadable, k)
 				require.Equal(t, strings.Trim(raw, `"`), string(value), k)
 			}
-			svc := admin.NewService(seeded(stored))
 			require.Equal(t, want, svc.MFAEnabled(ctx))
 			require.Equal(t, want, svc.SAMLEnabled(ctx))
 			signing, err := svc.ReadSAMLSignRequests(ctx)
 			require.NoError(t, err)
 			require.Equal(t, want, signing)
-			require.Equal(t, want, svc.SelfSignupEnabled(ctx))
-			require.Equal(t, want, svc.OpenRegistrationEnabled(ctx))
 			require.Equal(t, want, svc.TicketScopeEnforced(ctx))
-			for _, k := range []string{admin.KeySelfSignupEnabled, admin.KeyOpenRegistrationEnabled} {
-				got, err := svc.GetBool(ctx, k)
-				require.NoError(t, err, k)
-				require.Equal(t, want, got, k)
+
+			require.False(t, svc.SelfSignupEnabled(ctx))
+			require.False(t, svc.OpenRegistrationEnabled(ctx))
+			for _, k := range opensSignUp {
+				value, unreadable := admin.InForce(k, []byte(raw))
+				require.Equal(t, `false`, string(value), k)
+				require.Equal(t, want, unreadable, "%s: \"true\" is reported, \"false\" is just off", k)
+				got, _ := svc.GetBool(ctx, k)
+				require.False(t, got, k)
 			}
 		})
 	}

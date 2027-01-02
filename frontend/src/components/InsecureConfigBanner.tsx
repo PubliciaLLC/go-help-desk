@@ -141,10 +141,13 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
 
   const unreadableSettings = data?.unreadable_settings ?? []
   // Saving what is enforced makes it the stored value. A setting that refuses
-  // has no such value, and is set on its own page.
+  // has no such value, and is set on its own page. The server marks what the
+  // save will take; one setting it refuses would fail all of them.
   const keep = Object.fromEntries(
-    unreadableSettings.filter((s) => s.value !== null).map((s) => [s.key, s.value]),
+    unreadableSettings.filter((s) => s.saveable).map((s) => [s.key, s.value]),
   )
+  // A value nobody can save is one the server keeps: it has no settings page.
+  const noPage = unreadableSettings.filter((s) => s.value !== null && !s.saveable).map((s) => s.key)
   const saveEnforced = useMutation({
     mutationFn: () => updateSettings(keep),
     onSuccess: () => refetch(),
@@ -200,6 +203,7 @@ export function InsecureConfigBanner({ isAdmin }: InsecureConfigBannerProps) {
         <p className="mt-1">
           {keys.join(', ')}. The strict value is enforced until each is saved again, on its settings
           page{Object.keys(keep).length > 0 ? ' or with the button below' : ''}.
+          {noPage.length > 0 && ` ${noPage.join(', ')}: no settings page, so it stays until corrected in the database.`}
         </p>
         {Object.keys(keep).length > 0 && (
           <button type="button" className="mt-1 font-medium underline" disabled={saveEnforced.isPending} onClick={() => saveEnforced.mutate()}>

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -348,7 +349,7 @@ func TestConsoleCommands_FindTheAccountInAnyCapitals(t *testing.T) {
 
 // No damaged security setting stops unlock, or makes the account it unlocks one
 // that may not sign in with the password. The passkey list is the one that
-// would still need a device, so unlock replaces it and says so.
+// would still need a device, so unlock takes administrators off it and says so.
 func TestUnlock_WorksWithEverySecuritySettingUnreadable(t *testing.T) {
 	f := newUnlockFixture(t)
 	ctx := context.Background()
@@ -388,29 +389,57 @@ func TestUnlock_WorksWithEverySecuritySettingUnreadable(t *testing.T) {
 	require.Equal(t, user.ProductionBcryptCost, cost)
 }
 
-// A list that can be read is the instance's policy, and one that cannot is left
-// alone when it is not an administrator being unlocked.
-func TestUnlock_LeavesThePasskeyListAlone(t *testing.T) {
+// An administrator always gets in: unlock takes "admin" off the passkey list,
+// readable or not, and only for an administrator. The other roles are kept.
+func TestUnlock_TakesAdministratorsOffThePasskeyList(t *testing.T) {
 	for _, tc := range []struct {
 		name, stored string
 		role         user.Role
+		want         string
 	}{
-		{"readable", `["admin"]`, user.RoleAdmin},
-		{"not an administrator", `{}`, user.RoleStaff},
+		{"admin and others", `["admin", "staff"]`, user.RoleAdmin, `["staff"]`},
+		{"admin alone", `["admin"]`, user.RoleAdmin, `[]`},
+		{"unreadable", `{}`, user.RoleAdmin, `["staff", "user"]`},
+		{"admin not listed", `["staff"]`, user.RoleAdmin, ""},
+		{"unlocking staff", `["admin", "staff"]`, user.RoleStaff, ""},
+		{"unlocking staff, unreadable", `{}`, user.RoleStaff, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newUnlockFixture(t)
+			ctx := context.Background()
 			u, _ := f.lockedOutAdmin(t)
 			_, err := f.sqlDB.Exec(`UPDATE users SET role = $2 WHERE id = $1`, u.ID, string(tc.role))
 			require.NoError(t, err)
-			_, err = f.sqlDB.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)
-				ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, admin.KeyPasskeyRequiredRoles, tc.stored)
-			require.NoError(t, err)
+			for k, v := range map[string]string{admin.KeyMFAEnabled: "true", admin.KeyPasskeyRequiredRoles: tc.stored} {
+				_, err = f.sqlDB.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)
+					ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, k, v)
+				require.NoError(t, err)
+			}
 
 			var out bytes.Buffer
-			require.NoError(t, unlock(context.Background(), u.Email, &out))
-			require.NotContains(t, out.String(), admin.KeyPasskeyRequiredRoles)
-			require.Equal(t, tc.stored, f.setting(t, admin.KeyPasskeyRequiredRoles))
+			require.NoError(t, unlock(ctx, u.Email, &out))
+			var audited string
+			require.NoError(t, f.sqlDB.QueryRowContext(ctx,
+				`SELECT after::text FROM audit_log WHERE action = 'account_unlock' AND entity_id = $1`, u.ID).Scan(&audited))
+
+			if tc.want == "" {
+				require.NotContains(t, out.String(), admin.KeyPasskeyRequiredRoles)
+				require.NotContains(t, audited, "settings_repaired")
+				require.JSONEq(t, tc.stored, f.setting(t, admin.KeyPasskeyRequiredRoles))
+				return
+			}
+			require.JSONEq(t, tc.want, f.setting(t, admin.KeyPasskeyRequiredRoles))
+			required, err := admin.NewService(adminstore.New(f.q)).PasskeyRequiredFor(ctx, "admin")
+			require.NoError(t, err)
+			require.False(t, required)
+			require.Contains(t, out.String(), admin.KeyPasskeyRequiredRoles)
+			var entry struct {
+				Repaired map[string]struct{ From, To string } `json:"settings_repaired"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(audited), &entry))
+			change := entry.Repaired[admin.KeyPasskeyRequiredRoles]
+			require.JSONEq(t, tc.stored, change.From)
+			require.JSONEq(t, tc.want, change.To)
 		})
 	}
 }

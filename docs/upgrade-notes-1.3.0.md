@@ -1168,7 +1168,7 @@ What to check: any script that pastes command output, a log or a stack trace int
 
 ### `unlock <email>` on the Server Console (#497)
 
-`docker compose exec app /app/server unlock <email>` is the way back for a locked-out account, and it works when the web path cannot: a lost authenticator or passkey, a disabled account (the sole administrator included), a spent MFA lockout, or a federated administrator with no usable password. In one transaction it clears every second factor, re-enables the account, clears the MFA lockout, sets a new random password and prints it once, and ends all sessions. The password must be changed at the next sign-in.
+`docker compose exec app /app/server unlock <email>` is the way back for a locked-out account, and it works when the web path cannot: a lost authenticator or passkey, a disabled account (the sole administrator included), a spent MFA lockout, or a federated administrator with no usable password. In one transaction it clears every second factor, re-enables the account, clears the MFA lockout, sets a new random password and prints it once, and ends all sessions. The password must be changed at the next sign-in. For an administrator it also takes administrators off the list of roles that need a passkey, and says so.
 
 - New migration `000045_must_change_password` adds `users.must_change_password` (default false). Nothing changes for existing accounts.
 - `POST /api/v1/auth/local/login` gains `password_change_required` and `User` gains `must_change_password`. A session in that state is answered `403 password_change_required` everywhere except `PATCH /api/v1/me/password`.
@@ -1720,7 +1720,7 @@ The help desk has a dark theme. Each person chooses **Light**, **Dark** or **Mat
 
 A stored security setting that cannot be read is never treated as off or empty. This includes values of the wrong type that 1.2 accepted, such as `null`.
 
-One exception: 1.2 accepted a switch sent to the API as the text `"true"` or `"false"`, and read both as off. 1.3 reads the text as what it says, **so a switch stored as `"true"` is on after the upgrade**. The settings pages always sent real booleans, so only a script or another API client can have stored text.
+1.2 also accepted a switch sent to the API as the text `"true"` or `"false"`, and read both as off. 1.3 reads the text as what it says, **so multi-factor authentication or Require SAML stored as `"true"` is on after the upgrade**. Self-service sign-up and open registration stored as `"true"` stay off, as in 1.2, and are listed in the security warnings: an upgrade never opens sign-up. The settings pages always sent real booleans, so only a script or another API client can have stored text.
 
 | Setting | While it cannot be read |
 |---|---|
@@ -1737,7 +1737,7 @@ One exception: 1.2 accepted a switch sent to the API as the text `"true"` or `"f
 
 The security warnings name each such setting. Save it again to repair it.
 
-**If an administrator cannot sign in**, run `docker compose exec app /app/server unlock <email>` on the server. Sign in with the printed password, enrol an authenticator app if asked, then save the settings again. If the list of roles that need a passkey cannot be read, unlocking an administrator also replaces it with staff and users only, says so, and records it in the audit log, so no passkey device is needed. A list that can be read is your policy and is not changed: where it names administrators, they still enrol a passkey after an unlock.
+**If an administrator cannot sign in**, run `docker compose exec app /app/server unlock <email>` on the server. Sign in with the printed password, enrol an authenticator app if asked, then save the settings again. Unlocking an administrator also takes administrators off the list of roles that need a passkey, whether or not the list can be read, so no passkey device is needed. The command says so and records the old and new list in the audit log. Put the requirement back once the administrator has a passkey.
 
 ### Status Colors and the Site Name Are Checked
 

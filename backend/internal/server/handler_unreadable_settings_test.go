@@ -80,3 +80,62 @@ func TestSettings_UnreadableSecuritySettingsCanBeRepairedAfterUnlock(t *testing.
 		require.False(t, bad, k)
 	}
 }
+
+// "Save the values now enforced" PATCHes exactly the values the warnings mark
+// saveable, and that save goes through. A setting the server keeps is never
+// marked: the PATCH refuses it, which would take the rest down with it.
+func TestSettings_SavingTheEnforcedValuesRepairs(t *testing.T) {
+	type row struct {
+		Key      string          `json:"key"`
+		Value    json.RawMessage `json:"value"`
+		Saveable bool            `json:"saveable"`
+	}
+	all := []string{
+		admin.KeyMFAEnabled, admin.KeySAMLEnabled, admin.KeySAMLSignRequests, admin.KeyTicketScopeEnforced,
+		admin.KeySelfSignupEnabled, admin.KeyOpenRegistrationEnabled,
+		admin.KeyMFAEnforcedRoles, admin.KeyPasskeyRequiredRoles,
+		admin.KeyAllowedEmailDomains, admin.KeyTrustedNetworks,
+		admin.KeyAttachmentAllowedTypes, admin.KeyAttachmentScanPolicy, admin.KeyAttachmentScanAddress,
+		admin.KeyAPIKeyMaxLifetimeYears, admin.KeyPasswordRehashGraceDays, admin.KeyPasswordRehashStartedAt,
+	}
+	for name, keys := range map[string][]string{
+		"every setting":            all,
+		"only the server-kept one": {admin.KeyPasswordRehashStartedAt},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, cleanup := newHarness(t)
+			defer cleanup()
+			damage(t, h, keys...)
+
+			s, got := loginAs(t, h, "admin@test.local")
+			if got.PasskeyEnrollmentNeeded {
+				res, body := registerKey(t, s)
+				keepLastCookies(s)
+				require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+			}
+			res, body := s.send(t, http.MethodGet, "/api/v1/admin/security-warnings", nil)
+			require.Equal(t, http.StatusOK, res.StatusCode, "body: %s", body)
+			var warnings struct {
+				Unreadable []row `json:"unreadable_settings"`
+			}
+			require.NoError(t, json.Unmarshal(body, &warnings))
+			require.Len(t, warnings.Unreadable, len(keys))
+
+			save := map[string]json.RawMessage{}
+			for _, r := range warnings.Unreadable {
+				if r.Saveable {
+					save[r.Key] = r.Value
+				}
+			}
+			require.NotContains(t, save, admin.KeyPasswordRehashStartedAt)
+			if len(keys) == 1 {
+				require.Empty(t, save, "no button to offer")
+				return
+			}
+			// Nothing stands for "refuse" on the domain list and the scanner address.
+			require.Len(t, save, len(keys)-3)
+			res, body = s.send(t, http.MethodPatch, "/api/v1/admin/settings", save)
+			require.Less(t, res.StatusCode, http.StatusMultipleChoices, "body: %s", body)
+		})
+	}
+}

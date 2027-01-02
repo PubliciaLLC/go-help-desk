@@ -74,15 +74,17 @@ func isTime(raw []byte) bool {
 // switchFromText is the boolean a security switch stored as the text "true" or
 // "false" says, and raw for anything else. Releases before 1.3.0 saved whatever
 // JSON the settings API was sent, so these are old values, not damaged ones.
+// Except "true" where on is the looser side (sign-up): those releases read it
+// as off and an upgrade must not turn it on, so it stays unreadable, which
+// reads off and is reported.
 func switchFromText(key string, raw []byte) []byte {
 	// Every switch in the table, and only those, has a boolean strict value.
-	if strict := securitySettings[key].strict; strict == `true` || strict == `false` {
-		switch string(raw) {
-		case `"true"`:
-			return []byte(`true`)
-		case `"false"`:
-			return []byte(`false`)
-		}
+	strict := securitySettings[key].strict
+	switch {
+	case string(raw) == `"true"` && strict == `true`:
+		return []byte(`true`)
+	case string(raw) == `"false"` && (strict == `true` || strict == `false`):
+		return []byte(`false`)
 	}
 	return raw
 }
