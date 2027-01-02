@@ -220,17 +220,28 @@ func TestAuditNames_RequesterStaysMaskedWhereTheSettingMasks(t *testing.T) {
 
 // Role is read when the entry is viewed (as for actors): a staff member made a
 // user is masked, a requester made staff is named.
-func TestAuditNames_MaskFollowsTheRoleNow(t *testing.T) {
+// The names inside a change are masked by the role each named person held when
+// the entry was written (#888, owner Q1): a demoted assignee stays named on what
+// was written while they were staff, and a promoted reporter stays masked on
+// what was written while they were a requester.
+func TestAuditNames_MaskFollowsTheRoleWhenWritten(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
 	id := createTicketVia(t, h, h.doAsUser)
-	plantEntry(t, h, id, "planted_role", map[string]any{"assignee_user_id": h.staffID.String()}, nil)
+	plantEntry(t, h, id, "planted_staff", map[string]any{"assignee_user_id": h.staffID.String()}, nil)
+	plantEntry(t, h, id, "planted_reporter", map[string]any{"reporter_user_id": h.userID.String()}, nil)
 
 	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleUser, nil))
+	require.NoError(t, h.userSvc.SetRole(ctx, h.userID, user.RoleStaff, nil))
 	_, es := namesView(t, h, h.doAsAdmin, "admin", id)
+
+	staffName := entryNamed(t, es, "planted_staff").Names[h.staffID.String()]
+	require.False(t, staffName.Masked, "written as staff: named, though demoted since")
+	require.NotEqual(t, "Requester", staffName.Name)
+
 	require.Equal(t, namesResolve{Name: "Requester", Masked: true},
-		entryNamed(t, es, "planted_role").Names[h.staffID.String()])
+		entryNamed(t, es, "planted_reporter").Names[h.userID.String()], "written as a requester: masked, though promoted since")
 }
 
 // The staff diff setting: with it off a staff member gets no diff and so no

@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/audit"
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
 
@@ -186,7 +189,11 @@ func TestAudit_AdminViewCarriesActorMaskedOnlyWhenTrue(t *testing.T) {
 	require.NotContains(t, entryFor("assigned"), "actor_masked")
 }
 
-func TestAudit_RequesterMaskReadsTheActorsCurrentRole(t *testing.T) {
+// The mask reads the role the actor held when each entry was written (#888).
+// A requester made staff stays masked on what they did as a requester; a staff
+// member made a requester stays named on what they did as staff. One actor, two
+// eras, on the same page: the per-actor lookup must not fix the mask.
+func TestAudit_RequesterMaskReadsTheRoleWhenWritten(t *testing.T) {
 	h, cleanup := newHarness(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -196,15 +203,40 @@ func TestAudit_RequesterMaskReadsTheActorsCurrentRole(t *testing.T) {
 	require.NoError(t, h.userSvc.SetRole(ctx, h.userID, user.RoleStaff, nil))
 	require.NoError(t, h.userSvc.SetRole(ctx, h.staffID, user.RoleUser, nil))
 
-	// Promoted since filing: named.
-	promoted := maskEntryFor(t, maskEntriesFor(t, h, "admin", reqTicket), "created")
-	require.Equal(t, "Reporting User", promoted.ActorName)
-	require.False(t, promoted.ActorMasked)
+	for _, view := range []string{"admin", "ticket"} {
+		// Promoted since filing: masked on the entry made as a requester.
+		promoted := maskEntryFor(t, maskEntriesFor(t, h, view, reqTicket), "created")
+		require.Equal(t, "Requester", promoted.ActorName, view)
+		require.True(t, promoted.ActorMasked, view)
 
-	// Demoted since filing: masked.
-	demoted := maskEntryFor(t, maskEntriesFor(t, h, "admin", staffTicket), "created")
-	require.Equal(t, "Requester", demoted.ActorName)
-	require.True(t, demoted.ActorMasked)
+		// Demoted since filing: named on the entry made as staff.
+		demoted := maskEntryFor(t, maskEntriesFor(t, h, view, staffTicket), "created")
+		require.Equal(t, "Staff", demoted.ActorName, view)
+		require.False(t, demoted.ActorMasked, view)
+	}
+}
+
+// One actor, masked on an entry written as a requester and named on one written
+// as staff, on the same page (the cache regression: the mask is per entry).
+func TestAudit_SameActorMaskedAndNamedOnOnePage(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	id := createTicketVia(t, h, h.doAsUser)
+	require.NoError(t, h.userSvc.SetRole(ctx, h.userID, user.RoleStaff, nil))
+	require.NoError(t, h.auditStore.Create(ctx, audit.Entry{
+		ID: uuid.New(), ActorID: &h.userID, EntityType: "ticket", EntityID: uuid.MustParse(id),
+		Action: "as_staff", CreatedAt: time.Now().UTC(),
+	}))
+
+	es := maskEntriesFor(t, h, "admin", id)
+	first := maskEntryFor(t, es, "created")
+	second := maskEntryFor(t, es, "as_staff")
+	require.True(t, first.ActorMasked)
+	require.Equal(t, "Requester", first.ActorName)
+	require.False(t, second.ActorMasked)
+	require.Equal(t, "Reporting User", second.ActorName)
 }
 
 func TestSettings_DumpReportsTheMaskingValueInForce(t *testing.T) {

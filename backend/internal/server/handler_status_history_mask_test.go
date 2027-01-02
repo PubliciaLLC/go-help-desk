@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/admin"
+	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
@@ -189,4 +190,27 @@ func TestStatusHistory_StaffAreStillNamed(t *testing.T) {
 		}
 	}
 	require.True(t, seen)
+}
+
+// A status row is masked by the role its changer held when the row was written
+// (#888): a requester made staff stays masked on the status they changed as a
+// requester.
+func TestStatusHistory_MaskUsesTheRoleWhenChanged(t *testing.T) {
+	h, cleanup := newHarness(t)
+	defer cleanup()
+	ctx := context.Background()
+	id := createTicketVia(t, h, h.doAsUser)
+	require.NoError(t, h.userSvc.SetRole(ctx, h.userID, user.RoleStaff, nil))
+	require.NoError(t, h.adminSvc.SetString(ctx, admin.KeyAuditMaskRequesterNames, admin.MaskRequesterNamesTicketLog))
+
+	var requesterRows int
+	for _, r := range statusHistoryAsAdmin(t, h, id) {
+		if r.ChangedByUserID == nil || *r.ChangedByUserID != h.userID.String() {
+			continue
+		}
+		requesterRows++
+		require.True(t, r.ChangedByMasked)
+		require.Equal(t, "Requester", r.ChangedByName)
+	}
+	require.NotZero(t, requesterRows, "the requester's own status row is on the timeline")
 }
