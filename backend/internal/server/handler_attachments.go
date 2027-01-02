@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -37,15 +36,6 @@ import (
 )
 
 const (
-	// multipartMemoryBytes is how much of an upload ParseMultipartForm keeps
-	// in memory before spilling the rest to a temporary file (#673). It is
-	// not the per-file limit: that is a setting and can be 100 MB, and the
-	// parse must not hold more because an administrator raised it. Anything
-	// past this goes to a temporary file, bounded by the body cap and removed
-	// by net/http when the request ends. At or below 25 MB this is the
-	// parse's behaviour from before the limit was a setting.
-	multipartMemoryBytes = 25 << 20
-
 	// transferAnchorBytes is the size the transfer deadline is measured in:
 	// five minutes for every 25 MiB, never less than five minutes. See
 	// transferTimeout.
@@ -399,6 +389,35 @@ func compressImage(data []byte, ext string) ([]byte, string, error) {
 	imageWork <- struct{}{}
 	defer func() { <-imageWork }()
 
+	return recompress(data, ext)
+}
+
+// errReadingUpload marks a failure to read the upload's own file, as opposed to
+// a file that is not an acceptable image.
+var errReadingUpload = errors.New("reading the uploaded file")
+
+// compressImageFrom is compressImage for an upload held on disk. The image is
+// read into memory only once a slot of imageWork is held, so the images in
+// memory at once are the four the slots bound and not every upload that is
+// waiting for one. The size check is still before the decode.
+func compressImageFrom(src io.Reader, ext string) ([]byte, string, error) {
+	imageWork <- struct{}{}
+	defer func() { <-imageWork }()
+
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %w", errReadingUpload, err)
+	}
+	if err := decodedSizeWithin(data, maxImagePixels, maxDecodedBytes); err != nil {
+		return nil, "", err
+	}
+	return recompress(data, ext)
+}
+
+// recompress decodes the image and encodes it again, to the smaller of the
+// formats compressImage describes. The caller holds a slot of imageWork and has
+// checked the decoded size.
+func recompress(data []byte, ext string) ([]byte, string, error) {
 	var img image.Image
 	var format string
 	var err error
@@ -608,63 +627,37 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	}
 	defer func() { release() }()
 
-	// Cap the body before parsing: ParseMultipartForm's argument is a memory
-	// limit, and the rest spills to disk without one
-	// (TestUpload_AnOversizedBodyIsRefusedWithoutBeingSwallowed). The extra
-	// megabyte is multipart framing, so a file of exactly maxBytes gets through
-	// to the size check, which accepts it and refuses a larger one with its own
-	// message.
+	// Cap the body before it is read, so an oversized one is cut off and not
+	// swallowed (TestUpload_AnOversizedBodyIsRefusedWithoutBeingSwallowed). The
+	// extra megabyte is multipart framing, so a file of exactly maxBytes gets
+	// through to the size check, which accepts it and refuses a larger one with
+	// its own message.
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+(1<<20))
 
-	if err := r.ParseMultipartForm(multipartMemoryBytes); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			// The same status, code and message the two size checks further
-			// down already return, so a client that handles one handles all
-			// three. The only difference is where it is decided: here, before
-			// the body has been read, rather than after.
-			Error(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeMessage(maxBytes))
-			return
-		}
-		Error(w, http.StatusBadRequest, "bad_request", "could not parse upload")
-		return
-	}
-
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		Error(w, http.StatusBadRequest, "bad_request", "field 'file' is required")
-		return
-	}
-	defer file.Close()
-
-	if header.Size > maxBytes {
-		Error(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeMessage(maxBytes))
-		return
-	}
-
-	origName := header.Filename
-
-	ext, allowed, ok := s.checkUpload(w, r, origName)
+	// The file goes from the request to a file on disk as it arrives, and
+	// everything after this works from that file: the hash is taken on the way
+	// past, the type is read from its first bytes, the scanner and the archive
+	// writer read it a chunk at a time. Nothing holds the whole upload, so what a
+	// request costs in memory does not grow with the file, and an upload does not
+	// have to wait for another to finish to have room.
+	in, ok := s.receiveUpload(w, r, ticketID, maxBytes)
 	if !ok {
 		return
 	}
+	defer in.discard()
 
-	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
-	if err != nil {
-		Error(w, http.StatusInternalServerError, "read_error", "failed to read upload")
-		return
-	}
-	if int64(len(data)) > maxBytes {
-		Error(w, http.StatusRequestEntityTooLarge, "too_large", tooLargeMessage(maxBytes))
-		return
-	}
+	origName, ext := in.name, in.ext
 
 	// Detect and hash the upload as it arrived, before recompression or wrapping: it
 	// identifies what the person sent, so a recompressed image's stored hash differs
 	// and the UI has to say so (TestUpload_HashAndTypeAreOfTheBytesAsUploaded). Do not
 	// go back to per-extension signature checks, whose default passed everything.
-	detectedExt, detectedMime := attachment.Detect(data)
-	sha := attachment.SHA256(data)
+	detectedExt, detectedMime, err := attachment.DetectReader(in.reader())
+	if err != nil {
+		Error(w, http.StatusInternalServerError, "read_error", "failed to read upload")
+		return
+	}
+	sha := in.sha
 
 	// A content contradiction is recorded, never refused. Legitimate ones
 	// exist — a .log holding a captured HTML response is an ordinary help desk
@@ -689,7 +682,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 	// either it was scanned and found clean, or the policy meant it was never
 	// scanned at all. scanUpload has already written the response and
 	// returned false for everything that is refused.
-	virusName, ok := s.scanUpload(w, r, data, origName, ticketID)
+	virusName, ok := s.scanUpload(w, r, in.reader(), in.size, origName, ticketID)
 	if !ok {
 		return
 	}
@@ -703,8 +696,7 @@ func (s *Server) storeUploadedAttachment(w http.ResponseWriter, r *http.Request,
 		mime = detectedMime
 	}
 
-	up, ok := s.convertUpload(w, r, storedUpload{data: data, name: origName, ext: ext, mime: mime},
-		origName, detectedExt, mismatch, virusName, allowed)
+	up, ok := s.convertUpload(w, r, in, mime, detectedExt, mismatch, virusName)
 	if !ok {
 		return
 	}
@@ -764,23 +756,51 @@ func (s *Server) checkUpload(w http.ResponseWriter, r *http.Request, origName st
 	return ext, allowed, true
 }
 
-// storedUpload is an upload in the form it is written to disk.
+// storedUpload is an upload in the form it is stored: a file in the ticket's
+// directory, ready to take its final name. Whoever holds one removes the file
+// unless it was moved (saveUpload does).
 type storedUpload struct {
-	data      []byte
+	path      string
+	size      int64
 	name      string // the uploaded name, unless the file was wrapped
 	ext, mime string
 }
 
+// wrapUpload writes the upload, wrapped in an archive, to a file of its own and
+// answers the request itself when it cannot. The archive is written as the file
+// is read.
+func wrapUpload(w http.ResponseWriter, in *upload, password string) (path string, size int64, ok bool) {
+	f, err := newIncoming(filepath.Dir(in.path))
+	if err != nil {
+		Error(w, http.StatusInternalServerError, "storage_error", "could not wrap the file")
+		return "", 0, false
+	}
+	err = attachment.WrapTo(f, in.reader(), in.name, password)
+	if err == nil {
+		size, err = f.Seek(0, io.SeekEnd)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		Error(w, http.StatusInternalServerError, "storage_error", "could not wrap the file")
+		return "", 0, false
+	}
+	return f.Name(), size, true
+}
+
 // convertUpload rewrites an upload where the rules say so: it wraps or
-// recompresses. up comes in as uploaded. It answers the request itself when the
-// file is refused.
-func (s *Server) convertUpload(w http.ResponseWriter, r *http.Request, up storedUpload,
-	origName, detectedExt string, mismatch bool, virusName string, allowed map[string]bool) (storedUpload, bool) {
+// recompresses. It answers the request itself when the file is refused. What it
+// returns is a file of its own when the bytes changed, and the received file when
+// they did not; the received file is gone by the time a rewrite is returned.
+func (s *Server) convertUpload(w http.ResponseWriter, r *http.Request, in *upload,
+	mime, detectedExt string, mismatch bool, virusName string) (storedUpload, bool) {
+	up := storedUpload{path: in.path, size: in.size, name: in.name, ext: in.ext, mime: mime}
+	origName, ext, allowed := in.name, in.ext, in.allowed
 	// The two things that can rewrite an upload before it is stored, and they
 	// are alternatives: a wrapped file is an archive, so recompressing it
 	// would mean asking the JPEG encoder to read a ZIP.
-	data, storedName, storedExt, mime := up.data, up.name, up.ext, up.mime
-	ext := up.ext
 	switch {
 	case virusName != "":
 		// Quarantine: the operator chose to keep an identified file, so wrap it. The
@@ -788,10 +808,8 @@ func (s *Server) convertUpload(w http.ResponseWriter, r *http.Request, up stored
 		// on-access scanner eating the sample. Wrap on the way in, or live malware sits in
 		// the attachment directory
 		// (TestUpload_QuarantineStoresTheSampleWrappedAndSaysWhatItIs).
-		archive, err := attachment.Wrap(data, origName, attachment.QuarantinePassword)
-		if err != nil {
-			Error(w, http.StatusInternalServerError, "storage_error",
-				"could not wrap the file")
+		path, size, ok := wrapUpload(w, in, attachment.QuarantinePassword)
+		if !ok {
 			return storedUpload{}, false
 		}
 		// The uploaded name plus .zip, so nothing downstream double-clicks a
@@ -799,10 +817,8 @@ func (s *Server) convertUpload(w http.ResponseWriter, r *http.Request, up stored
 		// uploaded name, and after the hash and the detected type were taken
 		// from the uploaded bytes: .zip describes our wrapper, not the sample,
 		// and it does not need to be an accepted type for this to work.
-		storedName = origName + ".zip"
-		data = archive
-		storedExt = ".zip"
-		mime = "application/zip"
+		up = storedUpload{path: path, size: size, name: origName + ".zip", ext: ".zip", mime: "application/zip"}
+		in.discard()
 
 	case mismatch && shippedExt(ext) && !attachment.IsTextExtension(ext) && !allowed[detectedExt]:
 		// Content contradicts a binary name and is not an accepted type: refused by default,
@@ -828,37 +844,53 @@ func (s *Server) convertUpload(w http.ResponseWriter, r *http.Request, up stored
 		// ticket is about, and the archive name is a warning that survives forwarding. No
 		// password, unlike an infected file: this one is not known bad, and blinding the
 		// recipient's antivirus over a wrong extension is the wrong trade.
-		archive, err := attachment.Wrap(data, origName, "")
-		if err != nil {
-			Error(w, http.StatusInternalServerError, "storage_error",
-				"could not wrap the file")
+		path, size, ok := wrapUpload(w, in, "")
+		if !ok {
 			return storedUpload{}, false
 		}
 		// Named after the CRC32 of the file inside it — the checksum the
 		// archive already carries for its one entry, so the name refers to a
 		// value a recipient can verify and costs nothing to produce.
-		storedName = fmt.Sprintf("suspicious-%08x.zip", crc32.ChecksumIEEE(data))
-		data = archive
-		storedExt = ".zip"
-		mime = "application/zip"
+		up = storedUpload{path: path, size: size, name: fmt.Sprintf("suspicious-%08x.zip", in.crc),
+			ext: ".zip", mime: "application/zip"}
+		in.discard()
 
 	case imageExt[ext]:
-		// Image recompression (compressImage says to which format).
-		compressed, newExt, err := compressImage(data, ext)
+		// Image recompression (compressImageFrom says to which format). The image is
+		// read into memory only while it is recompressed, and only inside one of the
+		// four slots that bound that work: it is decoded, so it has to be.
+		compressed, newExt, err := compressImageFrom(in.reader(), ext)
+		if errors.Is(err, errReadingUpload) {
+			Error(w, http.StatusInternalServerError, "read_error", "failed to read upload")
+			return storedUpload{}, false
+		}
 		if err != nil {
 			Error(w, http.StatusUnprocessableEntity, "invalid_image",
 				"could not decode image: "+err.Error())
 			return storedUpload{}, false
 		}
-		data = compressed
-		storedExt = newExt
-		if storedExt == ".jpg" {
-			mime = "image/jpeg"
-		} else {
-			mime = "image/png"
+		out, err := newIncoming(filepath.Dir(in.path))
+		if err == nil {
+			_, err = out.Write(compressed)
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				_ = os.Remove(out.Name())
+			}
 		}
+		if err != nil {
+			Error(w, http.StatusInternalServerError, "storage_error", "could not write file")
+			return storedUpload{}, false
+		}
+		mime = "image/png"
+		if newExt == ".jpg" {
+			mime = "image/jpeg"
+		}
+		up = storedUpload{path: out.Name(), size: int64(len(compressed)), name: in.name, ext: newExt, mime: mime}
+		in.discard()
 	}
-	return storedUpload{data: data, name: storedName, ext: storedExt, mime: mime}, true
+	return up, true
 }
 
 // attachmentFacts is what was learnt about the bytes as uploaded.
@@ -873,44 +905,46 @@ type attachmentFacts struct {
 // for one the size of what is written.
 func (s *Server) saveUpload(w http.ResponseWriter, r *http.Request, ticketID uuid.UUID, actor ticket.Actor,
 	up storedUpload, release *func(), facts attachmentFacts, guestCap, reopenDays int) {
-	// Write to disk with obfuscated filename: <uuid><ext>
-	storageID := uuid.New()
-	subdir := filepath.Join(s.cfg.AttachmentDir, attachSubdir, ticketID.String())
+	// The file is named by an id and the extension: <uuid><ext>. It is already in
+	// the ticket's directory, so storing it is a rename.
+	//
 	// 0700 and 0600, not 0755 and 0644. Nothing but this process ever reads
 	// these files — they are served through a handler that checks who is
 	// asking — and on a host where the help desk shares a machine with other
 	// accounts, world-readable meant every local user could read every
 	// customer's attachments, quarantined malware included. Inside the Docker
 	// image this changes nothing; outside it, it is the difference.
-	if err := os.MkdirAll(subdir, 0o700); err != nil {
-		Error(w, http.StatusInternalServerError, "storage_error", "could not create storage directory")
-		return
-	}
+	stored := false
+	defer func() {
+		if !stored {
+			_ = os.Remove(up.path)
+		}
+	}()
+	storageID := uuid.New()
+	subdir := filepath.Dir(up.path)
 	// Asked again for the bytes to be stored: the disk may have filled since, and
 	// a wrapped or re-encoded file is not the size that arrived.
 	(*release)()
 	var ok bool
-	if *release, ok = s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, int64(len(up.data))); !ok {
+	if *release, ok = s.diskHold.take(s.diskSpace, s.cfg.AttachmentDir, up.size); !ok {
 		attachmentsUnavailable(w, r, errDiskLow.Error())
 		return
 	}
 	diskPath := filepath.Join(subdir, storageID.String()+up.ext)
-	if err := os.WriteFile(diskPath, up.data, 0o600); err != nil {
-		// A partial write leaves a file behind, and nothing in this system
-		// ever deletes an attachment file — so an orphan is permanent. The
-		// database-failure path below already cleans up after itself; this
-		// one did not.
-		_ = os.Remove(diskPath)
+	if err := os.Rename(up.path, diskPath); err != nil {
+		// A file that is not where it should be leaves nothing in the
+		// directory under its own name; the received file is removed above.
 		Error(w, http.StatusInternalServerError, "storage_error", "could not write file")
 		return
 	}
+	stored = true
 
 	att := ticket.Attachment{
 		ID:          storageID,
 		TicketID:    ticketID,
 		Filename:    up.name,
 		MimeType:    up.mime,
-		SizeBytes:   int64(len(up.data)),
+		SizeBytes:   up.size,
 		StoragePath: diskPath,
 		CreatedAt:   time.Now(),
 
@@ -1356,7 +1390,7 @@ func rfc5987(s string) string {
 // "could not scan" distinct from clean: by default an unscannable file is refused
 // with 503 and Retry-After, as while clamav is still loading signatures
 // (TestUpload_IsRefusedWhenItCannotBeScanned, TestUpload_RefusedWhenAConfiguredScannerIsDead).
-func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte, filename string, ticketID uuid.UUID) (string, bool) {
+func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, src io.Reader, size int64, filename string, ticketID uuid.UUID) (string, bool) {
 	ctx := r.Context()
 	sc, err := s.scanner(ctx)
 	if err != nil {
@@ -1374,7 +1408,7 @@ func (s *Server) scanUpload(w http.ResponseWriter, r *http.Request, data []byte,
 		return "", true
 	}
 
-	res := sc.Scan(ctx, data)
+	res := sc.ScanReader(ctx, src, size)
 	switch res.Verdict {
 	case antivirus.Infected:
 		if s.adminSvc.InfectedHandling(ctx) == admin.InfectedHandlingQuarantine {

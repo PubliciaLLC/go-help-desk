@@ -6011,19 +6011,28 @@ upload path that named 25 MB is one of these four:
   max(time.Minute, time.Duration(n)*time.Second/(25<<20)*60)`, computed per
   scan from `len(data)`. Exactly **60 s** up to 25 MiB, **2 min** at 50 MiB,
   **4 min** at 100 MiB. The dial timeout stays five seconds.
-- **Upload memory is bounded where it can be, and stated where it cannot.**
-  `ParseMultipartForm(maxBytes)` keeps up to `maxBytes` of the file in memory
-  before spilling the rest to a temporary file, and the handler then reads the
-  whole file into a slice to hash, detect, scan and store it. At 100 MB that
-  was two in-memory copies. The parse's memory argument becomes a constant,
-  `multipartMemoryBytes = 25 << 20`, so the parse holds what it holds today and
-  anything larger spills to disk, bounded by the body cap and removed by
-  `net/http` when the request ends. At or below 25 MB this is today's behaviour
-  byte for byte. The working slice is not removed: hashing, the content
-  detector, the scanner's INSTREAM and the wrap all take the file whole, and
-  streaming them is a rewrite of the pipeline, not this issue. So an upload
-  costs roughly the limit in memory, plus a second copy while a wrap is built,
-  and the upgrade note says so for an operator choosing 100.
+- **An upload is written to disk as it arrives, and nothing holds the whole
+  of it (#1163).** The handler reads the request's file part with
+  `MultipartReader` and copies it to a file in the ticket's own attachment
+  directory (`.incoming-*`, mode 0600), taking the SHA-256 and the CRC-32 as the
+  bytes go past. The type is read from the first bytes of that file
+  (`attachment.DetectReader`, which reads only the prefix the detector needs),
+  the scanner reads it a chunk at a time (`Scanner.ScanReader`), and a wrap is
+  written as it is read (`attachment.WrapTo`). Storing the file is a rename
+  into the ticket's directory, so the bytes are written once. What an upload
+  costs in memory is a few buffers, whatever the limit: at a 100 MB limit the
+  old path held the file, a copy for the scan's and the archive's sake, and
+  more, about 2.4 times the file, and uploads queued for want of room. The
+  name is checked before any of the file is read; a file past the limit is
+  refused as it arrives, at one byte over.
+
+  One step still reads the bytes into memory, and says so: **image
+  recompression** decodes the image, so it reads it whole, inside one of the
+  four `imageWork` slots that already bound that work, and only once the slot is
+  held. The images in memory at once are those four, not every upload waiting
+  for one. The per-account limit of two uploads at once (and ten waiting, for 30
+  seconds) stays: it no longer protects memory, and it still keeps one account
+  to half of those slots and to two streams to the scanner.
 - **The image caps do not scale.** `maxImagePixels` (25 megapixels) and
   `maxDecodedBytes` (100 MB) bound what decoding costs, and the byte size of a
   file was never that bound: a 169 KB PNG decodes to 142 MB. They stay as they

@@ -314,6 +314,7 @@ func TestListUsers_UnpagedIsFirstPageOf50(t *testing.T) {
 var readsOfARequestBody = map[string]string{
 	"respond.go:readJSON":                            "the decoder itself",
 	"handler_attachments.go:storeUploadedAttachment": "multipart upload, never JSON; its own size cap",
+	"upload_spool.go:receiveUpload":                  "the multipart upload's file part, read as it arrives and never as JSON; the body is capped by storeUploadedAttachment, and the file by its own limit",
 	"handler_logo.go:handleUploadLogo":               "multipart upload, never JSON; its own size cap",
 	"handler_site_icon.go:handleUploadSiteIcon":      "multipart upload, never JSON; its own size cap",
 	"handler_admin_user_import.go:readImportFile":    "a CSV file, never JSON: three text types only, its own 1 MiB cap",
