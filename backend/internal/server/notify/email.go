@@ -171,7 +171,7 @@ func (d *EmailDispatcher) Dispatch(ctx context.Context, event notification.Event
 		notice := ccNotice(d.siteName(ctx), event.TrackingNumber, d.cfg.BaseURL, event.CCAddedByRequester, event.CCReadOnly)
 		body, htmlBody = endWith(body, htmlBody, notice)
 	}
-	return d.sendMessageWith(c, to, subject, body, htmlBody, headers)
+	return d.sendMessageWith(ctx, c, to, subject, body, htmlBody, headers)
 }
 
 // endWith ends a copy's mail with line: a line of the text part, and a
@@ -544,11 +544,11 @@ func (d *EmailDispatcher) SendTest(ctx context.Context, to string, p Preview) er
 	if p.HTML != "" {
 		htmlBody = []byte(p.HTML)
 	}
-	return d.sendMessage(eff.Config, to, "[Test] "+p.Subject, []byte(p.Body), htmlBody)
+	return d.sendMessage(ctx, eff.Config, to, "[Test] "+p.Subject, []byte(p.Body), htmlBody)
 }
 
-// smtpTestTimeout bounds one test send: the dial and the whole exchange come
-// to at most twice this, under the handler's write timeout.
+// smtpTestTimeout bounds one test send. The dial and the exchange share this one
+// budget, so the send answers well inside the handler's write timeout.
 const smtpTestTimeout = 10 * time.Second
 
 // SMTPTestResult is the outcome of one test send (#872). OK means the server
@@ -583,12 +583,12 @@ func (d *EmailDispatcher) SendSMTPTest(ctx context.Context, c admin.SMTPConfig, 
 	body := fmt.Sprintf("This is a test from %s (%s). If you can read it, outgoing email works.", site, base)
 	o := smtpOptionsFor(c)
 	o.Timeout = smtpTestTimeout
-	return smtpTestSend(o, c.From, to, subject, body)
+	return smtpTestSend(ctx, o, c.From, to, subject, body)
 }
 
 // smtpTestSend is SendSMTPTest over the given options, so a test can aim it at
 // a fake server.
-func smtpTestSend(o smtpOptions, from, to, subject, body string) SMTPTestResult {
+func smtpTestSend(ctx context.Context, o smtpOptions, from, to, subject, body string) SMTPTestResult {
 	tr := &smtpTrace{stage: "connect", tls: "none"}
 	o.trace = tr
 	// A sender or recipient the message builder refuses is a fault of the
@@ -597,7 +597,7 @@ func smtpTestSend(o smtpOptions, from, to, subject, body string) SMTPTestResult 
 	if _, _, err := validateSendAddresses(to, from); err != nil {
 		return SMTPTestResult{Stage: "mail_from", TLS: "none", Message: "The sender or recipient address is not valid for this server."}
 	}
-	err := deliver(o, from, to, subject, []byte(body), nil, nil)
+	err := deliver(ctx, o, from, to, subject, []byte(body), nil, nil)
 	res := SMTPTestResult{Stage: tr.stage, TLS: tr.tls, Authenticated: tr.authenticated}
 	if err == nil {
 		res.OK, res.Stage = true, "done"
@@ -870,7 +870,7 @@ func (d *EmailDispatcher) sendAccountMail(ctx context.Context, c admin.SMTPConfi
 	if err != nil {
 		return err
 	}
-	return d.sendMessage(c, to, subject, body, htmlBody)
+	return d.sendMessage(ctx, c, to, subject, body, htmlBody)
 }
 
 // send builds a MIME message with sanitized headers and quoted-printable-encoded
@@ -894,30 +894,30 @@ func validateSendAddresses(to, from string) (toAddr, fromAddr *mail.Address, err
 	return toAddr, fromAddr, nil
 }
 
-func (d *EmailDispatcher) send(c admin.SMTPConfig, to, subject string, body []byte) error {
-	return d.sendMessage(c, to, subject, body, nil)
+func (d *EmailDispatcher) send(ctx context.Context, c admin.SMTPConfig, to, subject string, body []byte) error {
+	return d.sendMessage(ctx, c, to, subject, body, nil)
 }
 
 // sendMessage is send with an optional HTML part. With none the message is one
 // text/plain part, byte for byte what it was before the HTML part existed; with
 // one it is multipart/alternative, text first (the last part is the one a
 // client prefers).
-func (d *EmailDispatcher) sendMessage(c admin.SMTPConfig, to, subject string, body, htmlBody []byte) error {
-	return d.sendMessageWith(c, to, subject, body, htmlBody, nil)
+func (d *EmailDispatcher) sendMessage(ctx context.Context, c admin.SMTPConfig, to, subject string, body, htmlBody []byte) error {
+	return d.sendMessageWith(ctx, c, to, subject, body, htmlBody, nil)
 }
 
 // sendMessageWith is sendMessage with extra header lines, each "Name: value",
 // written after Subject. The lines are the server's own, never request text.
-func (d *EmailDispatcher) sendMessageWith(c admin.SMTPConfig, to, subject string, body, htmlBody []byte, headers []string) error {
+func (d *EmailDispatcher) sendMessageWith(ctx context.Context, c admin.SMTPConfig, to, subject string, body, htmlBody []byte, headers []string) error {
 	opts := smtpOptionsFor(c)
 	opts.Timeout = smtpTimeout
-	return deliver(opts, c.From, to, subject, body, htmlBody, headers)
+	return deliver(ctx, opts, c.From, to, subject, body, htmlBody, headers)
 }
 
 // deliver builds the message and hands it to the server the options name. The
 // test send (#872) and every real send go through it, so they share one message
 // and one delivery.
-func deliver(opts smtpOptions, from, to, subject string, body, htmlBody []byte, headers []string) error {
+func deliver(ctx context.Context, opts smtpOptions, from, to, subject string, body, htmlBody []byte, headers []string) error {
 	toAddr, fromAddr, err := validateSendAddresses(to, from)
 	if err != nil {
 		return err
@@ -969,7 +969,7 @@ func deliver(opts smtpOptions, from, to, subject string, body, htmlBody []byte, 
 		fmt.Fprintf(&msg, "--%s--\r\n", boundary)
 	}
 
-	return sendMail(opts, fromAddr.Address, toAddr.Address, msg.Bytes())
+	return sendMail(ctx, opts, fromAddr.Address, toAddr.Address, msg.Bytes())
 }
 
 func writeQP(w io.Writer, body []byte) error {
@@ -1008,7 +1008,8 @@ func encodeSubject(subject string) string {
 	return strings.ReplaceAll(enc, "?= =?", "?=\r\n =?")
 }
 
-// smtpTimeout bounds a single delivery end to end.
+// smtpTimeout is the budget of one real delivery: the dial and the whole
+// exchange share it, from one deadline (see sendMail).
 //
 // net/smtp.SendMail dials with no timeout and sets no deadline, so a relay that
 // accepts the connection and then stops responding would hold the outbox
@@ -1024,7 +1025,8 @@ type smtpOptions struct {
 	Password admin.SMTPSecret
 	// Implicit means TLS from the first byte, not STARTTLS.
 	Implicit bool
-	Timeout  time.Duration
+	// Timeout is the budget of the whole delivery, dial and exchange together.
+	Timeout time.Duration
 
 	// Test hooks. Production leaves them nil: RootCAs nil means the system
 	// roots, and verification is never switched off, only extended. dial
@@ -1032,7 +1034,7 @@ type smtpOptions struct {
 	// stands in for the resolver, so a test can make a name resolve to several
 	// addresses.
 	RootCAs *x509.CertPool
-	dial    func(network, addr string, timeout time.Duration) (net.Conn, error)
+	dial    func(ctx context.Context, network, addr string) (net.Conn, error)
 	lookup  func(host string) ([]string, error)
 
 	// trace records how far the delivery got, for the test send (#872). Nil for
@@ -1133,6 +1135,7 @@ var (
 	errSMTPAddress     = errors.New("the SMTP server address is not a host and a port")
 	errSMTPRefused     = errors.New("the SMTP server address is not allowed: it is link-local, a cloud metadata address, unspecified or multicast")
 	errSMTPDeadline    = errors.New("could not set the SMTP deadline")
+	errSMTPStopped     = errors.New("the SMTP delivery did not finish: it timed out or was stopped")
 	errSMTPGreeting    = errors.New("SMTP greeting failed")
 	errSMTPNoSTARTTLS  = errors.New("SMTP server does not offer STARTTLS, which this configuration requires")
 	errSMTPNoAUTH      = errors.New("SMTP server does not offer AUTH but a user name is set")
@@ -1174,15 +1177,16 @@ func refuseControl(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// dialSMTP connects to the server. The dialer's Control is the guard before the
-// connect; the caller still checks the peer reached (the second line).
-func dialSMTP(o smtpOptions) (net.Conn, error) {
+// dialSMTP connects to the server, within ctx: the delivery's one budget and its
+// cancellation both bound the connect. The dialer's Control is the guard before
+// the connect; the caller still checks the peer reached (the second line).
+func dialSMTP(ctx context.Context, o smtpOptions) (net.Conn, error) {
 	if o.dial != nil {
-		return o.dial("tcp", o.Addr, o.Timeout)
+		return o.dial(ctx, "tcp", o.Addr)
 	}
-	d := net.Dialer{Timeout: o.Timeout, Control: refuseControl}
+	d := net.Dialer{Control: refuseControl}
 	if o.lookup == nil {
-		return d.Dial("tcp", o.Addr)
+		return d.DialContext(ctx, "tcp", o.Addr)
 	}
 	host, port, err := net.SplitHostPort(o.Addr)
 	if err != nil {
@@ -1194,7 +1198,7 @@ func dialSMTP(o smtpOptions) (net.Conn, error) {
 	}
 	var last error = errSMTPConnect
 	for _, ip := range ips {
-		conn, err := d.Dial("tcp", net.JoinHostPort(ip, port))
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, port))
 		if err == nil {
 			return conn, nil
 		}
@@ -1274,26 +1278,57 @@ func stageErr(stage string, err error) error {
 // The certificate is always verified against the system roots (or the test's
 // pool), and the peer address is refused before anything is said to it when it
 // is one no SMTP server lives on.
-func sendMail(o smtpOptions, from, to string, msg []byte) error {
-	host, _, err := net.SplitHostPort(o.Addr)
+func sendMail(ctx context.Context, o smtpOptions, from, to string, msg []byte) error {
+	// One budget for the whole delivery: the dial and the exchange both run under
+	// it, and ctx (shutdown, a request that has gone) stops it at once.
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	conn, err := connect(ctx, o)
 	if err != nil {
-		return errSMTPAddress
+		return err
+	}
+	err = converse(ctx, o, conn, from, to, msg)
+	if err != nil && ctx.Err() != nil {
+		return errSMTPStopped
+	}
+	return err
+}
+
+// connect dials the server under ctx and applies the peer guard. Its failures
+// name the connect, so a dial that ran out of budget is still "could not connect".
+func connect(ctx context.Context, o smtpOptions) (net.Conn, error) {
+	if _, _, err := net.SplitHostPort(o.Addr); err != nil {
+		return nil, errSMTPAddress
 	}
 	o.at("connect")
-	conn, err := dialSMTP(o)
+	conn, err := dialSMTP(ctx, o)
 	if err != nil {
-		return dialError(err)
+		return nil, dialError(err)
 	}
 	if refusedPeer(conn) {
 		_ = conn.Close()
-		return errSMTPRefused
+		return nil, errSMTPRefused
 	}
-	// One deadline for the whole exchange, so a relay that answers the dial and
-	// then stalls mid-conversation cannot hold the goroutine either.
-	if err := conn.SetDeadline(time.Now().Add(o.Timeout)); err != nil {
+	return conn, nil
+}
+
+// converse is the conversation on an open connection, under the budget ctx
+// carries. The deadline is the budget's, so a relay that answers the dial and
+// then stalls cannot hold the goroutine; the connection is closed when ctx ends,
+// which wakes a read or write in progress.
+func converse(ctx context.Context, o smtpOptions, conn net.Conn, from, to string, msg []byte) error {
+	host, _, err := net.SplitHostPort(o.Addr)
+	if err != nil {
+		_ = conn.Close()
+		return errSMTPAddress
+	}
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
 		_ = conn.Close()
 		return errSMTPDeadline
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs}
 	encrypted := o.Implicit

@@ -3,6 +3,7 @@ package notify
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -225,9 +226,9 @@ type remoteAs struct {
 
 func (c remoteAs) RemoteAddr() net.Addr { return c.addr }
 
-func dialAs(ip string) func(string, string, time.Duration) (net.Conn, error) {
-	return func(network, addr string, timeout time.Duration) (net.Conn, error) {
-		c, err := net.DialTimeout(network, addr, timeout)
+func dialAs(ip string) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}
@@ -239,5 +240,5 @@ func dialAs(ip string) func(string, string, time.Duration) (net.Conn, error) {
 // against: no credentials, default options. Kept here so those tests stay as
 // they were.
 func sendMailWithTimeout(addr string, _ smtp.Auth, from, to string, msg []byte, timeout time.Duration) error {
-	return sendMail(smtpOptions{Addr: addr, Timeout: timeout}, from, to, msg)
+	return sendMail(context.Background(), smtpOptions{Addr: addr, Timeout: timeout}, from, to, msg)
 }
