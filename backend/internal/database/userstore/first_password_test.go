@@ -3,7 +3,6 @@ package userstore_test
 import (
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
@@ -36,7 +35,8 @@ func TestFirstPasswordAllowed_EveryCredentialAndLinkWriteClearsIt(t *testing.T) 
 	for _, tc := range writes {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSAMLEnv(t)
-			u, _ := e.importRow(t, uuid.New(), user.ImportInput{Email: uniqueAddr("pending"), DisplayName: "P", Role: user.RoleUser, Mode: user.PasswordGenerated})
+			actor := e.localUser(t, uniqueAddr("import-admin")).ID
+			u, _ := e.importRow(t, actor, user.ImportInput{Email: uniqueAddr("pending"), DisplayName: "P", Role: user.RoleUser, Mode: user.PasswordGenerated})
 			require.True(t, e.row(t, u.ID).FirstPasswordAllowed, "precondition: created and read back as pending")
 
 			require.NoError(t, tc.write(e, u))
@@ -54,6 +54,7 @@ func TestFirstPasswordAllowed_NotForOtherAccounts(t *testing.T) {
 	u, err := e.svc.Create(e.ctx, user.CreateUserInput{Email: uniqueAddr("form"), DisplayName: "F", Role: user.RoleUser})
 	require.NoError(t, err)
 	require.False(t, e.row(t, u.ID).FirstPasswordAllowed)
-	none, _ := e.importRow(t, uuid.New(), user.ImportInput{Email: uniqueAddr("sso"), DisplayName: "S", Role: user.RoleUser, Mode: user.PasswordNone})
+	actor := e.localUser(t, uniqueAddr("import-admin")).ID
+	none, _ := e.importRow(t, actor, user.ImportInput{Email: uniqueAddr("sso"), DisplayName: "S", Role: user.RoleUser, Mode: user.PasswordNone})
 	require.False(t, e.row(t, none.ID).FirstPasswordAllowed)
 }

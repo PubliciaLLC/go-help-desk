@@ -1,4 +1,7 @@
--- name: CreateUser :exec
+-- name: CreateUser :execrows
+-- No row means a unique index already holds the address (or an SSO subject).
+-- ON CONFLICT, so that a taken address is an answer and not an error, which
+-- would abort the transaction the create runs in.
 INSERT INTO users (
     id,
     email,
@@ -16,7 +19,8 @@ INSERT INTO users (
     oidc_provider,
     first_password_allowed
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+ON CONFLICT DO NOTHING;
 
 -- name: GetUserByID :one
 SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL;

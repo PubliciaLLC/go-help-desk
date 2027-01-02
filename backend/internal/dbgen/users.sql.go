@@ -489,7 +489,7 @@ func (q *Queries) CountUsersWithOldPasswordHash(ctx context.Context, dollar_1 in
 	return count, err
 }
 
-const createUser = `-- name: CreateUser :exec
+const createUser = `-- name: CreateUser :execrows
 INSERT INTO users (
     id,
     email,
@@ -508,6 +508,7 @@ INSERT INTO users (
     first_password_allowed
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+ON CONFLICT DO NOTHING
 `
 
 type CreateUserParams struct {
@@ -528,8 +529,11 @@ type CreateUserParams struct {
 	FirstPasswordAllowed bool      `json:"first_password_allowed"`
 }
 
-func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
-	_, err := q.db.ExecContext(ctx, createUser,
+// No row means a unique index already holds the address (or an SSO subject).
+// ON CONFLICT, so that a taken address is an answer and not an error, which
+// would abort the transaction the create runs in.
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, createUser,
 		arg.ID,
 		arg.Email,
 		arg.DisplayName,
@@ -546,7 +550,10 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.OidcProvider,
 		arg.FirstPasswordAllowed,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteUserConnections = `-- name: DeleteUserConnections :one
