@@ -36,7 +36,7 @@ func (in importInput) batch(actor uuid.UUID) user.ImportBatch {
 }
 
 // importRow imports one account as actor, the administrator running the import.
-// The user returned holds only the id of an account that was created.
+// The user returned is the created account as stored; none for one that exists.
 func (e *samlEnv) importRow(t *testing.T, actor uuid.UUID, in importInput) (user.User, user.ImportOutcome) {
 	t.Helper()
 	done, err := e.svc.Import(e.ctx, in.batch(actor))
@@ -44,7 +44,9 @@ func (e *samlEnv) importRow(t *testing.T, actor uuid.UUID, in importInput) (user
 	if done[0].Outcome == user.ImportExists {
 		return user.User{}, done[0].Outcome
 	}
-	return user.User{ID: done[0].UserID}, done[0].Outcome
+	u, err := e.svc.GetByID(e.ctx, done[0].UserID)
+	require.NoError(t, err)
+	return u, done[0].Outcome
 }
 
 // createLocal makes a live account the way the New user form does.

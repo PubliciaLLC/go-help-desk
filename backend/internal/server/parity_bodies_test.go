@@ -432,7 +432,7 @@ var parityBodies = map[string]func(fx *parityFixture) parityBody{
 		return parityBody{Body: map[string]any{"display_name": "Newcomer", "email": "newcomer@test.local", "role": "user", "password": "a-long-enough-password"}}
 	},
 	"POST /api/v1/admin/users/import": func(fx *parityFixture) parityBody {
-		return parityBody{Raw: []byte("email,display_name\nimported@test.local,Imported Person\n"), ContentType: "text/csv", Query: "?password_mode=choose"}
+		return parityBody{Raw: []byte("email,display_name\nimported@test.local,Imported Person\n"), ContentType: "text/csv", Query: "password_mode=choose"}
 	},
 	"POST /api/v1/admin/users/import/preview": func(fx *parityFixture) parityBody {
 		return parityBody{Raw: []byte("email,display_name\nimported@test.local,Imported Person\n"), ContentType: "text/csv"}
