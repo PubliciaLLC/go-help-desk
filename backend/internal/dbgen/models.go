@@ -68,13 +68,7 @@ type AuditLog struct {
 	CredentialID   uuid.NullUUID         `json:"credential_id"`
 	ActorRole      sql.NullString        `json:"actor_role"`
 	NamedRoles     pqtype.NullRawMessage `json:"named_roles"`
-	RolesFilled    bool                  `json:"roles_filled"`
-}
-
-type AuditRoleFill struct {
-	Name     string    `json:"name"`
-	CursorID uuid.UUID `json:"cursor_id"`
-	Done     bool      `json:"done"`
+	RoleStamped    bool                  `json:"role_stamped"`
 }
 
 type AuditRoleSnapshot struct {
@@ -485,6 +479,7 @@ type TicketStatusHistory struct {
 	ChangedByUserID uuid.NullUUID  `json:"changed_by_user_id"`
 	CreatedAt       time.Time      `json:"created_at"`
 	ChangedByRole   sql.NullString `json:"changed_by_role"`
+	RoleStamped     bool           `json:"role_stamped"`
 }
 
 type TicketTag struct {
