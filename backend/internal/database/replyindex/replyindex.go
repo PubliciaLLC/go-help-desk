@@ -1,5 +1,6 @@
-// Package replyindex gets reply search ready on a database that already holds
-// replies, while the server is running.
+// Package replyindex gets ticket search ready on a database that already holds
+// tickets and replies, while the server is running: reply search, and the
+// indexes a migration cannot build without blocking writes.
 //
 // Migration 000062 adds ticket_replies.body_tsv and a trigger that fills it for
 // every new or edited reply, and nothing else, so it is instant at any size.
@@ -12,7 +13,10 @@
 //     which blocks no write. golang-migrate cannot run it: a migration file is
 //     one transaction, and CONCURRENTLY is refused inside one.
 //
-// Until both indexes are valid, reply search is off and the ticket list says so
+// It also builds the covering index on ticket numbers, which search works
+// without (only slower), so nothing waits for it.
+//
+// Until both reply indexes are valid, reply search is off and the ticket list says so
 // (dbgen ReplySearchReady). The indexes are built last, so a valid index means
 // the column is complete.
 //
@@ -47,13 +51,18 @@ const (
 	// thousand rows, where the content index would hand back hundreds of
 	// thousands to be sorted.
 	RecencyIndex = "ticket_replies_created_at_idx"
+	// NumberIndex serves a search for part of a ticket number too short for the
+	// trigram index (under three characters): the whole of it is read, which,
+	// holding only the number and the id, is far less than the table.
+	NumberIndex = "tickets_tracking_number_id_idx"
 )
 
 // indexes in the order they are built. The recency index is a plain btree and
-// quick; the GIN index is the long one.
+// quick; the GIN index is the long one. Reply search waits for those two only.
 var indexes = []struct{ name, create string }{
 	{RecencyIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + RecencyIndex + ` ON ticket_replies (created_at DESC)`},
 	{ContentIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + ContentIndex + ` ON ticket_replies USING gin (body_tsv)`},
+	{NumberIndex, `CREATE INDEX CONCURRENTLY IF NOT EXISTS ` + NumberIndex + ` ON tickets (tracking_number) INCLUDE (id)`},
 }
 
 // Preparer fills ticket_replies.body_tsv and builds its indexes.
@@ -176,8 +185,15 @@ func (p *Preparer) prepare(ctx context.Context, ddl string) (Result, error) {
 		return res, err
 	}
 	if ready {
-		res.Done = true
-		return res, nil
+		var number sql.NullBool
+		err := p.DB.QueryRowContext(ctx, `SELECT (SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1))`, NumberIndex).Scan(&number)
+		if err != nil {
+			return res, fmt.Errorf("search: checking %s: %w", NumberIndex, err)
+		}
+		if number.Bool {
+			res.Done = true
+			return res, nil
+		}
 	}
 
 	conn, err := p.DB.Conn(ctx)
@@ -203,8 +219,10 @@ func (p *Preparer) prepare(ctx context.Context, ddl string) (Result, error) {
 			return res, err
 		}
 	}
-	if err := p.fill(ctx, &res); err != nil {
-		return res, err
+	if !ready { // a ready database has every reply filled: the trigger keeps it so
+		if err := p.fill(ctx, &res); err != nil {
+			return res, err
+		}
 	}
 	built, err := p.buildIndexes(ctx)
 	if err != nil {
@@ -213,7 +231,7 @@ func (p *Preparer) prepare(ctx context.Context, ddl string) (Result, error) {
 	res.Done = true
 	res.Built = built
 	if res.Filled > 0 || built {
-		p.Log.InfoContext(ctx, "reply search is ready",
+		p.Log.InfoContext(ctx, "search indexes are ready",
 			"replies_filled", res.Filled, "took", time.Since(start).Round(time.Second).String())
 	}
 	return res, nil

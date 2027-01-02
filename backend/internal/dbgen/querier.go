@@ -602,6 +602,9 @@ type Querier interface {
 	// missed (#1054). Staff is what the reply path counted when it was written: not
 	// a copy, and not the user role (a guest's reply has no author to join).
 	FirstStaffReplyAt(ctx context.Context, arg FirstStaffReplyAtParams) (time.Time, error)
+	// For the rest of the current transaction, plan each prepared statement for
+	// the values it is run with.
+	ForceCustomPlan(ctx context.Context) error
 	GetAPIKeyByHash(ctx context.Context, hashedToken string) (ApiKey, error)
 	// The path of a node as the audit log records it: "Hardware", "Hardware › Laptop",
 	// "Hardware › Laptop › Dell". A snapshot, so an entry still reads correctly after
@@ -1613,6 +1616,26 @@ type Querier interface {
 	// total order, two pages of one listing can disagree about which tied row
 	// comes first and the same entry appears twice, or not at all.
 	SearchAuditLogText(ctx context.Context, arg SearchAuditLogTextParams) ([]AuditLog, error)
+	// ListTicketsFiltered for a request with search text: the same columns,
+	// visibility, filters and sort, over the tickets that match. The text is
+	// ListTicketsFiltered's except for the id sets and the join to them, and
+	// TestSQL_DashboardQueriesShareTheListRule holds it to that: change one, copy
+	// the change to the other. A ticket matches by number, by its own text, or by
+	// one reply that holds every word (reply_hits; see the notes on the CTE
+	// there). Run with a custom plan (ForceCustomPlan): how many tickets a word
+	// matches decides the plan, and a generic plan cannot know it.
+	// One set of ids for each way a ticket can match, so each is read through its
+	// own index: the number (trigram, or the covering number index under three
+	// characters), the ticket's own text (search_vector) and its replies. As arms
+	// of one OR none of those indexes could be used (#1163). Each arm carries the
+	// visibility rule too, so a caller who sees few tickets drives from theirs.
+	// sort_key and sort_dir come from Filter.ResolvedSort, already validated. Each
+	// CASE is NULL for every row unless it is the chosen column, so exactly one of
+	// them orders the result; with the parameters known the planner folds the rest
+	// away. Integer ranks take their direction from a sign instead of a second term.
+	// Every sort ends with created_at DESC, id, so equal rows keep a stable order
+	// across pages.
+	SearchTickets(ctx context.Context, arg SearchTicketsParams) ([]SearchTicketsRow, error)
 	// The paged admin list (#449). role = '' means any role; q is already
 	// LIKE-escaped by the caller (backslash is the escape character), and an empty
 	// q matches everyone. id breaks created_at ties so a page boundary never

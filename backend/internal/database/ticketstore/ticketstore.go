@@ -925,16 +925,26 @@ func isTimeout(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "57014" // query_canceled
 }
 
-// listFilteredAt runs ListTicketsFiltered for f exactly as it stands, for at most
-// limit. Running out is ticket.ErrListTimeout; the caller's own cancellation is
-// not, and stays the error it was.
+// listFilteredAt runs the list for f exactly as it stands, for at most limit:
+// ListTicketsFiltered, or SearchTickets when f has search text. Running out is
+// ticket.ErrListTimeout; the caller's own cancellation is not, and stays the
+// error it was.
 func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Time, limit time.Duration) (ticket.ListResult, error) {
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	p, err := s.filterParams(limited, f, now)
-	var rows []dbgen.ListTicketsFilteredRow
-	if err == nil {
+	var out []ticket.Ticket
+	switch {
+	case err != nil:
+	case strings.TrimSpace(f.Query) != "":
+		out, err = s.searchTickets(limited, searchParams(p, f, s.replyCap))
+	default:
+		var rows []dbgen.ListTicketsFilteredRow
 		rows, err = s.q.ListTicketsFiltered(limited, p)
+		out = make([]ticket.Ticket, len(rows))
+		for i, r := range rows {
+			out[i] = fromRow(ticketRow(r))
+		}
 	}
 	if err != nil {
 		if ctx.Err() == nil && isTimeout(err) {
@@ -942,11 +952,81 @@ func (s *Store) listFilteredAt(ctx context.Context, f ticket.Filter, now time.Ti
 		}
 		return ticket.ListResult{}, fmt.Errorf("listing filtered tickets: %w", err)
 	}
+	return ticket.ListResult{Tickets: out}, nil
+}
+
+// searchTickets runs SearchTickets with a custom plan, in a read-only
+// transaction that only holds that setting. pgx keeps the statement prepared,
+// and from the sixth run Postgres may switch to one plan for every value: it
+// then cannot tell a word on ten tickets from a word on a quarter of them, and
+// those want different plans (#1163). Planning costs well under what a wrong
+// plan does.
+func (s *Store) searchTickets(ctx context.Context, p dbgen.SearchTicketsParams) ([]ticket.Ticket, error) {
+	var rows []dbgen.SearchTicketsRow
+	err := database.InSnapshot(ctx, s.db, s.q, func(q *dbgen.Queries) error {
+		if err := q.ForceCustomPlan(ctx); err != nil {
+			return fmt.Errorf("asking for a custom plan: %w", err)
+		}
+		var err error
+		rows, err = q.SearchTickets(ctx, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
 	out := make([]ticket.Ticket, len(rows))
 	for i, r := range rows {
 		out[i] = fromRow(ticketRow(r))
 	}
-	return ticket.ListResult{Tickets: out}, nil
+	return out, nil
+}
+
+// searchParams is the list's parameters plus the search's own. Both come from
+// the Filter, which the caller built from the actor's role (IncludeInternal);
+// ReplyMatches reads the same two for the snippets.
+func searchParams(p dbgen.ListTicketsFilteredParams, f ticket.Filter, replyCap int) dbgen.SearchTicketsParams {
+	return dbgen.SearchTicketsParams{
+		Now:                  p.Now,
+		Sla:                  p.Sla,
+		SortKey:              p.SortKey,
+		SortDir:              p.SortDir,
+		Unrestricted:         p.Unrestricted,
+		ReporterOnly:         p.ReporterOnly,
+		ExcludeReported:      p.ExcludeReported,
+		CopiedTicketIds:      p.CopiedTicketIds,
+		ActorID:              p.ActorID,
+		ScopeGroupIds:        p.ScopeGroupIds,
+		ScopeCategoryIds:     p.ScopeCategoryIds,
+		ScopeTypeIds:         p.ScopeTypeIds,
+		ScopeTypeCategoryIds: p.ScopeTypeCategoryIds,
+		Queue:                p.Queue,
+		MineGroupIds:         p.MineGroupIds,
+		StatusIds:            p.StatusIds,
+		ExcludeClosed:        p.ExcludeClosed,
+		Priorities:           p.Priorities,
+		CategoryID:           p.CategoryID,
+		TypeID:               p.TypeID,
+		ItemID:               p.ItemID,
+		AssigneeUserID:       p.AssigneeUserID,
+		AssigneeGroupID:      p.AssigneeGroupID,
+		HeldBy:               p.HeldBy,
+		AwaitingReply:        p.AwaitingReply,
+		ReopenedAfter:        p.ReopenedAfter,
+		ReporterID:           p.ReporterID,
+		RequesterPattern:     p.RequesterPattern,
+		CreatedAfter:         p.CreatedAfter,
+		CreatedBefore:        p.CreatedBefore,
+		UpdatedAfter:         p.UpdatedAfter,
+		UpdatedBefore:        p.UpdatedBefore,
+		SourceChannels:       p.SourceChannels,
+		SearchQuery:          buildSearchTSQuery(f.Query),
+		TrackingPattern:      searchPattern(f.Query),
+		SearchReplies:        f.SearchReplies,
+		IncludeInternal:      f.IncludeInternal,
+		ReplyCap:             database.PageInt32(replyCap),
+		ResultLimit:          p.ResultLimit,
+		ResultOffset:         p.ResultOffset,
+	}
 }
 
 // CountFiltered is how many tickets ListFiltered would return for f, ignoring

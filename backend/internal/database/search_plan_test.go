@@ -3,10 +3,12 @@ package database_test
 import (
 	"context"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/ticketstore"
@@ -14,18 +16,43 @@ import (
 	"github.com/publiciallc/go-help-desk/backend/internal/testutil"
 )
 
-// Records, and does not yet judge, how the store's search statement is executed
-// (#1163): run with -v to read it. A table this small is often read in full
-// because that is cheapest, so the figures that matter are the 1,000,000-ticket
-// job's (search_scale_test.go); this one keeps that job's seed and recorder
-// working on every run.
-func TestSearch_RecordPlans(t *testing.T) {
+// requesterReadsInternal lists the scans of ticket_replies in a plan that do
+// not leave internal notes out. A requester's search must have none: a note may
+// not decide which tickets they get (GIN index entries aside, whose rows are
+// read only through such a scan).
+func scansReadingInternal(plan string) (bad []string) {
+	for _, node := range strings.Split(plan, "->") {
+		if planReplyScan.MatchString(node) && !planNotInternal.MatchString(node) {
+			bad = append(bad, strings.TrimSpace(node))
+		}
+	}
+	return bad
+}
+
+var (
+	planReplyScan   = regexp.MustCompile(` on ticket_replies( \w+)?[ \n]`)
+	planNotInternal = regexp.MustCompile(`NOT (\w+\.)?internal`)
+	planBigSeqScan  = regexp.MustCompile(`Seq Scan on (tickets|ticket_replies)\b`)
+)
+
+// How the store's search statement is executed (#1163): run with -v to read it.
+//
+// A table this small is read in full when that is cheapest, so sequential scans
+// are switched off here: one that is still in a plan is an arm no index can
+// serve. The 1,000,000-ticket job (search_scale_test.go) makes the same
+// assertions with the planner left alone.
+func TestSearch_Plans(t *testing.T) {
 	db, closeDB := testutil.NewIsolatedDB(t)
 	defer closeDB()
 	ctx := context.Background()
 	seedSearchBench(t, db, 2000, 10000, io.Discard)
 
-	rec := &planRecorder{DBTX: db.SQL, tx: db.SQL, explain: "EXPLAIN (ANALYZE, BUFFERS) "}
+	tx, err := db.SQL.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `SET LOCAL enable_seqscan = off`)
+	require.NoError(t, err)
+	rec := &planRecorder{DBTX: tx, tx: tx, explain: "EXPLAIN (ANALYZE, BUFFERS) "}
 	ts := ticketstore.New(dbgen.New(rec)).
 		WithReplyLimits(ticketstore.DefaultReplyCap, time.Minute).WithListTimeout(time.Minute)
 	for _, c := range benchCallers {
@@ -36,15 +63,24 @@ func TestSearch_RecordPlans(t *testing.T) {
 				require.NoError(t, err)
 				found := false
 				for i, q := range rec.queries {
-					if !strings.Contains(q, "name: ListTicketsFiltered") {
+					if !strings.Contains(q, "name: SearchTickets") {
 						continue
 					}
 					found = true
 					seq, idx, buffers, ms := planFacts(rec.plans[i])
 					require.NotEmpty(t, buffers, "no buffers in the plan:\n%s", rec.plans[i])
 					t.Logf("%-13s %-20s replies=%-5v %sms seq=[%s] index=[%s] %s", c.name, term.name, replies, ms, seq, idx, buffers)
+					if term.target == targetRare {
+						assert.NotRegexp(t, planBigSeqScan, rec.plans[i], "%s %s replies=%v", c.name, term.name, replies)
+					}
+					if !c.internal {
+						assert.Empty(t, scansReadingInternal(rec.plans[i]), "%s %s:\n%s", c.name, term.name, rec.plans[i])
+						if replies {
+							assert.Regexp(t, planReplyScan, rec.plans[i], "the check needs a reply scan to look at")
+						}
+					}
 				}
-				require.True(t, found, "the list statement was not recorded")
+				require.True(t, found, "the search statement was not recorded")
 			}
 		}
 	}

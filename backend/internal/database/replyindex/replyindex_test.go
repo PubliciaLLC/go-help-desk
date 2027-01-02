@@ -165,6 +165,35 @@ func TestPrepare_OnlyOneRunnerAtATime(t *testing.T) {
 	require.True(t, res.Done)
 }
 
+// An instance whose reply search is already ready still gets the ticket number
+// index, which came later: reply search stays on while it is missing, no reply
+// is rewritten, and only that index is built.
+func TestPrepare_BuildsTheNumberIndexWhereReplySearchIsAlreadyReady(t *testing.T) {
+	db, closeDB := testutil.NewIsolatedDB(t)
+	defer closeDB()
+	ctx := context.Background()
+	replies(t, db.SQL, 3)
+	_, err := newPreparer(db.SQL).Prepare(ctx)
+	require.NoError(t, err)
+	_, err = db.SQL.Exec(`DROP INDEX tickets_tracking_number_id_idx`)
+	require.NoError(t, err)
+	ready, err := replyindex.Ready(ctx, db.SQL)
+	require.NoError(t, err)
+	require.True(t, ready, "reply search does not wait for the number index")
+
+	var built []string
+	p := newPreparer(db.SQL)
+	p.OnBuild = func(index, _ string) { built = append(built, index) }
+	res, err := p.Prepare(ctx)
+	require.NoError(t, err)
+	require.True(t, res.Done)
+	require.True(t, res.Built)
+	require.Zero(t, res.Filled)
+	require.Equal(t, []string{"tickets_tracking_number_id_idx"}, built)
+	exists, valid := indexValid(t, db.SQL, "tickets_tracking_number_id_idx")
+	require.True(t, exists && valid)
+}
+
 // A CREATE INDEX CONCURRENTLY that failed leaves an INVALID index under its
 // name, and IF NOT EXISTS would skip it without a word. Search would then never
 // switch on, or worse scan the table. It is dropped and built again.
@@ -335,6 +364,7 @@ func TestPrepare_BuildsWithItsOwnMaintenanceWorkMem(t *testing.T) {
 	require.Equal(t, []string{
 		"ticket_replies_created_at_idx=256MB",
 		"ticket_replies_body_tsv_idx=256MB",
+		"tickets_tracking_number_id_idx=256MB",
 	}, seen, "each build ran in a session set to 256MB")
 
 	// Nothing leaked: every connection the pool kept has the default. database/sql
@@ -386,7 +416,7 @@ func TestPrepare_DoesNotLowerAnAdministratorsMaintenanceWorkMem(t *testing.T) {
 	p.OnBuild = func(index, mwm string) { seen = append(seen, mwm) }
 	_, err = p.Prepare(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []string{"512MB", "512MB"}, seen, "the larger setting stays")
+	require.Equal(t, []string{"512MB", "512MB", "512MB"}, seen, "the larger setting stays")
 }
 
 // oversizedReply writes a reply no tsvector can hold (Postgres refuses one over
