@@ -195,3 +195,26 @@ WITH batch AS MATERIALIZED (
   FOR UPDATE SKIP LOCKED
 )
 DELETE FROM audit_log USING batch WHERE audit_log.id = batch.id;
+
+-- name: CreateAuditEntries :exec
+-- CreateAuditEntry for many entries of one write, so one provenance and one
+-- time. The arrays are parallel; an empty actor_id, before or after is NULL.
+-- An empty actor_role is joined from users here, once for the whole batch, so
+-- the stamp trigger (migration 000098) does not look it up row by row: its
+-- cached plan can be a scan of a users table that this transaction has since
+-- filled (#876).
+INSERT INTO audit_log (id, actor_id, entity_type, entity_id, action, before, after, created_at, via, credential_kind, credential_id, actor_role)
+SELECT e.id, NULLIF(e.actor_id, '')::uuid, e.entity_type, e.entity_id, e.action,
+       NULLIF(e.before, '')::jsonb, NULLIF(e.after, '')::jsonb, sqlc.arg(created_at)::timestamptz,
+       sqlc.narg(via)::text, sqlc.narg(credential_kind)::text, sqlc.narg(credential_id)::uuid, coalesce(NULLIF(e.actor_role, ''), u.role)
+FROM (
+    SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+           unnest(sqlc.arg(actor_ids)::text[]) AS actor_id,
+           unnest(sqlc.arg(actor_roles)::text[]) AS actor_role,
+           unnest(sqlc.arg(entity_types)::text[]) AS entity_type,
+           unnest(sqlc.arg(entity_ids)::uuid[]) AS entity_id,
+           unnest(sqlc.arg(actions)::text[]) AS action,
+           unnest(sqlc.arg(befores)::text[]) AS before,
+           unnest(sqlc.arg(afters)::text[]) AS after
+) e
+LEFT JOIN users u ON u.id = NULLIF(e.actor_id, '')::uuid;

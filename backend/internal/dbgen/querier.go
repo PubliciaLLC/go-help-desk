@@ -311,6 +311,13 @@ type Querier interface {
 	// A copy recipient's upload names its copy row (cc_id) and carries that row's
 	// address for staff (cc_email), read from the row in the same statement (WP-20).
 	CreateAttachment(ctx context.Context, arg CreateAttachmentParams) error
+	// CreateAuditEntry for many entries of one write, so one provenance and one
+	// time. The arrays are parallel; an empty actor_id, before or after is NULL.
+	// An empty actor_role is joined from users here, once for the whole batch, so
+	// the stamp trigger (migration 000098) does not look it up row by row: its
+	// cached plan can be a scan of a users table that this transaction has since
+	// filled (#876).
+	CreateAuditEntries(ctx context.Context, arg CreateAuditEntriesParams) error
 	// via, credential_kind and credential_id are where the write came from (see
 	// audit.Provenance). All NULL when the write carried none, and NULL together or
 	// not at all for the credential (audit_log_credential_pair_check).
@@ -328,6 +335,9 @@ type Querier interface {
 	CreateCustomFieldDef(ctx context.Context, arg CreateCustomFieldDefParams) (CustomFieldDef, error)
 	CreateGroup(ctx context.Context, arg CreateGroupParams) error
 	CreateGuestAccessToken(ctx context.Context, arg CreateGuestAccessTokenParams) error
+	// The accounts of a CSV import (#876): no credential of any kind. The arrays are
+	// parallel. A taken address is skipped; the ids returned are the accounts made.
+	CreateImportedUsers(ctx context.Context, arg CreateImportedUsersParams) ([]uuid.UUID, error)
 	CreateItem(ctx context.Context, arg CreateItemParams) error
 	// Creates the client AND its service user (#420) as one statement, so a
 	// failure on either leaves neither: a client with no user cannot act, and a
@@ -578,6 +588,9 @@ type Querier interface {
 	// from the fan-out row, can be re-run after a crash without queueing a hook
 	// twice (#448).
 	EnqueueNotification(ctx context.Context, arg EnqueueNotificationParams) error
+	// EnqueueNotification for many rows of one channel at once; the arrays are
+	// parallel.
+	EnqueueNotifications(ctx context.Context, arg EnqueueNotificationsParams) error
 	// Makes room: deletes the oldest never-used clients (never approved, no
 	// connection, no live request) until fewer than max_unused remain, so the cap
 	// is a row bound and not a lock-out. A client someone is authorizing is kept.
@@ -599,10 +612,6 @@ type Querier interface {
 	// first 255 characters of the value, not the whole of a long one); the exact
 	// test after it is the answer.
 	FirstHeldCustomFieldValue(ctx context.Context, arg FirstHeldCustomFieldValueParams) (string, error)
-	// The first public reply by staff at or after since: what a late SLA record
-	// missed (#1054). Staff is what the reply path counted when it was written: not
-	// a copy, and not the user role (a guest's reply has no author to join).
-	FirstStaffReplyAt(ctx context.Context, arg FirstStaffReplyAtParams) (time.Time, error)
 	// For the rest of the current transaction, plan each prepared statement for
 	// the values it is run with.
 	ForceCustomPlan(ctx context.Context) error
@@ -998,6 +1007,9 @@ type Querier interface {
 	// settings change, not just how many there are. See handler_admin_sso_guard.go.
 	ListActiveAdmins(ctx context.Context) ([]User, error)
 	ListActiveTags(ctx context.Context) ([]Tag, error)
+	// Which of these (lower-case) addresses are held, and by a deleted row or a live
+	// one: the CSV import's preview (#876).
+	ListAddressHolders(ctx context.Context, emails []string) ([]ListAddressHoldersRow, error)
 	ListAllTags(ctx context.Context) ([]Tag, error)
 	// The staff directory: id, name and whether work can be given to them (a flag, so a
 	// disabled colleague is still named). Staff and admins, plus anyone who currently
@@ -1458,6 +1470,11 @@ type Querier interface {
 	// (an empty subject frees none). Every id returns for audit
 	// (TestAdminCreate_OverDeletedRowReleasesTheAddress).
 	ReleaseDeletedUserEmail(ctx context.Context, arg ReleaseDeletedUserEmailParams) ([]uuid.UUID, error)
+	// ReleaseDeletedUserEmail for every address of an import at once. The rows are
+	// locked in address order, so that two imports releasing the same ones wait
+	// for each other. Returns the address each row gave up.
+	ReleaseDeletedUserEmails(ctx context.Context, emails []string) ([]ReleaseDeletedUserEmailsRow, error)
+	ReleaseImportGroup(ctx context.Context) error
 	// Replaces the SAML subject of a SAML-created account on a new NameID. Conditions
 	// are re-asked at the write, and only the provider that holds the link may. Writes
 	// subject and name only; an empty name keeps the stored one
@@ -1565,9 +1582,12 @@ type Querier interface {
 	// whose delivery has finally failed, so it does not sit for the 30 days failed
 	// rows are kept (#448).
 	RewriteNotificationEvent(ctx context.Context, arg RewriteNotificationEventParams) error
+	RollbackImportGroup(ctx context.Context) error
 	// The canary under the new key, and the time of the rotation. Only a rotation
 	// sets rotated_at; an adoption rekeys with RekeySecretKeyCheck.
 	RotateSecretKeyCheck(ctx context.Context, arg RotateSecretKeyCheckParams) error
+	// One group of the CSV import's accounts (userstore.importGroup).
+	SavepointImport(ctx context.Context) error
 	SearchActiveTags(ctx context.Context, name string) ([]Tag, error)
 	// The admin-wide audit view (#129), administrators only. Every filter is
 	// optional; see audit.Filter.
@@ -1666,15 +1686,10 @@ type Querier interface {
 	// nothing is mailed.
 	SetPendingRegistrationTokenHash(ctx context.Context, arg SetPendingRegistrationTokenHashParams) (int64, error)
 	// Addressed by the RECORD's id, not the ticket's (#623). The caller read that
-	// record, computed its elapsed time from its clock and its targets from its
-	// policy, and the reading means nothing on any other record. A re-match
-	// (priority change, reopen restart) that committed in between has superseded
-	// it, so zero rows are affected, and the caller reads the current record and
-	// starts over. Keyed on the ticket, the write used to land on the NEW record
-	// with the OLD record's reading (or, when the re-match was still holding the
-	// old record's lock, to wait and then update nothing at all). A write that
-	// finds its record current but already filled still affects one row: it
-	// changes nothing, and is not mistaken for a lost race.
+	// record under lock in this transaction, and its elapsed time and targets come
+	// from that record's clock and policy. A write that finds its record already
+	// filled still affects one row: it changes nothing. Zero rows means the record
+	// is not the current one.
 	//
 	// Marks the first response, freezes elapsed-toward-target as of that same
 	// moment, AND stamps a response breach if it is already late — all in ONE
@@ -1682,7 +1697,7 @@ type Querier interface {
 	// response_elapsed_at_met_seconds / response_breached_at, and only while each
 	// is still NULL, so it cannot clobber a breach stamp written meanwhile the
 	// way a full-row read-then-write could. Idempotent for the
-	// same reason: a retried call finds every column already set and changes
+	// same reason: a second call finds every column already set and changes
 	// nothing.
 	//
 	// #228: this used to be the fact write alone, with the caller separately
@@ -1730,7 +1745,7 @@ type Querier interface {
 	// first_response_at (a real staff reply before the resolution) keeps it —
 	// and its own already-decided response_breached_at — completely untouched;
 	// only the resolution pair is written for it. This is exactly
-	// RecordResolved's existing "SetFirstResponse's own COALESCE guard already
+	// RecordResolved's existing "SetSLAFirstResponse's own COALESCE guard already
 	// makes this the correct no-op" reasoning, now inside one statement instead
 	// of two.
 	SetSLAResolvedAndFirstResponse(ctx context.Context, arg SetSLAResolvedAndFirstResponseParams) (int64, error)

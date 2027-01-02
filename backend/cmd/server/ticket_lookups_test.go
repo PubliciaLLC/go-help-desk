@@ -163,7 +163,7 @@ func TestTicketTransactions_NeverWaitForTheirOwnPool(t *testing.T) {
 	users := user.NewService(userstore.NewWithDB(q, one).WithKey(key), auth.KeyCeiling)
 	groups := group.NewService(groupstore.NewWithDB(q, one))
 	fields := customfield.NewService(customfieldstore.New(q, one))
-	slaSvc := newGatedSLA(sla.NewService(slastore.New(q), nil), adminSvc, slog.Default())
+	slaSvc := newGatedSLA(sla.NewService(slastore.New(q), nil), lookups.Admin)
 	svc := ticket.NewService(ts, ts, notification.Noop{}, au, txrunner.New(one, nil, nil), slaSvc)
 	require.NoError(t, svc.LoadSystemStatuses(ctx))
 	svc.SetSLAEnabled(slaToggle(lookups.Admin, slog.Default()))

@@ -46,21 +46,20 @@ func verificationChannel(mail notify.EmailConfig, verify func(context.Context, u
 // "welcome" carries the account-created mail (#876), apart so that an import's
 // backlog delays neither.
 func outboxChannels() []string {
-	return []string{"email", "webhook", "verification", notification.ChannelWelcome, notification.ChannelSLA}
+	return []string{"email", "webhook", "verification", notification.ChannelWelcome}
 }
 
 // outboxSenderMap gives each outbox channel the dispatcher that sends it.
 // The keys must be exactly outboxChannels (TestOutboxSenderMap). The
 // arguments share one type, so swapping two at the call site compiles and no
 // unit test sees it; only a nil is refused, at startup, by checkOutboxWiring.
-func outboxSenderMap(guestLink, webhook, verification, slaRetry notification.Dispatcher) map[string]notification.Dispatcher {
+func outboxSenderMap(guestLink, webhook, verification notification.Dispatcher) map[string]notification.Dispatcher {
 	return map[string]notification.Dispatcher{
 		"email":        guestLink,
 		"webhook":      webhook,
 		"verification": verification,
 		// The same dispatcher, behind the same off gate, on its own loop.
 		notification.ChannelWelcome: verification,
-		notification.ChannelSLA:     slaRetry,
 	}
 }
 

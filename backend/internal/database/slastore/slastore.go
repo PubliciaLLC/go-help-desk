@@ -144,45 +144,6 @@ func (s *Store) GetRecord(ctx context.Context, ticketID uuid.UUID) (sla.Record, 
 	return recordFromRow(r), nil
 }
 
-// The Set* writes are addressed by record id and report a record that
-// is no longer current as sla.ErrRecordSuperseded (#623). A record that is
-// current but already holds the fact is not that error: the statement matches
-// it and changes nothing.
-
-func (s *Store) SetFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, responseTargetSeconds int64) error {
-	n, err := s.q.SetSLAFirstResponse(ctx, dbgen.SetSLAFirstResponseParams{
-		ID:                    recordID,
-		At:                    at,
-		ElapsedSeconds:        elapsedSeconds,
-		ResponseTargetSeconds: responseTargetSeconds,
-	})
-	return recordWrite(n, err, "setting SLA first response", recordID)
-}
-
-func (s *Store) SetResolvedAndFirstResponse(ctx context.Context, recordID uuid.UUID, at time.Time, elapsedSeconds, resolutionTargetSeconds, responseTargetSeconds int64) error {
-	n, err := s.q.SetSLAResolvedAndFirstResponse(ctx, dbgen.SetSLAResolvedAndFirstResponseParams{
-		ID:                      recordID,
-		At:                      at,
-		ElapsedSeconds:          elapsedSeconds,
-		ResolutionTargetSeconds: resolutionTargetSeconds,
-		ResponseTargetSeconds:   responseTargetSeconds,
-	})
-	return recordWrite(n, err, "recording SLA resolution and first response", recordID)
-}
-
-// recordWrite turns the outcome of a record-addressed write into its error.
-// Zero rows means the record is not the ticket's current one (or is gone with
-// its ticket); either way the caller's reading is stale.
-func recordWrite(rows int64, err error, what string, recordID uuid.UUID) error {
-	if err != nil {
-		return fmt.Errorf("%s for record %s: %w", what, recordID, err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("%s for record %s: %w", what, recordID, sla.ErrRecordSuperseded)
-	}
-	return nil
-}
-
 func (s *Store) ListRecordsByTicketIDs(ctx context.Context, ticketIDs []uuid.UUID) ([]sla.Record, error) {
 	rows, err := s.q.ListSLARecordsByTicketIDs(ctx, ticketIDs)
 	if err != nil {

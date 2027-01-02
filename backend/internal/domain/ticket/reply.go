@@ -279,6 +279,18 @@ func (s *Service) addReply(ctx context.Context, in ReplyInput, authorize func(Ti
 		if err != nil {
 			return fmt.Errorf("cannot reply to ticket: %w", err)
 		}
+		// A public staff reply is the first response for the SLA (DESIGN.md; #221:
+		// an internal note is not one). The row is locked before the reply is
+		// inserted: the insert takes a key-share lock on it, so two replies that
+		// upgraded afterwards would deadlock. Under the lock no re-match can
+		// replace the record before it is written.
+		staffResponse := s.sla != nil && !internal && !actor.RequesterSide(t)
+		var responded Ticket
+		if staffResponse {
+			if responded, err = st.GetByIDForUpdate(ctx, ticketID); err != nil {
+				return fmt.Errorf("locking ticket for the first response: %w", err)
+			}
+		}
 		// Auto-reopen: a requester's reply to a Resolved ticket within the
 		// window, decided on the locked row and nowhere else, so a Resolve or a
 		// reopen that committed after the read above is seen.
@@ -296,6 +308,11 @@ func (s *Service) addReply(ctx context.Context, in ReplyInput, authorize func(Ti
 		}
 		if err := st.CreateReply(ctx, reply); err != nil {
 			return fmt.Errorf("creating reply: %w", err)
+		}
+		if staffResponse {
+			if err := s.sla.RecordFirstResponse(ctx, st, responded, reply.CreatedAt); err != nil {
+				return fmt.Errorf("recording SLA first response: %w", err)
+			}
 		}
 		// Who wrote, when, and which reply: never the text (the allow-list in
 		// audit.Redact keeps it that way). Same transaction as the reply, so
@@ -396,20 +413,6 @@ func (s *Service) addReply(ctx context.Context, in ReplyInput, authorize func(Ti
 		return nil
 	}); err != nil {
 		return Reply{}, err
-	}
-
-	// Record first staff response for SLA. Deliberately best-effort: the reply
-	// is already persisted and this is a metric, not the user's intent, so an
-	// SLA outage must not fail a reply that succeeded.
-	//
-	// !internal: DESIGN.md defines the response target as "first staff
-	// reply", and this codebase already distinguishes internal notes from
-	// customer-visible replies everywhere else (VisibleReplies, webhook/email
-	// suppression of internal-note content). A staff-to-staff note the
-	// customer never sees must not freeze the response target as met. See
-	// #221.
-	if !actor.RequesterSide(t) && !internal {
-		s.recordSLA(ctx, func(ctx context.Context) error { return s.sla.RecordFirstResponse(ctx, t, reply.CreatedAt) })
 	}
 
 	return reply, nil

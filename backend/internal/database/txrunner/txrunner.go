@@ -10,7 +10,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/database/auditstore"
 	"github.com/publiciallc/go-help-desk/backend/internal/database/dbretry"
@@ -119,8 +118,7 @@ func (r *Runner) enqueue(ctx context.Context, q *dbgen.Queries, changes *notific
 			if !notification.Carries(ch, ev) {
 				continue
 			}
-			if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: uuid.New(), Channel: ch, Event: body,
-				DelaySeconds: int32(notification.QueueDelay(ch) / time.Second)}); err != nil {
+			if err := q.EnqueueNotification(ctx, dbgen.EnqueueNotificationParams{ID: uuid.New(), Channel: ch, Event: body}); err != nil {
 				return false, fmt.Errorf("queueing %s notification: %w", ch, err)
 			}
 			queued = true

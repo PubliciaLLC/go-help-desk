@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -193,8 +194,7 @@ func TestParse_FileRefused(t *testing.T) {
 		{"name spelt two ways", "email,name,display_name\n", `columns "name" and "display_name" are the same field`},
 		{"email spelt two ways", "email,e-mail,display_name\n", `columns "email" and "e-mail" are the same field`},
 		{"password column in the header", "email,display_name,password\na@example.com,Ann,x\n", "passwords are never imported"},
-		{"more than 1,000 data rows", rowsFile(1001), "more than 1,000 rows"},
-		{"one byte over 256 KiB", strings.Repeat("\n", MaxFileBytes) + "x", "larger than 256 KiB"},
+		{"one byte over 256 KiB", strings.Repeat("\n", MaxFileBytes) + "x", "larger than 1 MiB"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,13 +267,14 @@ func TestParse_NoRows(t *testing.T) {
 }
 
 func TestParse_Limits(t *testing.T) {
-	t.Run("1,000 data rows are accepted", func(t *testing.T) {
-		got, err := parseText(rowsFile(MaxRows))
+	// There is no limit on rows, only on the file's size.
+	t.Run("many rows are accepted", func(t *testing.T) {
+		got, err := parseText(rowsFile(5000))
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
-		if len(got.Rows) != MaxRows {
-			t.Fatalf("got %d rows, want %d", len(got.Rows), MaxRows)
+		if len(got.Rows) != 5000 {
+			t.Fatalf("got %d rows, want 5000", len(got.Rows))
 		}
 		for _, r := range got.Rows {
 			if r.Result != ResultCreated {
@@ -281,7 +282,7 @@ func TestParse_Limits(t *testing.T) {
 			}
 		}
 	})
-	t.Run("exactly 256 KiB is accepted", func(t *testing.T) {
+	t.Run("exactly 1 MiB is accepted", func(t *testing.T) {
 		row := "a@example.com,Ann,user\n"
 		in := "email,display_name,role\n" + row
 		in += strings.Repeat("\n", MaxFileBytes-len(in))
@@ -1124,6 +1125,42 @@ func TestParse_ReasonText(t *testing.T) {
 			last := got.Rows[len(got.Rows)-1]
 			if last.Reason != tc.want {
 				t.Errorf("Reason = %q, want %q", last.Reason, tc.want)
+			}
+		})
+	}
+}
+
+// Byte order marks before the first content are dropped in one pass, however
+// they are spread over lines. Cutting them out one line at a time copied the file
+// once a line, which for a 1 MiB file of them is about 100 GiB, so the bytes
+// allocated are what tell the two apart.
+func TestSeparator_LeadingBOMLinesAreDroppedInOnePass(t *testing.T) {
+	const line = "\uFEFF\n"
+	for name, lead := range map[string]string{
+		"a mark a line":         "\n" + strings.Repeat(line, (MaxFileBytes-100)/len(line)),
+		"one run of marks":      "\n" + strings.Repeat("\uFEFF", (MaxFileBytes-100)/3) + "\n",
+		"marks and blank lines": strings.Repeat("\n\uFEFF\uFEFF\n \t\n\uFEFF \n", 20000),
+		"marks before spaces":   strings.Repeat("\uFEFF \n\uFEFF\t\n", 40000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := []byte(lead + "a@example.com;Ann\n")
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			got := dropLeadingBOMs(in)
+			runtime.ReadMemStats(&after)
+			if spent := after.TotalAlloc - before.TotalAlloc; spent > 4*uint64(len(in)) {
+				t.Fatalf("allocated %d bytes for a %d byte file", spent, len(in))
+			}
+			if bytes.Count(got, []byte("\n")) != bytes.Count(in, []byte("\n")) {
+				t.Fatal("a line was lost, so rows would change their numbers")
+			}
+			parsed, err := Parse(bytes.NewReader(in), user.RoleUser, nil)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if len(parsed.Rows) != 1 || parsed.Rows[0].Result != ResultCreated || parsed.Delimiter != ';' ||
+				parsed.Rows[0].Line != bytes.Count([]byte(lead), []byte("\n"))+1 {
+				t.Fatalf("parsed = %+v", parsed)
 			}
 		})
 	}

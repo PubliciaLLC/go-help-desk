@@ -44,10 +44,9 @@ import (
 )
 
 // Limits on one file and one cell. The HTTP layer applies the same byte cap to
-// the body.
+// the body. There is no limit on rows.
 const (
-	MaxFileBytes        = 256 << 10
-	MaxRows             = 1000
+	MaxFileBytes        = 1 << 20
 	MaxDisplayNameRunes = 200
 	MaxCellBytes        = 1024
 )
@@ -124,7 +123,7 @@ func Parse(r io.Reader, defaultRole user.Role, allowedDomains []string) (Parsed,
 		return noRows(fmt.Errorf("reading file: %w", err))
 	}
 	if len(data) > MaxFileBytes {
-		return noRows(fileErr("the file is larger than 256 KiB"))
+		return noRows(fileErr("the file is larger than 1 MiB"))
 	}
 	data, err = plainText(data)
 	if err != nil {
@@ -146,16 +145,12 @@ func Parse(r io.Reader, defaultRole user.Role, allowedDomains []string) (Parsed,
 	if len(body) == 0 {
 		return noRows(fileErr("the file has no rows"))
 	}
-	if len(body) > MaxRows {
-		return noRows(fileErr("the file has more than 1,000 rows; split it"))
-	}
 	return Parsed{Delimiter: delim, Header: lay.header, Rows: rowsOf(body, lay, defaultRole, allowedDomains)}, nil
 }
 
 // ValidateRow applies the row rules to one row's values. Parse calls it for
-// every row; the confirm step calls it again on the rows the browser sends back,
-// so both answer the same way. roleText is the role as typed, or the resolved
-// role ("user" or "staff") a browser sends back; blank takes defaultRole. A
+// every row, and preview and confirm both parse the file, so they answer the
+// same way. roleText is the role as typed; blank takes defaultRole. A
 // defaultRole other than requester or staff refuses the row (ReasonBadDefaultRole),
 // so no row comes out created with any other role. The returned Row has no Line.
 func ValidateRow(email, displayName, roleText string, defaultRole user.Role, allowedDomains []string) Row {
@@ -285,17 +280,39 @@ func separator(data []byte) (rune, []byte) {
 	return detect(data), data
 }
 
-// dropLeadingBOMs removes byte order marks at the start of the first line with
-// something on it. A mark there is a mark, wherever the blank lines before it
-// are.
+// dropLeadingBOMs removes the byte order marks that start a line, up to the
+// first line with something else on it. A mark there is a mark, wherever the
+// blank lines before it are; the line feeds stay, so lines keep their numbers.
+// One pass and at most one copy: a file can hold a mark on every line, and
+// copying it once a mark, or once a line, is quadratic.
 func dropLeadingBOMs(data []byte) []byte {
-	for {
-		start, _, ok := firstLine(data)
-		if !ok || !bytes.HasPrefix(data[start:], utf8BOM) {
-			return data
+	var out []byte // nil until there is a mark to leave out
+	kept := 0      // data before this is in out, or was a mark
+	for at := 0; at < len(data); {
+		end := len(data)
+		if i := bytes.IndexByte(data[at:], '\n'); i >= 0 {
+			end = at + i + 1
 		}
-		data = cut(data, start, start+len(utf8BOM))
+		text := at
+		for bytes.HasPrefix(data[text:end], utf8BOM) {
+			text += len(utf8BOM)
+		}
+		if text > at {
+			if out == nil {
+				out = make([]byte, 0, len(data))
+			}
+			out = append(out, data[kept:at]...)
+			kept = text
+		}
+		if len(bytes.TrimSpace(data[text:end])) > 0 {
+			break
+		}
+		at = end
 	}
+	if out == nil {
+		return data
+	}
+	return append(out, data[kept:]...)
 }
 
 // cut removes data[start:end], keeping everything else, including the line
