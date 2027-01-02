@@ -280,23 +280,39 @@ func separator(data []byte) (rune, []byte) {
 	return detect(data), data
 }
 
-// dropLeadingBOMs removes byte order marks at the start of the first line with
-// something on it. A mark there is a mark, wherever the blank lines before it
-// are.
+// dropLeadingBOMs removes the byte order marks that start a line, up to the
+// first line with something else on it. A mark there is a mark, wherever the
+// blank lines before it are; the line feeds stay, so lines keep their numbers.
+// One pass and at most one copy: a file can hold a mark on every line, and
+// copying it once a mark, or once a line, is quadratic.
 func dropLeadingBOMs(data []byte) []byte {
-	for {
-		start, _, ok := firstLine(data)
-		if !ok || !bytes.HasPrefix(data[start:], utf8BOM) {
-			return data
+	var out []byte // nil until there is a mark to leave out
+	kept := 0      // data before this is in out, or was a mark
+	for at := 0; at < len(data); {
+		end := len(data)
+		if i := bytes.IndexByte(data[at:], '\n'); i >= 0 {
+			end = at + i + 1
 		}
-		// The whole run in one cut: one cut a mark copies the file once a mark,
-		// which for a file full of them is minutes.
-		end := start
-		for bytes.HasPrefix(data[end:], utf8BOM) {
-			end += len(utf8BOM)
+		text := at
+		for bytes.HasPrefix(data[text:end], utf8BOM) {
+			text += len(utf8BOM)
 		}
-		data = cut(data, start, end)
+		if text > at {
+			if out == nil {
+				out = make([]byte, 0, len(data))
+			}
+			out = append(out, data[kept:at]...)
+			kept = text
+		}
+		if len(bytes.TrimSpace(data[text:end])) > 0 {
+			break
+		}
+		at = end
 	}
+	if out == nil {
+		return data
+	}
+	return append(out, data[kept:]...)
 }
 
 // cut removes data[start:end], keeping everything else, including the line

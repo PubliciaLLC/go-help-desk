@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/publiciallc/go-help-desk/backend/internal/domain/user"
 )
@@ -280,22 +280,6 @@ func TestParse_Limits(t *testing.T) {
 			if r.Result != ResultCreated {
 				t.Fatalf("line %d: %+v, want created", r.Line, r)
 			}
-		}
-	})
-	// Byte order marks after a blank line are dropped in one pass: removed one
-	// at a time, each removal copying the file, this took minutes.
-	t.Run("a file full of byte order marks is read promptly", func(t *testing.T) {
-		in := "\n" + strings.Repeat("\uFEFF", (MaxFileBytes-100)/3) + "a@example.com,Ann\n"
-		start := time.Now()
-		got, err := parseText(in)
-		if err != nil {
-			t.Fatalf("Parse: %v", err)
-		}
-		if len(got.Rows) != 1 || got.Rows[0].Result != ResultCreated {
-			t.Fatalf("rows = %+v", got.Rows)
-		}
-		if d := time.Since(start); d > 10*time.Second {
-			t.Errorf("took %v", d)
 		}
 	})
 	t.Run("exactly 1 MiB is accepted", func(t *testing.T) {
@@ -1141,6 +1125,42 @@ func TestParse_ReasonText(t *testing.T) {
 			last := got.Rows[len(got.Rows)-1]
 			if last.Reason != tc.want {
 				t.Errorf("Reason = %q, want %q", last.Reason, tc.want)
+			}
+		})
+	}
+}
+
+// Byte order marks before the first content are dropped in one pass, however
+// they are spread over lines. Cutting them out one line at a time copied the file
+// once a line, which for a 1 MiB file of them is about 100 GiB, so the bytes
+// allocated are what tell the two apart.
+func TestSeparator_LeadingBOMLinesAreDroppedInOnePass(t *testing.T) {
+	const line = "\uFEFF\n"
+	for name, lead := range map[string]string{
+		"a mark a line":         "\n" + strings.Repeat(line, (MaxFileBytes-100)/len(line)),
+		"one run of marks":      "\n" + strings.Repeat("\uFEFF", (MaxFileBytes-100)/3) + "\n",
+		"marks and blank lines": strings.Repeat("\n\uFEFF\uFEFF\n \t\n\uFEFF \n", 20000),
+		"marks before spaces":   strings.Repeat("\uFEFF \n\uFEFF\t\n", 40000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := []byte(lead + "a@example.com;Ann\n")
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			got := dropLeadingBOMs(in)
+			runtime.ReadMemStats(&after)
+			if spent := after.TotalAlloc - before.TotalAlloc; spent > 4*uint64(len(in)) {
+				t.Fatalf("allocated %d bytes for a %d byte file", spent, len(in))
+			}
+			if bytes.Count(got, []byte("\n")) != bytes.Count(in, []byte("\n")) {
+				t.Fatal("a line was lost, so rows would change their numbers")
+			}
+			parsed, err := Parse(bytes.NewReader(in), user.RoleUser, nil)
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if len(parsed.Rows) != 1 || parsed.Rows[0].Result != ResultCreated || parsed.Delimiter != ';' ||
+				parsed.Rows[0].Line != bytes.Count([]byte(lead), []byte("\n"))+1 {
+				t.Fatalf("parsed = %+v", parsed)
 			}
 		})
 	}
