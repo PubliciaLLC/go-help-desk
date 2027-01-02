@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"mime"
 	"net/mail"
 	"strings"
@@ -15,7 +16,7 @@ func TestSend_HasDateAndMessageID(t *testing.T) {
 	send := func() mail.Header {
 		addr, received := captureSMTP(t)
 		d := dispatcherFor(t, addr)
-		require.NoError(t, d.send(smtpOf(t, d), "user@example.com", "s", []byte("b")))
+		require.NoError(t, d.send(context.Background(), smtpOf(t, d), "user@example.com", "s", []byte("b")))
 		msg, err := mail.ReadMessage(strings.NewReader(<-received))
 		require.NoError(t, err)
 		return msg.Header
@@ -36,7 +37,7 @@ func TestSend_EncodesASubjectThatIsNotASCII(t *testing.T) {
 	} {
 		addr, received := captureSMTP(t)
 		d := dispatcherFor(t, addr)
-		require.NoError(t, d.send(smtpOf(t, d), "user@example.com", subject, []byte("b")))
+		require.NoError(t, d.send(context.Background(), smtpOf(t, d), "user@example.com", subject, []byte("b")))
 		raw := <-received
 		for _, line := range strings.Split(raw, "\r\n") {
 			require.LessOrEqual(t, len(line), 998, "RFC 5322 line limit")
@@ -59,7 +60,7 @@ func TestSend_EncodesASubjectThatIsNotASCII(t *testing.T) {
 // after that made the worker send the same mail up to eight times.
 func TestSendMail_AFailedQuitIsNotAFailedSend(t *testing.T) {
 	srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS, f.hangUpAfter = true, true })
-	require.NoError(t, sendMail(smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second}, "a@example.com", "b@example.com", testMsg))
+	require.NoError(t, sendMail(context.Background(), smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second}, "a@example.com", "b@example.com", testMsg))
 	delivered, _, _, _ := srv.snapshot()
 	require.Equal(t, 1, delivered)
 }
@@ -73,7 +74,7 @@ func TestSendMail_OnlyAnUnknownMailboxIsPermanent(t *testing.T) {
 		"450 4.1.1 mailbox busy, try later": false,
 	} {
 		srv := newFakeSMTP(t, func(f *fakeSMTP) { f.hideSTARTTLS, f.rcptAnswer = true, answer })
-		err := sendMail(smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second}, "a@example.com", "b@example.com", testMsg)
+		err := sendMail(context.Background(), smtpOptions{Addr: srv.addr(), Timeout: 5 * time.Second}, "a@example.com", "b@example.com", testMsg)
 		require.ErrorContains(t, err, "RCPT TO", "the stage is named")
 		require.NotContains(t, err.Error(), answer[4:], "the server's reply text never reaches an error")
 		if permanent {

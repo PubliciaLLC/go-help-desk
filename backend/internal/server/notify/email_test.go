@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestSendRejectsHeaderInjection(t *testing.T) {
 // really is wired into send() and not bypassed.
 func TestSend_DialFailureIsNotMisreportedAsInvalidAddress(t *testing.T) {
 	d := &EmailDispatcher{}
-	err := d.send(admin.SMTPConfig{
+	err := d.send(context.Background(), admin.SMTPConfig{
 		Host: "localhost",
 		Port: 1, // nothing listens on port 1; dial fails fast
 		From: "noreply@example.com",
